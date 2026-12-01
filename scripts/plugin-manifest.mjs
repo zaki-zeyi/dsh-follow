@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 
+// DSH 0.2.2-rc.5 parseInstallSpec accepts fewer characters than npm itself.
+export function validateDshPackageName(name) {
+  assert.ok(typeof name === 'string' && name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(name),
+    'npm package name must be accepted by the DSH official installer');
+  return name;
+}
+
 export function npmInstallationManifest(source) {
   const manifest = installationManifest(source);
   delete manifest.private;
-  return { ...manifest, name: '@hhh!!/dsh-industry-research',
+  return { ...manifest, name: validateDshPackageName('@advance-lion/dsh-industry-research'),
     repository: { type: 'git', url: 'git+https://github.com/zaki-zeyi/dsh-industry-research.git' },
     homepage: 'https://github.com/zaki-zeyi/dsh-industry-research',
     publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' } };

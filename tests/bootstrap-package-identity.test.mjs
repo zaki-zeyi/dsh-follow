@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 test('npm bootstrap retains its registry identity when mounting a legacy-named business payload', async t => {
   const root = mkdtempSync(join(tmpdir(), 'npm-bootstrap-identity-'));
-  const name = '@hhh!!/dsh-industry-research';
+  const name = '@advance-lion/dsh-industry-research';
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
   mkdirSync(join(root, 'plugin')); mkdirSync(join(root, 'server'));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, version, type: 'module' }));

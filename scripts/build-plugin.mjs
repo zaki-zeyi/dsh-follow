@@ -67,7 +67,7 @@ try {
   createDesktopZip(directoryPath, resolve(root, 'artifacts', zipFilename));
   const zipSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', zipFilename))).digest('hex');
   writeFileSync(resolve(root, 'artifacts', `${zipFilename}.sha256`), `${zipSha256}  ${zipFilename}\n`);
-  // Keep the legacy Git artifact byte-for-byte independent from the scoped npm artifact.
+  // Keep the legacy Git artifact byte-for-byte independent from the npm artifact.
   const npmManifest = npmInstallationManifest(source);
   writeFileSync(resolve(stage, 'package.json'), JSON.stringify(npmManifest, null, 2) + '\n');
   writeFileSync(resolve(stage, 'plugin/cordis.patch.yml'), `- insert:\n    - id: dsh-industry-research\n      name: '${npmManifest.name}'\n`);

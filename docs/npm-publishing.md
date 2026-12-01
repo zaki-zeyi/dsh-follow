@@ -1,8 +1,8 @@
 # npm 发布与安装
 
-公开包为 `@hhh!!/dsh-industry-research`。根清单继续保留 Git 包名和 `private: true`；`npmInstallationManifest()` 生成独立可发布清单，移除 private 并配置 public。两个渠道使用相同代码、版本和业务数据目录。
+公开包为 `@advance-lion/dsh-industry-research`，使用 npm 组织 `advance-lion` 的作用域。根清单继续保留 Git 包名和 `private: true`；`npmInstallationManifest()` 生成独立可发布清单，移除 private 并配置 public。两个渠道使用相同代码、版本和业务数据目录。早期 `@hhh!!/dsh-industry-research` 包名中的感叹号不被 DSH 0.2.2-rc.5 的安装解析器接受，因此官方安装使用新包名。
 
-运行 `npm run plugin:pack` 会生成 Git TGZ/ZIP 与 npm TGZ。npm 包的 Cordis 行 id 仍为 `dsh-industry-research`，模块引用和客户端模块 id 使用 scoped 包名。不要在同一个 Profile 同时安装两个渠道；切换渠道时通过 DSH 官方管理器移除旧包再安装新包，保留原行配置及 `.dsh/industry-research` 数据，不直接修改 Profile 清单。
+运行 `npm run plugin:pack` 会生成 Git TGZ/ZIP 与 npm TGZ。npm 包的 Cordis 行 id 仍为 `dsh-industry-research`，模块引用和客户端模块 id 使用 npm 包名。不要在同一个 Profile 同时安装两个渠道；切换渠道时通过 DSH 官方管理器移除旧包再安装新包，保留原行配置及 `.dsh/industry-research` 数据，不直接修改 Profile 清单。
 
 ## 首次发布
 
@@ -17,6 +17,8 @@
 同版本重跑时，如 registry 上的 integrity 与 CI 包相同则跳过发布；不一致则拒绝覆盖。索引只列出已经存在且摘要匹配的 npm 版本。main 保护导致索引提交受阻时，仍通过单独索引 PR 合入后重跑，不绕过保护。
 
 ## 更新机制
+
+Windows 桌面验收在启用本机 CDP 后运行 `node scripts/desktop-official-update-acceptance.mjs http://127.0.0.1:<调试端口> <目标版本> <记录名称> registry`。脚本通过官方详情页扩展按钮触发更新，核对实际运行版本、来源、健康回执、进程身份和公司列表摘要；省略最后一个参数时仍验收 Git 更新。
 
 npm 安装调用 DSH 的 `listVersions`，只在工作台自有按钮中推荐标记为 latest 的正式、未废弃、兼容的 bundle；调用 `updateBundle(name, version, { registry, requestId })`。Git 安装继续校验不可变 Release，并通过相同官方接口传入固定提交 spec。npm 更新不依赖 GitHub 查询。
 
