@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, renameSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -76,9 +76,12 @@ try {
       !client.startsWith("window.__ModuleLoader__.load({\r\n  id: 'dsh-industry-research',")) throw new Error('Unexpected client module identity');
   writeFileSync(resolve(stage, 'plugin/client.js'), client.replace("id: 'dsh-industry-research',", `id: '${npmManifest.name}',`));
   const npmPacked = JSON.parse(run(['pack', stage, '--json', '--pack-destination', resolve(root, 'artifacts')]))[0];
-  const npmSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', npmPacked.filename))).digest('hex');
-  writeFileSync(resolve(root, 'artifacts', `${npmPacked.filename}.sha256`), `${npmSha256}  ${npmPacked.filename}\n`);
-  const npm = { name: npmManifest.name, version: npmManifest.version, filename: npmPacked.filename,
+  // GitHub normalizes punctuation in uploaded asset names; use an explicit safe name.
+  const npmFilename = `dsh-industry-research-${npmManifest.version}-npm.tgz`;
+  renameSync(resolve(root, 'artifacts', npmPacked.filename), resolve(root, 'artifacts', npmFilename));
+  const npmSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', npmFilename))).digest('hex');
+  writeFileSync(resolve(root, 'artifacts', `${npmFilename}.sha256`), `${npmSha256}  ${npmFilename}\n`);
+  const npm = { name: npmManifest.name, version: npmManifest.version, filename: npmFilename,
     size: npmPacked.size, sha256: npmSha256, integrity: npmPacked.integrity };
   writeFileSync(resolve(root, 'artifacts', 'desktop-install-path.txt'), `${directoryPath}\n`);
   writeFileSync(resolve(root, 'artifacts/plugin-release.json'), JSON.stringify({ name: manifest.name, version: manifest.version, filename: packed.filename, size: packed.size, sha256, npm, bundled: packed.bundled, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), prdRevision: 4896, prdSnapshot: 'docs/prd-baseline-2026-11-16-revision-4896.md', prdUrl: 'https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc', analysisPrdRevision: 449, targets: ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64'], directory, zipFilename, zipSha256 }, null, 2));
