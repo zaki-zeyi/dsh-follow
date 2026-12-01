@@ -73,10 +73,10 @@ try {
   writeFileSync(resolve(output, 'native-outcome.txt'), nativeOutcome);
   await finished.screenshot({ path: resolve(output, 'result.png') });
   await expect(finished).toContainText(`已更新到 ${version}`); await expect(finished).toContainText('新版本已经开始运行');
-  await expect.poll(async () => { try { return (await read('/industry-research/status')).version; } catch { return null; } },
+  await expect.poll(async () => { try { const status = await read('/industry-research/status'); return status.state === 'ready' ? status.version : null; } catch { return null; } },
     { timeout: 90000 }).toBe(version);
   const after = await read('/industry-research/official-update'), running = await read('/industry-research/status');
-  assert.equal(after.packageName, npmPackageName); assert.equal(after.channel, 'registry'); assert.equal(after.source, version);
+  assert.equal(after.packageName, npmPackageName); assert.equal(after.channel, 'registry'); assert.equal(after.source, `${npmPackageName}@${version}`);
   assert.equal(after.installedVersion, version); assert.equal(after.runningVersion, version); assert.equal(running.state, 'ready');
   const health = await (await fetch(running.url + '/api/health')).json(); assert.equal(health.ready, true); assert.equal(health.version, version);
   const afterProcesses = processes(), afterData = await data(running.url);
