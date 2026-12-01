@@ -10,6 +10,7 @@ import { internalFolderKey } from './internal-materials.mjs';
 import { recordTrace } from './connection-trace.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
 import { preferredFolder } from './folder-identity.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from './product.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 
 const failure = (code, message) => Object.assign(new Error(message), { code, status: 409 });
@@ -49,6 +50,19 @@ export class FeishuDirectories {
     const listing = await listDriveFolder(this.run, app, parent, { command: this.command });
     if (listing.truncated) throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录未读取完整，无法确认同名目录是否存在；未创建文件夹');
     return listing.files;
+  }
+  // Resolve an unconfigured root before the task snapshots its storage scope.
+  // Do not mutate Drive or change a user-selected name/link here.
+  async findDefaultRoot(app) {
+    const names = [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME];
+    const files = await this.list(app, '');
+    for (const rootName of names) {
+      const cached = this.store.setting(keyFor('', rootName, app));
+      const existing = uniqueFolder(files, rootName, cached?.token);
+      if (existing) return { rootName, folderToken: tokenOf(existing) };
+      if (cached?.pending) throw failure('FOLDER_CREATE_UNCONFIRMED', `【${rootName}】上次创建结果尚未确认，请先在飞书核对；不会重复创建`);
+    }
+    return null;
   }
   async folder(app, parent, name, signal, provenToken, acceptedNames = [name]) {
     const key = keyFor(parent, name, app);

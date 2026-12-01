@@ -76,7 +76,7 @@ test('PRD6497 空列表和创建配置使用专题追踪名称', async ({page}) 
   await expect(page.getByText('启动专题追踪后，可在这里查看每个专题的总报与日报。',{exact:true})).toBeVisible();
   const storage = page.locator('.topic-storage-location');
   await expect(storage).toContainText('新专题默认存储位置');
-  await expect(storage).toContainText('飞书云盘 / 行研工作台 / 专题追踪');
+  await expect(storage).toContainText('飞书云盘 / 信息追踪平台 / 专题追踪');
   await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
   const dialog = page.getByRole('dialog',{name:'启动专题追踪',exact:true});
   await expect(dialog.getByLabel('调研方向',{exact:true})).toBeVisible();
