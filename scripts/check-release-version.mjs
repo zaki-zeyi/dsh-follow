@@ -30,6 +30,11 @@ export function checkReleaseVersion(cwd, base) {
   if (base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base) && noSourceChanges(base)) {
     return { needed: false, version, sha };
   }
+  if (base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base)) {
+    const baseVersion = JSON.parse(git('show', `${base}:package.json`)).version;
+    assert.ok(compare(version, baseVersion) > 0,
+      `Source updates must increase the main version beyond ${baseVersion}, including versions still awaiting publication`);
+  }
   const tags = git('tag', '--list').split('\n');
   if (tags.includes(`v${version}`) && noSourceChanges(`refs/tags/v${version}`)) {
     return { needed: false, version, sha };
@@ -45,7 +50,9 @@ export function checkReleaseVersion(cwd, base) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = checkReleaseVersion(process.cwd(), process.env.RELEASE_BASE_SHA);
+  const base = process.env.RELEASE_BASE_SHA || (process.argv.includes('--pr-check')
+    ? execFileSync('git', ['rev-parse', 'origin/main'], { encoding: 'utf8', windowsHide: true }).trim() : undefined);
+  const result = checkReleaseVersion(process.cwd(), base);
   if (process.env.GITHUB_OUTPUT) {
     for (const [key, value] of Object.entries(result)) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
   }

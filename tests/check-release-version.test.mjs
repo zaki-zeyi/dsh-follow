@@ -43,7 +43,15 @@ test('duplicate release and index-only changes do not publish again', t => {
   assert.equal(f.run().needed, false);
   assert.equal(f.run(f.initial).needed, false);
   f.write('README.md', 'Documentation update'); f.commit();
-  assert.throws(() => f.run(f.initial), /needs a new version/);
+  assert.throws(() => f.run(f.initial), /increase the main version/);
+});
+test('concurrent PR cannot reuse a main version whose release is still running', t => {
+  const f = fixture(t);
+  f.version('1.0.1'); f.write('docs/release-1.0.1.md', '# Next'); const merged = f.commit();
+  f.write('app.js', 'another PR'); f.commit();
+  assert.throws(() => f.run(merged), /including versions still awaiting publication/);
+  f.version('1.0.2'); f.write('docs/release-1.0.2.md', '# Following'); f.commit();
+  assert.equal(f.run(merged).version, '1.0.2');
 });
 test('partial installation publication reserves its version; explicit minor version remains valid', t => {
   const f = fixture(t);

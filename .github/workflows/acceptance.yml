@@ -22,8 +22,8 @@ jobs:
           cache: npm
       - name: Require a releasable version for every source update
         env:
-          RELEASE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/check-release-version.mjs
+          RELEASE_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
+        run: node scripts/check-release-version.mjs --pr-check
       - run: npm ci --ignore-scripts
       - run: npx playwright install chromium
       - id: build
