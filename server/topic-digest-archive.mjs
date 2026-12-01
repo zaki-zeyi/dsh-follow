@@ -2,11 +2,11 @@ import { driveType, folderName } from './folder-identity.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
-import { TOPIC_DIGEST_FOLDER, topicFolderKey, topicScope } from './topics.mjs';
+import { LEGACY_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, topicFolderKey, topicScope } from './topics.mjs';
 
 const isDocument = file => ['docx', 'doc', 'wiki'].includes(driveType(file));
 const dateInTitle = /^汇总日报 · (\d{4}-\d{2}-\d{2})(?:\.docx?)?$/i;
-const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), '总报',
+const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), topicTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TOPIC_FOLDER), '总报',
   '专题总报 · ' + TOPIC_DIGEST_FOLDER, '专题调研 · ' + TOPIC_DIGEST_FOLDER, TOPIC_DIGEST_FOLDER]);
 
 export function digestTitleDate(file) {

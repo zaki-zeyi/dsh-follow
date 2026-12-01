@@ -1,7 +1,7 @@
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentOperationKey, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
-import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate } from './topics.mjs';
+import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
 import { isFailedTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest.mjs';
 import { cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
@@ -167,11 +167,23 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/topics',async(req,res,next)=>{try{
     const key=req.headers['idempotency-key'];if(key)z.string().min(1).max(100).parse(key);
     const input=topicInput.parse(req.body),prior=key&&service.store.request(key);
-    if(prior){const task=service.require(prior.task_id);if(!task.topic)throw new ServiceError(409,'该请求标识已用于其他任务');return res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId}),key));}
-    const existing=topicCards(service,(await cloudPublications(service,'topic')).items).find(t=>t.topic.question===input.question);
-    if (input.question.normalize('NFC') === TOPIC_DIGEST_FOLDER && (!existing || input.topicId && input.topicId !== existing.topic.topicId))
-      throw new ServiceError(409, '“汇总日报”是系统目录名称，请使用其他调研方向');
-    res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:input.topicId??existing?.topic.topicId}),key));
+    if(prior){
+      const task=service.require(prior.task_id);
+      if(!task.topic||input.topicId&&input.topicId!==task.topic.topicId)throw new ServiceError(409,'该请求标识已用于其他任务');
+      // Compare against the era in which this idempotency key was first used.
+      const placement={rootName:topicRootName(task.topic),flat:task.topic.workflowVersion!==468,replay:!task.topic.storageRoot};
+      return res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key));
+    }
+    const cards=topicCards(service,(await cloudPublications(service,'topic')).items);
+    const matches=cards.filter(t=>input.topicId?t.topic.topicId===input.topicId:t.topic.question===input.question);
+    if(matches.length>1)throw new ServiceError(409,'存在多个同名专题，请核对对应卡片，或使用不同的调研方向');
+    const existing=matches[0];
+    if(input.question.normalize('NFC')===TOPIC_DIGEST_FOLDER&&existing?.topic.question.normalize('NFC')!==TOPIC_DIGEST_FOLDER)
+      throw new ServiceError(409,'“汇总日报”是系统目录名称，请使用其他调研方向');
+    const topicId=input.topicId??existing?.topic.topicId;
+    const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
+    if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
+    res.status(202).json(await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key));
   }catch(e){next(e);}});
   app.post('/api/topics/retry-failed-dailies', async (req, res, next) => {
     try {

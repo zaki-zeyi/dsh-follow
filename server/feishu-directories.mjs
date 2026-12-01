@@ -1,4 +1,4 @@
-import { TOPIC_FOLDER, topicFolderKey, topicRootKey, legacyTopicFolderKey, topicDocumentKey } from './topics.mjs';
+import { TOPIC_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
 import { createHash } from 'node:crypto';
 import { runLark } from './lark-cli.mjs';
@@ -164,18 +164,34 @@ export class FeishuDirectories {
       task.analysisIndex = store.saveSetting(analysisKey(root, app), { ...(same ? latest : { reports: [] }), rootFolderToken: root.folderToken, folderToken, manifestUrl: same && latest.manifestUrl || manifestUrl });
     }
     if(task.topic){
+      const key=topicFolderKey(task), previous=topicFolderRecord(store,task);
+      const {rootName}=previous;
       if(task.topic.workflowVersion!==468){
-        const previous=store.setting(legacyTopicFolderKey(task));
-        const folderToken=await get(root.folderToken,'专题调研库',proven(previous,'folderToken','reportFolderToken',old=>Boolean(old.topic)));
-        task.topicLibrary=store.saveSetting(legacyTopicFolderKey(task),{rootFolderToken:root.folderToken,folderToken});
+        const folderToken=previous.folderToken??await get(root.folderToken,rootName);
+        const record={...store.setting(key),rootFolderToken:root.folderToken,flatFolderToken:folderToken,flatRootName:rootName};
+        store.saveSetting(key,record);
+        task.topicLibrary={rootName,rootFolderToken:root.folderToken,folderToken};
       }else{
-        const previous=store.setting(topicFolderKey(task))??{},parent=store.setting(topicRootKey(task));
-        const topicsFolderToken=await get(root.folderToken,TOPIC_FOLDER,parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined);
-        store.saveSetting(topicRootKey(task),{rootFolderToken:root.folderToken,folderToken:topicsFolderToken});
-        const folderToken=await get(topicsFolderToken,previous.name??task.topic.question,previous.topicsFolderToken===topicsFolderToken?previous.folderToken:undefined);
-        const dailyFolderToken=await get(folderToken,'日报',previous.folderToken===folderToken?previous.dailyFolderToken:undefined);
-        task.topicLibrary=store.saveSetting(topicFolderKey(task),{rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken,name:previous.name??task.topic.question});
-        if(!store.setting(topicDocumentKey(task))?.url){const url=await this.index(app,folderToken,topicTotalTitle(task.topic.question))??await this.index(app,folderToken,'总报');if(url)store.saveSetting(topicDocumentKey(task),{url});}
+        const parentKey=topicRootKey(task,rootName),parent=store.setting(parentKey);
+        // Never let a same-name folder or the current default supersede an
+        // already confirmed path for this topic, even across a restart.
+        const topicsFolderToken=previous.topicsFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
+          ??await get(root.folderToken,rootName);
+        if(!previous.topicsFolderToken)store.saveSetting(parentKey,{rootFolderToken:root.folderToken,folderToken:topicsFolderToken});
+        const folderToken=previous.folderToken??await get(topicsFolderToken,previous.name);
+        const dailyFolderToken=previous.dailyFolderToken??await get(folderToken,'日报');
+        task.topicLibrary=store.saveSetting(key,{...previous,rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken});
+        if(!topicTotalDocument(store,task).url){
+          let url;
+          if(rootName===TOPIC_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
+          else {
+            const totals=(await this.list(app,folderToken)).filter(f=>['doc','docx','wiki'].includes(typeOf(f)));
+            if(totals.length>1)throw failure('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档；未新建总报');
+            if(totals.length&&!/^https:\/\//.test(totals[0].url??''))throw failure('FOLDER_INVALID_RESPONSE','已有总报缺少文档链接，请先核对');
+            url=totals[0]?.url;
+          }
+          if(url)store.saveSetting(topicDocumentKey(task),{url});
+        }
       }
     }
     if (task.internal) {

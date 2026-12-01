@@ -115,6 +115,22 @@ test('PRD519 旧版平铺专题只回收对应文档，不删除共享父目录�
  }finally{await f.close();}
 });
 
+test('PRD6497 删除预览按目录 token 区分新旧同名专题，不扩大到另一个根目录',async()=>{
+ const f=await fixture();try{
+  f.files.Root.push(folder('专题追踪','Tracking'));
+  f.files.Tracking=[folder('测试专题','TrackingTopic')];
+  f.files.TrackingTopic=[doc('测试专题专题追踪总报','TrackingTotal')];
+  const old=await f.preview();
+  assert.deepEqual(old.targets.map(target=>[target.parent,target.token]),[['Topics','Topic']]);
+  const cloud=await cloudPublications(f.s,'topic');
+  const newer=topicCards(f.s,cloud.items).find(card=>card.topicPath.rootName==='专题追踪');
+  assert.notEqual(newer.topic.topicId,id);
+  const fresh=await f.s.topicDeletions.preview(newer.topic.topicId,f.scope);
+  assert.deepEqual(fresh.targets.map(target=>[target.parent,target.token]),[['Tracking','TrackingTopic']]);
+  assert.equal(f.calls.length,0);
+ }finally{await f.close();}
+});
+
 test('PRD519 缺删除授权时先提示补充，尚未停止日报或修改飞书文件',async()=>{
  const f=await fixture();try{
   f.s.binding.requireBound=async()=>({bound:true,deletionReady:false});

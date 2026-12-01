@@ -255,12 +255,40 @@ test('原生任务通过实际HTTP保存锁取得已有目录，交付使用原�
   } finally { await runtime.close(); f.close(); }
 });
 test('PRD468 同一专题复用总报和日报目录，发现已有总报不重建',async()=>{
- const {topicTask,topicDocumentKey}=await import('../server/topics.mjs');
- const f=fixture({Root:[folder('专题调研','Topics')],Topics:[folder('AI推理产业','Topic')],Topic:[document('总报','ExistingTotal'),folder('日报','Daily')],Daily:[]});
+ const {topicTask,topicDocumentKey,LEGACY_TOPIC_FOLDER}=await import('../server/topics.mjs');
+ const legacy={rootName:LEGACY_TOPIC_FOLDER,replay:true};
+ const f=fixture({Root:[folder('专题调研','Topics')],Topics:[folder('AI推理产业','Topic')],Topic:[document('人工保留的原始标题','ExistingTotal'),folder('日报','Daily')],Daily:[]});
  try{
-  const first=task(topicTask({question:'AI推理产业',sources:['官网'],topicId:'11111111-1111-4111-8111-111111111111'}));
+  const first=task(topicTask({question:'AI推理产业',sources:['官网'],topicId:'11111111-1111-4111-8111-111111111111'},undefined,undefined,legacy));
   await f.directories.prepare(first);assert.equal(first.topicLibrary.folderToken,'Topic');assert.equal(first.topicLibrary.dailyFolderToken,'Daily');assert.equal(f.store.setting(topicDocumentKey(first)).url,'https://tenant.feishu.cn/docx/ExistingTotal');
-  const daily=task(topicTask({question:'AI推理产业',sources:['官网'],topicId:first.topic.topicId},new Date('2026-11-15T01:00:00Z')));await f.directories.prepare(daily);
+  const daily=task(topicTask({question:'AI推理产业',sources:['官网'],topicId:first.topic.topicId},new Date('2026-11-15T01:00:00Z'),undefined,legacy));await f.directories.prepare(daily);
   assert.equal(daily.topicLibrary.folderToken,'Topic');assert.equal(daily.topicLibrary.dailyFolderToken,'Daily');assert.equal(f.creates().length,0);
+   assert.equal(f.pages.get('Topic')[0].name,'人工保留的原始标题');
+   assert.ok(f.calls.every(args=>args.includes('list')));
+ }finally{f.close();}
+});
+
+test('PRD6497 新专题不复用旧根目录，旧专题重试优先复用精确 token 和原总报链接',async()=>{
+ const {topicTask,topicDocumentKey,topicFolderKey,topicRootKey,LEGACY_TOPIC_FOLDER,TOPIC_FOLDER}=await import('../server/topics.mjs');
+ const question='同名专题',topicId='11111111-1111-4111-8111-111111111111',research={question,sources:['官网']};
+ const original='https://tenant.feishu.cn/docx/OriginalTotal';
+ const f=fixture({Root:[folder('专题调研','LegacyWrong'),folder('专题调研','LegacyExact')],LegacyWrong:[folder(question,'WrongTopic')],LegacyExact:[folder('原目录名','ExactTopic')]});
+ try{
+  const old=task({...topicTask({...research,topicId},undefined,undefined,{rootName:LEGACY_TOPIC_FOLDER,replay:true}),publication:{url:original}});
+  f.store.saveSetting(topicRootKey(old),{rootFolderToken:'Root',folderToken:'LegacyWrong'});
+  f.store.saveSetting(topicFolderKey(old),{rootFolderToken:'Root',topicsFolderToken:'LegacyExact',folderToken:'ExactTopic',dailyFolderToken:'ExactDaily',name:'原目录名'});
+  const newer=task(topicTask(research));assert.notEqual(newer.topic.topicId,topicId);
+  await f.directories.prepare(newer);
+  assert.deepEqual(f.creates().map(args=>[args[args.indexOf('--folder-token')+1],args[args.indexOf('--name')+1]]),[['Root',TOPIC_FOLDER],['Created1',question],['Created2','日报']]);
+  const legacyRoot=f.store.setting(topicRootKey(old)),newRoot=f.store.setting(topicRootKey(newer));
+  assert.equal(legacyRoot.folderToken,'LegacyWrong');assert.equal(newRoot.folderToken,'Created1');
+  const count=f.calls.length,bound={controller:new AbortController()};
+  f.store.saveTerminal({id:old.terminalId,taskId:old.id,deliveryRequestId:'request',activity:'waiting_input'});
+  const s={store:f.store,active:new Map([[old.id,bound]]),require:()=>old,save(){},directories:new FeishuDirectories(f.store,{command:'/mock/lark-cli',run:f.run})};
+  const snapshot=await new CloudWrites(s).acquire(old.id,'request');
+  assert.equal(f.calls.length,count);
+  assert.deepEqual([snapshot.topicLibrary.rootName,snapshot.topicLibrary.name,snapshot.topicLibrary.topicsFolderToken,snapshot.topicLibrary.folderToken,snapshot.topicLibrary.dailyFolderToken],
+    [LEGACY_TOPIC_FOLDER,'原目录名','LegacyExact','ExactTopic','ExactDaily']);
+  assert.equal(snapshot.topicDocument.url,original);assert.equal(f.store.setting(topicDocumentKey(newer)),null);
  }finally{f.close();}
 });

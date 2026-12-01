@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { notificationContext } from './notification-context.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
 import { driveToken, matchingFolders } from './folder-identity.mjs';
-import { assertDigestArchive, uniqueDigestDocument } from './topic-digest-archive.mjs';
+import { assertDigestArchive, digestTitleDate, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
 import { ServiceError } from './service-error.mjs';
 import { z } from 'zod';
-import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
+import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
@@ -224,7 +224,7 @@ export class TopicDigest {
       const digestOwner = await this.requireSourceOwner(context, tasks);
       const archived = await this.findArchived(context, date);
       if (archived) {
-        this.save(scope, date, { url:archived, sent:true });
+        this.save(scope, date, { url:archived.url, sent:true });
         if (!automatic) throw new ServiceError(409, '今天已有汇总日报，不能再次生成');
         return { date, status:'sent' };
       }
@@ -271,17 +271,24 @@ export class TopicDigest {
   async findArchived({app,root,scope}, date) {
     const directories = this.service.directories;
     const list = token => directories.list(app, token);
-    const parents = matchingFolders(await list(root.folderToken), TOPIC_FOLDER).map(driveToken);
-    const candidates = [];
+    const roots = await list(root.folderToken);
+    const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
+    const parents = new Set([...current, ...matchingFolders(roots, LEGACY_TOPIC_FOLDER).map(driveToken)]);
+    const candidates = [], legacyUrls = new Set();
     for (const parent of parents) {
       for (const folder of matchingFolders(await list(parent), TOPIC_DIGEST_FOLDER)) {
         const token = driveToken(folder), files = await list(token);
-        assertDigestArchive(this.store, root, app, token, files);
-        candidates.push(...files);
+        const sameDay = files.filter(file => digestTitleDate(file) === date);
+        // A coincidentally named old topic is not the new archive. If it contains
+        // a same-day candidate, fail closed rather than guessing or duplicating it.
+        if (current.has(parent) || sameDay.length) assertDigestArchive(this.store, root, app, token, files);
+        candidates.push(...sameDay);
+        if (!current.has(parent)) for (const file of sameDay) legacyUrls.add(file.url);
       }
     }
     this.assertCurrent(scope);
-    return uniqueDigestDocument(candidates, date);
+    const url = uniqueDigestDocument(candidates, date);
+    return url && { url, legacy:legacyUrls.has(url) };
   }
 
   assertSources(task) {
@@ -539,6 +546,15 @@ export class TopicDigest {
   async publish(context, date, day, tasks, synthesis, readable) {
     const { app, root, scope } = context, { directories } = this.service;
     await this.requireSourceOwner(context, tasks);
+    if (!day.creating) {
+      // A queued model task may have started before the upgrade. Check both
+      // archives before creating anything in the new one.
+      const archived = await this.findArchived(context, date);
+      if (archived && (synthesis || archived.legacy)) {
+        await this.requireSourceOwner(context, tasks);
+        return { url:archived.url, reused:true };
+      }
+    }
     const parent = await directories.folder(app, root.folderToken, TOPIC_FOLDER);
     this.assertCurrent(scope);
     const folder = await directories.folder(app, parent, TOPIC_DIGEST_FOLDER);
