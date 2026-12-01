@@ -10,7 +10,7 @@ export function validateDshPackageName(name) {
 export function npmInstallationManifest(source) {
   const manifest = installationManifest(source);
   delete manifest.private;
-  return { ...manifest, name: validateDshPackageName('orisung-dsh-industry-research'),
+  return { ...manifest, name: validateDshPackageName('@advance-lion/dsh-industry-research'),
     repository: { type: 'git', url: 'git+https://github.com/zaki-zeyi/dsh-industry-research.git' },
     homepage: 'https://github.com/zaki-zeyi/dsh-industry-research',
     publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' } };

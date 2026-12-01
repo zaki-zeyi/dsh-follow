@@ -4,11 +4,16 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { chromium, expect } from '@playwright/test';
+import { npmPackageName } from '../plugin/update-release.mjs';
 
-const [endpoint, version, runLabel = ''] = process.argv.slice(2);
+const [endpoint, version, runLabel = '', channel = 'git'] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint ?? '') || !/^\d+\.\d+\.\d+$/.test(version ?? '') ||
-  !/^[a-zA-Z0-9.-]{0,64}$/.test(runLabel) || runLabel.includes('..')) throw new Error('Usage: <desktop-cdp-url> <published-target-version> [run-label]');
-const output = resolve('artifacts/official-git-update', version, runLabel);
+  !/^[a-zA-Z0-9.-]{0,64}$/.test(runLabel) || runLabel.includes('..') || !['git', 'registry'].includes(channel)) {
+  throw new Error('Usage: <desktop-cdp-url> <published-target-version> [run-label] [git|registry]');
+}
+const packageName = channel === 'registry' ? npmPackageName : 'dsh-industry-research';
+const controlsLabel = `行研工作台官方 ${channel === 'registry' ? 'npm' : 'Git'} 更新`;
+const output = resolve(`artifacts/official-${channel === 'registry' ? 'npm' : 'git'}-update`, version, runLabel);
 mkdirSync(output, { recursive: true });
 function processes() {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-Command',
@@ -27,6 +32,8 @@ try {
   }, path);
   const status = await read('/industry-research/status'), before = await read('/industry-research/official-update');
   assert.equal(before.eligible, true); assert.notEqual(before.installedVersion, version);
+  assert.equal(before.packageName ?? 'dsh-industry-research', packageName);
+  assert.equal(before.channel ?? 'git', channel);
   const companies = async url => {
     const response = await fetch(url + '/api/industry/library'); assert.equal(response.ok, true);
     const names = (await response.json()).companies.map(row => row.name).sort();
@@ -37,22 +44,22 @@ try {
   writeFileSync(resolve(output, 'baseline.json'), JSON.stringify({ beforeVersion: before.installedVersion, runningVersion: status.version,
     source: before.source, previousOperationId: before.operation?.id, beforeProcesses, companiesBefore }, null, 2));
   async function details() {
-    if (await page.getByLabel('行研工作台官方 Git 更新').isVisible()) return;
+    if (await page.getByLabel(controlsLabel).isVisible()) return;
     await page.getByRole('button', { name: '插件', exact: true }).first().click();
-    if (!await page.getByRole('button', { name: '查看 dsh-industry-research', exact: true }).count() &&
+    if (!await page.getByRole('button', { name: `查看 ${packageName}`, exact: true }).count() &&
       await page.getByRole('button', { name: '插件', exact: true }).count() > 1) {
       await page.getByRole('button', { name: '插件', exact: true }).last().click();
     }
-    await page.getByRole('button', { name: '查看 dsh-industry-research', exact: true }).click();
-    await expect(page.getByLabel('行研工作台官方 Git 更新')).toBeVisible({ timeout: 30000 });
+    await page.getByRole('button', { name: `查看 ${packageName}`, exact: true }).click();
+    await expect(page.getByLabel(controlsLabel)).toBeVisible({ timeout: 30000 });
   }
   await details();
-  const controls = page.getByLabel('行研工作台官方 Git 更新');
+  const controls = page.getByLabel(controlsLabel);
   const check = controls.getByRole('button', { name: /^(重新检查|检查更新)$/ });
   await expect(check).toBeEnabled({ timeout: 30000 });
   await check.click();
   await expect(controls.getByRole('button', { name: `更新到 ${version}`, exact: true })).toBeEnabled({ timeout: 45000 });
-  await expect(page.getByText('可更新', { exact: true })).toBeVisible();
+  await expect(page.getByText('可更新', { exact: true }).first()).toBeVisible();
   await controls.screenshot({ path: resolve(output, 'before.png') });
   const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
     response.url().includes('/industry-research/official-update?action=install'));
@@ -76,17 +83,20 @@ try {
   writeFileSync(resolve(output, 'observed-result.json'), JSON.stringify(after, null, 2));
   assert.equal(after?.operation?.state, 'updated', JSON.stringify(after));
   assert.equal(after.installedVersion, version); assert.equal(after.runningVersion, version); assert.equal(after.eligible, true);
-  assert.match(after.source, /#[a-f0-9]{40}$/);
+  assert.equal(after.packageName ?? 'dsh-industry-research', packageName);
+  assert.equal(after.channel ?? 'git', channel);
+  if (channel === 'registry') assert.equal(after.source, version);
+  else assert.match(after.source, /#[a-f0-9]{40}$/);
   const running = await read('/industry-research/status'); assert.equal(running.state, 'ready'); assert.equal(running.version, version);
   const health = await (await fetch(running.url + '/api/health')).json(); assert.equal(health.version, version); assert.equal(health.ready, true);
-  const afterProcesses = processes(); assert.deepEqual(afterProcesses, beforeProcesses, 'Official Git update did not restart DSH');
+  const afterProcesses = processes(); assert.deepEqual(afterProcesses, beforeProcesses, 'Official update did not restart DSH');
   const companiesAfter = await companies(running.url); assert.deepEqual(companiesAfter, companiesBefore);
   // HMR can temporarily remove a bundle from the list; inspect its final detail page again.
   await details();
-  await expect(page.getByLabel('行研工作台官方 Git 更新')).toContainText('更新完成', { timeout: 30000 });
-  await page.getByLabel('行研工作台官方 Git 更新').screenshot({ path: resolve(output, 'after.png') });
+  await expect(page.getByLabel(controlsLabel)).toContainText('更新完成', { timeout: 30000 });
+  await page.getByLabel(controlsLabel).screenshot({ path: resolve(output, 'after.png') });
   await page.getByLabel('行研工作台更新服务').screenshot({ path: resolve(output, 'result.png') });
-  const result = { beforeVersion: before.installedVersion, installedVersion: after.installedVersion, runningVersion: running.version,
+  const result = { packageName, channel, beforeVersion: before.installedVersion, installedVersion: after.installedVersion, runningVersion: running.version,
     source: after.source, operation: after.operation, observedPhases: [...phases], beforeProcesses, afterProcesses, companiesBefore, companiesAfter };
   writeFileSync(resolve(output, 'result.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
