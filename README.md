@@ -145,9 +145,9 @@ npm run plugin:pack
 CI 在 [GitHub Actions](https://github.com/zaki-zeyi/dsh-industry-research/actions) 的 Windows、macOS 云端环境中执行，不依赖开发者电脑开机：
 
 - [平台验收工作流](.github/workflows/acceptance.yml)：代码提交与 PR 触发构建、业务测试、浏览器及安装验收。
-- [正式发布工作流](.github/workflows/release.yml)：`main` 版本变更后验证安装包与宿主更新链路，通过后发布版本包及更新清单。
+- [正式发布工作流](.github/workflows/release.yml)：`main` 每次更新自动验证安装包与宿主更新链路，通过后发布版本包及更新清单。PR 必过检查确保更新包含新版本号和发布说明；仅机器生成的索引更新不另发版本。
 
-官方更新使用启用 Release immutability 后发布的不可变正式版本；维护者发布新版本时增加版本号，保留已发布版本及其安装包。
+官方更新使用启用 Release immutability 后发布的不可变正式版本，保留已发布版本及其安装包。[仓库规则](AGENTS.md)要求每次更新跟进到云端 Release 与官方索引发布完成。
 
 ## 从 DSH「插件」页面手动更新
 
