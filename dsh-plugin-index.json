@@ -12,7 +12,7 @@
         "en": "Industry Research Workbench"
       },
       "description": {
-        "zh": "公司信息库、专题调研与日报周报",
+        "zh": "公司信息库、专题追踪与日报周报",
         "en": "Company research, topic reports and scheduled digests"
       },
       "repository": {
@@ -20,12 +20,12 @@
       },
       "versions": [
         {
-          "version": "0.13.35",
-          "publishTimestamp": 1796120520,
+          "version": "0.13.38",
+          "publishTimestamp": 1796145341,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "9c9416a44d0d49462a35d7691cbc87fc9ce6e540"
+            "commit": "c5a2d47519d813262c86bcb708eac490fb5b2229"
           }
         }
       ]
@@ -37,7 +37,7 @@
         "en": "Industry Research Workbench (npm)"
       },
       "description": {
-        "zh": "公司信息库、专题调研与日报周报；使用 DSH 官方 npm 更新",
+        "zh": "公司信息库、专题追踪与日报周报；使用 DSH 官方 npm 更新",
         "en": "Company research and reports with DSH registry updates"
       },
       "repository": {
@@ -45,8 +45,8 @@
       },
       "versions": [
         {
-          "version": "0.13.35",
-          "publishTimestamp": 1796120520,
+          "version": "0.13.38",
+          "publishTimestamp": 1796145341,
           "source": {
             "type": "npm",
             "registry": "https://registry.npmjs.org/"
