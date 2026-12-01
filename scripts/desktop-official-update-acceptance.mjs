@@ -85,7 +85,7 @@ try {
   assert.equal(after.installedVersion, version); assert.equal(after.runningVersion, version); assert.equal(after.eligible, true);
   assert.equal(after.packageName ?? 'dsh-industry-research', packageName);
   assert.equal(after.channel ?? 'git', channel);
-  if (channel === 'registry') assert.equal(after.source, version);
+  if (channel === 'registry') assert.equal(after.source, `${packageName}@${version}`);
   else assert.match(after.source, /#[a-f0-9]{40}$/);
   const running = await read('/industry-research/status'); assert.equal(running.state, 'ready'); assert.equal(running.version, version);
   const health = await (await fetch(running.url + '/api/health')).json(); assert.equal(health.version, version); assert.equal(health.ready, true);
