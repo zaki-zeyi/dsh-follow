@@ -20,12 +20,12 @@
       },
       "versions": [
         {
-          "version": "0.13.35",
-          "publishTimestamp": 1796120520,
+          "version": "0.13.37",
+          "publishTimestamp": 1796125141,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "9c9416a44d0d49462a35d7691cbc87fc9ce6e540"
+            "commit": "e8efff601059c00ea105ff0e5854db45799e8720"
           }
         }
       ]
@@ -45,8 +45,8 @@
       },
       "versions": [
         {
-          "version": "0.13.35",
-          "publishTimestamp": 1796120520,
+          "version": "0.13.37",
+          "publishTimestamp": 1796125141,
           "source": {
             "type": "npm",
             "registry": "https://registry.npmjs.org/"
