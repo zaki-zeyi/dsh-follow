@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { checkReleaseVersion } from '../scripts/check-release-version.mjs';
+
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-release-check-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '--initial-branch=main');
+  git('config', 'user.name', 'Release Test');
+  git('config', 'user.email', 'release@example.test');
+  const write = (file, value) => writeFileSync(join(cwd, file), value);
+  const version = value => {
+    write('package.json', JSON.stringify({ version: value }));
+    write('package-lock.json', JSON.stringify({ version: value, packages: { '': { version: value } } }));
+  };
+  const commit = () => { git('add', '.'); git('commit', '-m', 'Test source update'); return git('rev-parse', 'HEAD'); };
+  version('1.0.0');
+  mkdirSync(join(cwd, 'docs'));
+  write('docs/release-1.0.0.md', '# First release\n');
+  const initial = commit();
+  git('tag', 'v1.0.0');
+  return { cwd, git, write, version, commit, initial, run: base => checkReleaseVersion(cwd, base) };
+}
+
+test('source changes without a new version fail the required check', t => {
+  const f = fixture(t);
+  f.write('app.js', 'new behavior'); f.commit();
+  assert.throws(() => f.run(), /Every source update needs a new version/);
+  f.version('1.0.1'); f.commit();
+  assert.throws(() => f.run(), /Release notes missing/);
+  f.write('docs/release-1.0.1.md', '# New behavior'); const sha = f.commit();
+  assert.deepEqual(f.run(), { needed: true, version: '1.0.1', sha });
+});
+test('duplicate release and index-only changes do not publish again', t => {
+  const f = fixture(t);
+  assert.equal(f.run().needed, false);
+  f.write('dsh-plugin-index.json', '{}'); f.commit();
+  assert.equal(f.run().needed, false);
+  assert.equal(f.run(f.initial).needed, false);
+  f.write('README.md', 'Documentation update'); f.commit();
+  assert.throws(() => f.run(f.initial), /needs a new version/);
+});
+test('partial installation publication reserves its version; explicit minor version remains valid', t => {
+  const f = fixture(t);
+  f.git('tag', 'plugin-install-v1.0.1');
+  f.version('1.0.1'); f.write('docs/release-1.0.1.md', '# Update'); f.commit();
+  assert.throws(() => f.run(), /beyond 1.0.1/);
+  f.version('1.1.0'); f.write('docs/release-1.1.0.md', '# Minor release'); f.commit();
+  assert.equal(f.run().version, '1.1.0');
+  f.write('package-lock.json', JSON.stringify({ version: '1.0.1' })); f.commit();
+  assert.throws(() => f.run(), /must match/);
+});

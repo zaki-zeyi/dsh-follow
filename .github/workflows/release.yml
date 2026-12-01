@@ -24,21 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Configure release commit identity
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-      - name: Allocate version and prepare exact release commit
+      - name: Verify version and pin the release source
         id: release
-        run: node scripts/prepare-release.mjs
-      - name: Repair index if release was already published
-        if: steps.release.outputs.needed == 'false'
-        run: node scripts/publish-dsh-plugin-index.mjs
+        run: node scripts/check-release-version.mjs
   verify:
     needs: prepare
     if: needs.prepare.outputs.needed == 'true'
