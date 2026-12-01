@@ -12,7 +12,9 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint ?? '') || !/^\d+\.\d+\.\d+$/.te
   throw new Error('Usage: <desktop-cdp-url> <published-target-version> [run-label] [git|registry]');
 }
 const packageName = channel === 'registry' ? npmPackageName : 'dsh-industry-research';
-const controlsLabel = `行研工作台官方 ${channel === 'registry' ? 'npm' : 'Git'} 更新`;
+const transport = channel === 'registry' ? 'npm' : 'Git';
+// Accept either brand when verifying upgrades between published versions.
+const controlsLabel = new RegExp(`^(行研工作台|信息追踪平台)官方 ${transport} 更新$`);
 const output = resolve(`artifacts/official-${channel === 'registry' ? 'npm' : 'git'}-update`, version, runLabel);
 mkdirSync(output, { recursive: true });
 function processes() {
@@ -93,9 +95,9 @@ try {
   const companiesAfter = await companies(running.url); assert.deepEqual(companiesAfter, companiesBefore);
   // HMR can temporarily remove a bundle from the list; inspect its final detail page again.
   await details();
-  await expect(page.getByLabel(controlsLabel)).toContainText('更新完成', { timeout: 30000 });
-  await page.getByLabel(controlsLabel).screenshot({ path: resolve(output, 'after.png') });
-  await page.getByLabel('行研工作台更新服务').screenshot({ path: resolve(output, 'result.png') });
+  await expect(controls).toContainText('更新完成', { timeout: 30000 });
+  await controls.screenshot({ path: resolve(output, 'after.png') });
+  await page.getByLabel(/^(行研工作台|信息追踪平台)更新服务$/).screenshot({ path: resolve(output, 'result.png') });
   const result = { packageName, channel, beforeVersion: before.installedVersion, installedVersion: after.installedVersion, runningVersion: running.version,
     source: after.source, operation: after.operation, observedPhases: [...phases], beforeProcesses, afterProcesses, companiesBefore, companiesAfter };
   writeFileSync(resolve(output, 'result.json'), JSON.stringify(result, null, 2));

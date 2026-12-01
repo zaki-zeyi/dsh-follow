@@ -6,7 +6,7 @@ test('PRD4549 存储位置设置目录并用于新任务，解析弹窗不恢复
   await page.getByRole('button',{name:'设置目录',exact:true}).click();
   await page.getByLabel('其他资料目录名称').fill('访谈资料');
   await page.getByRole('button',{name:'保存目录',exact:true}).click();
-  await expect(page.getByText('飞书云盘 / 行研工作台 / 访谈资料',{exact:true})).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 访谈资料',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'解析其他资料',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【访谈资料】/);
@@ -14,7 +14,7 @@ test('PRD4549 存储位置设置目录并用于新任务，解析弹窗不恢复
   await page.screenshot({path:'artifacts/prd-4549-internal-directory.png',fullPage:true});
   await page.getByRole('button',{name:'关闭其他资料解析'}).click();
   await page.reload();await page.getByRole('button',{name:'其他资料',exact:true}).click();
-  await expect(page.getByText('飞书云盘 / 行研工作台 / 访谈资料',{exact:true})).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 访谈资料',{exact:true})).toBeVisible();
  }finally{await request.put('/api/internal-materials/settings',{data:{directoryName:'其他资料'}});}
 });
 
@@ -44,7 +44,7 @@ test('PRD4549 云端历史报告提供文档链接，无本机记录时不伪造
  await page.goto('/');await page.getByRole('button',{name:'日报',exact:true}).click();
  await expect(page.getByRole('link',{name:'打开飞书日报'})).toHaveAttribute('href','https://example.feishu.cn/docx/RemoteDaily');
  await expect(page.getByRole('button',{name:'AI 会话详情'})).toBeDisabled();expect(refresh).toBe(true);
- await page.getByRole('button',{name:'手动生成日报',exact:true}).click();
+ await page.getByRole('button',{name:'手动每日追踪',exact:true}).click();
  await expect(page.getByRole('dialog').getByLabel('任务 Prompt',{exact:false})).toHaveValue(/事件发生日和入库日/);
 });
 
