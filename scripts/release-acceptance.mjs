@@ -32,7 +32,7 @@ try {
   const npmRoot = resolve(npmTemp, 'node_modules', npm.name);
   assert.deepEqual(JSON.parse(readFileSync(resolve(npmRoot, 'package.json'))), npmInstallationManifest(JSON.parse(readFileSync(resolve(root, 'package.json')))));
   assert.match(readFileSync(resolve(npmRoot, 'plugin/cordis.patch.yml'), 'utf8'), /name: '@hhh!!\/dsh-industry-research'/);
-  assert.ok(readFileSync(resolve(npmRoot, 'plugin/client.js'), 'utf8').includes("id: '@hhh!!/dsh-industry-research'"));
+  assert.ok(readFileSync(resolve(npmRoot, 'plugin/client.js'), 'utf8').includes("id: 'orisung-dsh-industry-research'"));
   run(process.execPath, [resolve(root, 'scripts/plugin-acceptance.mjs'), '--package-root', npmRoot, ...withoutPty]);
   const i = process.argv.indexOf('--desktop-runtime');
   if (i >= 0) run(resolve(process.argv[i + 1]), ['--expose-internals', ...args], { ...process.env, ELECTRON_RUN_AS_NODE: '1' });

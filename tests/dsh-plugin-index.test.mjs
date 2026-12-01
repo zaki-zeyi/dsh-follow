@@ -32,7 +32,7 @@ test('DSH Discover gets the verified installer commit, not a branch, tag or sour
 });
 
 test('npm index is published only when its registry integrity matches the immutable release', () => {
-  const npm = { name: '@hhh!!/dsh-industry-research', version: '0.13.16', integrity: 'sha512-YWJjZA==' };
+  const npm = { name: 'orisung-dsh-industry-research', version: '0.13.16', integrity: 'sha512-YWJjZA==' };
   const f = fixture({ npm });
   assert.throws(() => createDshPluginIndex(f.release, f.manifest, f.ref), /npm registry artifact/);
   const published = { name: npm.name, version: npm.version, dist: { integrity: npm.integrity }, dsh: { bundle: { patch: 'patch.yml' } } };

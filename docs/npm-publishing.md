@@ -1,6 +1,6 @@
 # npm 发布与安装
 
-公开包为 `@hhh!!/dsh-industry-research`。根清单继续保留 Git 包名和 `private: true`；`npmInstallationManifest()` 生成独立可发布清单，移除 private 并配置 public。两个渠道使用相同代码、版本和业务数据目录。
+公开包为 `orisung-dsh-industry-research`。根清单继续保留 Git 包名和 `private: true`；`npmInstallationManifest()` 生成独立可发布清单，移除 private 并配置 public。两个渠道使用相同代码、版本和业务数据目录。早期 `@hhh!!/dsh-industry-research` 包名中的感叹号不被 DSH 0.2.2-rc.5 的安装解析器接受，因此官方安装使用新包名。
 
 运行 `npm run plugin:pack` 会生成 Git TGZ/ZIP 与 npm TGZ。npm 包的 Cordis 行 id 仍为 `dsh-industry-research`，模块引用和客户端模块 id 使用 scoped 包名。不要在同一个 Profile 同时安装两个渠道；切换渠道时通过 DSH 官方管理器移除旧包再安装新包，保留原行配置及 `.dsh/industry-research` 数据，不直接修改 Profile 清单。
 
