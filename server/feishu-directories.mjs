@@ -10,6 +10,7 @@ import { internalFolderKey } from './internal-materials.mjs';
 import { recordTrace } from './connection-trace.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
 import { preferredFolder } from './folder-identity.mjs';
+import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 
 const failure = (code, message) => Object.assign(new Error(message), { code, status: 409 });
 const tokenOf = file => file.shortcut_info?.target_token ?? file.token;
@@ -49,35 +50,44 @@ export class FeishuDirectories {
     if (listing.truncated) throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录未读取完整，无法确认同名目录是否存在；未创建文件夹');
     return listing.files;
   }
-  async folder(app, parent, name, signal, provenToken) {
+  async folder(app, parent, name, signal, provenToken, acceptedNames = [name]) {
     const key = keyFor(parent, name, app);
     signal?.throwIfAborted();
     const prior = this.pending.get(key);
     if (prior) {
       await prior.catch(() => {});
-      return this.folder(app, parent, name, signal, provenToken);
+      return this.folder(app, parent, name, signal, provenToken, acceptedNames);
     }
-    const job = this.resolveFolder(key, app, parent, name, signal, provenToken);
+    const job = this.resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames);
     this.pending.set(key, job);
     try { return await job; }
     finally { this.pending.delete(key); }
   }
-  async resolveFolder(key, app, parent, name, signal, provenToken) {
-    const cached = this.store.setting(key);
+  async resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames) {
+    const candidates = acceptedNames.map(label => {
+      const recordKey = keyFor(parent, label, app);
+      return { label, recordKey, cached: this.store.setting(recordKey) };
+    });
     signal?.throwIfAborted();
-    // Only this resolver's confirmed, parent-scoped records may bypass lookup.
-    // Older profile-scoped tokens are not evidence of the selected parent.
-    if (cached?.token) return cached.token;
+    // For a renamed feature the task's same-root snapshot wins over a cache
+    // under either name; the snapshot does not prove the current title.
+    if (provenToken && candidates.length > 1) return provenToken;
+    // Only these parent-scoped records may bypass lookup, under either name.
+    const confirmed = candidates.find(candidate => candidate.cached?.token);
+    if (confirmed) return confirmed.cached.token;
     if (provenToken) { this.store.saveSetting(key, { token: provenToken }); return provenToken; }
     const files = await this.list(app, parent);
-    const existing = uniqueFolder(files, name);
     signal?.throwIfAborted();
-    if (existing) {
-      const token = tokenOf(existing);
-      if (!token) throw failure('FOLDER_INVALID_RESPONSE', '飞书已有目录缺少 ID，未新建文件夹');
-      this.store.saveSetting(key, { token }); return token;
+    for (const { label, recordKey } of candidates) {
+      const existing = uniqueFolder(files, label);
+      if (existing) {
+        const token = tokenOf(existing);
+        if (!token) throw failure('FOLDER_INVALID_RESPONSE', '飞书已有目录缺少 ID，未新建文件夹');
+        this.store.saveSetting(recordKey, { token }); return token;
+      }
     }
-    if (cached?.pending) throw failure('FOLDER_CREATE_UNCONFIRMED', `【${name}】上次创建结果尚未确认，请先在飞书核对；不会重复创建`);
+    const unresolved = candidates.find(candidate => candidate.cached?.pending);
+    if (unresolved) throw failure('FOLDER_CREATE_UNCONFIRMED', `【${unresolved.label}】上次创建结果尚未确认，请先在飞书核对；不会重复创建`);
     // Persist intent before a non-idempotent call. A timeout or a crashed host
     // must not turn the next retry into another create request.
     this.store.saveSetting(key, { pending: true });
@@ -94,6 +104,12 @@ export class FeishuDirectories {
     this.store.saveSetting(key, { token });
     signal?.throwIfAborted();
     return token;
+  }
+  async materialFolder(app, parent, name, signal, provenToken) {
+    if (!isDefaultMaterialDirectory(name)) return this.folder(app, parent, name, signal, provenToken);
+    // Serialize either default name on the same create key and honor both
+    // historical intent records before attempting a new folder creation.
+    return this.folder(app, parent, DEFAULT_MATERIAL_DIRECTORY, signal, provenToken, materialDirectoryNames(name));
   }
   async index(app, folderToken, name) {
     const matches = (await this.list(app, folderToken)).filter(f => ['doc', 'docx', 'wiki'].includes(typeOf(f)) && String(f.name).replace(/\.(docx?|md)$/i, '') === name);
@@ -163,9 +179,9 @@ export class FeishuDirectories {
       }
     }
     if (task.internal) {
-      const name = task.internal.directoryName ?? '内部资料', previous = store.setting(internalFolderKey(task));
-      const oldMaterial = proven(previous, 'materialFolderToken', 'materialFolderToken', old => old.internal && (old.internal.directoryName ?? '内部资料') === name);
-      const materialFolderToken = await get(root.folderToken, name, oldMaterial);
+      const name = task.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY, previous = store.setting(internalFolderKey(task));
+      const oldMaterial = proven(previous, 'materialFolderToken', 'materialFolderToken', old => old.internal && (old.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY) === name);
+      const materialFolderToken = await this.materialFolder(app, root.folderToken, name, signal, oldMaterial);
       const trustedChildren = oldMaterial === materialFolderToken;
       const sourceFolderToken = await get(materialFolderToken, '原始资料', trustedChildren && previous?.sourceFolderToken || undefined);
       const transcriptFolderToken = await get(materialFolderToken, '逐字稿', trustedChildren && previous?.transcriptFolderToken || undefined);

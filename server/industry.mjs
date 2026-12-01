@@ -9,12 +9,17 @@ import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
 import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES } from './industry-defaults.mjs';
+import { materialSourceNames } from './material-directory-names.mjs';
 export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES };
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
 const choices = z.array(label).min(1).max(60).transform(v => [...new Set(v)]);
 export const industryInputSchema = z.object({ companies: choices, dimensions: choices, sources: choices, requirements: z.string().trim().max(2000).default(''), prompt: z.string().trim().min(10).max(14000).optional() }).strict();
 export const preferencesSchema = z.object({ dimensions: choices, sources: choices }).strict();
-export function preferences(store) { return store.setting('industry-preferences') ?? { dimensions: DEFAULT_DIMENSIONS, sources: DEFAULT_SOURCES }; }
+export function preferences(store) {
+  const saved = store.setting('industry-preferences');
+  return saved && Array.isArray(saved.sources) ? { ...saved, sources: materialSourceNames(saved.sources) }
+    : saved ?? { dimensions: DEFAULT_DIMENSIONS, sources: DEFAULT_SOURCES };
+}
 // Keep the logical namespace for existing scheduler/lock records. Company
 // documents use the actual root token once known, independently of its label.
 export function libraryNamespaceKey(root, app) { return 'industry-library:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default', app?.appId ?? '', root.rootName ?? root.folderUrl ?? ''])).digest('hex'); }

@@ -5,6 +5,7 @@ import { library, libraryKey, listDriveFolder } from './industry.mjs';
 import { cloudPublications } from './cloud-publications.mjs';
 import { analysisLibrary, analysisKey, ANALYSIS_FOLDER_NAME } from './analysis.mjs';
 import { matchingFolders } from './folder-identity.mjs';
+import { LEGACY_MATERIAL_DIRECTORY, materialDirectoryNames } from './material-directory-names.mjs';
 import { canonicalDocumentUrl, documentScope, documentOperationKey, documentResourceKey, documentTaskKind } from './document-deletion-state.mjs';
 import { serializeTrash, trashTarget } from './cloud-trash.mjs';
 
@@ -61,11 +62,11 @@ export class DocumentDeletions {
       const local=s.store.list().find(t=>t.internal&&t.id===target&&documentScope(t.feishuRoot,t.feishuApp)===scope);
       const remote=await cloudPublications(s,'internal',{refresh:true,run:this.run});this.context(kind,target,scope);
       const task=local??remote.items.find(t=>t.id===target);
-      if(!task)throw new ServiceError(404,'当前目录中没有此内部资料');
+      if(!task)throw new ServiceError(404,'当前目录中没有此资料');
       plan={taskId:local?.id,title:task.publication?.sourceTitle??task.internal.sourceLabel??task.direction,aliases:task.publication?.url?[canonicalDocumentUrl(task.publication.url)]:[],documents:[],protectedShared:false};this.idle(c,plan);
-      const roots=await this.list(c,c.root.folderToken),directory=task.internal.directoryName??'内部资料';
+      const roots=await this.list(c,c.root.folderToken),directory=task.internal.directoryName??LEGACY_MATERIAL_DIRECTORY;
       const proven=task.internalFolders?.materialFolderToken??task.publication?.materialFolderToken;
-      const materials=proven?roots.filter(f=>f.type==='folder'&&f.token===proven):matchingFolders(roots,directory);
+      const materials=proven?roots.filter(f=>f.type==='folder'&&f.token===proven):materialDirectoryNames(directory).flatMap(name=>matchingFolders(roots,name));
       const roleParents={transcript:[],minutes:[],source:[]};
       for(const material of materials){const children=await this.list(c,material.token);for(const [role,name] of [['transcript','逐字稿'],['minutes','会议纪要'],['source','原始资料']])roleParents[role].push(...matchingFolders(children,name).map(f=>f.token));}
       // Older receipts used a direct root child for the transcript directory.

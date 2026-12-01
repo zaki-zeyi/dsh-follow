@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('迁移后的PRD：日报周报和内部资料弹窗展示完整合并规则，仍可编辑研究要求',async({page})=>{
+test('迁移后的PRD：日报周报和其他资料弹窗展示完整合并规则，仍可编辑研究要求',async({page})=>{
   await page.goto('/');
   for(const label of ['日报','周报']){
     await page.getByRole('button',{name:label,exact:true}).click();
@@ -16,8 +16,8 @@ test('迁移后的PRD：日报周报和内部资料弹窗展示完整合并规�
       await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
     }
   }
-  await page.getByRole('button',{name:'内部资料',exact:true}).click();
-  await page.getByRole('button',{name:'解析内部资料',exact:true}).click();
+  await page.getByRole('button',{name:'其他资料',exact:true}).click();
+  await page.getByRole('button',{name:'解析其他资料',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('网络链接').check();await dialog.getByLabel('网络资料链接').fill('https://example.com/interview.mp4');
   await dialog.getByLabel('其他要求',{exact:true}).fill('保留所有来源和冲突双方');

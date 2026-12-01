@@ -69,7 +69,7 @@ export class QueuedSaves {
 
   async submit(id, { requestId, terminalId, input }) {
     const task = this.service.require(id);
-    const payload = task.topicDigest ? this.service.topicDigest.validateSubmission(input) : validateSavePayload(task, input);
+    const payload = task.topicDigest ? this.service.topicDigest.validateSubmission(input, task) : validateSavePayload(task, input);
     const digest = saveDigest(JSON.stringify(payload));
     if (task.queuedSave?.requestId === requestId && task.terminalId === terminalId) {
       if (task.queuedSave.digest !== digest) throw conflict('本轮已提交另一份增量');

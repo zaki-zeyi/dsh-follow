@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.mjs';
+import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
-import { TopicDigest } from '../server/topic-digest.mjs';
+import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
 import { topicScope } from '../server/topics.mjs';
 
@@ -80,6 +81,83 @@ function fixture(t) {
   };
   return { store, scope, service, documents, control, worker, trigger, record };
 }
+
+function nativeDigest({ service, store, control }) {
+  service.nativeSessions = {};
+  service.active = new Map();
+  service.directories.list = async () => [];
+  service.queuedSaves = { readDraft: async task => task.queuedSave.payload };
+  service.save = task => store.save(task);
+  service.event = () => {};
+  service.createAuthorized = async (input, _key, { topicDigest }) => {
+    const task = { ...input, topicDigest, id:'native-digest', createdAt:new Date(control.now).toISOString(),
+      status:'queued', runs:[], notificationRecipient:APP.ownerOpenId, notificationApp:APP, feishuApp:APP };
+    service.topicDigest.claim(task);
+    store.save(task);
+    return task;
+  };
+  return service.topicDigest;
+}
+const nativePrompt = task => queuedSavePrompt(task, { queuedSavePath:'save.mjs', queuedSaveConfig:'save.json' });
+
+for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default digest renders readable sections with the right links`, async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## 摘要\n- 首份摘要。\n- 进一步说明。');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
+  const digest = nativeDigest(f);
+  if (launch === 'automatic') await digest.tick();
+  else await digest.startManual(f.scope);
+  const task = f.store.get(digest.manualStatus(f.scope).taskId);
+  assert.equal(task.prompt, defaultDigestPrompt);
+  assert.match(task.prompt, /可读性.*\n.*1–2 句话.*总体摘要.*\n.*专题题目为标题.*一句话.*要点.*详细摘要.*原日报链接/);
+  assert.match(nativePrompt(task), /report 为 3 行纯文本：第一行用 1–2 句话给出总体摘要；以后严格按上方顺序，每份日报用一行写一句话要点/);
+  assert.throws(() => digest.validateSubmission({report:'只交一段总述。'}, task), {status:400});
+  // Settings edited while the task is in flight apply only to the next task.
+  await digest.setPrompt(f.scope, '下次任务使用不同的汇总提示。');
+  const payload = digest.validateSubmission({report:'两份日报都有更新。各有不同。\n首份成本 < 10。\n次份没有成本更新。'}, task);
+  f.store.save({ ...task, status:'running', queuedSave:{ payload } });
+  // Exercise intent reconciliation after the Feishu write succeeds but times out.
+  f.control.loseCreateReply = true;
+  await digest.tick();
+  assert.equal(f.control.notices.length, 0);
+  f.control.now += 16_000;
+  await f.worker().tick();
+  assert.equal(f.control.creates.length, 1);
+  assert.equal(f.control.creates[0].content, [
+    '<h2>总体摘要</h2><p>两份日报都有更新。各有不同。</p>',
+    '<h2>测试成本 &amp; 供应</h2><p>一句话要点：首份成本 &lt; 10。</p><h3>详细摘要</h3><p>首份摘要。</p><p>进一步说明。</p>',
+    `<p><a href="${reportUrl('First')}">打开原日报</a></p>`,
+    '<h2>测试替代路线</h2><p>一句话要点：次份没有成本更新。</p><h3>详细摘要</h3><p>次份摘要。</p>',
+    `<p><a href="${reportUrl('Second')}">打开原日报</a></p>`,
+  ].join(''));
+  assert.equal(f.control.notices.length, 1);
+});
+
+for (const configured of ['stored override', 'one-off override', 'older queued task']) test(`digest keeps the intro renderer for ${configured}`, async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
+  const digest = nativeDigest(f);
+  if (configured === 'stored override') {
+    await digest.setPrompt(f.scope, defaultDigestPrompt);
+    assert.equal(f.worker().prompt(f.scope), defaultDigestPrompt);
+  }
+  const { task } = configured === 'one-off override'
+    ? await digest.generate(f.scope, defaultDigestPrompt, null)
+    : await f.service.topicDigest.startManual(f.scope);
+  if (configured === 'older queued task') {
+    delete task.topicDigest.readable;
+    task.prompt = '这是升级前已排队的旧汇总提示。';
+  }
+  assert.match(nativePrompt(task), /按上述 Prompt 写汇总导语/);
+  assert.doesNotMatch(nativePrompt(task), /report 为 3 行纯文本/);
+  const payload = digest.validateSubmission({report:'## 自定义的单行导语 <>&'}, task);
+  f.store.save({ ...task, status:'running', queuedSave:{ payload } });
+  await f.worker().tick();
+  assert.match(f.control.creates[0].content, /^<p>## 自定义的单行导语 &lt;&gt;&amp;<\/p><h2>测试成本 &amp; 供应<\/h2><p>首份摘要。<\/p>/);
+  assert.doesNotMatch(f.control.creates[0].content, /总体摘要|一句话要点|详细摘要/);
+  assert.equal(f.control.notices.length, 1);
+});
 
 test('PRD 6004 waits for later slots and failed reports, then writes all summaries with original links', async t => {
   const f = fixture(t);

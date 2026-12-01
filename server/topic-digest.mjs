@@ -11,7 +11,12 @@ import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicDeletionState, topicScheduleDat
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
 const retryLimit = 3;
-export const defaultDigestPrompt = '聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。【汇总规则】每个章节一个专题题目和摘要，附带每个日报链接。';
+export const defaultDigestPrompt = [
+  '汇总当日已完成的专题日报，优先保证可读性：先说结论，语言简明，便于快速扫读。',
+  '开头用 1–2 句话给出总体摘要，概括当天最重要的发现或变化。',
+  '每个专题单列章节，以专题题目为标题，先用一句话提炼最重要的要点，再给出详细摘要，最后附上可点击的原日报链接。',
+  '仅依据原日报，不补写未经核实的信息；没有更新或资料不足时如实说明。',
+].join('\n');
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
   FOLDER_LIST_INCOMPLETE:'飞书目录未读取完整，请检查连接后重试。',
@@ -25,6 +30,7 @@ function digestStartIssue(error) {
     ? '请检查飞书绑定和文档访问权限。' : '会话启动前的检查未通过，请稍后重试。';
 }
 const output = z.object({ report: z.string().trim().min(1).max(6000) }).strict();
+const reportLines = (report = '') => report.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const sourceList = tasks => tasks.map(task => ({ title: task.topic.question, url: task.publication.url }));
 const canonical = value => value.replace(/\s+/g, ' ').trim();
 const textHash = value => createHash('sha256').update(canonical(value)).digest('hex');
@@ -107,7 +113,9 @@ export class TopicDigest {
 
   date() { return topicScheduleDate(new Date(this.now())); }
 
-  prompt(scope) { return this.store.setting('topic-digest-prompt:' + scope)?.prompt ?? defaultDigestPrompt; }
+  savedPrompt(scope) { return this.store.setting('topic-digest-prompt:' + scope)?.prompt; }
+
+  prompt(scope) { return this.savedPrompt(scope) ?? defaultDigestPrompt; }
 
   async setPrompt(scope, prompt) {
     const context = this.context();
@@ -232,15 +240,22 @@ export class TopicDigest {
         // Reuse the existing task and its native session, but never replace a
         // draft already committed for publication by this same session.
         if (!prior.queuedSave) {
-          prior.prompt = prompt;
+          if (prompt !== undefined) {
+            prior.prompt = prompt;
+            delete prior.topicDigest.readable;
+          }
           prior.topicDigest.sources = sourceList(tasks);
           this.store.save(prior);
         }
         task = this.service.retry(prior.id, 'research');
         this.save(scope, date, { modelRetries:0, modelRetryAt:undefined });
       } else {
-        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? this.prompt(scope) }, undefined,
-          { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks) } });
+        const savedPrompt = this.savedPrompt(scope);
+        // Snapshot the layout alongside the prompt. Old tasks and user overrides
+        // (even a copy of the built-in text) keep the plain-text intro protocol.
+        const readable = prompt == null && savedPrompt == null;
+        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? savedPrompt ?? defaultDigestPrompt }, undefined,
+          { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...(readable ? { readable } : {}) } });
       }
       return { date, status:'queued', task };
     } catch (error) {
@@ -301,7 +316,13 @@ export class TopicDigest {
     if (day?.taskId !== task.id || day.url) throw new ServiceError(409, '当前汇总已交付或会话不再有效');
   }
 
-  validateSubmission(input) { return output.parse(input); }
+  validateSubmission(input, task) {
+    const payload = output.parse(input);
+    if (task?.topicDigest?.readable && reportLines(payload.report).length !== task.topicDigest.sources.length + 1) {
+      throw new ServiceError(400, '汇总正文第一行请写总体摘要，随后按日报顺序为每个专题各写一行要点。');
+    }
+    return payload;
+  }
 
   archivedTaskId(scope, digest) {
     const day = digest && this.days(scope)[digest.date];
@@ -437,7 +458,7 @@ export class TopicDigest {
           let synthesis;
           if (task) {
             await this.requireSourceOwner(context, [...tasks, task]);
-            synthesis = output.parse(await this.service.queuedSaves.readDraft(task)).report;
+            synthesis = this.validateSubmission(await this.service.queuedSaves.readDraft(task), task).report;
             if (JSON.stringify(task.topicDigest.sources) !== JSON.stringify(sourceList(tasks))) {
               if (!day.creating) {
                 delete task.queuedSave;
@@ -449,7 +470,7 @@ export class TopicDigest {
               throw new ServiceError(409, '汇总来源已变化，请用最新日报重试');
             }
           }
-          const published = await this.publish(context, date, day, tasks, synthesis);
+          const published = await this.publish(context, date, day, tasks, synthesis, task?.topicDigest.readable);
           url = published.url;
           if (published.reused) {
             this.save(scope, date, { url, sent:true, creating:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined });
@@ -515,7 +536,7 @@ export class TopicDigest {
     return { openId: bound.openId, appId: bound.appId };
   }
 
-  async publish(context, date, day, tasks, synthesis) {
+  async publish(context, date, day, tasks, synthesis, readable) {
     const { app, root, scope } = context, { directories } = this.service;
     await this.requireSourceOwner(context, tasks);
     const parent = await directories.folder(app, root.folderToken, TOPIC_FOLDER);
@@ -530,7 +551,7 @@ export class TopicDigest {
       await this.requireSourceOwner(context, tasks);
       return { url, reused:true };
     }
-    const synthesisLines = synthesis ? synthesis.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+    const synthesisLines = reportLines(synthesis);
     if (!url && day.creating) throw Object.assign(new Error('上次创建尚未确认，继续核对'), { code: 'DIGEST_CREATE_UNCONFIRMED' });
     const sections = [];
     for (const task of tasks) {
@@ -541,15 +562,30 @@ export class TopicDigest {
       const paragraphs = summaryLines(content).join('\n').slice(0, 3000).split('\n').filter(Boolean);
       sections.push({ title: task.topic.question, paragraphs, source });
     }
+    const blocks = [], texts = [];
+    const add = (tag, text) => {
+      blocks.push(`<${tag}>${escapeXml(text)}</${tag}>`);
+      texts.push(text);
+    };
+    if (readable) {
+      add('h2', '总体摘要');
+      add('p', synthesisLines[0]);
+    } else for (const line of synthesisLines) add('p', line);
+    for (const [index, {title, paragraphs, source}] of sections.entries()) {
+      add('h2', title);
+      if (readable) {
+        add('p', '一句话要点：' + synthesisLines[index + 1]);
+        add('h3', '详细摘要');
+      }
+      for (const line of paragraphs) add('p', line);
+      blocks.push(`<p><a href="${escapeXml(source)}">打开原日报</a></p>`);
+    }
     if (!url) {
-      const paragraphsXml = lines => lines.map(line => `<p>${escapeXml(line)}</p>`).join('');
-      const content = paragraphsXml(synthesisLines) +
-        sections.map(({title, paragraphs, source}) => `<h2>${escapeXml(title)}</h2>` + paragraphsXml(paragraphs) +
-          `<p><a href="${escapeXml(source)}">打开原日报</a></p>`).join('');
+      const content = blocks.join('');
       await this.requireSourceOwner(context, tasks);
       const expected = this.verifyRoster(scope, date, tasks);
       const intent = { folder, destination:deliveryFor(tasks[0]), links:sections.map(section => section.source),
-        hashes:[...synthesisLines, ...sections.flatMap(section => [section.title,...section.paragraphs])].map(textHash) };
+        hashes:texts.map(textHash) };
       this.save(scope, date, { expected, creating:true, intent });
       try { url = await this.documents.create(app, folder, title, content); }
       catch (error) {
@@ -563,9 +599,8 @@ export class TopicDigest {
     this.assertCurrent(scope);
     const { content } = await this.documents.read(app, url);
     const body = plainXml(content).replace(/\s+/g, ' ');
-    if (!synthesisLines.every(line => body.includes(canonical(line))) ||
-      !sections.every(({title, paragraphs, source}) => content.includes(`href="${escapeXml(source)}"`) &&
-        [title, ...paragraphs].every(line => body.includes(canonical(line))))) {
+    if (!texts.every(line => body.includes(canonical(line))) ||
+      !sections.every(({source}) => content.includes(`href="${escapeXml(source)}"`))) {
       throw Object.assign(new Error('汇总日报尚未核对到所有摘要和原文链接'), { code: 'DIGEST_READBACK_INCOMPLETE' });
     }
     await this.requireSourceOwner(context, tasks);
