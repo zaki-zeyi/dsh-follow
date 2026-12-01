@@ -6,7 +6,7 @@ import { briefingKey } from './briefings.mjs';
 import { assertDocumentAvailable, documentDeletionState, documentRemoved } from './document-deletion-state.mjs';
 import { library, libraryNamespaceKey, mergeCompanyDelivery, parseLibraryManifest } from './industry.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
-import { assertTopicAvailable, legacyTopicFolderKey, topicDailyDocumentKey, topicDailyPeriod, topicDocumentKey, topicFolderKey } from './topics.mjs';
+import { assertTopicAvailable, topicDailyDocumentKey, topicDailyPeriod, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
 import { documentToken, jsonBlock, plainXml } from './queued-save-documents.mjs';
 import { mergeQueuedFacts } from './queued-save-merge.mjs';
@@ -177,12 +177,12 @@ export class QueuedSaves {
     }
     if (task.topic) {
       const modern = task.topic.workflowVersion === 468;
-      const folders = store.setting(modern ? topicFolderKey(task) : legacyTopicFolderKey(task));
+      const folders = topicFolderRecord(store, task);
       const daily = modern && task.topic.window;
       const totalKey = topicDocumentKey(task);
       const total = {
-        parent: folders?.folderToken, title: modern ? topicTotalTitle(task.topic.question) : task.direction,
-        ref: 'topic-total:' + (modern ? folders?.folderToken : totalKey), url: store.setting(totalKey)?.url,
+        parent: folders.folderToken, title: modern ? topicTotalTitle(task.topic.question, folders.rootName) : task.direction,
+        ref: 'topic-total:' + (modern ? folders.folderToken : totalKey), url: topicTotalDocument(store, task).url,
         unique: modern,
       };
       if (!daily || task.topic.totalMergeRequired) add('topicTotal', total);
@@ -475,7 +475,7 @@ export class QueuedSaves {
     if (task.briefing) details.reportFolderToken = store.setting(briefingKey(task))?.folderToken;
     if (task.topic) {
       const modern = task.topic.workflowVersion === 468;
-      const folders = store.setting(modern ? topicFolderKey(task) : legacyTopicFolderKey(task));
+      const folders = topicFolderRecord(store, task);
       Object.assign(details, { reportFolderToken: modern && task.topic.window ? folders.dailyFolderToken : folders.folderToken,
         topicFolderToken: modern ? folders.folderToken : undefined, topicRootFolderToken: folders.topicsFolderToken,
         topicDailyFolderToken: folders.dailyFolderToken, topicTotalUrl: task.publication.topicTotalUrl });

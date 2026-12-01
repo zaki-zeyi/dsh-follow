@@ -196,7 +196,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   const history = tasks.filter(t => !t.briefing && !t.internal && !t.topic && t.direction.includes(query) && (filter === 'all' || t.status === filter));
   const companyTab = tab === 'history' ? 'library' : tab;
   const companyView = companyViews.find(([key]) => key === companyTab);
-  const pageName = selected ? 'AI 会话' : ({ topic: '专题调研', settings: '设置', history: '历史 AI 任务' })[tab] ?? companyView?.[1];
+  const pageName = selected ? 'AI 会话' : ({ topic: '专题追踪', settings: '设置', history: '历史 AI 任务' })[tab] ?? companyView?.[1];
   function navigate(next) {
     back();
     setTab(next);
@@ -213,7 +213,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
       <div className="side-caption" id="industry-nav-label">研究空间</div>
       <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
         <ul role="list">
-          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>专题调研</button></li>
+          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>专题追踪</button></li>
           <li>
             <button type="button" id="industry-company-nav-label" aria-current={!selected && companyView ? 'true' : undefined} onClick={() => navigate('library')}><Building2 size={18} aria-hidden="true"/>公司调研</button>
             <ul role="list" aria-labelledby="industry-company-nav-label" className="industry-company-nav">

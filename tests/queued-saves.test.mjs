@@ -7,6 +7,9 @@ import { test } from 'node:test';
 import { briefingKey } from '../server/briefings.mjs';
 import { library, libraryKey, parseLibraryManifest } from '../server/industry.mjs';
 import { QueuedSaveDocuments, plainXml } from '../server/queued-save-documents.mjs';
+import { QueuedSaves } from '../server/queued-saves.mjs';
+import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
+import { Store } from '../server/store.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { topicTask, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
@@ -136,6 +139,28 @@ async function runtimeFor(dataDir, fixture, host, payloads, ended) {
   return runtime;
 }
 
+test('PRD 6497 queued topic saves keep confirmed history and name new totals in the new folder', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const queue = new QueuedSaves({store}, {});
+  const when = new Date('2026-11-26T04:00:00Z');
+  const research = {question:'测试历史专题',sources:['测试来源']};
+  const task = (rootName, publication) => ({
+    ...topicTask(research, when, 1, {rootName}), id:'task-' + rootName, feishuRoot:root, feishuApp:app, publication,
+  });
+  const fresh = task('专题追踪', {topicFolderToken:'NewTopic', topicDailyFolderToken:'NewDaily'});
+  const legacy = task('专题调研', {topicFolderToken:'OldTopic', topicDailyFolderToken:'OldDaily', topicTotalUrl:url('oldTotal')});
+  const flat = task('专题调研库', {reportFolderToken:'FlatArchive', url:url('flatTotal')});
+  const jobs = candidate => queue.plan(candidate,{facts:[]});
+  assert.deepEqual(jobs(fresh).map(job => [job.role,job.parent,job.url]), [['topicTotal','NewTopic',undefined],['report','NewDaily',undefined]]);
+  assert.equal(jobs(fresh)[0].title,'测试历史专题专题追踪总报');
+  assert.deepEqual(jobs(legacy).map(job => [job.role,job.parent,job.url]), [['topicTotal','OldTopic',url('oldTotal')],['report','OldDaily',undefined]]);
+  assert.deepEqual(jobs(flat).map(job => [job.role,job.parent,job.url]), [['topicTotal','FlatArchive',url('flatTotal')]]);
+  const flatPrompt = queuedSavePrompt(flat,{queuedSavePath:'save.mjs',queuedSaveConfig:'save.json'});
+  assert.match(flatPrompt,/工作台不另建日报，不改名或移动原文档/);
+  assert.doesNotMatch(flatPrompt,/report 为完整 Markdown 正文/);
+});
+
 test('PRD 6282 automatic and manual digest creation share readiness, saved prompt and the retry session', async () => {
   const dataDir = mkdtempSync(resolve(tmpdir(), 'digest-native-'));
   const fixture = cliFixture(), host = mockHost(), notices = [];
@@ -148,12 +173,12 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       return {ok:true};
     } };
   const directories = { async folder(_, parent, name) {
-    if (parent === root.folderToken && name === '专题调研') return 'topics-folder';
+    if (parent === root.folderToken && name === '专题追踪') return 'topics-folder';
     if (parent === 'topics-folder' && name === '汇总日报') return 'digest-folder';
     throw new Error('unexpected folder');
   }, async list(_, parent) {
     if (directoryReadError) throw directoryReadError;
-    if (parent === root.folderToken) return [{type:'folder',name:'专题调研',token:'topics-folder'}];
+    if (parent === root.folderToken) return [{type:'folder',name:'专题追踪',token:'topics-folder'}];
     if (parent === 'topics-folder') return [{type:'folder',name:'汇总日报',token:'digest-folder'}];
     return fixture.adapter.files(app, parent);
   } };

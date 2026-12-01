@@ -48,10 +48,13 @@ function fixture(t) {
         return { ok: true };
       },
     },
-    directories: { async folder(_, parent, name) {
-      control.paths.push([parent, name]);
-      return name === '专题调研' ? 'TopicsFolder' : 'DigestFolder';
-    } },
+    directories: {
+      async list() { return []; },
+      async folder(_, parent, name) {
+        control.paths.push([parent, name]);
+        return name === '专题追踪' ? 'TopicsFolder' : 'DigestFolder';
+      },
+    },
     require: id => store.get(id),
     async createAuthorized(input, key, { scheduled }) {
       const task = { ...input, id: key, createdAt: scheduled.scheduledFor, scheduled, notificationRecipient: APP.ownerOpenId,
@@ -175,7 +178,7 @@ test('PRD 6004 waits for later slots and failed reports, then writes all summari
   assert.equal((await f.trigger(1)).id, second.id); // same schedule slot
   f.record(second, 'Second', '## 摘要\n本日无更新。');
   await Promise.all([f.service.topicDigest.tick(), f.service.topicDigest.tick()]);
-  assert.deepEqual(f.control.paths, [['Root', '专题调研'], ['TopicsFolder', '汇总日报']]);
+  assert.deepEqual(f.control.paths, [['Root', '专题追踪'], ['TopicsFolder', '汇总日报']]);
   assert.equal(f.control.creates.length, 1);
   const [{ folder, name, content }] = f.control.creates;
   assert.equal(folder, 'DigestFolder');
@@ -192,6 +195,37 @@ test('PRD 6004 waits for later slots and failed reports, then writes all summari
   await f.worker().tick();
   assert.equal(f.control.notices.length, 1);
   assert.equal(f.control.creates.length, 1);
+});
+
+for (const conflict of [false, true]) test(`PRD 6497 checks the legacy digest archive ${conflict ? 'and rejects cross-root duplicates' : 'without starting a duplicate write'}`, async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
+  const worker = nativeDigest(f);
+  const { task } = await worker.startManual(f.scope);
+  assert.match(nativePrompt(task), /专题追踪 \/ 汇总日报/);
+  f.store.save({ ...task, status:'running', queuedSave:{ payload:{ report:'总摘要\n首份结论\n次份结论' } } });
+  // The legacy document appears after preflight, while the model is working.
+  const legacyUrl = reportUrl('LegacyDigest');
+  const folder = (name, token) => ({ type:'folder', name, token });
+  const report = url => ({ type:'docx', name:`汇总日报 · ${DATE}`, url });
+  const listings = {
+    Root:[folder('专题调研', 'OldTopics'), folder('专题追踪', 'NewTopics')],
+    OldTopics:[folder('汇总日报', 'OldArchive')], NewTopics:[folder('汇总日报', 'NewArchive')],
+    OldArchive:[report(legacyUrl)], NewArchive:conflict ? [report(digestUrl)] : [],
+  };
+  f.service.directories.list = async (_, parent) => listings[parent];
+  await worker.tick();
+  assert.deepEqual(f.control.paths, []);
+  assert.deepEqual(f.control.creates, []);
+  assert.deepEqual(f.control.notices, []);
+  if (conflict) {
+    assert.equal(worker.latest(), null);
+    assert.equal(f.store.runtimeLogs({limit:10}).find(item=>item.event==='topic.digest.retry')?.details.code, 'DIGEST_DOCUMENT_CONFLICT');
+  } else {
+    assert.deepEqual(worker.latest(), { date:DATE, url:legacyUrl });
+    assert.equal(f.store.get(task.id).publication.url, legacyUrl);
+  }
 });
 
 test('digest recovers in a mixed-use archive without modifying unrelated entries', async t => {
