@@ -22,5 +22,6 @@ const manifest = {
   archiveName: release.filename,
   archiveSize: release.size,
   archiveSha256: release.sha256,
+  npm: release.npm,
 };
 writeFileSync(resolve('artifacts/update-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
