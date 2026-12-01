@@ -18,6 +18,8 @@
 
 ## 更新机制
 
+Windows 桌面验收在启用本机 CDP 后运行 `node scripts/desktop-official-update-acceptance.mjs http://127.0.0.1:<调试端口> <目标版本> <记录名称> registry`。脚本通过官方详情页扩展按钮触发更新，核对实际运行版本、来源、健康回执、进程身份和公司列表摘要；省略最后一个参数时仍验收 Git 更新。
+
 npm 安装调用 DSH 的 `listVersions`，只在工作台自有按钮中推荐标记为 latest 的正式、未废弃、兼容的 bundle；调用 `updateBundle(name, version, { registry, requestId })`。Git 安装继续校验不可变 Release，并通过相同官方接口传入固定提交 spec。npm 更新不依赖 GitHub 查询。
 
 检查、下载需要联网。安装切换、失败恢复及热重载由 DSH 管理器控制，网络恢复和离线可用性遵循宿主行为；不承诺断网完成官方更新或恢复。宿主返回 restart-required 时如实提示，返回 applied 时仍等待工作台新版健康回执。
