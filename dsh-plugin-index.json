@@ -20,12 +20,36 @@
       },
       "versions": [
         {
-          "version": "0.13.29",
-          "publishTimestamp": 1796096592,
+          "version": "0.13.35",
+          "publishTimestamp": 1796120520,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "48e5cc3a8d0aafa9677468640aa967ce6aa80e38"
+            "commit": "9c9416a44d0d49462a35d7691cbc87fc9ce6e540"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@advance-lion/dsh-industry-research",
+      "title": {
+        "zh": "行研工作台（npm）",
+        "en": "Industry Research Workbench (npm)"
+      },
+      "description": {
+        "zh": "公司信息库、专题调研与日报周报；使用 DSH 官方 npm 更新",
+        "en": "Company research and reports with DSH registry updates"
+      },
+      "repository": {
+        "url": "https://github.com/zaki-zeyi/dsh-industry-research"
+      },
+      "versions": [
+        {
+          "version": "0.13.35",
+          "publishTimestamp": 1796120520,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
           }
         }
       ]
