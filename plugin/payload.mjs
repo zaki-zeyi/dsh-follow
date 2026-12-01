@@ -50,7 +50,7 @@ export function apply(ctx, config = {}) {
     updates = new PluginUpdates(runtime.service, () => ctx.get?.('pluginManager'), version,
       { cacheDir: resolve(runtime.dataDir, 'updates'), slotUpdater: config.slotUpdater, background: false });
     official = new OfficialGitUpdates(runtime.service, () => ctx.get?.('pluginManager'), version,
-      { cacheDir: resolve(runtime.dataDir, 'updates'), installedName });
+      { cacheDir: resolve(runtime.dataDir, 'updates'), installedName: config.installedPackageName ?? installedName });
     ctx.on?.('plugin-manager/update-state', progress => official.progress(progress));
     runtime.service.pluginUpdates = {
       token: updateToken,
