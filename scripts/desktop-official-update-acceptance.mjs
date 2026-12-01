@@ -48,8 +48,9 @@ try {
   }
   await details();
   const controls = page.getByLabel('行研工作台官方 Git 更新');
-  if (await controls.getByRole('button', { name: '重新检查', exact: true }).count()) await controls.getByRole('button', { name: '重新检查', exact: true }).click();
-  else await controls.getByRole('button', { name: '检查更新', exact: true }).click();
+  const check = controls.getByRole('button', { name: /^(重新检查|检查更新)$/ });
+  await expect(check).toBeEnabled({ timeout: 30000 });
+  await check.click();
   await expect(controls.getByRole('button', { name: `更新到 ${version}`, exact: true })).toBeEnabled({ timeout: 45000 });
   await expect(page.getByText('可更新', { exact: true })).toBeVisible();
   await controls.screenshot({ path: resolve(output, 'before.png') });
