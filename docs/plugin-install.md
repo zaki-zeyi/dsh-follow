@@ -46,7 +46,13 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 ## 维护者发布
 
-在 main 更新 package.json/package-lock.json 的同一版本后，合入 main 自动触发 **Publish verified plugin**。失败后可在已有Actions运行中重试。发布分支是源码镜像加验证产物，推送使用工作流内置凭据，不需要额外的仓库设置；安装内容仍由安装清单的 `files` 决定。流程：
+每次更新合入 `main` 自动触发 **Publish verified plugin**，包括代码、界面、配置和文档；只有 `dsh-plugin-index.json` 单独变更不另发版本。仓库长期规则见 [AGENTS.md](../AGENTS.md)。
+
+CI 先在独立工作目录获取当前 `main`：未指定新版本时，自动递增补丁版本，同步 `package.json` / `package-lock.json`，生成 `docs/release-<版本>.md` 并提交。人工指定的更高正式版本和已有发布说明会保留；已发布标签或安装标签占用的版本不会再次使用。构建、验收及 Release 均绑定准备完成后的同一个提交。
+
+发布流程串行排队，不取消正在发布的任务。排队期间合入的多次更新可以由同一个最新 `main` 版本一起发布；后续任务发现变更已发布时直接完成并核对索引，不重复发版。准备版本时若有其他提交抢先推进 `main`，脚本重读后重试，不强制推送。工作流内置 `GITHUB_TOKEN` 生成的版本与索引提交不会再次触发 push 工作流，避免循环发布（[GitHub 官方说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)）。仓库需允许 Actions 写入内容及向 `main` 提交，且保持 Release immutability 已开启。
+
+发布分支是源码镜像加验证产物；安装内容仍由安装清单的 `files` 决定。版本准备完成后的流程：
 
 1. Windows 和 macOS 分别运行构建、业务测试、浏览器测试，并使用 DSH 同版本 pnpm 从本次源码提交冷安装，验证所有运行依赖可解析且工作台可启动。
 2. 打包 ZIP/TGZ，校验独立安装、页面、生产依赖和 Windows/macOS 原生 PTY。Linux 网页端单独复验同样不含 Linux PTY 的安装包，确认 TGZ/ZIP 能启动，解压目录可由 DSH 宿主安装并在浏览器运行原生会话。
@@ -56,7 +62,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 6. 创建与源码提交绑定的版本标签和 GitHub Release，上传版本包、校验文件及来源清单。
 7. 正式 Release 发布后，CI 自动运行 `publish-dsh-plugin-index.mjs`，校验不可变发布并更新主分支的官方插件索引；遇到并发修改会重读并重试，不覆盖更高版本。需要手工补发时，用 `node scripts/write-dsh-plugin-index.mjs`（需要已登录的 `gh`）生成索引，提交 `dsh-plugin-index.json` 并合入 `main`。脚本校验发布清单摘要及安装标签指向的固定提交；失败时不会覆盖索引。DSH「发现」只会在索引合入后看到新版，不会直接追踪 `release` 分支。
 
-已有同名正式版本时停止，必须先增加版本号。release 分支已同步但 Release 创建失败时，检查日志，修复后补齐同一版本资产。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
+验收失败时不创建 Release，可在 Actions 重跑失败作业。若安装标签已发布但后续失败，可重新运行整个工作流或手动触发 `workflow_dispatch`：准备步骤会避开已占用版本，发布下一补丁版本。若 Release 已完成而索引同步失败，重跑发布作业只核对该 Release 的源码和不可变发布清单并补齐索引，不覆盖资产；重新运行整个工作流也会识别已发布状态并修复索引。不同源码不得复用同名正式版本。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
 
 `release` 与 `main` 共享历史。两种安装方式共用源码清单里的版本号和依赖列表。构建正式包时才添加 `bundledDependencies`，对应的全部生产依赖一并内置。发布校验会检查这项生成字段及其余清单内容，因此源码 Git 安装仍会解析依赖，正式安装包仍可离线安装。前端构建依赖列入 `devDependencies`，`files` 限制实际打包内容。
 

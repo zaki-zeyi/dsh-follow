@@ -3,17 +3,45 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - package.json
-      - .github/workflows/release.yml
+    paths-ignore:
+      - dsh-plugin-index.json
 permissions:
   contents: write
 concurrency:
   group: plugin-release
   cancel-in-progress: false
+  queue: max
 jobs:
-  verify:
+  prepare:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.release.outputs.needed }}
+      sha: ${{ steps.release.outputs.sha }}
+      version: ${{ steps.release.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Configure release commit identity
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Allocate version and prepare exact release commit
+        id: release
+        run: node scripts/prepare-release.mjs
+      - name: Repair index if release was already published
+        if: steps.release.outputs.needed == 'false'
+        run: node scripts/publish-dsh-plugin-index.mjs
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +49,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -41,7 +71,7 @@ jobs:
       - name: Verify cold installation from the source branch
         shell: bash
         env:
-          GIT_SOURCE: github:${{ github.repository }}#${{ github.sha }}
+          GIT_SOURCE: github:${{ github.repository }}#${{ needs.prepare.outputs.sha }}
         run: |
           set -e
           npm install --prefix "$RUNNER_TEMP/dsh-pnpm" pnpm@11.28.5 --ignore-scripts --no-audit --no-fund
@@ -75,12 +105,14 @@ jobs:
             artifacts/plugin-release.json
           retention-days: 14
   publish:
-    needs: verify
+    needs: [prepare, verify]
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -93,13 +125,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $release = Get-Content artifacts/plugin-release.json | ConvertFrom-Json
-          if ($release.sourceCommit -ne '${{ github.sha }}') { throw 'Artifact source differs from workflow commit' }
+          if ($release.sourceCommit -ne '${{ needs.prepare.outputs.sha }}') { throw 'Artifact source differs from prepared commit' }
           $version = (Get-Content package.json | ConvertFrom-Json).version
           if ($release.version -ne $version) { throw 'Artifact version mismatch' }
           $notes = "docs/release-$version.md"
           if (!(Test-Path -LiteralPath $notes)) { throw 'Release notes missing' }
-          gh release view "v$version" --repo '${{ github.repository }}' *> $null
-          if ($LASTEXITCODE -eq 0) { throw 'Version already published; bump the version first' }
+          $existingSource = gh release view "v$version" --repo '${{ github.repository }}' --json targetCommitish --jq .targetCommitish 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($existingSource -ne $release.sourceCommit) { throw 'Version already published from different source' }
+            node scripts/publish-dsh-plugin-index.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Existing release/index verification failed' }
+            exit 0
+          }
           Expand-Archive -LiteralPath "artifacts/$($release.zipFilename)" -DestinationPath artifacts
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
@@ -113,7 +150,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'pnpm installation failed' }
           node scripts/git-install-acceptance.mjs --pnpm-cli "$env:RUNNER_TEMP/pnpm/node_modules/pnpm/bin/pnpm.cjs" --expected-version $version
           if ($LASTEXITCODE -ne 0) { throw 'Public GitHub installation failed' }
-          gh release create "v$version" artifacts/*.tgz artifacts/*desktop.zip artifacts/*.sha256 artifacts/plugin-release.json artifacts/update-manifest.json --target '${{ github.sha }}' --title "v$version" --notes-file $notes
+          gh release create "v$version" artifacts/*.tgz artifacts/*desktop.zip artifacts/*.sha256 artifacts/plugin-release.json artifacts/update-manifest.json --target '${{ needs.prepare.outputs.sha }}' --title "v$version" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
           node scripts/publish-dsh-plugin-index.mjs
           if ($LASTEXITCODE -ne 0) { throw 'DSH plugin index publication failed' }
