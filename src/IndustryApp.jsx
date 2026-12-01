@@ -5,6 +5,7 @@ import { Settings } from './Settings.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
+import { DEFAULT_MATERIAL_DIRECTORY } from '../server/material-directory-names.mjs';
 import { Briefings } from './Briefings.jsx';
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt, reportWindow } from './briefing-prompt.mjs';
@@ -23,11 +24,23 @@ const status = t => t.status === 'running' && t.stage === 'waiting_save' ? '等�
   ({ ready: '已完成', failed: '失败', interrupted: '已中断', running: '调研中', queued: '排队中' })[t.status] ?? t.status;
 // Card badges stay short: a report that no local task can be matched to is simply published.
 const cardStatus = item => item.status ? status(item) : '已发布';
+const companyViews = [
+  ['library', '全量信息库', Library],
+  ['daily', '日报', History],
+  ['weekly', '周报', History],
+  ['analysis', '友商分析', GitCompare],
+  ['internal', '其他资料', FileText],
+];
+const taskIdFromHash = () => location.hash.slice(1).split('/')[0];
+const taskIdPattern = /^[a-f0-9-]{36}$/;
+function initialView() {
+  const view = new URLSearchParams(location.search).get('view');
+  if (['topic', 'history', 'settings'].includes(view) || companyViews.some(([key]) => key === view)) return view;
+  // Old hash-only task links still return to the library when closed.
+  return taskIdPattern.test(taskIdFromHash()) ? 'library' : 'topic';
+}
 export function IndustryApp({ BindingModal, RootModal, Conversation }) {
-  const [config, setConfig] = useState(null), [binding, setBinding] = useState(null), [tab, setTab] = useState(() => {
-    const view = new URLSearchParams(location.search).get('view');
-    return ['library','analysis','daily','weekly','internal','topic','history','settings'].includes(view) ? view : 'library';
-  });
+  const [config, setConfig] = useState(null), [binding, setBinding] = useState(null), [tab, setTab] = useState(initialView);
   const currentTab = useRef(tab); currentTab.current = tab;
   useEffect(() => {
     let active = true, version;
@@ -162,7 +175,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     document.addEventListener('visibilitychange', resume);
     return () => { live = false; clearTimeout(timer); document.removeEventListener('visibilitychange', resume); };
   }, []);
-  useEffect(() => { let live = true; const sync = () => { if (document.hidden) return; const id = location.hash.slice(1).split('/')[0]; if (/^[a-f0-9-]{36}$/.test(id)) api('/tasks/' + id).then(v => { if (live && location.hash.slice(1).split('/')[0] === id) setSelected(v.task); }).catch(e => setError(e.message)); else setSelected(null); }; sync(); window.addEventListener('hashchange', sync); const timer = setInterval(sync, 2000); return () => { live = false; clearInterval(timer); window.removeEventListener('hashchange', sync); }; }, []);
+  useEffect(() => { let live = true; const sync = () => { if (document.hidden) return; const id = taskIdFromHash(); if (taskIdPattern.test(id)) api('/tasks/' + id).then(v => { if (live && taskIdFromHash() === id) setSelected(v.task); }).catch(e => setError(e.message)); else setSelected(null); }; sync(); window.addEventListener('hashchange', sync); const timer = setInterval(sync, 2000); return () => { live = false; clearInterval(timer); window.removeEventListener('hashchange', sync); }; }, []);
   useEffect(() => { const receive = e => { const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (origin && e.origin === origin && e.source === window.parent && e.data?.type === 'industry-research:show-report' && (e.data.taskId === '' || /^[a-f0-9-]{36}$/.test(e.data.taskId ?? ''))) location.hash = e.data.taskId; }; window.addEventListener('message', receive); return () => window.removeEventListener('message', receive); }, []);
   const open = t => { setCardTarget(null); setSelected(t); location.hash = t.id; };
   const back = () => { setCardTarget(null); setSelected(null); location.hash = ''; load(); };
@@ -181,12 +194,40 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   const analysisCards = [...analysisTasks, ...reports];
   const visibleAnalysis = analysisCards.filter(r => [r.title, ...(r.companies ?? []), ...(r.dimensions ?? [])].join(' ').toLowerCase().includes(query.toLowerCase()));
   const history = tasks.filter(t => !t.briefing && !t.internal && !t.topic && t.direction.includes(query) && (filter === 'all' || t.status === filter));
-  const pageName = selected ? 'AI 会话' : tab === 'daily' ? '日报' : tab === 'weekly' ? '周报' : tab === 'internal' ? '内部资料' : tab === 'topic' ? '专题调研' : tab === 'settings' ? '设置' : tab === 'analysis' ? '友商分析' : tab === 'library' ? '全量信息库' : '历史 AI 任务';
+  const companyTab = tab === 'history' ? 'library' : tab;
+  const companyView = companyViews.find(([key]) => key === companyTab);
+  const pageName = selected ? 'AI 会话' : ({ topic: '专题调研', settings: '设置', history: '历史 AI 任务' })[tab] ?? companyView?.[1];
+  function navigate(next) {
+    back();
+    setTab(next);
+    setQuery('');
+    if (next === 'library') enterLibrary();
+    if (next === 'analysis') enterAnalysis();
+  }
   const pageIntro = tab === 'library' ? '让分散的信息，成为持续积累的洞察。' : tab === 'analysis' ? '从全量信息库中提取证据，比较相同点、差异点与竞争优势。' : '每一次调研都有迹可循，随时回到原生会话继续探索。';
   const primaryLabel = tab === 'analysis' ? '新建友商分析' : '更新全量信息库';
   const primaryDisabled = tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
-    <aside className="industry-sidebar"><a className="industry-brand" href="#" onClick={back}><span>研</span>行研工作台</a><div className="side-caption">研究空间</div><button className={['library','history'].includes(tab) && !selected ? 'active' : ''} onClick={() => { back(); setTab('library'); setQuery(''); enterLibrary(); }}><Library size={18}/>全量信息库<span>{companies.length}</span></button><button className={tab === 'analysis' && !selected ? 'active' : ''} onClick={() => { back(); setTab('analysis'); setQuery(''); enterAnalysis(); }}><GitCompare size={18}/>友商分析<span>{analysisCards.length}</span></button>{['daily','weekly'].map(k=><button key={k} className={tab===k&&!selected?'active':''} onClick={()=>{back();setTab(k);setQuery('');}}><History size={18}/>{k==='daily'?'日报':'周报'}</button>)}<button className={tab === 'internal' && !selected ? 'active' : ''} onClick={() => { back(); setTab('internal'); setQuery(''); }}><FileText size={18}/>内部资料</button><button className={tab==='topic'&&!selected?'active':''} onClick={()=>{back();setTab('topic');setQuery('');}}><Search size={18}/>专题调研</button><div className="industry-side-bottom"><span className="live-dot"/>一个公司，一份持续生长的研究<small>DSH · Industry Research</small></div></aside>
+    <aside className="industry-sidebar">
+      <a className="industry-brand" href="#" onClick={back}><span>研</span>行研工作台</a>
+      <div className="side-caption" id="industry-nav-label">研究空间</div>
+      <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
+        <ul role="list">
+          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>专题调研</button></li>
+          <li>
+            <button type="button" id="industry-company-nav-label" aria-current={!selected && companyView ? 'true' : undefined} onClick={() => navigate('library')}><Building2 size={18} aria-hidden="true"/>公司调研</button>
+            <ul role="list" aria-labelledby="industry-company-nav-label" className="industry-company-nav">
+              {companyViews.map(([key, label, Icon]) => <li key={key}>
+                <button type="button" aria-current={!selected && companyTab === key ? 'page' : undefined} onClick={() => navigate(key)}>
+                  <Icon size={16} aria-hidden="true"/>{label}{key === 'library' ? <span>{companies.length}</span> : key === 'analysis' ? <span>{analysisCards.length}</span> : null}
+                </button>
+              </li>)}
+            </ul>
+          </li>
+        </ul>
+      </nav>
+      <div className="industry-side-bottom"><span className="live-dot"/>一个公司，一份持续生长的研究<small>DSH · Industry Research</small></div>
+    </aside>
     <main className="industry-main"><header className="industry-top"><span>行研工作台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => setModal('root')}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">所选应用已保留，但个人授权尚未完成。{binding.operation.error}</div>}
     {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{syncError || reportSyncError || error}<button onClick={() => setModal('cli-setup')}>检查飞书环境</button><button aria-label="关闭错误" onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button></div>}
@@ -230,7 +271,7 @@ function ResearchModal({ onClose, onCreated, kind, scheduled=false }) {
 }
 
 function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, onCreated }) {
-  const directoryName = initialDirectoryName ?? '内部资料';
+  const directoryName = initialDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY;
   const [sourceType, setSourceType] = useState('local');
   const [source, setSource] = useState('');
   const [picking, setPicking] = useState(false);
@@ -301,8 +342,8 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
   return <div className="industry-modal-backdrop" onMouseDown={event => {
     if (event.target === event.currentTarget && !busy) onClose();
   }}><section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="internal-material-title">
-    <header><span><FileText size={18}/> 内部资料解析</span><button disabled={busy} aria-label="关闭内部资料解析" onClick={onClose}><X size={20}/></button></header>
-    <h2 id="internal-material-title">内部资料</h2>
+    <header><span><FileText size={18}/> 其他资料解析</span><button disabled={busy} aria-label="关闭其他资料解析" onClick={onClose}><X size={20}/></button></header>
+    <h2 id="internal-material-title">其他资料</h2>
     <p>支持录音、视频和内部文档。选择本地文件或填写网络链接，由本次 DSH 会话解析。</p>
     <form onSubmit={submit}><fieldset disabled={busy} className="industry-form-fields">
       <fieldset className="industry-choices"><legend>资料来源</legend><div>

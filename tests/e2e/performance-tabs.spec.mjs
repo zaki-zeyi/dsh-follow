@@ -101,7 +101,7 @@ test('内部资料进入后先显示缓存，再后台同步', async ({ page }) 
     return route.fulfill({ json: { items: [material('cached', '缓访谈')], syncedAt: '2020-01-01T00:00:00.000Z' } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '内部资料', exact: true }).click();
+  await page.getByRole('button', { name: '其他资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: '缓访谈' })).toBeVisible();
   release();
   await expect(page.getByRole('heading', { name: '新访谈' })).toBeVisible();

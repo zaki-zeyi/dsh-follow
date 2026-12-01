@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { libraryKey, listDriveFolder } from './industry.mjs';
 import { LibraryRefreshError } from './library-errors.mjs';
 import { matchingFolders, driveToken, folderName } from './folder-identity.mjs';
+import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, configuredMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 import { documentRemoved } from './document-deletion-state.mjs';
 import { readTopicMinuteTitle } from './topic-window.mjs';
 
@@ -19,7 +20,7 @@ const timestamp = file => {
   const n = Number(file.modified_time ?? file.created_time);
   return Number.isFinite(n) && n > 0 ? new Date(n > 1e12 ? n : n * 1000).toISOString() : null;
 };
-export function publicationCacheKey(root, app, kind, directoryName = '内部资料') {
+export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MATERIAL_DIRECTORY) {
   return `cloud-publications:${libraryKey(root, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}`;
 }
 
@@ -27,9 +28,11 @@ export function publicationCacheKey(root, app, kind, directoryName = '内部资�
 // Never re-create tasks or send notifications for a document found in Drive.
 export async function cloudPublications(service, kind, { refresh = false, run } = {}) {
   const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
-  const directoryName = service.store.setting('internal-directory-name') ?? '内部资料';
+  const directoryName = configuredMaterialDirectory(service.store);
   const key = publicationCacheKey(root, app, kind, directoryName);
-  const cached = service.store.setting(key) ?? { items: [] };
+  const legacyCache = kind === 'internal' && directoryName === DEFAULT_MATERIAL_DIRECTORY
+    ? publicationCacheKey(root, app, kind, LEGACY_MATERIAL_DIRECTORY) : null;
+  const cached = service.store.setting(key) ?? (legacyCache && service.store.setting(legacyCache)) ?? { items: [] };
   if (!refresh || !service.cloudOnly || !root.folderToken) return {...cached,items:cached.items.filter(t=>!documentRemoved(service.store,root,app,t.publication?.url))};
   const list = async token => {
     const result = await listDriveFolder(run, app, token, { command: service.binding?.command });
@@ -38,23 +41,31 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
   };
   const children = async (parents, name) => [...new Set(await readFolders(parents, async parent => matchingFolders(await list(parent), name).map(driveToken)))];
   if(kind==='topic')return readTopicPublications(service,{root,app,key,list,children});
-  let folderTokens;
+  let entries;
   if (kind === 'internal') {
-    const materials = await children([root.folderToken], directoryName);
-    folderTokens = await children(materials, '逐字稿');
+    const roots = await list(root.folderToken);
+    const folders = new Map();
+    for (const name of materialDirectoryNames(directoryName)) {
+      for (const file of matchingFolders(roots, name)) if (!folders.has(driveToken(file))) folders.set(driveToken(file), name);
+    }
+    entries = await readFolders([...folders.keys()], async token => {
+      const transcripts = await children([token], '逐字稿');
+      return (await readFolders(transcripts, list)).map(file => ({ file, directory: folders.get(token) }));
+    });
   } else {
-    folderTokens = await children([root.folderToken], labels[kind]);
+    entries = (await readFolders(await children([root.folderToken], labels[kind]), list)).map(file => ({ file }));
   }
-  const files = [...new Map((await readFolders(folderTokens, list)).map(file => [file.url ?? file.token, file])).values()];
-  const items = files.filter(isDocument).map(file => {
-    const title = String(file.name ?? '').trim() || (labels[kind] ?? '内部资料');
+  const files = new Map();
+  for (const entry of entries) if (!files.has(entry.file.url ?? entry.file.token)) files.set(entry.file.url ?? entry.file.token, entry);
+  const items = [...files.values()].filter(({ file }) => isDocument(file)).map(({ file, directory }) => {
+    const title = String(file.name ?? '').trim() || (labels[kind] ?? DEFAULT_MATERIAL_DIRECTORY);
     const common = { id: idFor(file.url), remoteOnly: true, direction: title, status: 'ready', createdAt: timestamp(file), publication: { status: 'published', url: file.url } };
     return kind === 'topic' ? {...common,topic:{question:title,sources:[],requirements:'',topicId:idFor(file.url).slice(6,14)+'-0000-4000-8000-'+createHash('sha256').update(file.url).digest('hex').slice(8,20)}} : kind === 'internal'
-      ? { ...common, internal: { directoryName, sourceType: 'url', source: file.url, sourceLabel: title }, publication: { ...common.publication, sourceTitle: title } }
+      ? { ...common, internal: { directoryName: directory, sourceType: 'url', source: file.url, sourceLabel: title }, publication: { ...common.publication, sourceTitle: title } }
       : { ...common, briefing: { kind, window: { display: '飞书历史报告 · 统计区间见文档' } } };
   });
   // Do not write a result fetched for an application/root that changed mid-request.
-  if (publicationCacheKey(service.feishuSettings(), service.binding?.applicationSnapshot?.(), kind, service.store.setting('internal-directory-name') ?? '内部资料') !== key)
+  if (publicationCacheKey(service.feishuSettings(), service.binding?.applicationSnapshot?.(), kind, configuredMaterialDirectory(service.store)) !== key)
     throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间飞书应用或目录已变化，请重新刷新', 409);
 
   const result = { items:items.filter(t=>!documentRemoved(service.store,root,app,t.publication?.url)), syncedAt: new Date().toISOString() };

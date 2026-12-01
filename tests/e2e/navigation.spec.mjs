@@ -1,0 +1,90 @@
+import { test, expect } from '@playwright/test';
+
+const workbenchNav = page => page.getByRole('navigation', { name: '研究空间' });
+const companyNav = page => workbenchNav(page).getByRole('list', { name: '公司调研' });
+const heading = (page, name) => page.getByRole('heading', { name, level: 1, exact: true });
+const companyViews = [
+  ['library', '全量信息库', /^全量信息库\s*\d+$/],
+  ['daily', '日报', '日报'],
+  ['weekly', '周报', '周报'],
+  ['analysis', '友商分析', /^友商分析\s*\d+$/],
+  ['internal', '其他资料', '其他资料'],
+];
+
+test('专题调研默认显示，公司调研子导航按顺序排列', async ({ page }) => {
+  await page.goto('/');
+  const nav = workbenchNav(page);
+  const topic = nav.getByRole('button', { name: '专题调研', exact: true });
+  const company = nav.getByRole('button', { name: '公司调研', exact: true });
+  const children = companyNav(page);
+  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['专题调研', '公司调研']);
+  await expect(children.getByRole('button')).toHaveText(companyViews.map(([, , name]) => name));
+  await expect(nav.getByText('历史 AI 任务', { exact: true })).toHaveCount(0);
+  await expect(topic).toHaveAttribute('aria-current', 'page');
+  await expect(company).not.toHaveAttribute('aria-current', /.+/);
+  await expect(heading(page, '专题调研')).toBeVisible();
+
+  await company.press('Enter');
+  await expect(heading(page, '全量信息库')).toBeVisible();
+  for (const [, title, name] of companyViews) {
+    const entry = children.getByRole('button', { name, exact: typeof name === 'string' });
+    await entry.click();
+    await expect(heading(page, title)).toBeVisible();
+    await expect(company).toHaveAttribute('aria-current', 'true');
+    await expect(entry).toHaveAttribute('aria-current', 'page');
+  }
+
+  const header = page.locator('.industry-top');
+  await expect(header.getByRole('button', { name: /^(绑定飞书|重新绑定)$/ })).toBeVisible();
+  await expect(header.getByRole('button', { name: '设置飞书根目录', exact: true })).toBeVisible();
+  await header.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
+  await topic.click();
+  await expect(heading(page, '专题调研')).toBeVisible();
+});
+
+test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息库中', async ({ page }) => {
+  for (const [view, title, name] of companyViews) {
+    await page.goto('/?view=' + view);
+    await expect(heading(page, title)).toBeVisible();
+    await expect(companyNav(page).getByRole('button', { name, exact: typeof name === 'string' })).toHaveAttribute('aria-current', 'page');
+  }
+  await page.goto('/?view=topic');
+  await expect(heading(page, '专题调研')).toBeVisible();
+  await page.goto('/?view=settings');
+  await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
+
+  await page.goto('/?view=history');
+  await expect(companyNav(page).getByRole('button', { name: /^全量信息库/ })).toHaveAttribute('aria-current', 'page');
+  const libraryTabs = page.getByRole('tablist', { name: '全量信息库视图' });
+  const history = libraryTabs.getByRole('tab', { name: '历史 AI 任务' });
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: '历史 AI 任务' })).toBeVisible();
+  await history.press('Home');
+  await expect(libraryTabs.getByRole('tab', { name: '公司档案' })).toBeFocused();
+  await expect(libraryTabs.getByRole('tab', { name: '公司档案' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('旧任务链接打开会话并返回相应视图', async ({ page }) => {
+  const id = '64670000-0000-4000-8000-000000000001';
+  const direction = '导航验收任务';
+  await page.route('**/api/tasks/' + id, route => route.fulfill({
+    json: { task: { id, direction, status: 'ready', createdAt: '2026-11-12T00:00:00Z' } },
+  }));
+  for (const [query, returnTitle] of [['', '全量信息库'], ['?view=history', '历史 AI 任务']]) {
+    await page.goto('/' + query + '#' + id + '/legacy');
+    await expect(heading(page, direction)).toBeVisible();
+    await page.getByRole('button', { name: '← 返回工作台', exact: true }).click();
+    await expect(heading(page, returnTitle)).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('');
+  }
+});
+
+test('窄屏仍可访问公司调研子导航', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const company = companyNav(page);
+  await company.getByRole('button', { name: '其他资料', exact: true }).click();
+  await expect(heading(page, '其他资料')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
