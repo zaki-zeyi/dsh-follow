@@ -1,6 +1,6 @@
 {
   "name": "dsh-industry-research",
-  "version": "0.13.37",
+  "version": "0.13.38",
   "private": true,
   "type": "module",
   "engines": {
@@ -79,5 +79,5 @@
     "docs"
   ],
   "main": "./plugin/index.mjs",
-  "description": "行研工作台：公司全量信息库、专题调研、日报周报、友商分析与宿主原生会话"
+  "description": "行研工作台：公司全量信息库、专题追踪、日报周报、友商分析与宿主原生会话"
 }

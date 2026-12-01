@@ -11,18 +11,19 @@ const companyViews = [
   ['internal', '其他资料', '其他资料'],
 ];
 
-test('专题调研默认显示，公司调研子导航按顺序排列', async ({ page }) => {
+test('专题追踪默认显示，公司调研子导航按顺序排列', async ({ page }) => {
   await page.goto('/');
   const nav = workbenchNav(page);
-  const topic = nav.getByRole('button', { name: '专题调研', exact: true });
+  const topic = nav.getByRole('button', { name: '专题追踪', exact: true });
   const company = nav.getByRole('button', { name: '公司调研', exact: true });
   const children = companyNav(page);
-  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['专题调研', '公司调研']);
+  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['专题追踪', '公司调研']);
   await expect(children.getByRole('button')).toHaveText(companyViews.map(([, , name]) => name));
   await expect(nav.getByText('历史 AI 任务', { exact: true })).toHaveCount(0);
   await expect(topic).toHaveAttribute('aria-current', 'page');
   await expect(company).not.toHaveAttribute('aria-current', /.+/);
-  await expect(heading(page, '专题调研')).toBeVisible();
+  await expect(heading(page, '专题追踪')).toBeVisible();
+  await expect(page.locator('.industry-top')).toContainText('行研工作台 / 专题追踪');
 
   await company.press('Enter');
   await expect(heading(page, '全量信息库')).toBeVisible();
@@ -40,7 +41,7 @@ test('专题调研默认显示，公司调研子导航按顺序排列', async ({
   await header.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
   await topic.click();
-  await expect(heading(page, '专题调研')).toBeVisible();
+  await expect(heading(page, '专题追踪')).toBeVisible();
 });
 
 test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息库中', async ({ page }) => {
@@ -50,7 +51,7 @@ test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息库中'
     await expect(companyNav(page).getByRole('button', { name, exact: typeof name === 'string' })).toHaveAttribute('aria-current', 'page');
   }
   await page.goto('/?view=topic');
-  await expect(heading(page, '专题调研')).toBeVisible();
+  await expect(heading(page, '专题追踪')).toBeVisible();
   await page.goto('/?view=settings');
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
 

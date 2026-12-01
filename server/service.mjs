@@ -74,7 +74,7 @@ export class ResearchService {
     if (key) { const prior = this.store.request(key); if (prior) { if (prior.input !== serialized) throw new ServiceError(409, '该请求标识已用于不同的任务'); return this.require(prior.task_id); } }
     if (data.internal?.workflowVersion === 1534) data.internal.research = { companies: [...new Set([...DEFAULT_COMPANIES, ...library(this.store, this.feishuSettings(), this.binding?.applicationSnapshot?.()).companies.map(c => c.name)])], dimensions: preferences(this.store).dimensions };
     const id = newId(); const now = new Date().toISOString(); const application = this.binding?.applicationSnapshot?.() ?? { mode: 'default' }; const root = this.feishuSettings(application);
-    if (data.topic && !this.cloudOnly) throw new ServiceError(409, '专题调研需要在 DSH 原生会话中运行，并将报告保存到飞书');
+    if (data.topic && !this.cloudOnly) throw new ServiceError(409, '专题追踪需要在 DSH 原生会话中运行，并将报告保存到飞书');
     if (data.analysis && !this.cloudOnly) throw new ServiceError(409, '友商分析需要在 DSH 原生会话中运行，并将报告保存到飞书');
     const sourceLibrary = data.analysis ? library(this.store, root, application) : null;
     if (data.analysis) {
@@ -203,7 +203,7 @@ export class ResearchService {
       t.publication.status = 'pending';
     } else {
       if (!['failed', 'interrupted'].includes(t.status)) throw new ServiceError(409, '当前任务不需要重试调研');
-      if (t.cloudOnly && !t.topicDigest) {
+      if (t.cloudOnly && !t.topicDigest && !t.topic) {
         const chosen = this.binding?.applicationSnapshot?.() ?? { mode: 'default' }, previous = t.feishuApp ?? { mode: 'default' };
         if (chosen.profile !== previous.profile || chosen.mode !== previous.mode || chosen.appId !== previous.appId) {
           if (t.runs.at(-1) && !t.runs.at(-1).feishuApp) t.runs.at(-1).feishuApp = previous;

@@ -1,5 +1,6 @@
 import { assertDocumentAvailable, assertCompanyWriteTargets } from './document-deletion-state.mjs';
-import { assertTopicAvailable, topicFolderKey, topicDocumentKey, topicDailyDocumentKey, legacyTopicFolderKey } from './topics.mjs';
+import { assertTopicAvailable, topicFolderRecord, topicTotalDocument, topicDailyDocumentKey } from './topics.mjs';
+import { topicTotalTitle } from './topic-defaults.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
 import {library,libraryNamespaceKey} from './industry.mjs';
 import {briefingKey} from './briefings.mjs';
@@ -134,7 +135,12 @@ export class CloudWrites {
     assertCompanyWriteTargets(s,t);
     if(t.briefing)t.briefingLibrary=s.store.setting(briefingKey(t))??{};
     if(t.internal)t.internalFolders=s.store.setting(internalFolderKey(t))??{};
-    if(t.topic){t.topicLibrary=s.store.setting(t.topic.workflowVersion===468?topicFolderKey(t):legacyTopicFolderKey(t))??{};t.topicDocument=s.store.setting(topicDocumentKey(t))??{};if(t.topic.window)t.topicDailyDocument=s.store.setting(topicDailyDocumentKey(t))??{};}
+    if(t.topic){
+      const folders=topicFolderRecord(s.store,t);
+      t.topicLibrary={...folders,totalTitle:topicTotalTitle(t.topic.question,folders.rootName)};
+      t.topicDocument=topicTotalDocument(s.store,t);
+      if(t.topic.window)t.topicDailyDocument=s.store.setting(topicDailyDocumentKey(t))??{};
+    }
     t.stage='research';s.save(t);
     return {leaseId:lock.leaseId,topicDailyDocument:t.topicDailyDocument,topicLibrary:t.topicLibrary,topicDocument:t.topicDocument,feishuRoot:t.feishuRoot,industryLibrary:t.industryLibrary,briefingLibrary:t.briefingLibrary,internalFolders:t.internalFolders,analysisIndex:t.analysisIndex};
   }
