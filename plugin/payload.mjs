@@ -6,7 +6,7 @@ import { startRuntime, dataIdentity } from '../server/runtime.mjs';
 import { PluginUpdates } from './updates.mjs';
 import { OfficialGitUpdates } from './official-update.mjs';
 export const name = 'dsh-industry-research';
-const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const { version, name: installedName } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 // Retain the existing storage namespace and health protocol for upgrades.
 export const inject = ['webServer', 'sessionController', 'permissionPresets', 'workspaceRegistry'];
 export async function connectRuntime(config = {}, host) {
@@ -50,7 +50,7 @@ export function apply(ctx, config = {}) {
     updates = new PluginUpdates(runtime.service, () => ctx.get?.('pluginManager'), version,
       { cacheDir: resolve(runtime.dataDir, 'updates'), slotUpdater: config.slotUpdater, background: false });
     official = new OfficialGitUpdates(runtime.service, () => ctx.get?.('pluginManager'), version,
-      { cacheDir: resolve(runtime.dataDir, 'updates') });
+      { cacheDir: resolve(runtime.dataDir, 'updates'), installedName });
     ctx.on?.('plugin-manager/update-state', progress => official.progress(progress));
     runtime.service.pluginUpdates = {
       token: updateToken,

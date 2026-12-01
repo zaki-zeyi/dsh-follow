@@ -125,8 +125,6 @@ jobs:
           $existingSource = gh release view "v$version" --repo '${{ github.repository }}' --json targetCommitish --jq .targetCommitish 2>$null
           if ($LASTEXITCODE -eq 0) {
             if ($existingSource -ne $release.sourceCommit) { throw 'Version already published from different source' }
-            node scripts/publish-dsh-plugin-index.mjs
-            if ($LASTEXITCODE -ne 0) { throw 'Existing release/index verification failed' }
             exit 0
           }
           Expand-Archive -LiteralPath "artifacts/$($release.zipFilename)" -DestinationPath artifacts
@@ -144,5 +142,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Public GitHub installation failed' }
           gh release create "v$version" artifacts/*.tgz artifacts/*desktop.zip artifacts/*.sha256 artifacts/plugin-release.json artifacts/update-manifest.json --target '${{ needs.prepare.outputs.sha }}' --title "v$version" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
-          node scripts/publish-dsh-plugin-index.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'DSH plugin index publication failed' }
+  npm:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-latest
+          path: artifacts
+      - name: Publish verified npm artifact with OIDC
+        run: node scripts/publish-npm.mjs
+  index:
+    needs: [prepare, npm]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/publish-dsh-plugin-index.mjs
