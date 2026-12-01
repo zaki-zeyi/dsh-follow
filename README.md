@@ -1,4 +1,4 @@
-# dsh-industry-research · 行研工作台
+# dsh-industry-research · 全网信息追踪平台
 
 0.13.28：修复直接使用 GitHub 仓库地址安装后缺少运行依赖的问题。发布流程同时验证源码 Git 安装和预构建安装包。
 
