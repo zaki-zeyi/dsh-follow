@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { startRuntime, dataIdentity } from '../server/runtime.mjs';
+import { PRODUCT_NAME } from '../server/product.mjs';
 import { PluginUpdates } from './updates.mjs';
 import { OfficialGitUpdates } from './official-update.mjs';
 export const name = 'dsh-industry-research';
@@ -18,7 +19,7 @@ export async function connectRuntime(config = {}, host) {
     try { const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) }); health = await response.json(); } catch {}
     if (health) {
       if (health.application !== 'industry-research' || health.dataIdentity !== dataIdentity(dataDir)) throw new Error(`端口 ${port} 已被其他服务或其他调研数据库占用`);
-      if (health.version !== version) throw new Error(`端口 ${port} 正在运行工作台 ${health.version ?? '未知版本'}，请先停止旧服务`);
+      if (health.version !== version) throw new Error(`端口 ${port} 正在运行${PRODUCT_NAME} ${health.version ?? '未知版本'}，请先停止旧服务`);
       if (host && config.mode !== 'demo' && health.transport !== 'dsh-native') throw new Error('已有调研服务不支持宿主原生会话，请停止旧服务后重新启用插件');
       return { url: `http://127.0.0.1:${port}`, dataDir, owned: false, close: async () => {} };
     }
@@ -103,7 +104,7 @@ export function apply(ctx, config = {}) {
       const task = runtime?.service?.require(id);
       if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
       res.end(JSON.stringify({ taskId: id, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, status: task.status, createdAt: task.createdAt, sources: task.sources, runCount: task.runs.length }));
-    } catch { res.statusCode = 409; res.end(JSON.stringify({ error: '无法打开任务的宿主原生会话，请在行研工作台检查状态' })); }
+    } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   } }));
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/industry-research/update', async handler(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');

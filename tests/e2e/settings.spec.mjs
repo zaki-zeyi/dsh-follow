@@ -2,12 +2,12 @@ import { test, expect } from '@playwright/test';
 import { createServer } from 'node:http';
 
 const workbench = 'http://127.0.0.1:3099';
-const frame = 'iframe[title="行研工作台"]';
+const frame = 'iframe[title="信息追踪平台"]';
 
 const hostedPage = test.extend({ embed: async ({ page }, use) => {
   let state;
   const server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`
-    <iframe title="行研工作台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=settings"></iframe>
+    <iframe title="信息追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=settings"></iframe>
     <script>
       window.actions = [];
       let state = ${JSON.stringify(state)};
@@ -39,6 +39,8 @@ hostedPage('设置中通过宿主检查和安装完整插件，并显示重启�
   const workbench = await embed({ runningVersion: '0.13.27', installedVersion: '0.13.27', version: '0.13.28', label: '更新到 0.13.28' });
   await expect(workbench.getByRole('tab', { name: '版本与更新' })).toHaveAttribute('aria-selected', 'true');
   await expect(workbench.getByLabel('版本信息')).toContainText('0.13.27');
+  await expect(workbench.getByText('当前运行的信息追踪平台版本')).toBeVisible();
+  await expect(workbench.getByRole('region', { name: '信息追踪平台官方 Git 更新' })).toBeVisible();
   await expect(workbench.getByRole('checkbox', { name: '空闲时自动更新' })).toHaveCount(0);
   await expect(workbench.getByRole('button', { name: '安装已校验版本' })).toHaveCount(0);
   await workbench.getByRole('button', { name: '重新检查' }).click();
@@ -69,7 +71,7 @@ test('独立打开工作台时仅显示版本与 DSH 更新说明，更新日志
   await expect(page.getByRole('button', { name: '平台日志', exact: true })).toHaveCount(0);
   await page.locator('.industry-top').getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('heading', { name: '设置', exact: true })).toHaveCount(0);
-  await expect(page.getByText('请在 DSH 中打开行研工作台以更新插件。')).toBeVisible();
+  await expect(page.getByText('请在 DSH 中打开信息追踪平台以更新插件。')).toBeVisible();
   await expect(page.getByRole('button', { name: '检查更新', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '平台日志' }).click();
   await page.getByRole('tab', { name: '更新日志' }).click();

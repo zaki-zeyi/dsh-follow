@@ -7,7 +7,7 @@ import { promptFor, executionPrompt } from '../server/report.mjs';
 
 test('AC-AGENT-01 新版默认 Prompt 包含飞书根目录，执行分离调研与保存', () => {
   const prompt = promptFor('芯片研究', 'web');
-  assert.match(prompt, /【全网】.*【芯片研究】/); assert.equal(prompt, '帮我在【全网】进行【芯片研究】的调研，整理成带数据来源的报告。报告上传到飞书云盘根目录【行研工作台】。');
+  assert.match(prompt, /【全网】.*【芯片研究】/); assert.equal(prompt, '帮我在【全网】进行【芯片研究】的调研，整理成带数据来源的报告。报告上传到飞书云盘根目录【信息追踪平台】。');
   const execution = executionPrompt({ prompt }); assert.match(execution, /自动发送独立保存指令/); assert.ok(!execution.includes('平台会在报告通过校验后保存飞书'));
 });
 

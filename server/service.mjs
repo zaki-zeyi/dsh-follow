@@ -8,6 +8,7 @@ import { analysisInputSchema, analysisLibrary, mergeAnalysisDelivery, missingAna
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { folderSettings, folderCacheKey } from './feishu-folder.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from './product.mjs';
 import { internalFolderKey, internalMaterialMetadataSchema, normalizeInternalDelivery } from './internal-materials.mjs';
 import { newId } from './store.mjs';
 import { promptFor, reportSchema } from './report.mjs';
@@ -25,15 +26,35 @@ export class ResearchService {
   event(id, type, data) { const e = this.store.event(id, type, data); this.bus.emit(id, e); return e; }
   save(task) { this.store.save(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
-    const settings = {
-      ...(this.store.setting('feishu') ?? { rootName: '行研工作台' }),
+    const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
       ...(application?.ownerOpenId ? { applicationOwnerOpenId: application.ownerOpenId } : {}),
     };
-    const cached = !settings.folderToken && this.store.setting(folderCacheKey(settings));
+    const configured = this.store.setting('feishu');
+    let settings = { ...(configured ?? { rootName: DEFAULT_FEISHU_ROOT_NAME }), ...scope };
+    let cached = !settings.folderToken && this.store.setting(folderCacheKey(settings));
+    if (!configured && !cached?.folderToken && !cached?.owner) {
+      const legacy = { rootName: LEGACY_FEISHU_ROOT_NAME, ...scope };
+      const previous = this.store.setting(folderCacheKey(legacy));
+      if (previous?.folderToken || previous?.owner) { settings = legacy; cached = previous; }
+    }
     return cached?.folderToken ? { ...settings, folderToken: cached.folderToken } : settings;
   }
   setFeishuSettings(input) { this.store.saveSetting('feishu', folderSettings(input)); return this.feishuSettings(); }
+  async discoverDefaultFeishuRoot() {
+    if (!this.directories?.findDefaultRoot || this.store.setting('feishu')) return;
+    const app = this.binding.applicationSnapshot();
+    const settings = this.feishuSettings(app);
+    if (settings.folderToken || settings.rootName !== DEFAULT_FEISHU_ROOT_NAME || this.store.setting(folderCacheKey(settings))?.owner) return;
+    const root = await this.directories.findDefaultRoot(app);
+    const currentApp = this.binding.applicationSnapshot();
+    if (['appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field])) {
+      throw new ServiceError(409, '飞书账号或应用已变化，请重新启动');
+    }
+    if (root && !this.store.setting('feishu') && !this.feishuSettings(app).folderToken) {
+      this.store.saveSetting(folderCacheKey({ ...settings, rootName: root.rootName }), { folderToken: root.folderToken });
+    }
+  }
   prepareCloudRoot(task) {
     if (task.feishuRoot.folderToken) return;
     const current = this.feishuSettings(task.feishuApp ?? { mode: 'default' });
@@ -54,6 +75,7 @@ export class ResearchService {
   async createAuthorized(input, key, metadata = {}) {
     if (this.updating) throw new ServiceError(503, '工作台正在切换版本，请稍后重试');
     const bound = this.cloudOnly ? await this.binding.requireBound() : null;
+    if (this.cloudOnly && !(key && this.store.request(key))) await this.discoverDefaultFeishuRoot();
     if (metadata.topicDigest && (this.topicDigest?.context().scope !== metadata.topicDigest.scope ||
       !bound?.openId || bound.openId !== metadata.digestOwner.openId || bound.appId !== metadata.digestOwner.appId)) {
       throw new ServiceError(409, '飞书账号或存储位置已变化，请重新打开汇总');

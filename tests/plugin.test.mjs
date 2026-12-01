@@ -65,15 +65,39 @@ test('桌面自定义协议的更新写操作使用随机令牌验证', async t 
   assert.equal(updated.body.automatic, false);
   assert.equal(updated.body.actionToken, initial.body.actionToken);
 });
-test('浏览器插件使用真实 dsh 模块协议，侧栏入口与主面板 key 对应', () => {
+test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会话标识', () => {
   let loaded;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
   assert.equal(loaded.id, 'dsh-industry-research');
   const client = loaded.factory(() => ({ createElement() {} }));
   const rows = []; client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
-  assert.equal(rows.find(r => r.options.name === 'main').options.key, rows.find(r => r.options.name === 'sidebar.panellist').options.id);
+  const panel = rows.find(r => r.options.name === 'main').options;
+  const sidebar = rows.find(r => r.options.name === 'sidebar.panellist').options;
+  assert.equal(panel.key, 'dsh-industry-research');
+  assert.equal(sidebar.id, panel.key);
+  assert.equal(sidebar.label, '信息追踪平台');
+  assert.deepEqual(Object.keys(panel.children), ['industry-research.session']);
 });
 
+test('PRD6533 宿主插件详情的 Git/npm 更新入口和服务展示新品牌', () => {
+  let loaded, state;
+  runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
+  const client = loaded.factory(() => ({
+    createElement(type, props, ...children) { return { type, props: props ?? {}, children }; },
+    useSyncExternalStore() { return state; },
+    useEffect() {},
+  }));
+  const slots = new Map();
+  client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { slots.set(options.name, component); } } });
+  for (const [name, channel, transport] of [['dsh-industry-research', 'git', 'Git'], ['@advance-lion/dsh-industry-research', 'registry', 'npm']]) {
+    state = { channel };
+    const render = slot => slots.get(slot)({ subject: { kind: 'bundle', pkg: { name } } }).type();
+    assert.equal(render('plugins.detail.actions').props['aria-label'], `信息追踪平台官方 ${transport} 更新`);
+    const section = render('plugins.detail.section');
+    assert.equal(section.props['aria-label'], '信息追踪平台更新服务');
+    assert.equal(section.children[0].children[0], '信息追踪平台更新');
+  }
+});
 
 test('无端口配置安装后自动启动，不依赖开发项目目录或固定端口', async t => {
   const runtime = await connectRuntime({ dataDir: temp(t), mode: 'demo' });
@@ -108,7 +132,12 @@ test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释
   const f = embeddedClientFixture(), data = { type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'embed-1' };
   await f.send(data, 'https://evil.example'); await f.send(data, undefined, {}); assert.equal(f.fetches, 0);
   await f.send(data); assert.equal(f.retained.length, 1); assert.equal(f.retained[0].id, 'host-native-session');
-  const tree = f.render(); assert.equal(tree.children[0].props.style.display, 'none'); assert.equal(tree.children.find(child => child?.props?.['aria-label'] === '行研工作台原生对话')?.props['aria-label'], '行研工作台原生对话');
+  const tree = f.render(), [iframe, conversation] = tree.children;
+  assert.equal(iframe.props.style.display, 'none');
+  assert.equal(iframe.props.title, '信息追踪平台');
+  assert.equal(conversation.props['aria-label'], '信息追踪平台原生对话');
+  const breadcrumb = conversation.children[0].children[0];
+  assert.equal(breadcrumb.children.find(child => child?.type === 'strong')?.children[0], '信息追踪平台');
   const buttons = []; const visit = node => { if (!node || typeof node !== 'object') return; if (node.type === 'button') buttons.push(node); for (const child of node.children ?? []) visit(child); }; visit(tree);
   buttons.find(x => x.children[0] === '调研报告').props.onClick();
   assert.equal(f.released.length, 1); assert.equal(f.render().children[0].props.style.display, 'block'); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report');
