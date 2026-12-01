@@ -6,7 +6,7 @@ import { installationManifest, npmInstallationManifest, validateDshPackageName }
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 
 test('发布前拦截 npm 接受而 DSH 官方安装器拒绝的包名', () => {
-  assert.equal(validateDshPackageName('orisung-dsh-industry-research'), 'orisung-dsh-industry-research');
+  assert.equal(validateDshPackageName('@advance-lion/dsh-industry-research'), '@advance-lion/dsh-industry-research');
   assert.equal(validateDshPackageName('@team/research'), '@team/research');
   for (const name of ['@hhh!!/dsh-industry-research', 'UPPERCASE', 'name@1.0.0', 'x'.repeat(215)]) {
     assert.throws(() => validateDshPackageName(name), /DSH official installer/);
@@ -15,7 +15,7 @@ test('发布前拦截 npm 接受而 DSH 官方安装器拒绝的包名', () => {
 
 test('npm 发布只改分发身份，不改变现有 Git 安装清单和运行依赖', () => {
   const npm = npmInstallationManifest(manifest);
-  assert.equal(npm.name, 'orisung-dsh-industry-research');
+  assert.equal(npm.name, '@advance-lion/dsh-industry-research');
   assert.equal(npm.private, undefined);
   assert.equal(npm.publishConfig.access, 'public');
   assert.deepEqual(npm.dependencies, manifest.dependencies);

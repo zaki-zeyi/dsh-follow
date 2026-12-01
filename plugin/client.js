@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
         unavailableReason: state.unavailableReason };
     }
     const updateButtonStyle = { border: '1px solid #d9dedb', borderRadius: 10, padding: '10px 16px', cursor: 'pointer', font: 'inherit' };
-    const ours = subject => subject?.kind === 'bundle' && ['dsh-industry-research', 'orisung-dsh-industry-research'].includes(subject.pkg.name);
+    const ours = subject => subject?.kind === 'bundle' && ['dsh-industry-research', '@advance-lion/dsh-industry-research'].includes(subject.pkg.name);
     function UpdateActions({ subject }) { return ours(subject) ? h(OwnUpdateActions) : null; }
     function OwnUpdateActions() {
       const state = useUpdates();

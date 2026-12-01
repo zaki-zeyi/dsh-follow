@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inspectNpmPublication, waitForNpmPublication } from '../scripts/npm-publication.mjs';
-const artifact = { name: 'orisung-dsh-industry-research', version: '1.2.3', integrity: 'sha512-verified' };
+const artifact = { name: '@advance-lion/dsh-industry-research', version: '1.2.3', integrity: 'sha512-verified' };
 const visible = () => new Response(JSON.stringify({ ...artifact, dist: { integrity: artifact.integrity } }));
 
 test('accepted npm publication waits through processing and verifies the exact artifact', async () => {
   const statuses = [404, 202, 404, 200], delays = [];
   await waitForNpmPublication(artifact, { request: async (url, options) => {
-    assert.equal(url, 'https://registry.npmjs.org/orisung-dsh-industry-research/1.2.3');
+    assert.equal(url, 'https://registry.npmjs.org/%40advance-lion%2Fdsh-industry-research/1.2.3');
     assert.equal(options.cache, 'no-store');
     const status = statuses.shift(); return status === 200 ? visible() : new Response(null, { status });
   }, sleep: async ms => delays.push(ms) });
