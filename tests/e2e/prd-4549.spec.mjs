@@ -2,20 +2,37 @@ import { test, expect } from '@playwright/test';
 
 test('PRD4549 存储位置设置目录并用于新任务，解析弹窗不恢复多余目录字段',async({page,request})=>{
  try {
-  await page.goto('/');await page.getByRole('button',{name:'内部资料',exact:true}).click();
+  await page.goto('/');await page.getByRole('button',{name:'其他资料',exact:true}).click();
   await page.getByRole('button',{name:'设置目录',exact:true}).click();
-  await page.getByLabel('内部资料目录名称').fill('访谈资料');
+  await page.getByLabel('其他资料目录名称').fill('访谈资料');
   await page.getByRole('button',{name:'保存目录',exact:true}).click();
   await expect(page.getByText('飞书云盘 / 行研工作台 / 访谈资料',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'解析内部资料',exact:true}).click();
+  await page.getByRole('button',{name:'解析其他资料',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【访谈资料】/);
-  await expect(dialog.getByLabel('内部资料目录名称')).toHaveCount(0);
+  await expect(dialog.getByLabel('其他资料目录名称')).toHaveCount(0);
   await page.screenshot({path:'artifacts/prd-4549-internal-directory.png',fullPage:true});
-  await page.getByRole('button',{name:'关闭内部资料解析'}).click();
-  await page.reload();await page.getByRole('button',{name:'内部资料',exact:true}).click();
+  await page.getByRole('button',{name:'关闭其他资料解析'}).click();
+  await page.reload();await page.getByRole('button',{name:'其他资料',exact:true}).click();
   await expect(page.getByText('飞书云盘 / 行研工作台 / 访谈资料',{exact:true})).toBeVisible();
- }finally{await request.put('/api/internal-materials/settings',{data:{directoryName:'内部资料'}});}
+ }finally{await request.put('/api/internal-materials/settings',{data:{directoryName:'其他资料'}});}
+});
+
+test('其他资料保留旧目录的历史卡片、目录名称和链接',async({page})=>{
+ const url='https://example.feishu.cn/docx/LegacyTranscript';const writes=[];
+ page.on('request',request=>{if(request.url().includes('/api/internal-materials')&&request.method()!=='GET')writes.push(request.url());});
+ await page.route(/\/api\/internal-materials(?:\?.*)?$/,route=>route.fulfill({json:{items:[{
+  id:'legacy-fixture',remoteOnly:true,direction:'历史访谈资料',status:'ready',
+  internal:{sourceType:'url',source:url,sourceLabel:'历史访谈资料',directoryName:'内部资料'},publication:{url},
+ }],syncedAt:new Date().toISOString()}}));
+ await page.goto('/?view=internal');
+ await expect(page.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',url);
+ await expect(page.getByText('目录：内部资料',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'设置目录'}).click();
+ await expect(page.getByRole('button',{name:/改名|搬迁/})).toHaveCount(0);
+ await page.getByRole('button',{name:'刷新',exact:true}).click();
+ await expect(page.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',url);
+ expect(writes).toEqual([]);
 });
 
 test('PRD4549 云端历史报告提供文档链接，无本机记录时不伪造会话',async({page})=>{

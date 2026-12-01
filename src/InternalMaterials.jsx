@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowUpRight, FileText, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
+import { DEFAULT_MATERIAL_DIRECTORY } from '../server/material-directory-names.mjs';
 
 async function api(path, options = {}) {
   const response = await fetch('/api/internal-materials' + path, {
@@ -37,7 +38,7 @@ function sourceHost(task) {
 
 // One shared store keyed by application, account, root and materials folder.
 export const internalMaterialsStore = createTabStore();
-const scopeKey = config => 'internal:' + (config?.publicationScope ?? '') + ':' + (config?.internalDirectoryName ?? '内部资料');
+const scopeKey = config => 'internal:' + (config?.publicationScope ?? '') + ':' + (config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY);
 const loaders = {
   cached: () => api(''),
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
@@ -49,6 +50,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
   const [directoryName, setDirectoryName] = useState('');
   const [savingDirectory, setSavingDirectory] = useState(false);
   const [error, setError] = useState('');
+  const configuredDirectory = config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY;
   const [reconciling,setReconciling]=useState(null),[deleting,setDeleting]=useState(null);
   const key = scopeKey(config);
   const state = useTabEntry(internalMaterialsStore, key, loaders);
@@ -83,24 +85,24 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
     || task.internal.source.toLowerCase().includes(query.toLowerCase()));
 
   return <section className="industry-content">
-    <p className="industry-eyebrow">INTERNAL INTELLIGENCE / 04</p>
+    <p className="industry-eyebrow">RESEARCH MATERIALS / 05</p>
     <div className="industry-heading">
-      <div><h1>内部资料</h1><p>生成可核验逐字稿和会议纪要，自动更新公司信息库。</p></div>
-      <button className="primary" onClick={onCreate}><FileText size={17}/>解析内部资料</button>
+      <div><h1>其他资料</h1><p>生成可核验逐字稿和会议纪要，自动更新公司信息库。</p></div>
+      <button className="primary" onClick={onCreate}><FileText size={17}/>解析其他资料</button>
     </div>
-    <StorageOverview path={'飞书云盘 / '+(config?.feishuRoot?.rootName??'行研工作台')+' / '+(config?.internalDirectoryName??'内部资料')} description="下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(config?.internalDirectoryName??'内部资料');setEditingDirectory(true);}}>设置目录</button>}>
+    <StorageOverview path={'飞书云盘 / '+(config?.feishuRoot?.rootName??'行研工作台')+' / '+configuredDirectory} description="下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
       {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>
-        <label>内部资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
-        <small>新任务使用此目录；历史任务保留原目录和文档。</small>
+        <label>其他资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
+        <small>只更新工作台的存储设置，不改名或移动已有飞书目录和文件。</small>
         <div><button className="primary" disabled={savingDirectory}>{savingDirectory ? '保存中…' : '保存目录'}</button> <button type="button" className="secondary" disabled={savingDirectory} onClick={() => setEditingDirectory(false)}>取消</button></div>
       </form>}
     </StorageOverview>
     <div className="industry-toolbar">
-      <label className="industry-search"><input aria-label="搜索内部资料" placeholder="搜索内部资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
+      <label className="industry-search"><input aria-label="搜索其他资料" placeholder="搜索其他资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>刷新</button>
     </div>
     {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button></div>}
-    {pending && <div className="industry-empty"><LoaderCircle className="spin"/>正在读取内部资料…</div>}
+    {pending && <div className="industry-empty"><LoaderCircle className="spin"/>正在读取其他资料…</div>}
     {items.length > 0 && <div className="industry-cards">{visible.map(task => <article className="industry-company" key={task.id} id={'task-card-'+task.id} tabIndex={-1}>
       <div className="company-top"><span className="company-monogram"><FileText size={18}/></span><span className={'task-status ' + task.status}>{statusLabel(task)}</span></div>
       <h2 title={sourceDisplay(task)}>{sourceDisplay(task)}</h2>
@@ -119,11 +121,11 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
         <button disabled={task.remoteOnly} title={task.remoteOnly ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task)}>AI 会话详情 ↗</button>
         {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
         {['failed', 'interrupted'].includes(task.status) && <button onClick={() => onRetry(task)}>重试</button>}
-        <button type="button" className="document-delete" aria-label={'删除内部资料：'+sourceDisplay(task)} title="删除内部资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
+        <button type="button" className="document-delete" aria-label={'删除其他资料：'+sourceDisplay(task)} title="删除其他资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
       </footer>
     </article>)}</div>}
     {!pending && items.length === 0 && <div className="industry-empty">
-      <FileText size={32}/><h2>{query ? '没有匹配的内部资料' : '从第一份录音或内部文档开始'}</h2>
+      <FileText size={32}/><h2>{query ? '没有匹配的其他资料' : '从第一份录音或内部文档开始'}</h2>
       <p>支持本地文件路径或网络链接；解析完成后保存飞书逐字稿及会议纪要。</p>
     </div>}
     {deleting&&<DocumentDeleteModal kind="internal" target={deleting.id} title={sourceDisplay(deleting)} scope={config?.documentScope} onClose={()=>setDeleting(null)} onRebind={()=>{setDeleting(null);onRebind?.();}} onDeleted={async()=>{const id=deleting.id;setDeleting(null);internalMaterialsStore.removeItem(key,id);await internalMaterialsStore.reload(key,loaders);}}/>}

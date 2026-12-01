@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
+import { defaultDigestPrompt as digestDefaultPrompt } from '../../server/topic-digest.mjs';
 
-const digestDefaultPrompt = '聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。【汇总规则】每个章节一个专题题目和摘要，附带每个日报链接。';
 test('FR05 专题调研创建、可编辑提示、续聊、独立日报与页签隔离',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'专题调研',exact:true}).click();
  await expect(page.getByRole('heading',{name:'专题调研',exact:true})).toBeVisible();

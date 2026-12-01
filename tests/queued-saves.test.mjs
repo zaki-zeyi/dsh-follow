@@ -8,6 +8,7 @@ import { briefingKey } from '../server/briefings.mjs';
 import { library, libraryKey, parseLibraryManifest } from '../server/industry.mjs';
 import { QueuedSaveDocuments, plainXml } from '../server/queued-save-documents.mjs';
 import { startRuntime } from '../server/runtime.mjs';
+import { defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { topicTask, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
@@ -171,7 +172,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     const retry = () => request('/retry-failed-dailies', 'POST', {scope});
     const card = async () => (await fetch(topicsApi)).json();
     const prompt = '请先比较两项结论，再聚合全部专题日报摘要。';
-    assert.equal((await card()).digestPrompt, '聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。【汇总规则】每个章节一个专题题目和摘要，附带每个日报链接。');
+    assert.equal((await card()).digestPrompt, defaultDigestPrompt);
     assert.equal((await createDigest('other-scope')).status,409);
     assert.equal((await settings('outdated-scope', prompt)).status,409);
     assert.deepEqual(await (await settings(scope, prompt)).json(), {prompt});

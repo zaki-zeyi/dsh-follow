@@ -17,6 +17,7 @@ import { existsSync, realpathSync, readFileSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import { ServiceError } from './service.mjs';
 import { prepareInternalMaterial, internalDirectorySchema } from './internal-materials.mjs';
+import { configuredMaterialDirectory } from './material-directory-names.mjs';
 import { traceMiddleware, traceFor, withTrace, traceActions } from './connection-trace.mjs';
 import { requireIdleBinding } from './binding-blockers.mjs';
 import { inspectLarkCli } from './lark-setup.mjs';
@@ -101,7 +102,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/industry/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(companyTaskInput(req.body), key)); } catch (e) { next(e); } });
   const publicationSync = createScopedSync();
   const indexSync = createScopedSync({ ttlMs: 0 });
-  const internalDirectory = () => service.store.setting('internal-directory-name') ?? '内部资料';
+  const internalDirectory = () => configuredMaterialDirectory(service.store);
   // One remote read per scope: a running scan is shared, and a result cached
   // less than 60s ago is reused unless the caller forces a refresh.
   async function syncPublications(kind, { force = false } = {}) {
@@ -248,14 +249,14 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     try {
       const { directoryName } = z.object({ directoryName: internalDirectorySchema }).strict().parse(req.body);
       service.store.saveSetting('internal-directory-name', directoryName);
-      res.json({ directoryName });
+      res.json({ directoryName: internalDirectory() });
     } catch (error) { next(error); }
   });
   app.post('/api/internal-materials', async (req, res, next) => {
     try {
       const key = req.headers['idempotency-key'];
       if (key) z.string().min(1).max(100).parse(key);
-      const input = prepareInternalMaterial({ directoryName: service.store.setting('internal-directory-name') ?? '内部资料', ...req.body });
+      const input = prepareInternalMaterial({ directoryName: internalDirectory(), ...req.body });
       const task = await service.createAuthorized(input, key);
       service.store.saveSetting('internal-directory-name', input.internal.directoryName);
       res.status(202).json(task);
@@ -329,7 +330,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       });
     }
   });
-  app.get('/api/config', (_req, res) => res.json({ mode: service.mode, documentScope:documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), nativeWorkspace: service.nativeSessions?.workspaceState?.() ?? null, cloudOnly: Boolean(service.cloudOnly), topicSelectionScope:JSON.stringify([service.binding?.applicationSnapshot?.(),service.feishuSettings().folderUrl??service.feishuSettings().rootName]), topicScope:topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), analysisAvailable: Boolean(service.cloudOnly), terminalAvailable: Boolean(service.terminals), nativeSessionAvailable: Boolean(service.nativeSessions), transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null, publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true, feishuTarget: service.feishuSettings().folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${service.feishuSettings().rootName}`, feishuRoot: service.feishuSettings(), internalDirectoryName: service.store.setting("internal-directory-name") ?? "内部资料", publicationScope: libraryKey(service.feishuSettings(), service.binding?.applicationSnapshot?.())+':'+(service.feishuSettings().folderToken??'') }));
+  app.get('/api/config', (_req, res) => res.json({ mode: service.mode, documentScope:documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), nativeWorkspace: service.nativeSessions?.workspaceState?.() ?? null, cloudOnly: Boolean(service.cloudOnly), topicSelectionScope:JSON.stringify([service.binding?.applicationSnapshot?.(),service.feishuSettings().folderUrl??service.feishuSettings().rootName]), topicScope:topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), analysisAvailable: Boolean(service.cloudOnly), terminalAvailable: Boolean(service.terminals), nativeSessionAvailable: Boolean(service.nativeSessions), transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null, publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true, feishuTarget: service.feishuSettings().folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${service.feishuSettings().rootName}`, feishuRoot: service.feishuSettings(), internalDirectoryName: internalDirectory(), publicationScope: libraryKey(service.feishuSettings(), service.binding?.applicationSnapshot?.())+':'+(service.feishuSettings().folderToken??'') }));
   app.get('/api/tasks/:id/agent-qr', (req, res, next) => { try {
     const t = service.require(req.params.id);
     if (t.publication.status !== 'awaiting_authorization' || !t.terminalId || !service.terminals) throw new ServiceError(404, '当前没有待扫描的授权二维码');
