@@ -79,7 +79,7 @@ test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会
   assert.deepEqual(Object.keys(panel.children), ['industry-research.session']);
 });
 
-test('PRD6533 宿主插件详情的 Git/npm 更新入口和服务展示新品牌', () => {
+test('PRD6533 宿主 Git 更新入口保留新品牌，main 不为 npm 包提供更新入口', () => {
   let loaded, state;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
   const client = loaded.factory(() => ({
@@ -89,13 +89,14 @@ test('PRD6533 宿主插件详情的 Git/npm 更新入口和服务展示新品牌
   }));
   const slots = new Map();
   client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { slots.set(options.name, component); } } });
-  for (const [name, channel, transport] of [['dsh-industry-research', 'git', 'Git'], ['@advance-lion/dsh-industry-research', 'registry', 'npm']]) {
-    state = { channel };
-    const render = slot => slots.get(slot)({ subject: { kind: 'bundle', pkg: { name } } }).type();
-    assert.equal(render('plugins.detail.actions').props['aria-label'], `信息追踪平台官方 ${transport} 更新`);
-    const section = render('plugins.detail.section');
-    assert.equal(section.props['aria-label'], '信息追踪平台更新服务');
-    assert.equal(section.children[0].children[0], '信息追踪平台更新');
+  state = {};
+  const render = slot => slots.get(slot)({ subject: { kind: 'bundle', pkg: { name: 'dsh-industry-research' } } }).type();
+  assert.equal(render('plugins.detail.actions').props['aria-label'], '信息追踪平台官方 Git 更新');
+  const section = render('plugins.detail.section');
+  assert.equal(section.props['aria-label'], '信息追踪平台更新服务');
+  assert.equal(section.children[0].children[0], '信息追踪平台更新');
+  for (const slot of ['plugins.detail.actions', 'plugins.detail.section']) {
+    assert.equal(slots.get(slot)({ subject: { kind: 'bundle', pkg: { name: '@advance-lion/dsh-industry-research' } } }), null);
   }
 });
 

@@ -31,23 +31,20 @@ test('DSH Discover gets the verified installer commit, not a branch, tag or sour
     source: { type: 'git', url: 'https://github.com/zaki-zeyi/dsh-industry-research', commit: installer } }]);
 });
 
-test('npm index is published only when its registry integrity matches the immutable release', () => {
-  const npm = { name: '@advance-lion/dsh-industry-research', version: '0.13.16', integrity: 'sha512-YWJjZA==' };
-  const f = fixture({ npm });
-  assert.throws(() => createDshPluginIndex(f.release, f.manifest, f.ref), /npm registry artifact/);
-  const published = { name: npm.name, version: npm.version, dist: { integrity: npm.integrity }, dsh: { bundle: { patch: 'patch.yml' } } };
-  const index = createDshPluginIndex(f.release, f.manifest, f.ref, published);
-  assert.equal(index.plugins.length, 2); assert.equal(index.plugins[0].versions[0].source.type, 'git');
-  assert.equal(index.plugins[1].name, npm.name); assert.equal(index.plugins[1].versions[0].source.type, 'npm');
-  assert.throws(() => createDshPluginIndex(f.release, f.manifest, f.ref, { ...published, dist: { integrity: 'sha512-other' } }), /npm registry artifact/);
-});
-
 test('drafts, prereleases, mutable releases and invalid publication dates cannot replace the index', () => {
   const { release, manifest, ref } = fixture();
   for (const invalid of [{ draft: true }, { prerelease: true }, { immutable: false },
     { tag_name: 'v0.13.16-rc.1' }, { published_at: null }]) {
     assert.throws(() => createDshPluginIndex({ ...release, ...invalid }, manifest, ref), /immutable stable/);
   }
+});
+
+test('main publishes only the Git entry even when an older release contains npm metadata', () => {
+  const { release, manifest, ref } = fixture({ npm: { name: '@advance-lion/dsh-industry-research', version: '0.13.16' } });
+  const index = createDshPluginIndex(release, manifest, ref);
+  assert.equal(index.plugins.length, 1);
+  assert.equal(index.plugins[0].name, 'dsh-industry-research');
+  assert.equal(index.plugins[0].versions[0].source.type, 'git');
 });
 
 test('a mismatched manifest, moved installer tag or unpinned commit cannot replace the index', () => {
