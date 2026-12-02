@@ -43,6 +43,23 @@ test('PRD580 公司删除只回收原公司文档，旧索引和旧回执不能�
  }finally{await f.close();}
 });
 
+test('PRD6771 公司回收接受新旧目录名，但只在已确认的实际目录删除',async()=>{
+ const f=await fixture();try{
+  f.files.Root.push(folder('全量信息','DifferentLibrary'));
+  f.files.DifferentLibrary=[doc('后摩智能','UnrelatedCompany')];
+  assert.equal((await f.preview('company',companyUrl)).documents[0].parent,'Library');
+  f.files.Root=f.files.Root.filter(item=>item.token!=='Library');
+  f.files.Root.push({name:'全量信息库',type:'shortcut',token:'Shortcut',shortcut_info:{target_type:'folder',target_token:'Library'}});
+  await assert.rejects(f.preview('company',companyUrl),e=>e.status===409&&/全量信息目录未确认/.test(e.message));
+  assert.equal(f.calls.length,0);
+  f.files.Root.push(folder('全量信息','Library'));
+  const plan=await f.preview('company',companyUrl);
+  assert.equal(plan.documents[0].parent,'Library');
+  assert.equal((await f.s.documentDeletions.remove('company',f.body(plan))).status,'deleted');
+  assert.ok(f.files.DifferentLibrary.some(file=>file.token==='UnrelatedCompany'));
+ }finally{await f.close();}
+});
+
 function reportTask(f,kind){
  const id=kind==='analysis'?'33333333-3333-4333-8333-333333333333':kind==='daily'?'44444444-4444-4444-8444-444444444444':'55555555-5555-4555-8555-555555555555';
  const token=kind==='analysis'?'AnalysisReport':kind==='daily'?'DailyReport':'WeeklyReport';

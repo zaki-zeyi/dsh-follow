@@ -4,7 +4,7 @@ async function waitReady(request, id) {
   await expect.poll(async () => (await (await request.get(`/api/tasks/${id}`)).json()).task.status, { timeout: 15000 }).toBe('ready');
 }
 
-test('友商分析：从全量信息库生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
+test('友商分析：从全量信息生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
   const created = await request.post('/api/industry/tasks', {
     data: { companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '' },
   });
@@ -24,7 +24,7 @@ test('友商分析：从全量信息库生成报告、浏览历史卡片并回�
   await dialog.getByRole('checkbox', { name: '光羽芯辰', exact: true }).check();
   await dialog.getByRole('group', { name: '对比维度' }).getByRole('button', { name: '清空', exact: true }).click();
   await dialog.getByRole('checkbox', { name: '技术路线', exact: true }).check();
-  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/对比报告里的数据必须严格来自【全量信息库】/);
+  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
   await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/自动保存到飞书根目录的【友商分析】中/);
   await dialog.getByRole('button', { name: '启动', exact: true }).click();
 

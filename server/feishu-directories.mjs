@@ -9,7 +9,8 @@ import { briefingKey, labelFor } from './briefings.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
 import { recordTrace } from './connection-trace.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
-import { preferredFolder } from './folder-identity.mjs';
+import { folderName, preferredFolder } from './folder-identity.mjs';
+import { ambiguousLibraryFolder, LIBRARY_DIRECTORY, LIBRARY_DIRECTORY_NAMES, selectLibraryFolder } from './library-directory-names.mjs';
 import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from './product.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 
@@ -64,41 +65,44 @@ export class FeishuDirectories {
     }
     return null;
   }
-  async folder(app, parent, name, signal, provenToken, acceptedNames = [name]) {
+  async folder(app, parent, name, signal, provenToken, acceptedNames = [name], selectExisting) {
     const key = keyFor(parent, name, app);
     signal?.throwIfAborted();
     const prior = this.pending.get(key);
     if (prior) {
       await prior.catch(() => {});
-      return this.folder(app, parent, name, signal, provenToken, acceptedNames);
+      return this.folder(app, parent, name, signal, provenToken, acceptedNames, selectExisting);
     }
-    const job = this.resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames);
+    const job = this.resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames, selectExisting);
     this.pending.set(key, job);
     try { return await job; }
     finally { this.pending.delete(key); }
   }
-  async resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames) {
-    const candidates = acceptedNames.map(label => {
-      const recordKey = keyFor(parent, label, app);
-      return { label, recordKey, cached: this.store.setting(recordKey) };
-    });
+  async resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames, selectExisting) {
+    const candidates = acceptedNames.map(label => ({ label, cached: this.store.setting(keyFor(parent, label, app)) }));
     signal?.throwIfAborted();
     // For a renamed feature the task's same-root snapshot wins over a cache
     // under either name; the snapshot does not prove the current title.
     if (provenToken && candidates.length > 1) return provenToken;
     // Only these parent-scoped records may bypass lookup, under either name.
-    const confirmed = candidates.find(candidate => candidate.cached?.token);
-    if (confirmed) return confirmed.cached.token;
+    const confirmed = candidates.filter(candidate => candidate.cached?.token);
+    if (selectExisting && new Set(confirmed.map(candidate => candidate.cached.token)).size > 1) throw ambiguousLibraryFolder();
+    if (confirmed.length) return confirmed[0].cached.token;
     if (provenToken) { this.store.saveSetting(key, { token: provenToken }); return provenToken; }
     const files = await this.list(app, parent);
     signal?.throwIfAborted();
-    for (const { label, recordKey } of candidates) {
-      const existing = uniqueFolder(files, label);
-      if (existing) {
-        const token = tokenOf(existing);
-        if (!token) throw failure('FOLDER_INVALID_RESPONSE', '飞书已有目录缺少 ID，未新建文件夹');
-        this.store.saveSetting(recordKey, { token }); return token;
-      }
+    let existing, existingName;
+    if (selectExisting) {
+      existing = selectExisting(files);
+      if (existing) existingName = folderName(existing.name);
+    } else for (const { label } of candidates) {
+      existing = uniqueFolder(files, label);
+      if (existing) { existingName = label; break; }
+    }
+    if (existing) {
+      const token = tokenOf(existing);
+      if (!token) throw failure('FOLDER_INVALID_RESPONSE', '飞书已有目录缺少 ID，未新建文件夹');
+      this.store.saveSetting(keyFor(parent, existingName, app), { token }); return token;
     }
     const unresolved = candidates.find(candidate => candidate.cached?.pending);
     if (unresolved) throw failure('FOLDER_CREATE_UNCONFIRMED', `【${unresolved.label}】上次创建结果尚未确认，请先在飞书核对；不会重复创建`);
@@ -158,7 +162,9 @@ export class FeishuDirectories {
     ) ? record[field] : undefined;
     if (task.industry || task.briefing || task.internal) {
       const current = library(store, root, app);
-      const token = await get(root.folderToken, '全量信息库', proven(current, 'folderToken', 'libraryFolderToken', () => true));
+      // library() only returns an index proven to this actual root token.
+      const token = await this.folder(app, root.folderToken, LIBRARY_DIRECTORY, signal,
+        current.folderToken, LIBRARY_DIRECTORY_NAMES, selectLibraryFolder);
       if (current.folderToken !== token || !current.manifestUrl) {
         await importLibrary(store, root, app, this.run, { command: this.command, rediscover: true, libraryFolderToken: token });
       }
