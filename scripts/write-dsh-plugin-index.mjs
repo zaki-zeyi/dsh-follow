@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { verifyRelease } from '../plugin/update-release.mjs';
 
 const name = 'dsh-industry-research';
 const repo = `zaki-zeyi/${name}`;
@@ -30,8 +31,17 @@ export function createDshPluginIndex(release, manifestBytes, installerRef) {
     throw new Error('The update manifest and published installer tag do not identify the same plugin version and commit');
   }
 
+  // Store only the public fields the updater verifies. This mirror remains
+  // readable from GitHub Raw when the anonymous REST API quota is exhausted.
+  verifyRelease(release, manifestBytes);
+  const verifiedRelease = { schema: 'dsh-industry-research/release-mirror/v1', manifest: manifestBytes.toString('utf8'),
+    release: { tag_name: release.tag_name, target_commitish: release.target_commitish, immutable: release.immutable,
+      draft: release.draft, prerelease: release.prerelease, published_at: release.published_at,
+      assets: release.assets.filter(item => [manifest.archiveName, 'update-manifest.json'].includes(item.name))
+        .map(({ name, size, digest, browser_download_url }) => ({ name, size, digest, browser_download_url })) } };
   return {
     format: 1,
+    verifiedRelease,
     title: { zh: '信息追踪平台', en: 'Information Tracking Platform' },
     plugins: [{
       name,

@@ -65,8 +65,9 @@ test('本地安装与官方更新互斥，重复点击不会发起第二次安�
   assert.equal(f.calls.length, 1);
 });
 
-test('同名 npm 包、其他 Git 仓库、浮动分支和本地来源不能进入官方 Git 更新', async t => {
-  for (const source of ['^1.0.0', 'https://github.com/PerryLink/dsh-industry-research.git#' + 'a'.repeat(40), `${repository}#release`, 'link:C:/plugin']) {
+test('同名 npm 包、其他 Git 仓库和本地来源不能进入官方 Git 更新', async t => {
+  for (const source of ['^1.0.0', 'https://github.com/PerryLink/dsh-industry-research.git#' + 'a'.repeat(40), 'link:C:/plugin',
+    'https://github.com/zaki-zeyi/dsh-industry-research-evil', `${repository}?url=evil`, `${repository}/other`]) {
     const f = fixture(t, { source });
     const status = await f.updater.snapshot();
     assert.equal(status.eligible, false);
@@ -74,6 +75,17 @@ test('同名 npm 包、其他 Git 仓库、浮动分支和本地来源不能进�
     f.updater.start('1.1.0'); await f.updater.work; assert.equal(f.calls.length, 0);
   }
   assert.equal(trustedGitSource('git+ssh://git@github.com/zaki-zeyi/dsh-industry-research.git#' + 'a'.repeat(40)), true);
+});
+
+test('本仓库的裸地址、分支和标签安装均可升级，更新目标仍固定到正式提交', async t => {
+  for (const source of ['github:zaki-zeyi/dsh-industry-research', repository, `${repository}#main`,
+    `${repository}#release`, `${repository}#v1.0.0`, 'git@github.com:zaki-zeyi/dsh-industry-research.git']) {
+    const f = fixture(t, { source });
+    assert.equal((await f.updater.snapshot()).eligible, true, source);
+    f.updater.start('1.1.0'); await f.updater.work;
+    assert.equal(f.updater.record().state, 'updated');
+    assert.equal(f.calls[0][2].spec, `${repository}#${'b'.repeat(40)}`);
+  }
 });
 
 test('不支持 Git 更新的宿主提示先升级 DSH', async t => {

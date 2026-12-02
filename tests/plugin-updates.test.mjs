@@ -55,10 +55,10 @@ function fixture({ changedDigest = false, changedArchive = false, busy = false, 
     version: nextVersion, sourceCommit, installCommit, installTag: `plugin-install-v${nextVersion}`,
     archiveName, archiveSize: archive.length, archiveSha256 });
   const digest = createHash('sha256').update(manifest).digest('hex');
-  const release = { tag_name: `v${oldRelease ? '0.13.6' : nextVersion}`, target_commitish: sourceCommit, immutable: !oldRelease,
+  const release = { tag_name: `v${oldRelease ? '0.13.6' : nextVersion}`, target_commitish: sourceCommit, immutable: !oldRelease, draft: false, prerelease: false,
     published_at: '2026-11-20T00:00:00Z',
     assets: oldRelease ? [] : [{ name: 'update-manifest.json', digest: `sha256:${changedDigest ? 'd'.repeat(64) : digest}`,
-      browser_download_url: 'https://github.com/example/update-manifest.json' },
+      browser_download_url: `https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v${nextVersion}/update-manifest.json` },
     { name: archiveName, size: archive.length, digest: `sha256:${archiveSha256}`, browser_download_url: archiveUrl }] };
   const requests = [];
   const request = async url => {
