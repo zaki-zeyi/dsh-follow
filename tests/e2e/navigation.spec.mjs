@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 const workbenchNav = page => page.getByRole('navigation', { name: '研究空间' });
-const companyNav = page => workbenchNav(page).getByRole('list', { name: '公司调研' });
+const companyNav = page => workbenchNav(page).getByRole('list', { name: '公司追踪' });
 const heading = (page, name) => page.getByRole('heading', { name, level: 1, exact: true });
 const companyViews = [
   ['library', '全量信息库', /^全量信息库\s*\d+$/],
@@ -11,19 +11,21 @@ const companyViews = [
   ['internal', '其他资料', '其他资料'],
 ];
 
-test('专题追踪默认显示，公司调研子导航按顺序排列', async ({ page }) => {
+test('专题追踪默认显示，公司追踪子导航按顺序排列', async ({ page }) => {
   await page.goto('/');
+  await expect(page).toHaveTitle('信息追踪平台');
+  await expect(page.locator('.industry-brand')).toContainText('信息追踪平台');
   const nav = workbenchNav(page);
   const topic = nav.getByRole('button', { name: '专题追踪', exact: true });
-  const company = nav.getByRole('button', { name: '公司调研', exact: true });
+  const company = nav.getByRole('button', { name: '公司追踪', exact: true });
   const children = companyNav(page);
-  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['专题追踪', '公司调研']);
+  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['专题追踪', '公司追踪']);
   await expect(children.getByRole('button')).toHaveText(companyViews.map(([, , name]) => name));
   await expect(nav.getByText('历史 AI 任务', { exact: true })).toHaveCount(0);
   await expect(topic).toHaveAttribute('aria-current', 'page');
   await expect(company).not.toHaveAttribute('aria-current', /.+/);
   await expect(heading(page, '专题追踪')).toBeVisible();
-  await expect(page.locator('.industry-top')).toContainText('行研工作台 / 专题追踪');
+  await expect(page.locator('.industry-top')).toContainText('信息追踪平台 / 专题追踪');
 
   await company.press('Enter');
   await expect(heading(page, '全量信息库')).toBeVisible();
@@ -42,6 +44,30 @@ test('专题追踪默认显示，公司调研子导航按顺序排列', async ({
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
   await topic.click();
   await expect(heading(page, '专题追踪')).toBeVisible();
+});
+
+test('全量信息库空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
+  let feishuRoot = null;
+  await page.route('**/api/config', route => route.fulfill({ json: { feishuRoot } }));
+  await page.route('**/api/industry/library*', route => route.fulfill({ json: { companies: [] } }));
+  await page.goto('/?view=library');
+  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 全量信息库', { exact: true })).toBeVisible();
+  await page.locator('.industry-empty').getByRole('button', { name: '启动公司追踪', exact: true }).click();
+  const tracking = page.getByRole('dialog', { name: '启动公司追踪', exact: true });
+  await expect(tracking).toBeVisible();
+  await tracking.getByRole('button', { name: '关闭调研配置' }).click();
+
+  const openRootSettings = () => page.getByRole('button', { name: '设置飞书根目录', exact: true }).click();
+  const rootSettings = page.getByRole('dialog', { name: '设置飞书根目录', exact: true });
+  await openRootSettings();
+  await expect(rootSettings.getByLabel('根目录名字')).toHaveValue('信息追踪平台');
+  await expect(rootSettings.getByText(/^默认“信息追踪平台”/)).toBeVisible();
+
+  feishuRoot = { rootName: '行研工作台' };
+  await page.reload();
+  await expect(page.getByText('飞书云盘 / 行研工作台 / 全量信息库', { exact: true })).toBeVisible();
+  await openRootSettings();
+  await expect(rootSettings.getByLabel('根目录名字')).toHaveValue('行研工作台');
 });
 
 test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息库中', async ({ page }) => {
@@ -81,7 +107,7 @@ test('旧任务链接打开会话并返回相应视图', async ({ page }) => {
   }
 });
 
-test('窄屏仍可访问公司调研子导航', async ({ page }) => {
+test('窄屏仍可访问公司追踪子导航', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   const company = companyNav(page);

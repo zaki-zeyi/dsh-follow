@@ -9,6 +9,7 @@ import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlin
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packageIndex = process.argv.indexOf('--package-root');
 const packageRoot = packageIndex < 0 ? root : resolve(process.argv[packageIndex + 1]);
@@ -69,7 +70,7 @@ if(args.includes('+create')){
  const doc=fromUrl('--url');doc.title=arg('--title');save(doc);value({});
 }else if(args.includes('files')&&args.includes('list')){
  const parent=args[args.indexOf('--folder-token')+1]??'';
- const files=parent==='autoFolder123'?[{name:'全量信息库',type:'folder',token:'industryNativeFolder'},{name:'日报',type:'folder',token:'nativeDailyFolder'}]:parent==='industryNativeFolder'||parent==='nativeDailyFolder'?[]:[{name:'行研工作台',type:'folder',token:'autoFolder123'}];
+ const files=parent==='autoFolder123'?[{name:'全量信息库',type:'folder',token:'industryNativeFolder'},{name:'日报',type:'folder',token:'nativeDailyFolder'}]:parent==='industryNativeFolder'||parent==='nativeDailyFolder'?[]:[{name:${JSON.stringify(DEFAULT_FEISHU_ROOT_NAME)},type:'folder',token:'autoFolder123'}];
  const docs=fs.readdirSync(cloud).filter(name=>name.endsWith('.json')).map(name=>read(name.slice(0,-5))).filter(doc=>doc.parent===parent);
  value({files:[...files,...docs.map(doc=>({name:doc.title,token:doc.document_id,type:'docx',url:docUrl(doc.document_id)}))],has_more:false});
 }else if(args[0]==='profile'){
@@ -139,7 +140,9 @@ const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
 try {
   const status = await until(async () => { try { const s = await (await fetch(`${hostURL}/industry-research/status`)).json(); if (s.state === 'error') throw new Error(s.message); return s.state === 'ready' && s; } catch (e) { if (e.message.includes('fetch failed') || e instanceof SyntaxError) return; throw e; } });
-  assert.equal((await (await fetch(`${status.url}/api/config`)).json()).nativeSessionAvailable, true);
+  const config = await (await fetch(`${status.url}/api/config`)).json();
+  assert.equal(config.nativeSessionAvailable, true);
+  assert.equal(config.feishuRoot.rootName, '信息追踪平台');
   const configured = await fetch(`${status.url}/api/feishu-application`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'custom', appId: 'cli_nativeCustom123', appSecret: 'fake-acceptance-secret' }) }); assert.equal(configured.status, 200); assert.ok(!(await configured.text()).includes('fake-acceptance-secret'));
   const response = await fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) }); assert.equal(response.status, 202); const created = await response.json();
   const task = await until(async () => { const t = (await (await fetch(`${status.url}/api/tasks/${created.id}`)).json()).task; if (t.status === 'failed') throw new Error(t.error); return t.status === 'ready' && t.publication.status === 'published' && t; });
@@ -191,21 +194,21 @@ try {
     let blockStartup = true; await page.route('**/industry-research/status', route => blockStartup ? new Promise(() => {}) : route.continue());
     await page.goto(launchURL);
     const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true }); try { await preview.waitFor({ state: 'visible', timeout: 5000 }); await preview.click(); } catch {}
-    await page.getByRole('button', { name: '行研工作台', exact: true }).click({ timeout: 25000 });
-    await page.getByRole('alert').filter({ hasText: '连接宿主超时' }).waitFor({ timeout: 12000 }); blockStartup = false; await page.getByRole('button', { name: '重新连接工作台', exact: true }).click();
-    const workbench = page.frameLocator('iframe[title="行研工作台"]');
+    await page.getByRole('button', { name: '信息追踪平台', exact: true }).click({ timeout: 25000 });
+    await page.getByRole('alert').filter({ hasText: '连接宿主超时' }).waitFor({ timeout: 12000 }); blockStartup = false; await page.getByRole('button', { name: '重新连接信息追踪平台', exact: true }).click();
+    const workbench = page.frameLocator('iframe[title="信息追踪平台"]');
     await workbench.getByRole('button', { name: /^全量信息库/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
     const card = workbench.locator('#task-card-' + task.id);
     await card.getByRole('button', { name: /继续会话/ }).click();
-    await page.getByRole('region', { name: '行研工作台原生对话' }).waitFor();
+    await page.getByRole('region', { name: '信息追踪平台原生对话', exact: true }).waitFor();
     await page.locator('[contenteditable="true"]').last().waitFor();
     assert.equal(await page.getByRole('button', { name: '调研报告', exact: true }).count(), 0);
     await page.getByRole('link', { name: '打开飞书报告', exact: true }).waitFor();
     await page.locator('[contenteditable="true"]').last().fill('针对这份报告补充解释，不重新调研。');
     await page.locator('[contenteditable="true"]').last().press('Enter'); await until(() => followUpObserved);
     mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({ path: resolve(root, 'artifacts/embedded-native-chat.png'), fullPage: true });
-    await page.getByRole('region', { name: '行研工作台原生对话' }).getByRole('button', { name: '返回', exact: true }).click();
+    await page.getByRole('region', { name: '信息追踪平台原生对话', exact: true }).getByRole('button', { name: '返回', exact: true }).click();
     await workbench.getByRole('button', { name: /^全量信息库/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click(); await card.waitFor(); await workbench.getByRole('button', { name: /^全量信息库/ }).click(); await workbench.getByRole('link', { name: '后摩智能' }).waitFor();
     const after = (await (await fetch(`${status.url}/api/tasks/${task.id}`)).json()).task;

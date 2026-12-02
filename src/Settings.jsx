@@ -39,12 +39,12 @@ function VersionSettings() {
   }, [origin, requestId]);
   return <div className="settings-version">
     <section className="settings-card" aria-label="版本信息">
-      <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的行研工作台版本</p></div><ShieldCheck size={22}/></div>
+      <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的信息追踪平台版本</p></div><ShieldCheck size={22}/></div>
       <div className="settings-version-number">{update?.runningVersion ?? runningVersion ?? '—'}</div>
       {update?.installedVersion && <p>DSH 安装版本：{update.installedVersion}</p>}
       {update?.checkedAt && <p>上次检查：{new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(update.checkedAt))}</p>}
     </section>
-    <section className="settings-card" aria-label="行研工作台官方 Git 更新">
+    <section className="settings-card" aria-label="信息追踪平台官方 Git 更新">
       <div className="settings-card-heading"><div><h2>DSH 官方更新</h2><p>与插件详情页使用同一更新方式，在线安装完整插件。</p></div><Download size={22}/></div>
       {update ? <>
         <div className="settings-actions"><button className="primary" disabled={update.busy || !update.runningVersion} onClick={() => send(update.version ? 'install' : 'check', update.version)}><RefreshCw size={16}/>{update.label}</button>
@@ -53,7 +53,7 @@ function VersionSettings() {
         {update.operation && <p role="status">{update.operation}</p>}
         {!update.version && !update.busy && !update.error && !update.unavailableReason && update.checkedAt && <p role="status">当前没有可用更新</p>}
         {update.error && <p className="settings-error" role="alert">{update.error}</p>}
-      </> : <p role="status">{!origin ? '请在 DSH 中打开行研工作台以更新插件。' : timedOut ? '无法连接宿主更新服务，请重新打开设置，或在 DSH 插件详情页检查更新。' : '正在连接宿主更新服务…'}</p>}
+      </> : <p role="status">{!origin ? '请在 DSH 中打开信息追踪平台以更新插件。' : timedOut ? '无法连接宿主更新服务，请重新打开设置，或在 DSH 插件详情页检查更新。' : '正在连接宿主更新服务…'}</p>}
     </section>
   </div>;
 }

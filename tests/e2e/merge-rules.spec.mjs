@@ -2,10 +2,10 @@ import { test, expect } from '@playwright/test';
 
 test('迁移后的PRD：日报周报和其他资料弹窗展示完整合并规则，仍可编辑研究要求',async({page})=>{
   await page.goto('/');
-  for(const label of ['日报','周报']){
+  for(const [label, actions] of [['日报', ['手动每日追踪', '定时每日追踪']], ['周报', ['手动生成周报', '定时生成周报']]]){
     await page.getByRole('button',{name:label,exact:true}).click();
-    for(const mode of ['手动','定时']){
-      await page.getByRole('button',{name:mode+'生成'+label,exact:true}).click();
+    for(const action of actions){
+      await page.getByRole('button',{name:action,exact:true}).click();
       const dialog=page.getByRole('dialog'),prompt=dialog.getByLabel('任务 Prompt',{exact:false});
       await expect(prompt).toHaveValue(/【全量信息库合并规则】/);
       await expect(prompt).toHaveValue(/重复、补充、状态更新、冲突、新增/);

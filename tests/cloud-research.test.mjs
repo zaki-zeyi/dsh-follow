@@ -23,7 +23,7 @@ test('PRD1907 API绑定前拒绝新调研，绑定后仅交付飞书链接且无
   assert.equal(done.report,null);assert.deepEqual(done.reports,[]);assert.equal(done.draft,'');assert.equal(done.localPublication,undefined);assert.equal(done.publication.url,'https://example.feishu.cn/docx/cloudReport123');assert.equal(done.runs.length,1);
   assert.equal(f.service.store.db.prepare('SELECT count(*) AS n FROM demo_documents').get().n,0);
   const meta=f.service.nativeSessions.get(done.terminalId),files=readdirSync(meta.cwd); assert.equal(meta.reportPath,undefined);assert.ok(files.every(n=>!/report.*\.(json|md)$/.test(n)));
-  const prompt=readFileSync(meta.promptPath,'utf8');assert.match(prompt,/禁止 @本地报告文件/);assert.match(prompt,/stdin/);assert.match(prompt,/行研工作台/);
+  const prompt=readFileSync(meta.promptPath,'utf8');assert.match(prompt,/禁止 @本地报告文件/);assert.match(prompt,/stdin/);assert.match(prompt,/信息追踪平台/);
   const api=await(await fetch(f.url+'/api/tasks/'+task.id)).json();assert.equal(api.task.report,null);assert.deepEqual(api.events,[]);
   assert.equal((await fetch(f.url+'/api/local/documents/anything')).status,410);
   await f.service.nativeSessions.send(done.terminalId,'继续回答方法问题');assert.equal(f.host.created,1);
@@ -53,7 +53,7 @@ test('PRD1915 默认目录首次创建回传ID，后续任务复用并持久化'
   assert.equal(f.service.feishuSettings().folderToken,'autoFolder123');
   const second=await f.service.createAuthorized({direction:'默认复用目录'});await until(()=>f.service.store.get(second.id).status==='ready');
   const t=f.service.store.get(second.id),prompt=readFileSync(f.service.nativeSessions.get(t.terminalId).promptPath,'utf8');assert.match(prompt,/目标文件夹 ID：autoFolder123/);assert.match(prompt,/不新建目录/);
-  const {Store}=await import('../server/store.mjs'),{folderCacheKey}=await import('../server/feishu-folder.mjs');const reopened=new Store(resolve(f.dir,'research.sqlite'));try{assert.equal(reopened.setting(folderCacheKey({rootName:'行研工作台'})).folderToken,'autoFolder123');}finally{reopened.close();}
+  const {Store}=await import('../server/store.mjs'),{folderCacheKey}=await import('../server/feishu-folder.mjs');const reopened=new Store(resolve(f.dir,'research.sqlite'));try{assert.equal(reopened.setting(folderCacheKey({rootName:'信息追踪平台'})).folderToken,'autoFolder123');}finally{reopened.close();}
  }finally{await f.close();}
 });
 test('PRD1915 创建结果不确定时不由其他任务重复建目录，补链接后可重试',async()=>{
@@ -61,7 +61,7 @@ test('PRD1915 创建结果不确定时不由其他任务重复建目录，补链
   f.setBound(true);const a=await f.service.createAuthorized({direction:'创建未确认'});await until(()=>f.service.store.get(a.id).status==='failed');await until(()=>!f.service.active.size);
   const b=await f.service.createAuthorized({direction:'防止重复创建'});await until(()=>f.service.store.get(b.id).status==='failed');await until(()=>!f.service.active.size);
   assert.match(f.service.store.get(b.id).error,/提供已有文件夹链接/);assert.equal(f.host.created,1);
-  f.service.setFeishuSettings({rootName:'行研工作台',folderUrl:'https://tenant.feishu.cn/drive/folder/recoveredFolder123'});
+  f.service.setFeishuSettings({rootName:'信息追踪平台',folderUrl:'https://tenant.feishu.cn/drive/folder/recoveredFolder123'});
   f.service.retry(b.id,'research');await until(()=>f.service.store.get(b.id).runs.length===2&&f.service.store.get(b.id).status==='failed');
   const t=f.service.store.get(b.id),p=readFileSync(f.service.nativeSessions.get(t.terminalId).promptPath,'utf8');assert.match(p,/目标文件夹 ID：recoveredFolder123/);assert.equal(f.host.created,2);
  }finally{await f.close();}

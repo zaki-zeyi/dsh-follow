@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { Store } from '../server/store.mjs';
 import { fixture } from './helpers.mjs';
 import { createApp } from '../server/app.mjs';
+import { folderCacheKey } from '../server/feishu-folder.mjs';
+import { FeishuDirectories } from '../server/feishu-directories.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from '../server/product.mjs';
 
 test('PRD1742 飞书根目录默认值、校验、持久化和本机 API', async () => {
   const f = fixture(); const server = createApp(f.service).listen(0, '127.0.0.1'); await new Promise(r => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    assert.deepEqual(await (await fetch(`${base}/api/feishu-settings`)).json(), { rootName: '行研工作台' });
+    assert.deepEqual(await (await fetch(`${base}/api/feishu-settings`)).json(), { rootName: '信息追踪平台' });
     for (const body of [{ rootName: ' ' }, { rootName: 'a\nb' }, { rootName: 'a'.repeat(101) }, { rootName: '目录', token: 'not-allowed' }]) {
       assert.equal((await fetch(`${base}/api/feishu-settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 400);
     }
@@ -19,6 +22,78 @@ test('PRD1742 飞书根目录默认值、校验、持久化和本机 API', async
     const blocked = await fetch(`${base}/api/feishu-settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' }, body: JSON.stringify({ rootName: '恶意修改' }) });
     assert.equal(blocked.status, 403); assert.equal(f.service.feishuSettings().rootName, '行业研究');
   } finally { server.closeAllConnections(); await new Promise(r => server.close(r)); await f.close(); }
+});
+
+test('升级后按应用、账号复用旧默认目录缓存，不改名或重写配置', async () => {
+  const f = fixture();
+  try {
+    const app = { profile: 'legacy-profile', ownerOpenId: 'ou_legacy' };
+    const legacy = { rootName: LEGACY_FEISHU_ROOT_NAME, applicationProfile: app.profile, applicationOwnerOpenId: app.ownerOpenId };
+    const cache = folderCacheKey(legacy);
+    f.store.saveSetting(cache, { owner: 'prior-task' });
+    assert.deepEqual(f.service.feishuSettings(app), legacy);
+    f.store.saveSetting(cache, { folderToken: 'ExistingRoot' });
+    assert.deepEqual(f.service.feishuSettings(app), { ...legacy, folderToken: 'ExistingRoot' });
+    assert.equal(f.store.setting('feishu'), null);
+    assert.equal(f.service.feishuSettings({ ...app, ownerOpenId: 'ou_other' }).rootName, DEFAULT_FEISHU_ROOT_NAME);
+    const folderUrl = 'https://tenant.feishu.cn/drive/folder/SelectedRoot';
+    f.service.setFeishuSettings({ rootName: LEGACY_FEISHU_ROOT_NAME, folderUrl });
+    assert.deepEqual(f.service.feishuSettings(app), { ...legacy, folderUrl, folderToken: 'SelectedRoot' });
+  } finally { await f.close(); }
+});
+
+function defaultRootFixture(files) {
+  const f = fixture(), calls = [];
+  f.service.cloudOnly = true;
+  f.service.binding = { async requireBound() { return {}; }, applicationSnapshot: () => ({ mode: 'default' }) };
+  f.service.enqueue = () => {};
+  f.service.directories = new FeishuDirectories(f.store, { run: async (_command, args) => {
+    calls.push(args);
+    if (args[1] === 'files') return { stdout: JSON.stringify(files instanceof Error ? { ok: false, code: 'forbidden' } : { ok: true, data: { files, has_more: false } }) };
+    assert.equal(args[1], '+create-folder');
+    return { stdout: JSON.stringify({ ok: true, data: { token: 'CreatedRoot' } }) };
+  }});
+  return { ...f, calls };
+}
+
+test('未配置名称时保留已存在的旧飞书根目录，即使新名字也存在', async () => {
+  const f = defaultRootFixture([
+    { name: DEFAULT_FEISHU_ROOT_NAME, type: 'folder', token: 'OtherRoot' },
+    { name: LEGACY_FEISHU_ROOT_NAME, type: 'folder', token: 'ExistingRoot' },
+  ]);
+  try {
+    const task = await f.service.createAuthorized({ direction: '复用既有目录' });
+    assert.deepEqual(task.feishuRoot, { rootName: LEGACY_FEISHU_ROOT_NAME, folderToken: 'ExistingRoot' });
+    assert.deepEqual(f.service.feishuSettings(), task.feishuRoot);
+    await f.service.directories.prepare(task);
+    await f.service.createAuthorized({ direction: '核对后续复用' });
+    assert.deepEqual(f.calls.map(args => args.slice(0, 3)), [['drive', 'files', 'list']]);
+    assert.equal(f.store.setting('feishu'), null);
+  } finally { await f.close(); }
+});
+
+test('没有既有根目录才按新默认名称创建；查询失败不创建，指定链接不查询', async () => {
+  const fresh = defaultRootFixture([]);
+  try {
+    const task = await fresh.service.createAuthorized({ direction: '新建默认目录' });
+    assert.equal(task.feishuRoot.rootName, DEFAULT_FEISHU_ROOT_NAME);
+    assert.equal(fresh.calls.length, 1);
+    await fresh.service.directories.prepare(task);
+    assert.equal(task.feishuRoot.folderToken, 'CreatedRoot');
+    const creates = fresh.calls.filter(args => args[1] === '+create-folder');
+    assert.equal(creates.length, 1);
+    assert.equal(creates[0][creates[0].indexOf('--name') + 1], DEFAULT_FEISHU_ROOT_NAME);
+  } finally { await fresh.close(); }
+  const denied = defaultRootFixture(new Error('no directory permission'));
+  try {
+    await assert.rejects(denied.service.createAuthorized({ direction: '目录查询失败' }));
+    assert.equal(denied.store.list().length, 0);
+    assert.deepEqual(denied.calls.map(args => args.slice(0, 3)), [['drive', 'files', 'list']]);
+    denied.service.setFeishuSettings({ folderUrl: 'https://tenant.feishu.cn/drive/folder/SelectedRoot' });
+    const task = await denied.service.createAuthorized({ direction: '直接使用已选目录' });
+    assert.equal(task.feishuRoot.folderToken, 'SelectedRoot');
+    assert.equal(denied.calls.length, 1);
+  } finally { await denied.close(); }
 });
 
 test('PRD1915 文件夹链接解析、安全校验、持久化与任务目录快照', async () => {

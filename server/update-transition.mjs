@@ -3,7 +3,7 @@
 export function updateTransitionPage(checking) {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>正在更新行研工作台</title>
+<title>正在更新信息追踪平台</title>
 <style>
 body{margin:0;background:#f7f8f5;color:#20382c;font:16px/1.7 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
 main{max-width:520px;margin:24px;padding:36px;background:white;border:1px solid #dce4da;border-radius:16px}
