@@ -1,5 +1,31 @@
 {
   "format": 1,
+  "verifiedRelease": {
+    "schema": "dsh-industry-research/release-mirror/v1",
+    "manifest": "{\n  \"schema\": \"dsh-industry-research/update/v1\",\n  \"name\": \"dsh-industry-research\",\n  \"version\": \"0.13.45\",\n  \"sourceCommit\": \"88af22360edb8d2768fc1d8a120c919548139b24\",\n  \"installCommit\": \"1ed16d7bc7dfa9fc65d44b5946b52818fb527da2\",\n  \"installTag\": \"plugin-install-v0.13.45\",\n  \"archiveName\": \"dsh-industry-research-0.13.45.tgz\",\n  \"archiveSize\": 21571664,\n  \"archiveSha256\": \"67ec659fd0158f009bfec755dd9155aa657917b8bed4a7dd597364c950f13138\"\n}\n",
+    "release": {
+      "tag_name": "v0.13.45",
+      "target_commitish": "88af22360edb8d2768fc1d8a120c919548139b24",
+      "immutable": true,
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2026-12-02T08:54:04Z",
+      "assets": [
+        {
+          "name": "dsh-industry-research-0.13.45.tgz",
+          "size": 21571664,
+          "digest": "sha256:67ec659fd0158f009bfec755dd9155aa657917b8bed4a7dd597364c950f13138",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.45/dsh-industry-research-0.13.45.tgz"
+        },
+        {
+          "name": "update-manifest.json",
+          "size": 445,
+          "digest": "sha256:3f7058b784038e1d53a6407c918da6c4a62404872ec8871891de1f657ad242aa",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.45/update-manifest.json"
+        }
+      ]
+    }
+  },
   "title": {
     "zh": "信息追踪平台",
     "en": "Information Tracking Platform"
@@ -20,12 +46,12 @@
       },
       "versions": [
         {
-          "version": "0.13.40",
-          "publishTimestamp": 1796181805,
+          "version": "0.13.45",
+          "publishTimestamp": 1796201644,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "65d59f8d5cd75d57dbc92d0324b56f7192af5a68"
+            "commit": "1ed16d7bc7dfa9fc65d44b5946b52818fb527da2"
           }
         }
       ]
