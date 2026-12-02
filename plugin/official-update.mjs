@@ -74,6 +74,8 @@ export class OfficialGitUpdates {
       checking: Boolean(this.checking), error: this.error, operation,
       busy: Boolean(activeUpdate(this.cacheDir) || operation && !terminal.has(operation.state)),
       unavailableReason: !supported ? '当前 DSH 不支持官方 Git 更新，请先升级 DSH' :
+        installed?.installed && trustedGitRepository(installed.source) && installed.update !== 'git'
+          ? '当前安装使用仓库地址或标签，DSH 要求固定提交才能原地更新；请从「插件 → 发现」安装正式版' :
         !eligible ? '当前安装来源不支持官方 Git 更新，请从 DSH「插件 → 发现」安装本仓库的版本' : null };
   }
 
