@@ -18,7 +18,7 @@ for(const kind of ['daily','weekly','internal','industry','analysis'])test('绑�
  if(kind==='daily')await page.screenshot({path:'artifacts/binding-busy-tasks.png',fullPage:true});
  await alert.getByRole('button',{name:'定位卡片'}).click();
  const card=page.locator('#task-card-'+id);await expect(page.getByRole('dialog')).toHaveCount(0);await expect(card).toBeFocused();await expect(card).toHaveClass(/task-card-target/);
- if(kind==='daily')await expect(page.getByRole('heading',{name:'日报',exact:true})).toBeVisible();
+ if(kind==='daily')await expect(page.getByRole('heading',{name:'历史日报',exact:true})).toBeVisible();
  if(['industry','analysis'].includes(kind))await expect(page.getByRole('tab',{name:'历史 AI 任务'})).toHaveAttribute('aria-selected','true');
  await page.getByRole('button',{name:'重新绑定',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'打开会话'}).click();
  await expect(page.getByRole('heading',{name:task.direction,exact:true})).toBeVisible();await expect(page).toHaveURL(new RegExp('#'+id+'$'));

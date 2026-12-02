@@ -61,7 +61,8 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toHaveValue(/【调研结论】|【调研依据】/);
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/每日日报信息去重合并保存到【本专题追踪】的总报/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【专题总报合并规则】/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/禁止把本次调研摘要或专题日报整体追加到专题总报/);
  await dialog.getByRole('button',{name:'关闭专题配置'}).click();
- await page.getByRole('button',{name:'日报',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(0);
+ await page.getByRole('button',{name:'公司追踪',exact:true}).click();
+ await page.getByRole('button',{name:'历史日报',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(0);
  await page.getByRole('button',{name:'专题追踪',exact:true}).click();await expect(page.locator('.topic-report-card')).toHaveCount(1);
  await page.getByRole('button',{name:'← 返回专题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
  await page.getByRole('button',{name:/^查看专题：/}).click();await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();

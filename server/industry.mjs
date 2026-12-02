@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
 import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES } from './industry-defaults.mjs';
 import { materialSourceNames } from './material-directory-names.mjs';
+import { LIBRARY_DIRECTORY, selectLibraryFolder } from './library-directory-names.mjs';
+import { driveToken } from './folder-identity.mjs';
 export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES };
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
 const choices = z.array(label).min(1).max(60).transform(v => [...new Set(v)]);
@@ -44,15 +46,15 @@ export function library(store, root, app) {
   return {companies:[],folderToken:null};
 }
 export function industryPrompt(input) {
-  return `帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【全量信息库】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`;
+  return `帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【${LIBRARY_DIRECTORY}】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`;
 }
 export function mergeCompanyDelivery(store, task, delivery, {preserveExisting=false}={}) {
   const research = task.industry ?? task.briefing ?? task.internal?.research;
   if (!research || !delivery.libraryFolderToken) return;
   const key = libraryKey(task.feishuRoot, task.feishuApp), current = library(store, task.feishuRoot, task.feishuApp);
   if (current.manifestUrl && delivery.manifestUrl && delivery.manifestUrl !== current.manifestUrl) throw new Error('必须复用已有公司索引文档');
-  if (current.folderToken && delivery.libraryFolderToken !== current.folderToken) throw new Error('全量信息库目录与已有目录不一致');
-  if (!delivery.libraryFolderToken) throw new Error('缺少全量信息库目录 ID');
+  if (current.folderToken && delivery.libraryFolderToken !== current.folderToken) throw new Error(`${LIBRARY_DIRECTORY}目录与已有目录不一致`);
+  if (!delivery.libraryFolderToken) throw new Error(`缺少${LIBRARY_DIRECTORY}目录 ID`);
   const names = new Set(); const urls = new Set();
   for (const c of delivery.companies ?? []) {
     if(documentDeletionState(store,task.feishuRoot,task.feishuApp,c.url))throw new Error('公司资料已删除或正在删除，旧回执不能恢复文档');
@@ -66,7 +68,7 @@ export function mergeCompanyDelivery(store, task, delivery, {preserveExisting=fa
   for (const c of delivery.companies ?? []) {if(preserveExisting&&byName.has(c.name))continue;byName.set(c.name, { ...c, dimensions: [...new Set([...(byName.get(c.name)?.dimensions ?? []), ...c.dimensions])], updatedAt: c.updatedAt ?? new Date().toISOString(), taskId: task.id });}
   store.saveSetting(key, { rootFolderToken:rootToken(task.feishuRoot), folderToken: delivery.libraryFolderToken, manifestUrl: delivery.manifestUrl ?? current.manifestUrl, companies: [...byName.values()] });
 }
-export function companyTaskInput(input) { const v = industryInputSchema.parse(input); return { direction: `更新全量信息库 · ${v.companies.length} 家公司`, sources: v.sources.join('、'), prompt: v.prompt ?? industryPrompt(v), industry: v }; }
+export function companyTaskInput(input) { const v = industryInputSchema.parse(input); return { direction: `更新${LIBRARY_DIRECTORY} · ${v.companies.length} 家公司`, sources: v.sources.join('、'), prompt: v.prompt ?? industryPrompt(v), industry: v }; }
 
 // Read a known manifest document; never enumerate a user's Drive.
 const timestamp = z.string().datetime({ offset: true });
@@ -103,9 +105,7 @@ function parseLarkJson(stdout) {
 function larkData(response) { return response?.data ?? response ?? {}; }
 function throwLarkFailure(response, stdout) { if (response?.ok === false) throw libraryReadError({ stdout }); }
 function cleanFileName(value) { return String(value ?? '').trim().replace(/\.(docx?|md)$/i, '').trim(); }
-function fileToken(file) { return file?.shortcut_info?.target_token ?? file?.token; }
 function fileType(file) { return String(file?.shortcut_info?.target_type ?? file?.type ?? '').toLowerCase(); }
-function isFolder(file) { return fileType(file) === 'folder'; }
 function isCompanyDocument(file) { return ['docx', 'doc', 'wiki'].includes(fileType(file)) && /^https:\/\//.test(String(file?.url ?? '')); }
 function fileUpdatedAt(file) {
   const value = Number(file?.modified_time);
@@ -162,12 +162,14 @@ function mergeImportedCompanies(store, root, app, before, latest, imported) {
   for(const c of latest)if(!names.has(c.name)&&!before.some(old=>JSON.stringify(old)===JSON.stringify(c)))companies.push(c);
   return companies;
 }
-async function discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken } = {}) {
-  const rootListing = selectedToken ? {files:[],truncated:false} : await listDriveFolder(run, app, root.folderToken, { command });
-  if (rootListing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
-  const matches = rootListing.files.filter(file => isFolder(file) && cleanFileName(file.name) === '全量信息库');
-  if(matches.length > 1)throw new LibraryRefreshError('LIBRARY_FOLDER_AMBIGUOUS','根目录下存在多个【全量信息库】，请先核对唯一目录后再导入；本地记录保留',409);
-  const libraryFolderToken = selectedToken ?? fileToken(matches[0]) ?? null;
+async function discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken } = {}) {
+  let libraryFolderToken = selectedToken ?? null;
+  if (!libraryFolderToken) {
+    const rootListing = await listDriveFolder(run, app, root.folderToken, { command });
+    if (rootListing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
+    const selected = selectLibraryFolder(rootListing.files, knownToken);
+    if (selected) libraryFolderToken = driveToken(selected);
+  }
   const listing = libraryFolderToken ? await listDriveFolder(run, app, libraryFolderToken, { command }) : { files: [], truncated: false };
   if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '公司目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
   const indexes = listing.files.filter(file => isCompanyDocument(file) && cleanFileName(file.name) === '公司索引');
@@ -181,6 +183,9 @@ async function discoverLibrary(run, app, root, { command, libraryFolderToken: se
 export async function importLibrary(store, root, app, run = defaultExec, { command, rediscover = false, libraryFolderToken: selectedToken } = {}) {
   if (!root?.folderToken) return { status: 'skipped', imported: 0, total: library(store, root, app).companies.length, libraryFolderFound: false, indexFound: false, message: '设置已保存。目录将在首次调研时创建，创建后请再次点击“保存设置并导入”。' };
   const key = libraryKey(root, app), current = library(store, root, app);
+  if (selectedToken && current.folderToken && selectedToken !== current.folderToken) {
+    throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间公司目录已变化，请刷新重试', 409);
+  }
   // Once the company index is known, read it directly. Folder listing needs an
   // optional drive scope that many Feishu apps do not request; importing must
   // not fail just because that one-time discovery permission is absent.
@@ -198,7 +203,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
     }
   }
   if (imported === undefined) {
-    ({ imported, indexFound, manifestUrl, libraryFolderToken, listing } = await discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken }));
+    ({ imported, indexFound, manifestUrl, libraryFolderToken, listing } = await discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken: current.folderToken }));
   }
   imported=imported.filter(c=>!documentRemoved(store,root,app,c.url));
   const syncedAt = new Date().toISOString();
@@ -220,7 +225,11 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
 }
 export async function refreshLibrary(store, root, app, run = defaultExec, { command } = {}) {
   const key = libraryKey(root, app), current = library(store, root, app);
-  if (!current.manifestUrl) return rootToken(root) ? importLibrary(store,root,app,run,{command}) : current;
+  if (!current.manifestUrl) {
+    if (!rootToken(root)) return current;
+    const summary = await importLibrary(store, root, app, run, { command });
+    return { ...summary, ...library(store, root, app) };
+  }
   const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', current.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
   const local = resolve(homedir(), '.local/bin/lark-cli');
   let stdout;

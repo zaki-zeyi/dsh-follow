@@ -200,11 +200,70 @@ test('获取目录时取消不会发送创建请求', async () => {
   } finally { f.close(); }
 });
 
-test('导入公司库时多个同名库必须报错，不能先取第一个', async () => {
-  const f = fixture({ Root: [folder('全量信息库', 'A'), folder('全量信息库', 'B')] });
+test('PRD6771 缺少公司目录时只创建全量信息，重试复用新目录', async () => {
+  const f = fixture({ Root: [document('全量信息库', 'NotFolder')] });
   try {
-    await assert.rejects(importLibrary(f.store, root(), app, f.run, { command: '/mock/lark-cli' }), e => e.code === 'LIBRARY_FOLDER_AMBIGUOUS');
-    assert.deepEqual(library(f.store, root(), app).companies, []);
+    const first = task({ industry: {} });
+    await f.directories.prepare(first);
+    assert.equal(first.industryLibrary.folderToken, 'Created1');
+    await f.directories.prepare(task({ industry: {} }));
+    assert.deepEqual(f.creates().map(args => args[args.indexOf('--name') + 1]), ['全量信息']);
+  } finally { f.close(); }
+});
+
+for (const secondName of ['全量信息', '全量信息库']) {
+  test(`PRD6771 没有已确认目录时拒绝选择多个目录（${secondName}）`, async () => {
+    const f = fixture({ Root: [folder('全量信息库', 'A'), folder(secondName, 'B')] });
+    try {
+      await assert.rejects(importLibrary(f.store, root(), app, f.run, { command: '/mock/lark-cli' }), { code: 'LIBRARY_FOLDER_AMBIGUOUS', status: 409 });
+      await assert.rejects(f.directories.prepare(task({ industry: {} })), { code: 'LIBRARY_FOLDER_AMBIGUOUS', status: 409 });
+      assert.deepEqual(library(f.store, root(), app).companies, []);
+      assert.equal(f.creates().length, 0);
+    } finally { f.close(); }
+  });
+}
+
+test('PRD6771 新旧目录名指向同一目标时继续复用，且保留旧目录、索引和文档', async () => {
+  const old = folder('全量信息库', 'Legacy'), index = document('公司索引', 'LegacyIndex');
+  const alias = { name:'全量信息', type:'shortcut', token:'Alias', shortcut_info:{target_type:'folder', target_token:'Legacy'} };
+  const contents = [index, document('后摩智能', 'LegacyCompany')];
+  const f = fixture({ Root: [alias, old], Legacy: contents });
+  try {
+    const t = task({ industry: {} });
+    await f.directories.prepare(t);
+    assert.equal(t.industryLibrary.folderToken, 'Legacy');
+    assert.equal(t.industryLibrary.manifestUrl, index.url);
+    f.pages.set('Root', [old, folder('全量信息', 'Different')]);
+    const count = f.calls.length;
+    const restarted = new FeishuDirectories(f.store, { command: '/mock/lark-cli', run: f.run });
+    const next = task({ industry: {} });
+    await restarted.prepare(next);
+    assert.equal(next.industryLibrary.folderToken, 'Legacy');
+    assert.equal(next.industryLibrary.manifestUrl, index.url);
+    assert.equal(f.calls.length, count);
+    assert.equal(f.creates().length, 0);
+    assert.equal(f.pages.get('Root')[0].name, '全量信息库');
+    assert.deepEqual(f.pages.get('Legacy'), contents);
+  } finally { f.close(); }
+});
+
+test('PRD6771 旧公司目录创建未确认时不会换新名字再次创建', async () => {
+  const f = fixture(); let writes = 0;
+  try {
+    const run = (command, args) => {
+      if (args.includes('+create-folder')) { writes++; throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); }
+      return f.run(command, args);
+    };
+    const old = new FeishuDirectories(f.store, { run, command: '/mock/lark-cli' });
+    await assert.rejects(old.folder(app, 'Root', '全量信息库'), { code: 'TIMEOUT' });
+    const next = new FeishuDirectories(f.store, { run, command: '/mock/lark-cli' });
+    await assert.rejects(next.prepare(task({ industry: {} })), { code: 'FOLDER_CREATE_UNCONFIRMED' });
+    assert.equal(writes, 1);
+    f.pages.set('Root', [folder('全量信息库', 'Recovered')]);
+    const t = task({ industry: {} });
+    await next.prepare(t);
+    assert.equal(t.industryLibrary.folderToken, 'Recovered');
+    assert.equal(writes, 1);
   } finally { f.close(); }
 });
 

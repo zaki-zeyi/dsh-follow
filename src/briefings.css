@@ -1,0 +1,94 @@
+.briefing-report-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 0 24px;
+}
+
+.briefing-report-card.industry-company {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px;
+  border-color: #dde6da;
+}
+
+.briefing-report-card .company-top {
+  align-items: flex-start;
+  gap: 10px;
+  margin-block: 0 16px;
+}
+
+.briefing-report-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.briefing-report-title h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.briefing-report-card .task-status {
+  flex-shrink: 0;
+  align-self: center;
+  white-space: nowrap;
+}
+
+.briefing-report-current {
+  flex: 1;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f4f7f3;
+  font-size: 13px;
+}
+
+.briefing-report-current a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #244f3d;
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+
+.briefing-report-current > span,
+.briefing-report-card .briefing-report-current p {
+  color: #546b5d;
+}
+
+.briefing-report-card .briefing-report-current p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.briefing-report-card .briefing-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+}
+
+.briefing-report-actions button.secondary {
+  padding: 6px 10px;
+}
+
+.briefing-history .briefing-history-back {
+  margin-block: 0 16px;
+}
+
+.briefing-history .industry-heading > div:only-child {
+  display: block;
+}
+
+@media (max-width: 660px) {
+  .briefing-report-cards { grid-template-columns: 1fr; }
+}
