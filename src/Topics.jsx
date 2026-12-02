@@ -2,6 +2,7 @@ import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Trash2 } from 'lucide-react';
 import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
+import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
@@ -27,6 +28,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  const batchInFlight = useRef(false), currentKey = useRef(key);
  useEffect(() => {
    currentKey.current = key;
+   setModal(current=>current?.key===key?current:null);
    return () => { currentKey.current = null; };
  }, [key]);
  useEffect(()=>{setSelected(selectedTopics.get(selectionKey)??null);setQuery('');},[selectionKey]);
@@ -37,7 +39,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  useTabPolling(store,key,loaders,active || digestIsActive(generation) ? 4000 : 30000);
  const topic=items.find(t=>t.topic.topicId===selected);
  const select=id=>{selectedTopics.set(selectionKey,id);setSelected(id);setQuery('');};
- async function begin(){try{if(config?.cloudOnly){const b=await api('/feishu-binding');if(!b.bound)throw new Error('请先通过上方“绑定飞书”完成授权');}setModal({});}catch(e){setError(e.message);}}
+ async function begin(){try{if(config?.cloudOnly){const b=await api('/feishu-binding');if(!b.bound)throw new Error('请先通过上方“绑定飞书”完成授权');}if(currentKey.current===key)setModal({key});}catch(e){if(currentKey.current===key)setError(e.message);}}
  const refresh=()=>store.refresh(key,loaders);
  const total=topic?.totalReport;
  const hasFailedDaily = items.some(group => !group.deletion && group.dailyReports?.some(isFailedTopicDaily));
@@ -63,7 +65,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
      batchInFlight.current = false;
    }
  }
- return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'选择一个专题，查看总报与全部专题日报。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
+ return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'选择一个专题，查看总报与全部专题日报。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
    <button type="button" className="secondary" disabled={Boolean(batch?.pending)||!canRetry} onClick={retryFailedDailies}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>
@@ -78,9 +80,13 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索专题" placeholder="搜索专题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {!selected&&batch?.error&&<p role="alert" className="industry-error">{batch.error}</p>}
  {!selected&&batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}
- {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{state.status!=='ready'||state.syncing?'正在读取专题追踪…':'暂无追踪专题'}</h2><p>启动专题追踪后，可在这里查看每个专题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">专题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无专题总报</h3><button className="secondary" onClick={()=>setModal({task:topic,scheduled:false})}>生成专题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">专题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">专题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&<div className="industry-empty"><h3>暂无专题日报</h3><p>设置专题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此专题，请返回专题列表。':'正在读取专题…'}</div>}
+ {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{state.status!=='ready'||state.syncing?'正在读取专题追踪…':'暂无追踪专题'}</h2><p>启动专题追踪后，可在这里查看每个专题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">专题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无专题总报</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>生成专题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">专题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">专题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&<div className="industry-empty"><h3>暂无专题日报</h3><p>设置专题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此专题，请返回专题列表。':'正在读取专题…'}</div>}
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
- {modal&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} onClose={()=>setModal(null)} onSaved={t=>{setModal(null);store.reload(key,loaders);if(t){select(t.topic.topicId);onOpen(t);}}}/>}</section>;
+ {modal?.key===key&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
+   setModal(null);
+   store.reload(key,loaders,{supersede:true});
+   if(t){select(t.topic.topicId);onOpen(t);}
+ }}/>}</section>;
 }
 function TopicStorage({root, detail, topicPath, syncedAt}) {
   const rootName = detail ? topicPath?.rootName : TOPIC_FOLDER;
@@ -327,24 +333,111 @@ function TopicCard({task, onSelect, onDelete}) {
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
  return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开专题日报':'打开总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}{t.notification?.status==='sent'&&<p>飞书机器人已通知</p>}{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
-function TopicModal({task,topics,scheduled=false,onClose,onSaved}){
- const [prefs,setPrefs]=useState(null),[question,setQuestion]=useState(task?.topic.question??''),[sources,setSources]=useState(task?.topic.sources??[]),[requirements,setRequirements]=useState(task?.topic.requirements??''),[prompt,setPrompt]=useState(task?.topic.prompt?normalizeTopicPrompt(task.topic.prompt):null),[time,setTime]=useState('09:00'),[range,setRange]=useState(wholeDayTopicRange),[available,setAvailable]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null);
- useEffect(()=>{let live=true;Promise.all([api('/industry/preferences'),scheduled?api('/topics/'+task.topic.topicId+'/schedule'):null]).then(([p,plan])=>{if(!live)return;setPrefs(p);if(!task?.topic.sources?.length)setSources(p.sources);if(plan?.research){setQuestion(plan.research.question);setSources(plan.research.sources);setRequirements(plan.research.requirements);setPrompt(plan.research.prompt ? (plan.storage?.flat ?? Boolean(task.topicPath && !task.topicPath.folderName))
-    ? normalizeTopicPrompt(plan.research.prompt) : withTopicTotalMerge(plan.research.prompt) : null);}if(plan){setTime(plan.time);setRange(plan.range??wholeDayTopicRange(plan.lookbackDays));setAvailable(plan.available);}}).catch(e=>{if(live)setError(e.message);});const previous=document.activeElement;dialog.current?.querySelector('button')?.focus();const key=e=>{if(e.key==='Escape'&&!lock.current)onClose();if(e.key==='Tab'){const els=[...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')],first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};document.addEventListener('keydown',key);return()=>{live=false;document.removeEventListener('keydown',key);previous?.focus();};},[]);
- const research = {question,sources,requirements};
- const matches = task ? [task] : topics.filter(item => item.topic.question === question.trim());
- const path = matches.length === 1 ? matches[0].topicPath : null;
- const rootName = matches.length ? path?.rootName ?? null : TOPIC_FOLDER;
- const flat = Boolean(path && !path.folderName);
- const generated = scheduled ? topicDailyPrompt(research, undefined, rootName, flat) : topicPrompt(research, rootName, false, flat);
+function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
+ const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);
+ const [question,setQuestion]=useState(task?.topic.question??''),[sources,setSources]=useState(task?.topic.sources??[DEFAULT_RESEARCH_SOURCE]);
+ const [requirements,setRequirements]=useState(task?.topic.requirements??''),[prompt,setPrompt]=useState(task?.topic.prompt?normalizeTopicPrompt(task.topic.prompt):null);
+ const [time,setTime]=useState('09:00'),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
+ const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null),live=useRef(false);
+ const schedulePath=scheduled?'/topics/'+task.topic.topicId+'/schedule':null;
+ useEffect(()=>{
+   let loading=true;
+   live.current=true;
+   Promise.all([api('/industry/preferences'),scheduled?api(schedulePath):null]).then(([p,plan])=>{
+     if(!loading)return;
+     setPrefs(p);
+     if(plan?.research){
+       setQuestion(plan.research.question);
+       setSources(plan.research.sources);
+       setRequirements(plan.research.requirements);
+       const flat=plan.storage?.flat??Boolean(task.topicPath&&!task.topicPath.folderName);
+       setPrompt(plan.research.prompt?(flat?normalizeTopicPrompt(plan.research.prompt):withTopicTotalMerge(plan.research.prompt)):null);
+     }else if(task&&!task.topic.sources?.length){
+       setSources(p.sources);
+     }
+     if(plan){setTime(plan.time);setRange(plan.range??wholeDayTopicRange(plan.lookbackDays));setSavedPlan(plan);}
+   }).catch(e=>{if(loading)setError(e.message);});
+   const previous=document.activeElement;
+   dialog.current?.querySelector('button')?.focus();
+   const key=e=>{
+     if(e.key==='Escape'&&!lock.current)onClose();
+     if(e.key!=='Tab'||!dialog.current)return;
+     const els=[...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')];
+     const first=els[0],last=els.at(-1);
+     if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
+     else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
+   };
+   document.addEventListener('keydown',key);
+   return()=>{loading=false;live.current=false;document.removeEventListener('keydown',key);previous?.focus();};
+ },[]);
+ const research={question,sources,requirements};
+ const matches=task?[task]:topics.filter(item=>item.topic.question===question.trim());
+ const path=matches.length===1?matches[0].topicPath:null;
+ const rootName=matches.length?path?.rootName??null:TOPIC_FOLDER;
+ const flat=Boolean(path&&!path.folderName);
+ const generated=scheduled?topicDailyPrompt(research,undefined,rootName,flat):topicPrompt(research,rootName,false,flat);
+ const available=savedPlan?.available;
+ const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
  const change=setter=>v=>{setter(v);setPrompt(null);};
- async function addSource(value){try{const saved=await api('/industry/preferences',{method:'PUT',body:JSON.stringify({...prefs,sources:[...new Set([...prefs.sources,value])]})});setPrefs(saved);change(setSources)([...new Set([...sources,value])]);return true;}catch(e){setError(e.message);return false;}}
- async function submit(e){e.preventDefault();if(lock.current)return;
-  const windowError=scheduled?topicRangeError(range,time):'';
-  if(windowError){setError(windowError);return;}
-  lock.current=true;setBusy(true);setError('');try{const research={question,sources,requirements,prompt:prompt??generated};const t=await api(scheduled?'/topics/'+task.topic.topicId+'/schedule':'/topics',{method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current},body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research)});onSaved(scheduled?null:t);}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}}
- return <div className="industry-modal-backdrop"><section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="topic-modal-title"><header><span>专题追踪</span><button disabled={busy} aria-label="关闭专题配置" onClick={onClose}>×</button></header><h2 id="topic-modal-title">{scheduled?'设置专题追踪日报':task?'生成专题总报':'启动专题追踪'}</h2><p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p><form onSubmit={submit}><fieldset disabled={busy||!prefs} className="industry-form-fields"><label className="industry-field">调研方向<textarea aria-label="调研方向" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>{prefs&&<ChoiceGroup title="数据源" values={[...new Set([...prefs.sources,'全网查询',...sources])]} selected={sources} onChange={change(setSources)} onAdd={addSource}/>}<label className="industry-field">其他要求<textarea aria-label="其他要求" maxLength={2000} value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>{scheduled&&<><label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label><TopicRangeFields range={range} onChange={setRange}/>{!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置专题日报。</p>}</>}<label className="industry-field">任务 Prompt（可直接编辑）<textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label></fieldset>{error&&<p className="industry-error" role="alert">{error}</p>}<footer><span>{sources.length} 个数据源</span><button className="primary" disabled={busy||!prefs||!sources.length||(scheduled&&!available)}>{busy?'保存中…':scheduled?'完成':'启动'}</button></footer></form></section></div>;
+ async function addSource(value){
+   try{
+     const saved=await api('/industry/preferences',{method:'PUT',body:JSON.stringify({...prefs,sources:[...new Set([...prefs.sources,value])]})});
+     if(!live.current)return false;
+     setPrefs(saved);
+     change(setSources)(old=>[...new Set([...old,value])]);
+     return true;
+   }catch(e){if(live.current)setError(e.message);return false;}
+ }
+ async function mutate(action,request){
+   lock.current=true;setBusy(action);setError('');
+   try{
+     const result=await request();
+     if(live.current)onSaved(scheduled?null:result);
+   }catch(e){if(live.current)setError(e.message);}
+   finally{lock.current=false;if(live.current)setBusy(null);}
+ }
+ function submit(e){
+   e.preventDefault();
+   if(lock.current||!canSubmit)return;
+   const windowError=scheduled?topicRangeError(range,time):'';
+   if(windowError){setError(windowError);return;}
+   const payload={...research,prompt:prompt??generated};
+   return mutate('save',()=>api(schedulePath??'/topics',{
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current},
+     body:JSON.stringify(scheduled?{time,range,enabled:true,research:payload}:task?{...payload,topicId:task.topic.topicId}:payload),
+   }));
+ }
+ function stop(){
+   if(lock.current||!savedPlan?.enabled||!scope||!available)return;
+   return mutate('stop',()=>api(schedulePath+'?'+new URLSearchParams({scope}),{method:'DELETE'}));
+ }
+ return <div className="industry-modal-backdrop">
+   <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="topic-modal-title">
+     <header><span>专题追踪</span><button disabled={Boolean(busy)} aria-label="关闭专题配置" onClick={onClose}>×</button></header>
+     <h2 id="topic-modal-title">{scheduled?'设置专题追踪日报':task?'生成专题总报':'启动专题追踪'}</h2>
+     <p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p>
+     <form onSubmit={submit}>
+       <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
+         <label className="industry-field">调研方向<textarea aria-label="调研方向" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>
+         {prefs&&<ChoiceGroup title="数据源" values={[...new Set([DEFAULT_RESEARCH_SOURCE,...prefs.sources,...(savedPlan?.research?.sources??task?.topic.sources??[]),...sources])]} selected={sources} onChange={change(setSources)} onAdd={addSource}/>}
+         <label className="industry-field">其他要求<textarea aria-label="其他要求" maxLength={2000} value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
+         {scheduled&&<>
+           <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label>
+           <TopicRangeFields range={range} onChange={setRange}/>
+           {savedPlan&&!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置专题日报。</p>}
+         </>}
+         <label className="industry-field">任务 Prompt（可直接编辑）<textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
+       </fieldset>
+       {error&&<p className="industry-error" role="alert">{error}</p>}
+       {savedPlan?.enabled&&<p>关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。</p>}
+       <footer>
+         <span>{sources.length} 个数据源</span>
+         {savedPlan?.enabled&&<button type="button" className="secondary" disabled={Boolean(busy)||!scope||!available} onClick={stop}>{busy==='stop'?'关闭中…':'关闭每日追踪'}</button>}
+         <button type="submit" className="primary" disabled={!canSubmit}>{busy==='save'?'保存中…':scheduled?'完成':'启动'}</button>
+       </footer>
+     </form>
+   </section>
+ </div>;
 }
 
 function TopicRangeFields({range,onChange}){

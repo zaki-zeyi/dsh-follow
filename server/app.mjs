@@ -8,7 +8,7 @@ import { cloudPublications, mergePublicationCards, publicationCacheKey } from '.
 import { createScopedSync } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, companyTaskInput, libraryKey } from './industry.mjs';
+import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, companyTaskInput, libraryKey, companyOptions, addCompanyOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -96,6 +96,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.setHeader('Cache-Control','no-store'); res.sendStatus(204);
   } catch(e) { next(e); } });
   app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),kind:z.enum(['update']).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before,update:query.kind==='update'})}); } catch(e) { next(e); } });
+  app.get('/api/industry/company-options', (_req, res) => res.json(companyOptions(service.store)));
+  app.post('/api/industry/company-options', (req, res, next) => { try { res.json(addCompanyOption(service.store, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/preferences', (_req, res) => res.json(preferences(service.store)));
   app.put('/api/industry/preferences', (req, res, next) => { try { res.json(service.store.saveSetting('industry-preferences', preferencesSchema.parse(req.body))); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); res.json(req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
@@ -229,6 +231,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   }catch(e){next(e);}});
   app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
   app.put('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body));}catch(e){next(e);}});
+  app.delete('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope)));}catch(e){next(e);}});
   app.post('/api/topics/trigger/:id',async(req,res,next)=>{try{z.string().uuid().parse(req.params.id);const body=z.object({scope:z.string().min(1)}).strict().parse(req.body);res.status(202).json(await service.topicSchedules.trigger(req.params.id,body));}catch(e){next(e);}});
   app.post('/api/topics/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);assertTopicAvailable(service,t.topic,t.feishuRoot,t.feishuApp);if(!t.topic?.window||t.status!=='ready')throw new ServiceError(409,'专题日报尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
   app.get('/api/briefings', async (req,res,next) => { try {
@@ -289,6 +292,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.get('/api/briefings/schedule',(req,res,next)=>{try{const kind=req.query.kind?z.enum(['daily','weekly']).parse(req.query.kind):undefined;res.json(service.briefingSchedules?.get(kind)??{available:false});}catch(e){next(e);}});
   app.put('/api/briefings/schedule',async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body));}catch(e){next(e);}});
+  app.delete('/api/briefings/schedule',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.query.kind);res.json(await service.briefingSchedules.stop(kind));}catch(e){next(e);}});
   app.post('/api/briefings/trigger/:kind',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.params.kind);res.status(202).json(await service.briefingSchedules.trigger(kind));}catch(e){next(e);}});
   app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await indexSync.run(analysisKey(root,app),{},()=>analysisLibrary(service.store,root,app),()=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'analysis' }, 'error'); next(safe); } });
   app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key)); } catch (e) { next(e); } });

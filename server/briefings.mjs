@@ -84,6 +84,28 @@ export class BriefingSchedules {
     return kind?{...plans[kind],available:all.available}:all;
   }
   save(input) {const job=this.chain.then(async()=>{if(input.kind)return this.commitOne(singleScheduleInput.parse(input));const v=scheduleInput.parse(input);for(const kind of ['daily','weekly'])await this.commitOne({kind,time:v[kind],weekday:v.weekday,enabled:v.enabled,research:v.research});return this.get();});this.chain=job.catch(()=>{});return job;}
+  stop(kind) {
+    const job = this.chain.then(async () => {
+      const saved = this.service.store.setting('briefing-schedule') ?? {};
+      const plan = this.get(kind), records = { ...saved.records };
+      if (!plan.enabled && !records[kind]) return plan;
+      if (records[kind]) {
+        if (!this.schedule) throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务，未关闭追踪'), { status: 503 });
+        try { await removeHostSchedule(this.schedule, saved.sessionId, records[kind].id); }
+        catch { throw Object.assign(new Error('关闭定时追踪失败，请检查宿主自动化服务后重试；原设置保留'), { status: 503 }); }
+        delete records[kind];
+      }
+      const previous = saved.plans?.[kind];
+      const plans = { ...saved.plans, [kind]: {
+        ...previous, kind, time: plan.time, weekday: plan.weekday,
+        research: previous?.research ?? saved.research ?? plan.research, enabled: false,
+      } };
+      this.service.store.saveSetting('briefing-schedule', { ...saved, plans, records });
+      return this.get(kind);
+    });
+    this.chain = job.catch(() => {});
+    return job;
+  }
   async commitOne(v) {
     if(!this.schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
     if(v.enabled&&this.service.cloudOnly)await this.service.binding.requireBound();

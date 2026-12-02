@@ -66,6 +66,28 @@ test('FR02 官方 Schedule 默认时间、修改与停用、重复触发幂等',
  }finally{await f.close();}
 });
 
+test('PRD6834 关闭定时追踪只停所选计划，保留配置和已交付的报告',async()=>{
+  const f=await setup();try{
+    const s=f.service.briefingSchedules,{kind,...research}=input;
+    await s.save({kind:'daily',time:'10:10',enabled:true,research});
+    await s.save({kind:'weekly',time:'09:30',weekday:4,enabled:true,research});
+    const task=await s.trigger('daily');await until(()=>f.service.require(task.id).status==='ready');
+    const stop=()=>fetch(f.url+'/api/briefings/schedule?kind=daily',{method:'DELETE'});
+    const originalDelete=f.host.schedule.delete;
+    f.host.schedule.delete=async()=>{throw new Error('fixture cannot stop');};
+    assert.equal((await stop()).status,503);assert.equal(s.get('daily').enabled,true);
+    f.host.schedule.delete=originalDelete;
+    for(let n=0;n<2;n++){
+      const response=await stop();assert.equal(response.status,200);
+      const stopped=await response.json();assert.equal(stopped.enabled,false);assert.equal(stopped.time,'10:10');assert.deepEqual(stopped.research,research);
+    }
+    assert.equal(f.records.size,1);assert.equal(s.get('weekly').enabled,true);
+    await assert.rejects(()=>s.trigger('daily'),/未启用/);
+    assert.equal(f.service.require(task.id).status,'ready');
+    assert.equal((await fetch(f.url+'/api/briefings/schedule?kind=unknown',{method:'DELETE'})).status,400);
+  }finally{await f.close();}
+});
+
 test('PRD512 日报自动增量同步全量信息库，重复调研复用公司链接，FR01历史保持独立',async()=>{
  const f=await setup(true);try{
  const a=await f.service.createAuthorized(briefingTask(input));await until(()=>f.service.require(a.id).status==='ready');
