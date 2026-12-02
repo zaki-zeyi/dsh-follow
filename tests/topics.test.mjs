@@ -119,6 +119,66 @@ test('FR05 每专题独立官方日报、幂等、重启补发及目录切换隔
  assert.equal(schedules.get(id).time,'09:00');assert.equal(schedules.get(other).time,'10:00');
  root={rootName:'其他目录',folderToken:'Other'};assert.equal(schedules.get(id).enabled,false);await assert.rejects(schedules.trigger(id,{scope}),/切换/);
 });
+test('PRD6834 停止每日追踪只删除指定的宿主计划，保留配置、报告及运行任务', async () => {
+  const root={rootName:'研究',folderToken:'Root'},app={appId:'app',ownerOpenId:'owner'};
+  const scope=topicScope(root,app),otherScope=topicScope(root,{...app,ownerOpenId:'other-owner'});
+  const otherId='22222222-2222-4222-8222-222222222222';
+  const range={startDaysAgo:3,startTime:'18:30',endDaysAgo:0,endTime:'08:45'};
+  const stored={topicId:id,scope,time:'10:30',enabled:true,range,lookbackDays:3,activatedAt:'2026-11-01T00:00:00Z',
+    research:{...input,prompt:'仅研究 {{时间范围}} 内的数据与证据。'},storage:{rootName:'专题追踪',flat:false},sessionId:'topic-session',record:{id:'topic-job'}};
+  const key=scope+':'+id,otherKey=scope+':'+otherId,foreignKey=otherScope+':'+id;
+  let plans={[key]:stored,[otherKey]:{topicId:otherId,scope,time:'09:00',enabled:true,record:{id:'other-job'}},
+    [foreignKey]:{topicId:id,scope:otherScope,enabled:true,record:{id:'foreign-job'}}};
+  const originalPlans=structuredClone(plans);
+  const reports=[{id:'ready-total',status:'ready',publication:{url:'https://example.feishu.cn/docx/Total'}},
+    {id:'running-daily',status:'running',publication:{status:'pending'}}];
+  const originalReports=structuredClone(reports),calls=[];
+  const service={feishuSettings:()=>root,binding:{applicationSnapshot:()=>app},store:{
+    list:()=>reports,setting:k=>k==='topic-schedules'?plans:undefined,
+    saveSetting(k,v){assert.equal(k,'topic-schedules');plans=v;},
+  }};
+  let fail=true;
+  const schedule={async edit(selector,session){calls.push({selector,session});return fail?{code:'not_owner'}:{deleted:true};}};
+  const schedules=new TopicSchedules(service,{schedule}),before=schedules.get(id);
+  await assert.rejects(schedules.stop(id,otherScope),{status:409});
+  assert.deepEqual(calls,[]);
+  await assert.rejects(schedules.stop(id,scope),{status:503});
+  assert.deepEqual(plans,originalPlans);
+  fail=false;
+  const stopped=await schedules.stop(id,scope);
+  assert.equal(stopped.enabled,false);assert.equal(stopped.nextRunAt,null);assert.equal(stopped.record,undefined);
+  assert.equal(stopped.time,before.time);assert.deepEqual(stopped.range,before.range);assert.deepEqual(stopped.research,before.research);
+  const {record,...keep}=stored;
+  assert.deepEqual(plans,{...originalPlans,[key]:{...keep,enabled:false,nextRunAt:null}});
+  assert.deepEqual(await schedules.stop(id,scope),stopped);
+  assert.deepEqual(calls,Array(2).fill({selector:{id:'topic-job',action:'delete'},session:'topic-session'}));
+  await assert.rejects(schedules.trigger(id,{scope}),{status:409,message:'专题日报未启用'});
+  await schedules.catchUpMissed(Date.parse('2026-11-15T05:00:00Z'));
+  assert.deepEqual(reports,originalReports);
+});
+
+test('PRD6834 宿主删除进行期间切换飞书目录，不停止或返回新目录的同 ID 计划', async () => {
+  let root={rootName:'研究',folderToken:'Root'};
+  const oldScope=topicScope(root),newRoot={...root,folderToken:'NewRoot'},newScope=topicScope(newRoot);
+  const key=oldScope+':'+id,newKey=newScope+':'+id;
+  const foreignPlan={topicId:id,scope:newScope,time:'11:00',enabled:true,sessionId:'new-session',record:{id:'new-job'}};
+  let plans={[key]:{topicId:id,scope:oldScope,time:'09:00',enabled:true,sessionId:'old-session',record:{id:'old-job'}},[newKey]:foreignPlan};
+  const release=Promise.withResolvers(),started=Promise.withResolvers(),calls=[];
+  const schedules=new TopicSchedules({feishuSettings:()=>root,store:{
+    setting:k=>k==='topic-schedules'?plans:undefined,saveSetting(_k,v){plans=v;},
+  }},{schedule:{async delete(target){calls.push(target);started.resolve();await release.promise;return {deleted:true};}}});
+  const stopping=assert.rejects(schedules.stop(id,oldScope),{status:409});
+  await started.promise;
+  const queued=assert.rejects(schedules.stop(id,oldScope),{status:409});
+  root=newRoot;
+  release.resolve();
+  await Promise.all([stopping,queued]);
+  assert.deepEqual(calls,[{sessionId:'old-session',id:'old-job'}]);
+  assert.equal(plans[key].enabled,false);
+  assert.deepEqual(plans[newKey],foreignPlan);
+  assert.equal(schedules.get(id).time,'11:00');assert.equal(schedules.get(id).enabled,true);
+});
+
 test('PRD6497 旧定时任务及补发沿用原专题和根目录，不改变报告期幂等键',async()=>{
  const values=new Map(),requests=new Map(),tasks=[];
  const root={rootName:'研究',folderToken:'Root'},feishuApp={appId:'app',ownerOpenId:'owner'};

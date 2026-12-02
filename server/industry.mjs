@@ -14,7 +14,8 @@ import { LIBRARY_DIRECTORY, selectLibraryFolder } from './library-directory-name
 import { driveToken } from './folder-identity.mjs';
 export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES };
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
-const choices = z.array(label).min(1).max(60).transform(v => [...new Set(v)]);
+const maxChoices = 60;
+const choices = z.array(label).min(1).max(maxChoices).transform(v => [...new Set(v)]);
 export const industryInputSchema = z.object({ companies: choices, dimensions: choices, sources: choices, requirements: z.string().trim().max(2000).default(''), prompt: z.string().trim().min(10).max(14000).optional() }).strict();
 export const preferencesSchema = z.object({ dimensions: choices, sources: choices }).strict();
 export function preferences(store) {
@@ -22,6 +23,35 @@ export function preferences(store) {
   return saved && Array.isArray(saved.sources) ? { ...saved, sources: materialSourceNames(saved.sources) }
     : saved ?? { dimensions: DEFAULT_DIMENSIONS, sources: DEFAULT_SOURCES };
 }
+
+const companyOptionsKey = 'industry-company-options';
+const companyOptionSchema = z.object({ name: label }).strict();
+export function companyOptions(store) {
+  const companies = new Set(DEFAULT_COMPANIES);
+  const saved = store.setting(companyOptionsKey);
+  if (Array.isArray(saved)) {
+    for (const value of saved) {
+      const result = label.safeParse(value);
+      if (result.success) companies.add(result.data);
+    }
+  }
+  return { companies: [...companies] };
+}
+export function addCompanyOption(store, input) {
+  const { name } = companyOptionSchema.parse(input);
+  return store.transaction(() => {
+    const { companies } = companyOptions(store);
+    if (companies.includes(name)) return { companies };
+    // The whole catalog must fit the research form's select-all action.
+    if (companies.length >= maxChoices) {
+      throw Object.assign(new Error(`可选公司最多 ${maxChoices} 家`), { status: 400, code: 'COMPANY_OPTIONS_LIMIT' });
+    }
+    companies.push(name);
+    store.saveSetting(companyOptionsKey, companies.filter(company => !DEFAULT_COMPANIES.includes(company)));
+    return { companies };
+  });
+}
+
 // Keep the logical namespace for existing scheduler/lock records. Company
 // documents use the actual root token once known, independently of its label.
 export function libraryNamespaceKey(root, app) { return 'industry-library:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default', app?.appId ?? '', root.rootName ?? root.folderUrl ?? ''])).digest('hex'); }

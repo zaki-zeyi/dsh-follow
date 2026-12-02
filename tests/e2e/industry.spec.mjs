@@ -24,6 +24,38 @@ test('完整公司调研流程：默认配置、自定义持久化、可编辑Pr
  await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();
  const tasks=await(await request.get('/api/tasks')).json();expect(tasks.items[0].status).toBe('ready');
 });
+test('PRD6834 新增公司重开仍可选，友商只能勾选已入库公司',async({page,request})=>{
+  const research={companies:['后摩智能','光羽芯辰'],dimensions:['技术路线'],sources:['全网']};
+  const response=await request.post('/api/industry/tasks',{data:research});
+  expect(response.status()).toBe(202);
+  const task=await response.json();
+  await expect.poll(async()=>(await(await request.get('/api/tasks/'+task.id)).json()).task.status).toBe('ready');
+  const name='待入库演示公司';
+  await page.goto('/?view=library');
+  const launch=page.getByRole('button',{name:'启动公司追踪',exact:true}).first();
+  await launch.click();
+  const researchModal=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
+  const companyChoices=researchModal.getByRole('group',{name:'调研公司'});
+  await companyChoices.getByRole('textbox',{name:'自定义调研公司'}).fill(name);
+  await companyChoices.getByRole('button',{name:'＋ 添加',exact:true}).click();
+  await expect(companyChoices.getByRole('checkbox',{name,exact:true})).toBeChecked();
+  await researchModal.getByRole('button',{name:'关闭调研配置'}).click();
+  await page.reload();
+  await launch.click();
+  const restored=companyChoices.getByRole('checkbox',{name,exact:true});
+  await expect(restored).toBeEnabled();await expect(restored).not.toBeChecked();
+  await researchModal.getByRole('button',{name:'关闭调研配置'}).click();
+  await page.getByRole('button',{name:/^友商分析\s*\d+$/}).click();
+  await page.getByRole('button',{name:'新建友商分析',exact:true}).first().click();
+  const comparison=page.getByRole('dialog',{name:'新建友商分析',exact:true}).getByRole('group',{name:'调研公司'});
+  const unavailable=comparison.getByRole('checkbox',{name,exact:true});
+  await expect(unavailable).toBeDisabled();
+  await comparison.getByRole('button',{name:'清空',exact:true}).click();
+  await comparison.getByRole('button',{name:'全选',exact:true}).click();
+  await expect(unavailable).not.toBeChecked();
+  await expect(comparison.getByRole('checkbox',{name:'后摩智能',exact:true})).toBeChecked();
+});
+
 test('空选禁用启动、失败任务保留并可重试',async({page})=>{
  await page.goto('/?view=library');await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();const dialog=page.getByRole('dialog');await expect(dialog.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();await expect(dialog.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
  await dialog.getByRole('textbox',{name:'自定义调研公司'}).fill('失败验收公司');await dialog.getByRole('group',{name:'调研公司'}).getByRole('button',{name:'＋ 添加'}).click();await dialog.getByRole('button',{name:'启动',exact:true}).click();await expect(page.getByRole('button',{name:'重试任务'})).toBeVisible({timeout:10000});await expect(page.getByRole('alert')).toContainText('测试信源不可用');await page.getByRole('button',{name:'重试任务'}).click();await expect(page.getByText(/已完成 ·/)).toBeVisible({timeout:10000});
