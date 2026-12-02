@@ -64,8 +64,9 @@ window.__ModuleLoader__.load({
           disabled: busy, onClick: () => updateAction(version ? 'install' : 'check', version) }, label),
         version && h('button', { type: 'button', style: updateButtonStyle, disabled: busy, onClick: () => updateAction('check') }, '重新检查'),
         unavailableReason && h('span', { role: 'status', style: { maxWidth: 280, fontSize: 13 } }, unavailableReason),
-        (error || state.operation) && h('span', { role: error ? 'alert' : 'status', style: { color: error ? '#b42318' : '#315b43', maxWidth: 280, fontSize: 13 } },
-          error || phaseLabel[state.operation.state] || state.operation.state));
+        (error || state.operation || state.eligible && state.checkedAt) && h('span', { role: error ? 'alert' : 'status', style: { color: error ? '#b42318' : '#315b43', maxWidth: 280, fontSize: 13 } },
+          error || (state.eligible && state.checkedAt && !version && !busy ? '当前已是最新正式版' :
+            phaseLabel[state.operation?.state] || state.operation?.state || '')));
     }
     function UpdateBadge({ subject }) { return ours(subject) ? h(OwnUpdateBadge) : null; }
     function OwnUpdateBadge() {

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { activeUpdate, claimUpdate, confirmedUpdateRuntime } from './update-operation.mjs';
 import { pauseForUpdate } from './update-busy.mjs';
-import { newerVersion, packageName, readVerifiedRelease, repository, trustedGitSource } from './update-release.mjs';
+import { newerVersion, packageName, readVerifiedRelease, repository, trustedGitRepository, trustedGitSource } from './update-release.mjs';
 
 const terminal = new Set(['updated', 'failed', 'restored', 'restart-required', 'interrupted']);
 
@@ -45,7 +45,7 @@ export class OfficialGitUpdates {
   async snapshot() {
     const installed = await this.installed();
     const supported = typeof this.manager()?.updateBundle === 'function';
-    const eligible = supported && installed?.installed === true && installed.update === 'git' && trustedGitSource(installed.source);
+    const eligible = supported && installed?.installed === true && installed.update === 'git' && trustedGitRepository(installed.source);
     const candidate = this.candidate && newerVersion(this.candidate.version, installed?.version) &&
       !newerVersion(this.version, this.candidate.version) ? this.candidate : null;
     let operation = this.record();
@@ -74,7 +74,7 @@ export class OfficialGitUpdates {
       checking: Boolean(this.checking), error: this.error, operation,
       busy: Boolean(activeUpdate(this.cacheDir) || operation && !terminal.has(operation.state)),
       unavailableReason: !supported ? '当前 DSH 不支持官方 Git 更新，请先升级 DSH' :
-        !eligible ? '当前安装来源不支持原地更新，请从 DSH「插件 → 发现」安装固定 Git 提交的版本' : null };
+        !eligible ? '当前安装来源不支持官方 Git 更新，请从 DSH「插件 → 发现」安装本仓库的版本' : null };
   }
 
   async check() {
@@ -110,8 +110,8 @@ export class OfficialGitUpdates {
     let resume;
     try {
       const manager = this.manager(), installed = await this.installed();
-      if (typeof manager?.updateBundle !== 'function' || !installed?.installed || installed.update !== 'git' || !trustedGitSource(installed.source)) {
-        throw new Error('当前安装来源不支持官方 Git 更新，请先安装固定 Git 提交的版本');
+      if (typeof manager?.updateBundle !== 'function' || !installed?.installed || installed.update !== 'git' || !trustedGitRepository(installed.source)) {
+        throw new Error('当前安装来源不支持官方 Git 更新，请先安装本仓库的 Git 版本');
       }
       if (!newerVersion(target.version, installed.version) || newerVersion(this.version, target.version)) throw new Error('目标版本不能低于当前运行版本，且必须高于宿主安装版本');
       resume = pauseForUpdate(this.service);

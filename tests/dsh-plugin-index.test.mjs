@@ -12,11 +12,15 @@ function fixture(manifestOverrides = {}) {
   const manifest = Buffer.from(JSON.stringify({
     schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research', version: '0.13.16',
     installTag, installCommit: installer, sourceCommit: source, ...manifestOverrides,
+    archiveName: 'dsh-industry-research-0.13.16.tgz', archiveSize: 123, archiveSha256: 'c'.repeat(64),
   }));
   return {
     manifest,
-    release: { tag_name: 'v0.13.16', immutable: true, draft: false, prerelease: false, published_at: published,
-      assets: [{ name: 'update-manifest.json', digest: 'sha256:' + createHash('sha256').update(manifest).digest('hex') }] },
+    release: { tag_name: 'v0.13.16', target_commitish: source, immutable: true, draft: false, prerelease: false, published_at: published,
+      assets: [{ name: 'update-manifest.json', digest: 'sha256:' + createHash('sha256').update(manifest).digest('hex'),
+        browser_download_url: 'https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.16/update-manifest.json' },
+      { name: 'dsh-industry-research-0.13.16.tgz', size: 123, digest: 'sha256:' + 'c'.repeat(64),
+        browser_download_url: 'https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.16/dsh-industry-research-0.13.16.tgz' }] },
     ref: { ref: `refs/tags/${installTag}`, object: { type: 'commit', sha: installer } },
   };
 }
@@ -58,7 +62,7 @@ test('a mismatched manifest, moved installer tag or unpinned commit cannot repla
 });
 
 test('index publication retries SHA conflicts and never overwrites a newer version', async () => {
-  const f = fixture(); f.release.assets[0].browser_download_url = 'https://example.invalid/manifest';
+  const f = fixture();
   let reads = 0, writes = 0, currentVersion = '0.13.15';
   const api = async (path, options) => {
     if (path.startsWith('/releases/')) return f.release;
@@ -77,7 +81,6 @@ test('index publication retries SHA conflicts and never overwrites a newer versi
 
 test('unverified release never starts an index write', async () => {
   const f = fixture(); f.release.immutable = false;
-  f.release.assets[0].browser_download_url = 'https://example.invalid/manifest';
   await assert.rejects(publishIndex('0.13.16', async () => new Response(f.manifest), async path => {
     if (path.startsWith('/releases/')) return f.release;
     if (path.startsWith('/git/')) return f.ref;

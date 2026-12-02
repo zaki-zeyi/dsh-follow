@@ -21,10 +21,10 @@ function fixture(t, initial = {}) {
   const manifest = JSON.stringify({ schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research',
     version: next, sourceCommit: 'b'.repeat(40), installCommit: 'a'.repeat(40), installTag: `plugin-install-v${next}`,
     archiveName: name, archiveSize: archive.length, archiveSha256: sha256 });
-  const release = { tag_name: `v${next}`, target_commitish: 'b'.repeat(40), immutable: true,
+  const release = { tag_name: `v${next}`, target_commitish: 'b'.repeat(40), immutable: true, draft: false, prerelease: false,
     published_at: '2026-11-20T00:00:00Z', assets: [
       { name: 'update-manifest.json', digest: `sha256:${createHash('sha256').update(manifest).digest('hex')}`,
-        browser_download_url: 'https://example.com/manifest' },
+        browser_download_url: `https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v${next}/update-manifest.json` },
       { name, size: archive.length, digest: `sha256:${sha256}`, browser_download_url: archiveUrl },
     ] };
   const requests = [];

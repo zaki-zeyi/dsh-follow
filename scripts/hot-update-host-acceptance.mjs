@@ -43,9 +43,9 @@ async function candidate(delta, broken = false) {
   const updateManifest = JSON.stringify({ schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research',
     version, sourceCommit: 'a'.repeat(40), installCommit: 'b'.repeat(40), installTag: `plugin-install-v${version}`,
     archiveName: name, archiveSize: bytes.length, archiveSha256: digest(bytes) });
-  const release = { tag_name: `v${version}`, immutable: true, target_commitish: 'a'.repeat(40),
+  const release = { tag_name: `v${version}`, immutable: true, draft: false, prerelease: false, target_commitish: 'a'.repeat(40),
     published_at: '2026-11-20T00:00:00Z', assets: [
-      { name: 'update-manifest.json', digest: `sha256:${digest(updateManifest)}`, browser_download_url: 'https://mock.invalid/update-manifest.json' },
+      { name: 'update-manifest.json', digest: `sha256:${digest(updateManifest)}`, browser_download_url: `https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v${version}/update-manifest.json` },
       { name, size: bytes.length, digest: `sha256:${digest(bytes)}`,
         browser_download_url: `https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v${version}/${name}` },
     ] };
@@ -63,7 +63,7 @@ try {
 export const name='update-acceptance-network';
 export function apply(ctx,config){const original=globalThis.fetch;
 globalThis.fetch=async (input,options)=>{const url=String(input);if(url.startsWith('https://api.github.com/repos/zaki-zeyi/dsh-industry-research/releases/')||url.startsWith('https://mock.invalid/')||url.startsWith('https://github.com/zaki-zeyi/dsh-industry-research/releases/download/')){
-const value=JSON.parse(readFileSync(config.path,'utf8'));return new Response(url.includes('api.github.com')?JSON.stringify(value.release):url.includes('mock.invalid')?value.manifest:readFileSync(value.archive));}return original(input,options);};
+const value=JSON.parse(readFileSync(config.path,'utf8'));return new Response(url.includes('api.github.com')?JSON.stringify(value.release):url.endsWith('/update-manifest.json')?value.manifest:readFileSync(value.archive));}return original(input,options);};
 ctx.effect(()=>()=>{globalThis.fetch=original;});}`);
   writeFileSync(resolve(temp, 'patch.json'), JSON.stringify([
     { insert: [{ id: 'acceptance-network', name: resolve(temp, 'network.mjs'), config: { path: resolve(temp, 'release.json') } }] },
