@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, renameSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { npmCommand } from './npm-command.mjs';
 import { createDesktopZip } from './desktop-archive.mjs';
-import { installationManifest, npmInstallationManifest } from './plugin-manifest.mjs';
+import { installationManifest } from './plugin-manifest.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 function run(args) {
   const invocation = npmCommand(args);
@@ -67,23 +67,7 @@ try {
   createDesktopZip(directoryPath, resolve(root, 'artifacts', zipFilename));
   const zipSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', zipFilename))).digest('hex');
   writeFileSync(resolve(root, 'artifacts', `${zipFilename}.sha256`), `${zipSha256}  ${zipFilename}\n`);
-  // Keep the legacy Git artifact byte-for-byte independent from the npm artifact.
-  const npmManifest = npmInstallationManifest(source);
-  writeFileSync(resolve(stage, 'package.json'), JSON.stringify(npmManifest, null, 2) + '\n');
-  writeFileSync(resolve(stage, 'plugin/cordis.patch.yml'), `- insert:\n    - id: dsh-industry-research\n      name: '${npmManifest.name}'\n`);
-  const client = readFileSync(resolve(stage, 'plugin/client.js'), 'utf8');
-  if (!client.startsWith("window.__ModuleLoader__.load({\n  id: 'dsh-industry-research',") &&
-      !client.startsWith("window.__ModuleLoader__.load({\r\n  id: 'dsh-industry-research',")) throw new Error('Unexpected client module identity');
-  writeFileSync(resolve(stage, 'plugin/client.js'), client.replace("id: 'dsh-industry-research',", `id: '${npmManifest.name}',`));
-  const npmPacked = JSON.parse(run(['pack', stage, '--json', '--pack-destination', resolve(root, 'artifacts')]))[0];
-  // GitHub normalizes punctuation in uploaded asset names; use an explicit safe name.
-  const npmFilename = `dsh-industry-research-${npmManifest.version}-npm.tgz`;
-  renameSync(resolve(root, 'artifacts', npmPacked.filename), resolve(root, 'artifacts', npmFilename));
-  const npmSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', npmFilename))).digest('hex');
-  writeFileSync(resolve(root, 'artifacts', `${npmFilename}.sha256`), `${npmSha256}  ${npmFilename}\n`);
-  const npm = { name: npmManifest.name, version: npmManifest.version, filename: npmFilename,
-    size: npmPacked.size, sha256: npmSha256, integrity: npmPacked.integrity };
   writeFileSync(resolve(root, 'artifacts', 'desktop-install-path.txt'), `${directoryPath}\n`);
-  writeFileSync(resolve(root, 'artifacts/plugin-release.json'), JSON.stringify({ name: manifest.name, version: manifest.version, filename: packed.filename, size: packed.size, sha256, npm, bundled: packed.bundled, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), prdRevision: 4896, prdSnapshot: 'docs/prd-baseline-2026-11-16-revision-4896.md', prdUrl: 'https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc', analysisPrdRevision: 449, targets: ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64'], directory, zipFilename, zipSha256 }, null, 2));
+  writeFileSync(resolve(root, 'artifacts/plugin-release.json'), JSON.stringify({ name: manifest.name, version: manifest.version, filename: packed.filename, size: packed.size, sha256, bundled: packed.bundled, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), prdRevision: 4896, prdSnapshot: 'docs/prd-baseline-2026-11-16-revision-4896.md', prdUrl: 'https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc', analysisPrdRevision: 449, targets: ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64'], directory, zipFilename, zipSha256 }, null, 2));
   console.log(`桌面弹窗填写：${directoryPath}\n桌面解压包：${zipFilename}\n安装包：${archive}\nSHA256：${sha256}`);
 } finally { rmSync(stage, { recursive: true, force: true }); }
