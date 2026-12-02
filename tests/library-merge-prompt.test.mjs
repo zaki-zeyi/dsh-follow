@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { briefingCloudPrompt } from '../server/briefings.mjs';
 import { industryCloudPrompt } from '../server/industry-prompt.mjs';
 import { briefingPrompt } from '../server/briefing-prompt.mjs';
-import { industryPrompt } from '../server/industry.mjs';
+import { companyTaskInput, industryPrompt } from '../server/industry.mjs';
 import { internalMaterialPrompt, internalMaterialCloudPrompt } from '../server/internal-materials.mjs';
 import { topicDailyPrompt, withTopicTotalMerge } from '../server/topic-defaults.mjs';
 import { topicTask, topicCloudPrompt } from '../server/topics.mjs';
@@ -49,12 +49,17 @@ test('手动更新全量信息库时使用同一套原地合并规则', () => {
   check(industryCloudPrompt(task, meta));
 });
 
-test('默认任务提示词明确要求就地合并且不新增增量章节', () => {
-  const input = { companies: ['后摩智能'], dimensions: ['融资'], sources: ['公司官网'], requirements: '', kind: 'daily' };
-  assert.match(briefingPrompt(input, { display: '测试区间' }), /按维度就地合并/);
-  assert.match(briefingPrompt(input, { display: '测试区间' }), /不新增“增量更新”章节/);
-  assert.match(industryPrompt(input), /按维度就地合并/);
-  assert.match(industryPrompt(input), /不新增“增量更新”章节/);
+test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用全量信息', () => {
+  const input = { companies: ['后摩智能'], dimensions: ['融资'], sources: ['全网'], requirements: '' };
+  const tasks = [industryPrompt(input), ...['daily', 'weekly'].map(kind => briefingPrompt({ ...input, kind }, { display: '测试区间' }))];
+  for (const prompt of tasks) {
+    assert.match(prompt, /按维度就地合并.*【全量信息】/);
+    assert.match(prompt, /不新增“增量更新”章节/);
+    assert.doesNotMatch(prompt, /全量信息库/);
+  }
+  assert.match(internalMaterialPrompt({}), /保存到【全量信息】对应公司文档/);
+  assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
+  assert.equal(companyTaskInput(input).direction, '更新全量信息 · 1 家公司');
 });
 
 test('PRD4821 日报、周报和内部资料的配置提示词包含完整强制合并规则', () => {
@@ -72,7 +77,7 @@ test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则
   const final=internalMaterialCloudPrompt({...task,prompt:generated},meta);
   assert.equal(final.split(libraryMergeRules.trim()).length-1,1);
   assert.equal(withLibraryMergeRules(withLibraryMergeRules(custom)),withLibraryMergeRules(custom));
-  assert.match(final,/无命中不创建信息库目录/);
+  assert.match(final,/无命中不创建全量信息目录/);
 });
 
 test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求、原链接与独立日报', () => {
@@ -109,12 +114,15 @@ test('PRD4821 旧日报周报配置读出时补齐规则，不改保存数据或
 });
 
 test('PRD4896 新状态附时间及来源链接，上一版完整规则原位升级且保留用户要求',()=>{
-  const old=libraryMergeRules.replace('【全量信息库合并规则】','【全量信息库合并规则（强制）】').replace('同时写入新状态、时间和来源','同时写入新状态和时间').replace('每条条目紧跟来源链接及对应时间，保留已有人工备注。\n','');
-  const prompt=withLibraryMergeRules('重点研究产品历史。\n'+old+'\n保留原始要求。');
-  assert.match(prompt,/重点研究产品历史/);assert.match(prompt,/保留原始要求/);
-  assert.match(prompt,/同时写入新状态、时间和来源/);assert.match(prompt,/每条条目紧跟来源链接及对应时间/);
-  assert.doesNotMatch(prompt,/（强制）/);assert.equal(prompt.split('【全量信息库合并规则】').length-1,1);
-  assert.equal(withLibraryMergeRules(prompt),prompt);
+  const legacy=libraryMergeRules.replace('【全量信息合并规则】','【全量信息库合并规则】');
+  const oldest=legacy.replace('【全量信息库合并规则】','【全量信息库合并规则（强制）】').replace('同时写入新状态、时间和来源','同时写入新状态和时间').replace('每条条目紧跟来源链接及对应时间，保留已有人工备注。\n','');
+  for (const old of [legacy, oldest]) {
+    const prompt=withLibraryMergeRules('重点研究产品历史。\n'+old+'\n保留原始要求。');
+    assert.match(prompt,/重点研究产品历史/);assert.match(prompt,/保留原始要求/);
+    assert.match(prompt,/同时写入新状态、时间和来源/);assert.match(prompt,/每条条目紧跟来源链接及对应时间/);
+    assert.doesNotMatch(prompt,/全量信息库|（强制）/);assert.equal(prompt.split('【全量信息合并规则】').length-1,1);
+    assert.equal(withLibraryMergeRules(prompt),prompt);
+  }
   const previousTopic=topicMergeRules.replace('【专题总报合并规则】','【专题总报合并规则（强制）】').replace('同时写入新状态、时间和来源','同时写入新状态和时间').replace('每条条目紧跟来源链接及对应时间，保留已有人工备注。\n','');
   const next=withTopicMergeRules(previousTopic);assert.equal(next,topicMergeRules);assert.equal(withTopicMergeRules(next),next);
 });

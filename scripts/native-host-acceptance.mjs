@@ -197,7 +197,7 @@ try {
     await page.getByRole('button', { name: '信息追踪平台', exact: true }).click({ timeout: 25000 });
     await page.getByRole('alert').filter({ hasText: '连接宿主超时' }).waitFor({ timeout: 12000 }); blockStartup = false; await page.getByRole('button', { name: '重新连接信息追踪平台', exact: true }).click();
     const workbench = page.frameLocator('iframe[title="信息追踪平台"]');
-    await workbench.getByRole('button', { name: /^全量信息库/ }).click();
+    await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
     const card = workbench.locator('#task-card-' + task.id);
     await card.getByRole('button', { name: /继续会话/ }).click();
@@ -209,8 +209,8 @@ try {
     await page.locator('[contenteditable="true"]').last().press('Enter'); await until(() => followUpObserved);
     mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({ path: resolve(root, 'artifacts/embedded-native-chat.png'), fullPage: true });
     await page.getByRole('region', { name: '信息追踪平台原生对话', exact: true }).getByRole('button', { name: '返回', exact: true }).click();
-    await workbench.getByRole('button', { name: /^全量信息库/ }).click();
-    await workbench.getByRole('tab', { name: '历史 AI 任务' }).click(); await card.waitFor(); await workbench.getByRole('button', { name: /^全量信息库/ }).click(); await workbench.getByRole('link', { name: '后摩智能' }).waitFor();
+    await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
+    await workbench.getByRole('tab', { name: '历史 AI 任务' }).click(); await card.waitFor(); await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click(); await workbench.getByRole('link', { name: '后摩智能' }).waitFor();
     const after = (await (await fetch(`${status.url}/api/tasks/${task.id}`)).json()).task;
     assert.equal(after.nativeSessionId, task.nativeSessionId); assert.equal(after.runs.length, 1); assert.equal(after.report, null);
     assert.ok(readdirSync(bindingMeta.cwd).every(name => !name.startsWith('report-')));

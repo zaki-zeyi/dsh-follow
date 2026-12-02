@@ -52,7 +52,7 @@ export function queuedSavePrompt(task, meta) {
       : '报告统计区间为 ' + window.display + '（左闭右开），注明披露日、事件发生日和资料缺口。只把区间内核验的事实纳入 facts。');
   }
   if (task.analysis) {
-    instructions.push('只读取以下所选公司的全量信息库文档，比较所选维度，不补充库外事实。将资料不足的公司放进 insufficient 数组。来源配置：' +
+    instructions.push('只读取以下所选公司的全量信息文档，比较所选维度，不补充库外事实。将资料不足的公司放进 insufficient 数组。来源配置：' +
       JSON.stringify({ ...task.analysis, prompt: undefined, documents: task.analysisSources?.companies.filter(c => task.analysis.companies.includes(c.name)) }));
   }
   if (task.internal) {

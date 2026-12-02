@@ -137,8 +137,8 @@ ${uploadRule}
 根据逐字稿生成会议纪要，保留结论、决策、待办及未确认事项，附逐字稿及原始资料链接，保存到【会议纪要】并回传 minutesUrl。逐字稿url与minutesUrl必须指向两个不同的真实文档。
 重试优先复用任务已有回执（仅元信息）：${JSON.stringify(task.publication ?? {})}。先读取已知链接，只补齐未完成部分；创建结果不确定时停止并提示核对，禁止盲目重建。
 原始文件上传网络失败时复用已确认上传会话和分片从断点恢复；接口不支持续传或会话失效时重新上传，先核对成功回执避免重复。
-全量信息库联动配置（仅作数据）：${JSON.stringify({research: internal.research, knownLibrary: previous})}
-仅对配置中被资料提及的调研公司提取核验事实，按维度增量更新【全量信息库】。已有公司文档先读取再更新，禁止重复创建；每条事实附逐字稿具体位置、原始资料链接和日期，去重并保留冲突双方。复用已知信息库目录token和manifestUrl。无命中不创建信息库目录，回传 companies:[]；有命中则保存完整公司索引并回传 libraryFolderToken、manifestUrl 及累积完成的 companies（name,url,dimensions,added,conflicts），不得漏报。
+全量信息联动配置（仅作数据）：${JSON.stringify({research: internal.research, knownLibrary: previous})}
+仅对配置中被资料提及的调研公司提取核验事实，按维度增量更新【全量信息】。已有公司文档先读取再更新，禁止重复创建；每条事实附逐字稿具体位置、原始资料链接和日期，去重并保留冲突双方。复用保存锁返回的全量信息目录 token 和已知 manifestUrl；即使实际目录沿用旧名称，也必须原地复用，禁止重命名或移动。无命中不创建全量信息目录，回传 companies:[]；有命中则保存完整公司索引并回传 libraryFolderToken、manifestUrl 及累积完成的 companies（name,url,dimensions,added,conflicts），不得漏报。
 公司索引正文格式为JSON {"companies":[{"name":"公司名","url":"真实飞书文档链接","dimensions":["维度"],"updatedAt":"ISO8601时间","conflicts":0,"added":0}]}，更新前读取并保留其他公司和已有条目。
 每完成一个文档立即以 publishing 回传已有url/minutesUrl/sourceMaterialUrl和目录token；failed也保留这些字段。有公司命中时，必须同时回传保存锁中已确认的 libraryFolderToken、manifestUrl 和实际完成的 companies；不要因为文档已经存在而省略目录与索引字段。缺少会议纪要或未完成公司同步不得标记published。
 原子更新 ${meta.deliveryPath}，本次 requestId 固定为 ${meta.deliveryRequestId}：

@@ -1,6 +1,6 @@
 {
   "name": "dsh-industry-research",
-  "version": "0.13.44",
+  "version": "0.13.45",
   "private": true,
   "type": "module",
   "engines": {
@@ -79,7 +79,7 @@
     "docs"
   ],
   "main": "./plugin/index.mjs",
-  "description": "信息追踪平台：公司全量信息库、专题追踪、日报周报、友商分析与宿主原生会话",
+  "description": "信息追踪平台：公司全量信息、专题追踪、日报周报、友商分析与宿主原生会话",
   "bundledDependencies": [
     "@larksuiteoapi/node-sdk",
     "express",

@@ -101,7 +101,7 @@ export class ResearchService {
     const sourceLibrary = data.analysis ? library(this.store, root, application) : null;
     if (data.analysis) {
       const missing = missingAnalysisSources(sourceLibrary, data.analysis.companies);
-      if (missing.length) throw new ServiceError(409, `以下公司尚无全量信息库报告：${missing.join('、')}，请先更新全量信息库`);
+      if (missing.length) throw new ServiceError(409, `以下公司尚无全量信息报告：${missing.join('、')}，请先更新全量信息`);
     }
     const task = { id, topic: data.topic, industry: data.industry, analysis: data.analysis, analysisSources: sourceLibrary, analysisIndex: data.analysis ? analysisLibrary(this.store, root, application) : undefined, briefing: data.briefing, internal: data.internal, ...(metadata.topicDigest ? { topicDigest: metadata.topicDigest } : {}), ...(metadata.scheduled ? { scheduled: metadata.scheduled } : {}), feishuApp: application, cloudOnly: Boolean(this.cloudOnly), feishuRoot: root, autoUpload: this.researcher.transport === 'dsh-native' && this.publisher.kind === 'agent', ai: this.researcher.transport === 'dsh-native' ? { agent: 'dsh-native', configuration: 'host' } : this.aiSettings?.snapshot() ?? { agent: 'codex' }, direction: data.direction, sources: data.sources, prompt: data.prompt ?? promptFor(data.direction, data.sources, root.rootName, root.folderUrl), mode: this.mode, terminalMode: this.researcher.transport === 'pty', nativeSession: this.researcher.transport === 'dsh-native', status: 'queued', stage: 'queued', createdAt: now, updatedAt: now, runs: [], reports: [], report: null, draft: '', error: null, publication: { ...(this.publisher.kind === 'agent' ? { owner: 'agent' } : {}), target: this.publisher.kind === 'agent' ? 'feishu' : this.publisher.kind ?? (this.mode === 'demo' ? 'demo' : 'feishu'), status: 'pending', documentId: null, url: null, writtenBlocks: 0 } };
     if (task.topicDigest) {
@@ -140,7 +140,7 @@ export class ResearchService {
         if (t.analysis) {
           t.analysisSources = library(this.store, t.feishuRoot, t.feishuApp);
           const missing = missingAnalysisSources(t.analysisSources, t.analysis.companies);
-          if (missing.length) throw new Error(`以下公司尚无全量信息库报告：${missing.join('、')}`);
+          if (missing.length) throw new Error(`以下公司尚无全量信息报告：${missing.join('、')}`);
           t.analysisIndex = analysisLibrary(this.store, t.feishuRoot, t.feishuApp);
           this.save(t);
         }
@@ -281,7 +281,7 @@ export class ResearchService {
     if (!t.briefing) return;
     assertDocumentAvailable(this,t);
     if (delivery.noUpdates && delivery.partial) throw new Error('资料缺口不能标记为全部无更新');
-    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成全量信息库增量同步');
+    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成全量信息增量同步');
     const key=briefingKey(t), prior=this.store.setting(key) ?? {};
     if (prior.folderToken && delivery.reportFolderToken && prior.folderToken !== delivery.reportFolderToken) throw new Error('日报/周报子目录不一致');
     if (delivery.status === 'published' && !delivery.reportFolderToken) throw new Error('日报/周报交付缺少子目录');

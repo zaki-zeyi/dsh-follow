@@ -17,6 +17,17 @@ test('FR02 北京时间完整自然日：跨年、闰月、UTC日界、前七个
  assert.equal(reportWindow('weekly',new Date('2026-11-06T01:00:00Z')).display,'2026-10-30 00:00 至 2026-11-05 23:59（北京时间）');
  assert.throws(()=>briefingTask({...input,kind:'research'}));assert.throws(()=>briefingTask({...input,companies:[]}));
 });
+test('PRD6771 未配置的日报和周报不预选公司，默认全网且不覆盖历史配置',()=>{
+ const oldResearch={companies:['后摩智能'],dimensions:['融资'],sources:['全网查询'],requirements:'历史要求'};
+ let saved;const service={store:{setting:key=>key==='briefing-schedule'?saved:key==='industry-preferences'?{dimensions:['自定义维度'],sources:['官网']}:null}};
+ const schedules=new BriefingSchedules(service,{},'http://localhost');
+ for(const kind of ['daily','weekly'])assert.deepEqual(schedules.get(kind).research,{companies:[],dimensions:['自定义维度'],sources:['全网'],requirements:''});
+ saved={plans:{daily:{time:'10:15',enabled:false,research:oldResearch},weekly:{time:'11:25',enabled:true}}};
+ assert.deepEqual(schedules.get('daily').research,oldResearch);
+ assert.ok(schedules.get('weekly').research.companies.includes('后摩智能'));
+ assert.deepEqual(schedules.get('weekly').research.sources,['官网']);
+});
+
 test('FR02 定时任务显示下一次执行；当天时间已过时不补跑',()=>{
  const before=Date.parse('2026-11-04T00:30:00Z'),after=Date.parse('2026-11-04T01:30:00Z');
  assert.deepEqual(scheduleTiming({kind:'daily',time:'09:00',weekday:5},before),{nextRunAt:'2026-11-04T01:00:00.000Z',todayTimePassed:false});

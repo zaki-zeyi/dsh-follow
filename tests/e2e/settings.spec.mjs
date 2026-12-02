@@ -83,10 +83,10 @@ test('停留在公司资料页时也检测运行版本变化并重新加载资�
   let version = '0.13.15';
   await page.route('**/api/plugin-update', route => route.fulfill({ json: { installedVersion: version } }));
   await page.goto('/?view=library#keep-task');
-  await expect(page.getByRole('heading', { name: '全量信息库', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '全量信息', exact: true })).toBeVisible();
   const loaded = page.waitForEvent('load');
   version = '0.13.16';
   await loaded;
   await expect(page).toHaveURL(/view=library#keep-task$/);
-  await expect(page.getByRole('heading', { name: '全量信息库', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '全量信息', exact: true })).toBeVisible();
 });

@@ -3,21 +3,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 test('完整公司调研流程：默认配置、自定义持久化、可编辑Prompt、文档卡片、冲突和历史',async({page,request})=>{
- await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息库',exact:true})).toBeVisible();
+ await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息',exact:true})).toBeVisible();
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'启动公司追踪',exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByText('17 家公司 · 5 个维度 · 16 个信源')).toBeVisible();
+ const dialog=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
+  const companyGroup=dialog.getByRole('group',{name:'调研公司'}),sourceGroup=dialog.getByRole('group',{name:'数据源'});
+  await expect(dialog.getByText('0 家公司 · 5 个维度 · 1 个信源')).toBeVisible();
+  await expect(companyGroup.getByRole('checkbox')).toHaveCount(17);
+  await expect(companyGroup.locator(':checked')).toHaveCount(0);
+  await expect(sourceGroup.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();
+  await expect(sourceGroup.locator(':checked')).toHaveCount(1);
+  await expect(sourceGroup.getByRole('checkbox',{name:'企查查',exact:true})).not.toBeChecked();
  await dialog.getByRole('textbox',{name:'自定义调研维度'}).fill('客户与合作伙伴');await dialog.getByRole('group',{name:'调研维度'}).getByRole('button',{name:'＋ 添加'}).click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();
  await dialog.getByRole('textbox',{name:'自定义数据源'}).fill('公司官方网站');await dialog.getByRole('group',{name:'数据源'}).getByRole('button',{name:'＋ 添加'}).click();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeChecked();
- await dialog.getByRole('button',{name:'关闭调研配置'}).click();await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeChecked();
+ await dialog.getByRole('button',{name:'关闭调研配置'}).click();await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeVisible();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).not.toBeChecked();
+ await companyGroup.getByRole('button',{name:'全选',exact:true}).click();
  await dialog.getByLabel('其他要求').fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await dialog.getByLabel('任务 Prompt',{exact:false}).fill('请调研选择的全部公司，保留来源与日期，呈现更新摘要。');await dialog.getByRole('button',{name:'启动',exact:true}).click();
- await expect(page.getByRole('heading',{name:'更新全量信息库 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.locator('.industry-company')).toHaveCount(17,{timeout:10000});
+ await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
  await expect(page.getByText('1 处信息冲突，请在文档中核对来源')).toBeVisible();await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
- await page.getByRole('textbox',{name:'搜索',exact:true}).fill('后摩');await expect(page.locator('.industry-company')).toHaveCount(1);await page.reload();await expect(page.locator('.industry-company')).toHaveCount(17);
- await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新全量信息库 · 17 家公司'})).toBeVisible();
+ await page.getByRole('textbox',{name:'搜索',exact:true}).fill('后摩');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(1);await page.reload();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17);
+ await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();
  const tasks=await(await request.get('/api/tasks')).json();expect(tasks.items[0].status).toBe('ready');
 });
 test('空选禁用启动、失败任务保留并可重试',async({page})=>{
- await page.goto('/?view=library');await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();const dialog=page.getByRole('dialog');await dialog.getByRole('group',{name:'调研公司'}).getByRole('button',{name:'清空',exact:true}).click();await expect(dialog.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
+ await page.goto('/?view=library');await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();const dialog=page.getByRole('dialog');await expect(dialog.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();await expect(dialog.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
  await dialog.getByRole('textbox',{name:'自定义调研公司'}).fill('失败验收公司');await dialog.getByRole('group',{name:'调研公司'}).getByRole('button',{name:'＋ 添加'}).click();await dialog.getByRole('button',{name:'启动',exact:true}).click();await expect(page.getByRole('button',{name:'重试任务'})).toBeVisible({timeout:10000});await expect(page.getByRole('alert')).toContainText('测试信源不可用');await page.getByRole('button',{name:'重试任务'}).click();await expect(page.getByText(/已完成 ·/)).toBeVisible({timeout:10000});
 });
 test('窄屏布局无横向溢出，弹窗支持Escape和键盘焦点',async({page})=>{
@@ -35,13 +43,13 @@ test('返回工作台后，迟到的详情响应不能重新打开旧会话',asy
 test('索引格式错误准确提示并保留公司，后台轮询不清除错误，刷新成功后清除',async({page,request})=>{
  const before=await(await request.get('/api/industry/library')).json();
  await page.route('**/api/industry/library?refresh=true',route=>route.fulfill({status:502,json:{code:'LIBRARY_INVALID_SCHEMA',error:'公司索引字段格式不正确，请在原会话核对公司链接、维度和日期；本地已同步记录保留'}}));
- await page.clock.install();await page.goto('/?view=library');await expect(page.getByRole('alert')).toContainText('日期');await expect(page.getByRole('alert')).not.toContainText('授权');await expect(page.locator('.industry-company')).toHaveCount(before.companies.length);
+ await page.clock.install();await page.goto('/?view=library');await expect(page.getByRole('alert')).toContainText('日期');await expect(page.getByRole('alert')).not.toContainText('授权');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(before.companies.length);
  await page.clock.runFor(4500);await expect(page.getByRole('alert')).toContainText('日期');
- await page.unroute('**/api/industry/library?refresh=true');await page.getByRole('button',{name:'刷新列表'}).click();await expect(page.getByRole('alert')).toHaveCount(0);await expect(page.getByText(/上次同步/)).toBeVisible();await expect(page.locator('.industry-company')).toHaveCount(before.companies.length);
+ await page.unroute('**/api/industry/library?refresh=true');await page.getByRole('button',{name:'刷新列表'}).click();await expect(page.getByRole('alert')).toHaveCount(0);await expect(page.getByText(/上次同步/)).toBeVisible();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(before.companies.length);
 });
 test('FR04 其他资料链接可生成逐字稿、展示文档和原始资料并自动通知',async({page,request})=>{
  await page.goto('/');await page.getByRole('button',{name:'其他资料'}).click();await expect(page.getByRole('heading',{name:'其他资料',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'解析其他资料'}).click();const dialog=page.getByRole('dialog');await expect(dialog.getByRole('heading',{name:'其他资料'})).toBeVisible();
+ await page.getByRole('button',{name:'导入和解析其他资料'}).click();const dialog=page.getByRole('dialog');await expect(dialog.getByRole('heading',{name:'其他资料'})).toBeVisible();
  await expect(dialog.getByLabel('其他资料目录',{exact:false})).toHaveCount(0);await dialog.getByLabel('网络链接').check();await dialog.getByLabel('网络资料链接').fill('https://example.com/interview.mp4');await dialog.getByLabel('其他要求').fill('核对融资日期');
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/核对融资日期/);await dialog.getByRole('button',{name:'启动'}).click();
  await expect(page.getByRole('heading',{name:'其他资料解析 · interview.mp4'})).toBeVisible({timeout:10000});await page.getByRole('button',{name:'← 返回工作台'}).click();
@@ -49,7 +57,7 @@ test('FR04 其他资料链接可生成逐字稿、展示文档和原始资料并
  await page.screenshot({path:'artifacts/fr04-internal-card.png',fullPage:true});
  await expect(list.getByRole('link',{name:'会议纪要',exact:true})).toHaveAttribute('href',/InternalMinutes/);
  const api=await(await request.get('/api/internal-materials')).json();const task=api.items.find(item=>item.internal.source==='https://example.com/interview.mp4');expect(task.internal.sourceLabel).toBe(sourceTitle);expect(task.publication.sourceTitle).toBe(sourceTitle);expect(task.publication.sourceMaterialUrl).toContain('FixtureSource');expect(task.notification.status).toBe('sent');expect(task.internal.directoryName).toBe('其他资料');
- await page.getByRole('button',{name:'解析其他资料'}).click();await expect(page.getByRole('dialog').getByLabel('其他资料目录',{exact:false})).toHaveCount(0);await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'导入和解析其他资料'}).click();await expect(page.getByRole('dialog').getByLabel('其他资料目录',{exact:false})).toHaveCount(0);await page.keyboard.press('Escape');
 });
 
 
@@ -63,16 +71,16 @@ async function shell(page, paths) {
  </script>`}));
  await page.goto('/picker-shell');return page.frameLocator('iframe[title="测试工作台"]');
 }
-test('PRD1622 历史任务位于全量信息库页内，支持键盘切换',async({page})=>{
+test('PRD1622 历史任务位于全量信息页内，支持键盘切换',async({page})=>{
  await page.goto('/?view=library');await expect(page.locator('.industry-sidebar').getByText('历史 AI 任务')).toHaveCount(0);
- const tabs=page.getByRole('tablist',{name:'全量信息库视图'});await tabs.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.getByRole('tabpanel')).toHaveAccessibleName('历史 AI 任务');
+ const tabs=page.getByRole('tablist',{name:'全量信息视图'});await tabs.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.getByRole('tabpanel')).toHaveAccessibleName('历史 AI 任务');
  await page.keyboard.press('ArrowLeft');await expect(tabs.getByRole('tab',{name:'公司档案'})).toHaveAttribute('aria-selected','true');
 });
 test('PRD1622 选择原始完整路径、取消保留原选择，启动不复制也不上传字节',async({page,request})=>{
  const dir=mkdtempSync(join(tmpdir(),'prd1622-original-')),path=join(dir,'访谈确认.txt');writeFileSync(path,'original interview bytes');let copies=0;
  page.on('request',r=>{if(r.url().includes('/internal-material-files'))copies++;});
  try {
-  const w=await shell(page,{'访谈确认.txt':path});await w.getByRole('button',{name:'其他资料',exact:true}).click();await w.getByRole('button',{name:'解析其他资料'}).click();const d=w.getByRole('dialog');
+  const w=await shell(page,{'访谈确认.txt':path});await w.getByRole('button',{name:'其他资料',exact:true}).click();await w.getByRole('button',{name:'导入和解析其他资料'}).click();const d=w.getByRole('dialog');
   await expect(d.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
   const chosen=page.waitForEvent('filechooser');await d.getByRole('button',{name:'选择本地文件'}).click();await(await chosen).setFiles(path);
   await expect(d.getByLabel('本地文件完整路径')).toHaveText(path);await expect(d.getByLabel('任务 Prompt',{exact:false})).toHaveValue(new RegExp('访谈确认'));
@@ -82,7 +90,7 @@ test('PRD1622 选择原始完整路径、取消保留原选择，启动不复制
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test('PRD1622 网页无宿主路径桥接时提示，不复制文件，网络来源仍可用',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'其他资料',exact:true}).click();await page.getByRole('button',{name:'解析其他资料'}).click();const d=page.getByRole('dialog');
+ await page.goto('/');await page.getByRole('button',{name:'其他资料',exact:true}).click();await page.getByRole('button',{name:'导入和解析其他资料'}).click();const d=page.getByRole('dialog');
  await d.getByRole('button',{name:'选择本地文件'}).click();await expect(d.getByRole('alert')).toContainText('DSH 桌面版');await expect(d.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
  await d.getByLabel('网络链接').check();await d.getByLabel('网络资料链接').fill('https://example.com/another.mp4');await expect(d.getByRole('button',{name:'启动',exact:true})).toBeEnabled();await d.getByRole('button',{name:'关闭其他资料解析'}).click();
 });

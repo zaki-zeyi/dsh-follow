@@ -7,7 +7,7 @@ test('历史报告手动重试成功后展示当前用户通知提醒，失败�
   const failed={status:'failed',error:'当前绑定已变化'};
   await page.route('**/api/briefings?kind=daily*',route=>route.fulfill({json:{items:[{...task,notification:sent?{status:'sent',notice}:failed}]}}));
   await page.route('**/api/briefings/'+task.id+'/notify',route=>{attempts++;sent=attempts>1;return route.fulfill({json:{...task,notification:sent?{status:'sent',notice}:{status:'failed',error:'临时网络异常'}}});});
-  await page.goto('/');await page.getByRole('button',{name:'日报',exact:true}).click();
+  await page.goto('/?view=daily');
   await page.getByRole('button',{name:'重试通知',exact:true}).click();
   await expect(page.getByText('临时网络异常',{exact:true})).toHaveCount(1);
   await expect(page.getByText(notice,{exact:true})).toHaveCount(0);
