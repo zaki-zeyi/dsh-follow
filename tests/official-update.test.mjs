@@ -17,6 +17,7 @@ function fixture(t, options = {}) {
     setting: key => settings.get(key), saveSetting: (key, value) => settings.set(key, value), runtimeLog: (...args) => logs.push(args) } };
   let installed = { name: 'dsh-industry-research', installed: true, version: '1.0.0', update: 'git', source: `${repository}#${'a'.repeat(40)}` };
   if (options.source) installed.source = options.source;
+  if (options.unpinnedHost) delete installed.update;
   const manager = { listBundles: async () => [installed], updateBundle: async (...args) => {
     calls.push(args);
     if (options.wait) await options.wait;
@@ -77,7 +78,7 @@ test('同名 npm 包、其他 Git 仓库和本地来源不能进入官方 Git �
   assert.equal(trustedGitSource('git+ssh://git@github.com/zaki-zeyi/dsh-industry-research.git#' + 'a'.repeat(40)), true);
 });
 
-test('本仓库的裸地址、分支和标签安装均可升级，更新目标仍固定到正式提交', async t => {
+test('仅在宿主明确标记为可更新 Git 时接受本仓库来源，目标仍固定到正式提交', async t => {
   for (const source of ['github:zaki-zeyi/dsh-industry-research', repository, `${repository}#main`,
     `${repository}#release`, `${repository}#v1.0.0`, 'git@github.com:zaki-zeyi/dsh-industry-research.git']) {
     const f = fixture(t, { source });
@@ -85,6 +86,17 @@ test('本仓库的裸地址、分支和标签安装均可升级，更新目标�
     f.updater.start('1.1.0'); await f.updater.work;
     assert.equal(f.updater.record().state, 'updated');
     assert.equal(f.calls[0][2].spec, `${repository}#${'b'.repeat(40)}`);
+  }
+});
+
+test('真实 DSH 不给裸地址和标签设置 update 标记，提示先固定来源且不尝试卸载', async t => {
+  for (const source of ['github:zaki-zeyi/dsh-industry-research', `${repository}#main`, `${repository}#plugin-install-v1.0.0`]) {
+    const f = fixture(t, { source, unpinnedHost: true });
+    const status = await f.updater.snapshot();
+    assert.equal(status.eligible, false);
+    assert.match(status.unavailableReason, /DSH 要求固定提交/);
+    f.updater.start('1.1.0'); await f.updater.work;
+    assert.equal(f.calls.length, 0);
   }
 });
 
