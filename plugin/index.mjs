@@ -10,10 +10,10 @@ import { confirmUpdateRuntime } from './update-operation.mjs';
 export const name = 'dsh-industry-research';
 export const inject = basePayload.inject;
 export const connectRuntime = basePayload.connectRuntime;
-const baseVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const { version: baseVersion, name: installedPackageName } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 export function apply(ctx, config = {}) {
-  if (typeof ctx.plugin !== 'function') return basePayload.apply(ctx, config);
+  if (typeof ctx.plugin !== 'function') return basePayload.apply(ctx, { ...config, installedPackageName });
   const dataDir = resolve(config.dataDir ?? resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'industry-research'));
   const slots = new UpdateSlots(dataDir, baseVersion);
   let status = { state: 'starting', version: baseVersion }, port = config.port ?? 0;
@@ -33,7 +33,7 @@ export function apply(ctx, config = {}) {
       fiber = await ctx.plugin({
         name: `dsh-industry-research-payload-${slot.version}`,
         inject: payload.inject,
-        apply: child => payload.apply(child, { ...config, port, slotUpdater: slots, activationGate, managedStatus: true,
+        apply: child => payload.apply(child, { ...config, installedPackageName, port, slotUpdater: slots, activationGate, managedStatus: true,
           onRuntime: value => { runtime = value; } }),
       });
       if (!runtime?.service) throw new Error('更新槽位未启动工作台服务');

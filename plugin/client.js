@@ -54,12 +54,12 @@ window.__ModuleLoader__.load({
         unavailableReason: state.unavailableReason };
     }
     const updateButtonStyle = { border: '1px solid #d9dedb', borderRadius: 10, padding: '10px 16px', cursor: 'pointer', font: 'inherit' };
-    const ours = subject => subject?.kind === 'bundle' && subject.pkg.name === 'dsh-industry-research';
+    const ours = subject => subject?.kind === 'bundle' && ['dsh-industry-research', '@advance-lion/dsh-industry-research'].includes(subject.pkg.name);
     function UpdateActions({ subject }) { return ours(subject) ? h(OwnUpdateActions) : null; }
     function OwnUpdateActions() {
       const state = useUpdates();
       const { busy, version, label, error, unavailableReason } = updateControls(state);
-      return h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }, 'aria-label': `${productName}官方 Git 更新` },
+      return h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }, 'aria-label': `${productName}官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新` },
         h('button', { type: 'button', style: { ...updateButtonStyle, background: '#111216', color: '#fff', opacity: busy ? 0.6 : 1 },
           disabled: busy, onClick: () => updateAction(version ? 'install' : 'check', version) }, label),
         version && h('button', { type: 'button', style: updateButtonStyle, disabled: busy, onClick: () => updateAction('check') }, '重新检查'),
@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
       return h('section', { 'aria-label': `${productName}更新服务`, style: { marginTop: 24, padding: 24, border: '1px solid #d9dedb', borderRadius: 12 } },
         h('h3', null, `${productName}更新`),
         h('p', null, `宿主安装版本 ${state.installedVersion ?? '读取中'} · 平台运行版本 ${state.runningVersion ?? '读取中'}`),
-        h('p', null, `详情页按钮由${productName}提供，通过 DSH 官方 Git 更新流程安装完整插件。`),
+        h('p', null, `详情页按钮由${productName}提供，通过 DSH 官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新流程安装完整插件。`),
         state.unavailableReason && h('p', { role: 'status' }, state.unavailableReason),
         operation && h('p', { role: 'status' }, `${phaseLabel[operation.state] ?? operation.state}${operation.version ? ` · ${operation.version}` : ''}`),
         error && h('div', { role: 'alert', style: { color: '#b42318' } }, error,

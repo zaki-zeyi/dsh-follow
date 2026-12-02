@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const packageName = 'dsh-industry-research';
+export const npmPackageName = '@advance-lion/dsh-industry-research';
 export const repository = 'https://github.com/zaki-zeyi/dsh-industry-research.git';
 const releaseUrl = 'https://api.github.com/repos/zaki-zeyi/dsh-industry-research/releases/latest';
 const commitPattern = /^[a-f0-9]{40}$/;
