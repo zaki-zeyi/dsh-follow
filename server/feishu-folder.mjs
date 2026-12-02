@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
+import { DEFAULT_FEISHU_ROOT_NAME } from './product.mjs';
 export const folderTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
 export function folderTokenFromUrl(value) {
   try {
@@ -14,7 +15,7 @@ export const folderSettingsSchema = z.object({
   folderUrl: z.string().trim().max(2000).refine(v => !v || Boolean(folderTokenFromUrl(v)), '请填写飞书文件夹的 HTTPS 链接（/drive/folder/…）').optional(),
 }).strict();
 export function folderSettings(input) {
-  const { rootName = '行研工作台', folderUrl } = folderSettingsSchema.parse(input);
+  const { rootName = DEFAULT_FEISHU_ROOT_NAME, folderUrl } = folderSettingsSchema.parse(input);
   return folderUrl ? { rootName, folderUrl, folderToken: folderTokenFromUrl(folderUrl) } : { rootName };
 }
 export const folderCacheKey = root => `feishu-folder:${createHash('sha256').update([root.applicationProfile ?? '', root.applicationOwnerOpenId ?? '', root.rootName].join(':')).digest('hex')}`;

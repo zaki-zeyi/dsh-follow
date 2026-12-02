@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-industry-research',
   factory: (require) => {
     const React = require('react'), h = React.createElement;
+    const productName = '信息追踪平台';
     let hostContext, lastTask = '';
     const updateListeners = new Set();
     let updateState = {}, updateTimer, updateStopped = false, updateChecking = false, updateEpoch = 0;
@@ -58,7 +59,7 @@ window.__ModuleLoader__.load({
     function OwnUpdateActions() {
       const state = useUpdates();
       const { busy, version, label, error, unavailableReason } = updateControls(state);
-      return h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }, 'aria-label': `行研工作台官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新` },
+      return h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }, 'aria-label': `${productName}官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新` },
         h('button', { type: 'button', style: { ...updateButtonStyle, background: '#111216', color: '#fff', opacity: busy ? 0.6 : 1 },
           disabled: busy, onClick: () => updateAction(version ? 'install' : 'check', version) }, label),
         version && h('button', { type: 'button', style: updateButtonStyle, disabled: busy, onClick: () => updateAction('check') }, '重新检查'),
@@ -77,10 +78,10 @@ window.__ModuleLoader__.load({
     function OwnUpdateSection() {
       const state = useUpdates(), operation = state.operation;
       const { busy, version: target, error } = updateControls(state);
-      return h('section', { 'aria-label': '行研工作台更新服务', style: { marginTop: 24, padding: 24, border: '1px solid #d9dedb', borderRadius: 12 } },
-        h('h3', null, '行研工作台更新'),
-        h('p', null, `宿主安装版本 ${state.installedVersion ?? '读取中'} · 工作台运行版本 ${state.runningVersion ?? '读取中'}`),
-        h('p', null, `详情页按钮由行研工作台提供，通过 DSH 官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新流程安装完整插件。`),
+      return h('section', { 'aria-label': `${productName}更新服务`, style: { marginTop: 24, padding: 24, border: '1px solid #d9dedb', borderRadius: 12 } },
+        h('h3', null, `${productName}更新`),
+        h('p', null, `宿主安装版本 ${state.installedVersion ?? '读取中'} · 平台运行版本 ${state.runningVersion ?? '读取中'}`),
+        h('p', null, `详情页按钮由${productName}提供，通过 DSH 官方 ${state.channel === 'registry' ? 'npm' : 'Git'} 更新流程安装完整插件。`),
         state.unavailableReason && h('p', { role: 'status' }, state.unavailableReason),
         operation && h('p', { role: 'status' }, `${phaseLabel[operation.state] ?? operation.state}${operation.version ? ` · ${operation.version}` : ''}`),
         error && h('div', { role: 'alert', style: { color: '#b42318' } }, error,
@@ -222,21 +223,21 @@ window.__ModuleLoader__.load({
         }, 2000);
         return () => { disposed = true; clearInterval(timer); };
       }, [conversation?.taskId]);
-      if (status.state !== 'ready') return h('div', { style: { padding: 32 }, role: status.state === 'error' ? 'alert' : 'status' }, h('p', null, status.state === 'error' ? `调研服务连接失败：${status.message}` : status.state === 'switching' ? '正在应用工作台新版…' : '正在启动行研工作台…'), status.state === 'error' && h('button', { onClick: () => { frameSource.current = null; setStartupAttempt(value => value + 1); } }, '重新连接工作台'));
+      if (status.state !== 'ready') return h('div', { style: { padding: 32 }, role: status.state === 'error' ? 'alert' : 'status' }, h('p', null, status.state === 'error' ? `调研服务连接失败：${status.message}` : status.state === 'switching' ? `正在应用${productName}新版…` : `正在启动${productName}…`), status.state === 'error' && h('button', { onClick: () => { frameSource.current = null; setStartupAttempt(value => value + 1); } }, `重新连接${productName}`));
       if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(status.url)) return h('div', null, '调研服务地址无效');
       if (!frameSource.current) frameSource.current = `${status.url}/?embed=dsh&hostOrigin=${encodeURIComponent(window.location.protocol === 'dsh-app:' ? 'dsh-app://app' : window.location.origin)}${resumeSettings.current ? '&view=settings' : ''}${lastTask ? `#${lastTask}` : ''}`;
       const button = (label, onClick, selected, disabled = false) => h('button', { onClick, disabled, 'aria-current': selected ? 'page' : undefined }, label);
       const stateLabel = conversation?.publicationStatus === 'awaiting_authorization' ? '待飞书授权' : conversation?.publicationStatus === 'published' ? '已保存飞书' : conversation?.publicationStatus === 'publishing' ? '正在保存飞书' : conversation?.publicationStatus === 'failed' ? '飞书保存待处理' : conversation?.reportReady ? '报告已生成' : conversation?.status === 'failed' ? '调研失败' : conversation?.status === 'interrupted' ? '已中断' : '调研中';
       const created = conversation?.createdAt ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai', hour12: false }).format(new Date(conversation.createdAt)) : '';
       return h('div', { style: { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' } },
-        h('iframe', { key: status.version, title: '行研工作台', ref: frame, src: frameSource.current, style: { width: '100%', height: '100%', minHeight: 400, border: 0, display: conversation ? 'none' : 'block', flex: 1 }, allow: 'clipboard-write' }),
-        conversation && h('section', { className: 'rw-workspace', 'aria-label': '行研工作台原生对话', style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' } },
-          h('header', { className: 'rw-topbar' }, h('div', { className: 'rw-breadcrumb' }, '工作空间', h('span', null, '/'), h('strong', null, '行研工作台'), h('span', null, '/'), h('span', null, '调研详情')), h('span', { className: 'rw-host-label' }, 'DSH 原生会话')),
+        h('iframe', { key: status.version, title: productName, ref: frame, src: frameSource.current, style: { width: '100%', height: '100%', minHeight: 400, border: 0, display: conversation ? 'none' : 'block', flex: 1 }, allow: 'clipboard-write' }),
+        conversation && h('section', { className: 'rw-workspace', 'aria-label': `${productName}原生对话`, style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' } },
+          h('header', { className: 'rw-topbar' }, h('div', { className: 'rw-breadcrumb' }, '工作空间', h('span', null, '/'), h('strong', null, productName), h('span', null, '/'), h('span', null, '调研详情')), h('span', { className: 'rw-host-label' }, 'DSH 原生会话')),
           h('div', { className: 'rw-detail', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } },
             h('header', null,
               h('button', { className: 'rw-back', onClick: () => showWorkbench('') }, h('span', { 'aria-hidden': true }, '←'), '返回'),
               h('div', { className: 'rw-heading-row' }, h('div', { className: 'rw-title' }, h('h1', null, conversation.direction ?? '调研详情'), h('small', { className: 'rw-badge', role: 'status' }, stateLabel)),
-                conversation.cloudOnly ? (conversation.publicationUrl ? h('a', { className: 'rw-secondary', href: conversation.publicationUrl, target: '_blank', rel: 'noreferrer' }, '打开飞书报告') : h('button', { className: 'rw-secondary', onClick: () => showWorkbench('') }, '返回工作台')) : h('button', { className: 'rw-secondary', onClick: () => showWorkbench(conversation.taskId, !['awaiting_authorization', 'published', 'publishing'].includes(conversation.publicationStatus)), disabled: !conversation.reportReady }, conversation.publicationStatus === 'awaiting_authorization' ? '查看授权二维码' : conversation.publicationStatus === 'published' ? '查看飞书报告' : conversation.publicationStatus === 'publishing' ? '查看保存进度' : '上传飞书')),
+                conversation.cloudOnly ? (conversation.publicationUrl ? h('a', { className: 'rw-secondary', href: conversation.publicationUrl, target: '_blank', rel: 'noreferrer' }, '打开飞书报告') : h('button', { className: 'rw-secondary', onClick: () => showWorkbench('') }, `返回${productName}`)) : h('button', { className: 'rw-secondary', onClick: () => showWorkbench(conversation.taskId, !['awaiting_authorization', 'published', 'publishing'].includes(conversation.publicationStatus)), disabled: !conversation.reportReady }, conversation.publicationStatus === 'awaiting_authorization' ? '查看授权二维码' : conversation.publicationStatus === 'published' ? '查看飞书报告' : conversation.publicationStatus === 'publishing' ? '查看保存进度' : '上传飞书')),
               h('div', { className: 'rw-meta' }, h('span', null, created), h('span', null, conversation.sources === 'web' ? '全网' : conversation.sources ?? ''), h('span', null, `${conversation.runCount ?? 1} 次执行`))),
             !conversation.cloudOnly && h('nav', { className: 'rw-tabs', 'aria-label': '调研详情视图' }, button('调研报告', () => showWorkbench(conversation.taskId)), button('AI对话', () => {}, true)),
             h('div', { className: 'rw-chat-card' }, h(SessionProvider, { session: conversation.reference }, renderSlot('industry-research.session', {}))))),
@@ -254,7 +255,7 @@ window.__ModuleLoader__.load({
         }
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dsh-industry-research', children: { 'industry-research.session': { kind: 'single', scope: 'session' } } }, Panel));
         ctx.slots.inject('industry-research.session', () => ctx.slots.register({ name: 'industry-research.session' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false })));
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: '行研工作台', order: 50 }, ({ size = 20 }) => h('span', { style: { fontSize: size }, 'aria-hidden': true }, '▤')));
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: productName, order: 50 }, ({ size = 20 }) => h('span', { style: { fontSize: size }, 'aria-hidden': true }, '▤')));
       },
     };
   },

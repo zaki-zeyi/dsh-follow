@@ -25,7 +25,7 @@ export function loadLegacyPty() {
     prepareCurrentPty();
     return legacyPty = require('node-pty');
   } catch (cause) {
-    const error = new ServiceError(503, '旧版交互终端不可用：当前安装缺少兼容的 PTY。请在 DSH 行研工作台使用宿主原生会话。');
+    const error = new ServiceError(503, '旧版交互终端不可用：当前安装缺少兼容的 PTY。请在 DSH 信息追踪平台使用宿主原生会话。');
     error.cause = cause;
     throw error;
   }

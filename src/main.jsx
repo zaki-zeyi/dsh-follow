@@ -6,6 +6,7 @@ import { ArrowUpRight, ArrowLeft, ArrowRight, Plus, Search, Globe2, Library, Fla
 import './style.css';
 import '../plugin/workbench-theme.css';
 import { hostOrigin } from './host-origin.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 
 async function api(path, options) {
   const r = await fetch(`/api${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...options?.headers } });
@@ -24,9 +25,9 @@ function NativeConversation({ task }) {
   const [status, setStatus] = useState(''), sent = useRef(null);
   const embedded = new URLSearchParams(location.search).get('embed') === 'dsh' && window.parent !== window;
   const open = () => {
-    if (!embedded) { setStatus('请在 DeepSeek Harness 的“行研工作台”页签打开此原生会话。'); return; }
+    if (!embedded) { setStatus('请在 DeepSeek Harness 的“信息追踪平台”页签打开此原生会话。'); return; }
     const requestId = crypto.randomUUID(); sent.current = requestId; setStatus('正在连接原生会话…');
-    const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (!origin) { setStatus('无法确认宿主来源，请从 DSH 重新打开行研工作台。'); return; }
+    const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (!origin) { setStatus('无法确认宿主来源，请从 DSH 重新打开信息追踪平台。'); return; }
     window.parent.postMessage({ type: 'industry-research:embed-session', taskId: task.id, requestId }, origin);
   };
   useEffect(() => {
@@ -46,7 +47,7 @@ function NativeConversation({ task }) {
 function FeishuRootModal({ current, onClose, onSaved }) {
   const [mode, setMode] = useState(current?.folderUrl ? 'link' : 'name');
   const [folderUrl, setFolderUrl] = useState(current?.folderUrl ?? '');
-  const [rootName, setRootName] = useState(current?.rootName ?? '行研工作台'), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [rootName, setRootName] = useState(current?.rootName ?? DEFAULT_FEISHU_ROOT_NAME), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const input = useRef(null), lock = useRef(false);
   useEffect(() => { const previous = document.activeElement; input.current?.focus(); const key = e => { if (e.key === 'Escape' && !lock.current) onClose(); if (e.key === 'Tab') { const els = [...document.querySelectorAll('.modal button:not(:disabled), .modal input:not(:disabled)')]; const first = els[0], last = els.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } } }; document.addEventListener('keydown', key); return () => { document.removeEventListener('keydown', key); previous?.focus(); }; }, []);
   async function submit(e) { e.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError(''); try { onSaved(await api('/feishu-settings/import', { method: 'POST', body: JSON.stringify(mode === 'link' ? { folderUrl } : { rootName }) })); } catch(e) { setError(e.message); } finally { lock.current = false; setBusy(false); } }
@@ -56,7 +57,7 @@ function FeishuRootModal({ current, onClose, onSaved }) {
       <label><input type="radio" name="root-mode" checked={mode === 'name'} disabled={busy} onChange={() => { setMode('name'); setError(''); }}/>按名字创建</label>
       <label><input type="radio" name="root-mode" checked={mode === 'link'} disabled={busy} onChange={() => { setMode('link'); setError(''); }}/>使用文件夹链接</label>
     </fieldset>
-    {mode === 'name' ? <><label htmlFor="feishu-root">根目录名字</label><input ref={input} id="feishu-root" required maxLength={100} value={rootName} onChange={e => setRootName(e.target.value)} disabled={busy}/><p className="ai-config-hint">默认“行研工作台”。目录尚未创建时先保存设置；首次调研创建目录后，可再次导入其中的公司。</p></> : <><label htmlFor="feishu-folder-url">飞书文件夹链接</label><input ref={input} id="feishu-folder-url" type="url" required maxLength={2000} placeholder="https://你的企业.feishu.cn/drive/folder/…" value={folderUrl} onChange={e => setFolderUrl(e.target.value)} disabled={busy}/><p className="ai-config-hint">保存后同步该目录「全量信息库」中的公司和文档链接；更换目录后按新目录更新卡片，历史调研仍保留原目录。</p></>}
+    {mode === 'name' ? <><label htmlFor="feishu-root">根目录名字</label><input ref={input} id="feishu-root" required maxLength={100} value={rootName} onChange={e => setRootName(e.target.value)} disabled={busy}/><p className="ai-config-hint">默认“{DEFAULT_FEISHU_ROOT_NAME}”。目录尚未创建时先保存设置；首次调研创建目录后，可再次导入其中的公司。</p></> : <><label htmlFor="feishu-folder-url">飞书文件夹链接</label><input ref={input} id="feishu-folder-url" type="url" required maxLength={2000} placeholder="https://你的企业.feishu.cn/drive/folder/…" value={folderUrl} onChange={e => setFolderUrl(e.target.value)} disabled={busy}/><p className="ai-config-hint">保存后同步该目录「全量信息库」中的公司和文档链接；更换目录后按新目录更新卡片，历史调研仍保留原目录。</p></>}
     {error && <div className="form-error" role="alert">{error}</div>}<div className="modal-footer"><span>历史调研保留原目录</span><button className="primary" disabled={busy || !(mode === 'link' ? folderUrl.trim() : rootName.trim())}>{busy ? '正在保存并导入…' : '保存设置并导入'}</button></div></form>
   </section></div>;
 }

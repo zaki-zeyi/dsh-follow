@@ -6,6 +6,7 @@ import { AlertCircle, ArrowUpRight, FileText, LoaderCircle, RefreshCw, Trash2 } 
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
 import { DEFAULT_MATERIAL_DIRECTORY } from '../server/material-directory-names.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 
 async function api(path, options = {}) {
   const response = await fetch('/api/internal-materials' + path, {
@@ -90,7 +91,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
       <div><h1>其他资料</h1><p>生成可核验逐字稿和会议纪要，自动更新公司信息库。</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>解析其他资料</button>
     </div>
-    <StorageOverview path={'飞书云盘 / '+(config?.feishuRoot?.rootName??'行研工作台')+' / '+configuredDirectory} description="下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
+    <StorageOverview path={'飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+' / '+configuredDirectory} description="下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
       {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>
         <label>其他资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
         <small>只更新工作台的存储设置，不改名或移动已有飞书目录和文件。</small>

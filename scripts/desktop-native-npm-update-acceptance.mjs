@@ -47,7 +47,7 @@ try {
   }
   await expect(detail).toBeVisible();
   // Verify our independently provided extension can discover the same version.
-  const extension = page.getByLabel('行研工作台官方 npm 更新');
+  const extension = page.getByLabel(/^(行研工作台|信息追踪平台)官方 npm 更新$/);
   await expect(extension).toBeVisible();
   const extensionCheck = extension.getByRole('button', { name: /^(重新检查|检查更新)$/ });
   await expect(extensionCheck).toBeEnabled({ timeout: 45000 }); await extensionCheck.click();
@@ -59,7 +59,8 @@ try {
   // DSH's own detail button has this explicit aria-label. Our extension button does not.
   const native = detail.locator(`button[aria-label="更新到 ${version}"]`).first();
   await expect(native).toBeEnabled({ timeout: 60000 });
-  assert.equal(await native.evaluate(e => Boolean(e.closest('[aria-label="行研工作台官方 npm 更新"]'))), false);
+  const extensionLabel = await extension.getAttribute('aria-label');
+  assert.equal(await native.evaluate((button, label) => Boolean(button.closest(`[aria-label=${JSON.stringify(label)}]`)), extensionLabel), false);
   await expect(detail.getByText('可更新', { exact: true }).first()).toBeVisible();
   await detail.screenshot({ path: resolve(output, 'before.png') });
   await native.click();

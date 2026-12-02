@@ -38,10 +38,10 @@ export function createDshPluginIndex(release, manifestBytes, installerRef, npmVe
   }
   const index = {
     format: 1,
-    title: { zh: '行研工作台', en: 'Industry Research Workbench' },
+    title: { zh: '信息追踪平台', en: 'Information Tracking Platform' },
     plugins: [{
       name,
-      title: { zh: '行研工作台', en: 'Industry Research Workbench' },
+      title: { zh: '信息追踪平台', en: 'Information Tracking Platform' },
       description: { zh: '公司信息库、专题追踪与日报周报', en: 'Company research, topic reports and scheduled digests' },
       repository: { url: repository },
       versions: [{
@@ -53,7 +53,7 @@ export function createDshPluginIndex(release, manifestBytes, installerRef, npmVe
   };
   if (manifest.npm) index.plugins.push({
     name: npmPackageName,
-    title: { zh: '行研工作台（npm）', en: 'Industry Research Workbench (npm)' },
+    title: { zh: '信息追踪平台（npm）', en: 'Information Tracking Platform (npm)' },
     description: { zh: '公司信息库、专题追踪与日报周报；使用 DSH 官方 npm 更新', en: 'Company research and reports with DSH registry updates' },
     repository: { url: repository },
     versions: [{ version, publishTimestamp: Math.floor(published / 1000), source: { type: 'npm', registry: 'https://registry.npmjs.org/' } }],
