@@ -15,8 +15,14 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await dialog.getByLabel('其他要求',{exact:true}).fill('注明证据日期');
  const sourceGroup=dialog.getByRole('group',{name:/^数据源/});
  await expect(sourceGroup).toHaveClass('industry-choices');
+ const web=sourceGroup.getByRole('checkbox',{name:'全网',exact:true});
+ await expect(web).toBeChecked();
+ await expect(sourceGroup.getByRole('checkbox',{checked:true})).toHaveCount(1);
+ await expect(sourceGroup.getByRole('checkbox',{name:'企查查',exact:true})).not.toBeChecked();
+ await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/在【全网】进行调研/);
  await sourceGroup.getByRole('button',{name:'全选',exact:true}).click();
- await expect(sourceGroup.getByRole('checkbox',{name:'全网查询',exact:true})).toBeChecked();
+ await expect(web).toBeChecked();
+ await expect(sourceGroup.getByRole('checkbox',{name:'企查查',exact:true})).toBeChecked();
  await sourceGroup.getByRole('button',{name:'清空',exact:true}).click();
  await expect(sourceGroup.getByRole('checkbox',{checked:true})).toHaveCount(0);
  await sourceGroup.getByRole('button',{name:'全选',exact:true}).click();
@@ -68,6 +74,100 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:/^查看专题：/}).click();await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/fr05-topic-library.png',fullPage:true});
  await page.getByRole('button',{name:'AI 会话详情',exact:false}).click();await expect(page.getByRole('button',{name:'← 返回工作台'})).toBeVisible();
+});
+
+test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计划', async ({page}) => {
+  const topicId='68340000-0000-4000-8000-000000000001',question='专题每日追踪保留测试';
+  const topic={topicId,question,sources:['企业官网'],requirements:'优先核对一手证据',workflowVersion:468};
+  const total={id:'stop-total',topic,status:'ready',publication:{status:'published',url:'https://example.feishu.cn/docx/StopTotal'}};
+  const ready={id:'stop-ready',topic:{...topic,window:{display:'上一期日报'}},status:'ready',publication:{status:'published',url:'https://example.feishu.cn/docx/StopDaily'}};
+  const running={id:'stop-running',topic:{...topic,window:{display:'执行中的日报'}},status:'running',publication:{status:'pending'}};
+  const schedulePath='/api/topics/'+topicId+'/schedule';
+  const scope=(await (await page.request.get('/api/config')).json()).topicScope;
+  const getPlan=async()=>{
+    const response=await page.request.get(schedulePath);
+    await expect(response).toBeOK();
+    return response.json();
+  };
+  await page.route(/\/api\/topics(?:\?.*)?$/,async route=>route.fulfill({json:{items:[{...total,totalReport:total,dailyReports:[running,ready],
+    topicPath:{rootName:'专题追踪',folderName:question},schedule:await getPlan()}]}}));
+  let stops=0;
+  await page.route(url=>url.pathname===schedulePath,async route=>{
+    if (route.request().method()!=='DELETE') return route.continue();
+    expect(new URL(route.request().url()).searchParams.get('scope')).toBe(scope);
+    expect(route.request().postData()).toBeNull();
+    if (++stops===1) return route.fulfill({status:503,json:{error:'关闭每日追踪失败，请重试'}});
+    await route.continue();
+  });
+
+  await page.goto('/');
+  const tab=page.getByRole('button',{name:'专题追踪',exact:true});
+  await tab.click();
+  const card=page.getByRole('button',{name:'查看专题：'+question,exact:true});
+  await card.click();
+  const settings=page.getByRole('button',{name:'设置日报',exact:true});
+  const dialog=page.getByRole('dialog',{name:'设置专题追踪日报'});
+  const stop=dialog.getByRole('button',{name:'关闭每日追踪',exact:true});
+  const complete=dialog.getByRole('button',{name:'完成',exact:true});
+  const time=dialog.getByLabel('发送时间（北京时间）');
+  const requirements=dialog.getByLabel('其他要求',{exact:true});
+  const start=dialog.getByLabel('开始时间',{exact:true});
+  const source=dialog.getByRole('checkbox',{name:'企业官网',exact:true});
+  const web=dialog.getByRole('checkbox',{name:'全网',exact:true});
+  const prompt=dialog.getByLabel('任务 Prompt',{exact:false});
+  await settings.click();
+  await expect(complete).toBeEnabled();
+  await expect(stop).toHaveCount(0);
+  await expect(time).toHaveValue('09:00');
+  await expect(start).toHaveValue('00:00');
+  await expect(source).toBeChecked();
+  await expect(web).not.toBeChecked();
+  await time.fill('10:25');
+  await start.fill('15:30');
+  await prompt.fill('按 {{时间范围}} 调研，保留已保存的专题关注点。');
+  await complete.click();
+  await expect(dialog).toHaveCount(0);
+  const scheduleLabel=page.getByText('专题日报 · 每天 10:25（北京时间）',{exact:true});
+  await expect(scheduleLabel).toBeVisible();
+  const saved=await getPlan();
+  expect(saved).toMatchObject({enabled:true,time:'10:25',range:{startTime:'15:30'},research:{sources:['企业官网'],requirements:topic.requirements}});
+  expect(stops).toBe(0);
+
+  const stale=await page.request.delete(schedulePath,{params:{scope:scope+':other-account'}});
+  expect(stale.status()).toBe(409);
+  await settings.click();
+  await expect(stop).toBeEnabled();
+  await dialog.getByLabel('调研方向',{exact:true}).fill(''); // Invalid for a save; stop must still work.
+  await time.fill('21:15');
+  await requirements.fill('这不是已保存的要求');
+  await web.check();
+  await stop.click();
+  await expect(dialog.getByRole('alert')).toHaveText('关闭每日追踪失败，请重试');
+  await expect(time).toHaveValue('21:15');
+  expect((await getPlan()).enabled).toBe(true);
+  await stop.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(scheduleLabel).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'打开总报',exact:false})).toHaveAttribute('href',total.publication.url);
+  await expect(page.getByRole('link',{name:'打开专题日报',exact:false})).toHaveAttribute('href',ready.publication.url);
+  await expect(page.locator('#task-card-stop-running-daily .task-status')).toHaveText('调研中');
+  const stopped=await getPlan();
+  expect(stopped).toMatchObject({enabled:false,nextRunAt:null,time:saved.time,range:saved.range,research:saved.research});
+  expect(stopped.record).toBeUndefined();
+
+  await page.reload();
+  await tab.click();
+  await card.click();
+  await settings.click();
+  await expect(complete).toBeEnabled();
+  await expect(stop).toHaveCount(0);
+  await expect(time).toHaveValue(saved.time);
+  await expect(start).toHaveValue(saved.range.startTime);
+  await expect(requirements).toHaveValue(saved.research.requirements);
+  await expect(source).toBeChecked();
+  await expect(web).not.toBeChecked();
+  await expect(prompt).toHaveValue(saved.research.prompt);
+  expect(stops).toBe(2);
 });
 
 test('PRD6497 空列表和创建配置使用专题追踪名称', async ({page}) => {

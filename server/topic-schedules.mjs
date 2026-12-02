@@ -31,7 +31,12 @@ export class TopicSchedules {
       ...(p.research?.prompt&&!storage?.flat?{research:{...p.research,prompt:withTopicTotalMerge(p.research.prompt)}}:{}),
       ...(p.enabled?scheduleTiming({...p,kind:'daily'}):{nextRunAt:null}),available:Boolean(this.schedule)};
   }
-  save(id,input){const scope=this.scope(),job=this.chain.then(()=>this.commit(id,input,scope));this.chain=job.catch(()=>{});return job;}
+  #enqueue(change){
+    const job=this.chain.then(change);
+    this.chain=job.catch(()=>{});
+    return job;
+  }
+  save(id,input){const scope=this.scope();return this.#enqueue(()=>this.commit(id,input,scope));}
   async commit(id,input,scope){
     z.string().uuid().parse(id);const v=topicScheduleInput.parse(input);
     const placement=topicStoragePlacement(this.service,id)??this.get(id).storage;
@@ -73,17 +78,36 @@ export class TopicSchedules {
     const input=topicTask({...p.research,topicId:id},date,p.range,p.storage);
     return this.service.createAuthorized(input,key,{scheduled:{kind:'topic',scheduledFor:date.toISOString()}});
   }
-  removeTopic(id,scope){
-    const job=this.chain.then(async()=>{
-      if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新核对专题'),{status:409});
-      const key=scope+':'+id,old=this.all()[key];if(!old)return;
-      if(old.record){
-        if(!this.schedule)throw Object.assign(new Error('无法停止专题日报，请检查宿主自动化服务后重试'),{status:503});
-        try{await removeHostSchedule(this.schedule,old.sessionId,old.record.id);}catch{throw Object.assign(new Error('停止专题日报失败，尚未删除飞书文件，请重试'),{status:503});}
-      }
-      this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:{...old,enabled:false,record:undefined,nextRunAt:null}});
-    });this.chain=job.catch(()=>{});return job;
+  #assertScope(scope){
+    if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新核对专题'),{status:409});
   }
+  async #disable(id,scope,{deleting=false}={}){
+    this.#assertScope(scope);
+    const key=scope+':'+id,old=this.all()[key];
+    if(!old||(!deleting&&!old.enabled))return;
+    if(!deleting)assertTopicAvailable(this.service,{topicId:id});
+    if(old.record){
+      const schedule=this.schedule;
+      if(!schedule||!old.sessionId||!old.record.id)
+        throw Object.assign(new Error('无法停止专题日报，请检查宿主自动化服务后重试'),{status:503});
+      try{await removeHostSchedule(schedule,old.sessionId,old.record.id);}catch{
+        throw Object.assign(new Error(deleting?'停止专题日报失败，尚未删除飞书文件，请重试':'关闭每日追踪失败，原有定时配置已保留，请重试'),{status:503});
+      }
+    }
+    // Persist against the original scope even if it switched during host removal.
+    // No research, document, session or task state is changed.
+    const {record,...saved}=old;
+    this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:{...saved,enabled:false,nextRunAt:null}});
+  }
+  stop(id,scope){
+    z.string().uuid().parse(id);
+    return this.#enqueue(async()=>{
+      await this.#disable(id,scope);
+      this.#assertScope(scope);
+      return this.get(id);
+    });
+  }
+  removeTopic(id,scope){return this.#enqueue(()=>this.#disable(id,scope,{deleting:true}));}
   async catchUpMissed(now=Date.now()){
     for(const p of Object.values(this.all())){if(!p.enabled||p.scope!==this.scope())continue;
       const slot=previousScheduleRun({...p,kind:'daily'},now);if(!p.activatedAt||Date.parse(p.activatedAt)>Date.parse(slot))continue;

@@ -40,17 +40,34 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await expect(button(weeklySettings,'保存')).toBeDisabled();
   await weeklySettings.getByRole('checkbox',{name:'后摩智能',exact:true}).check();
   await weeklySettings.getByLabel('发送时间（北京时间）').fill('09:15');
-  await weeklySettings.getByLabel('启用此定时任务').check();
+  await expect(weeklySettings.getByLabel('启用此定时任务')).toHaveCount(0);
+  await expect(button(weeklySettings,'关闭每周追踪')).toHaveCount(0);
   await button(weeklySettings,'保存').click();
-  await button(weeklySettings,'关闭').click();
+  await expect(weeklySettings).toHaveCount(0);
+  expect((await(await request.get('/api/briefings/schedule?kind=weekly')).json()).enabled).toBe(true);
   await button(weekly,'设置每周追踪').click();
   await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('09:15');
   await expect(weeklySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).toBeChecked();
-  await button(weeklySettings,'关闭调研配置').click();
+  await weeklySettings.getByLabel('发送时间（北京时间）').fill('13:00');
+  await button(weeklySettings,'关闭每周追踪').click();
+  await expect(weeklySettings).toHaveCount(0);
+  const stopped=await(await request.get('/api/briefings/schedule?kind=weekly')).json();
+  expect(stopped.enabled).toBe(false);
+  expect(stopped.time).toBe('09:15');
+  expect(stopped.research.companies).toEqual(['后摩智能']);
   await button(daily,'设置每日追踪').click();
   const dailySettings=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
   await expect(dailySettings.getByLabel('发送时间（北京时间）')).toHaveValue('09:00');
   await expect(dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).not.toBeChecked();
+  await dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true}).check();
+  await button(dailySettings,'保存').click();
+  await expect(dailySettings).toHaveCount(0);
+  await button(daily,'设置每日追踪').click();
+  await button(dailySettings,'关闭每日追踪').click();
+  await expect(dailySettings).toHaveCount(0);
+  expect((await(await request.get('/api/briefings/schedule?kind=daily')).json()).enabled).toBe(false);
+  await button(daily,'历史日报').click();
+  await expect(page.getByRole('link',{name:'打开飞书日报'})).toBeVisible();
 });
 
 test('当前报告卡片不拿旧报告冒充当期，重试原有任务',async({page})=>{
