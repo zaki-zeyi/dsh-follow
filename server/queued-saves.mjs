@@ -64,7 +64,25 @@ export class QueuedSaves {
       !active || active.controller.signal.aborted || meta.activity !== 'working') {
       throw conflict('当前会话已结束或已取消，无法接受新的保存提交');
     }
-    return { task, signal: active.controller.signal };
+    return { task, meta, signal: active.controller.signal };
+  }
+
+  resumeFailedSubmission(task, requestId, terminalId) {
+    if (this.closed || task.status !== 'failed') return;
+    const meta = this.store.terminal(terminalId), run = task.runs.at(-1);
+    if (!meta?.queuedSavePath || meta.agent !== 'dsh-native' || meta.taskId !== task.id ||
+        meta.deliveryRequestId !== requestId || meta.activity !== 'working' ||
+        run?.terminalId !== terminalId || run.sessionId !== meta.sessionId) return;
+    if (!Number.isSafeInteger(meta.turnSequence) || meta.turnSequence <= 0) return;
+    // Old drafts lack a turn sequence. Only a turn that started after their
+    // recorded handoff may resume them; an HTTP replay alone is not a retry.
+    const lastTurn = task.queuedSave.turnSequence;
+    const fresh = lastTurn === undefined
+      ? Date.parse(meta.lastTurnStartedAt) > Date.parse(run.researchEndedAt)
+      : meta.turnSequence > lastTurn;
+    if (!fresh) return;
+    task.queuedSave.turnSequence = meta.turnSequence;
+    this.retry(task);
   }
 
   async submit(id, { requestId, terminalId, input }) {
@@ -73,6 +91,7 @@ export class QueuedSaves {
     const digest = saveDigest(JSON.stringify(payload));
     if (task.queuedSave?.requestId === requestId && task.terminalId === terminalId) {
       if (task.queuedSave.digest !== digest) throw conflict('本轮已提交另一份增量');
+      this.resumeFailedSubmission(task, requestId, terminalId);
       return { accepted: true };
     }
     const { signal } = this.assertSubmission(id, requestId, terminalId);
@@ -119,14 +138,13 @@ export class QueuedSaves {
     this.store.saveSetting(stageKey, { url, digest });
     const draft = await this.documents.read(task.feishuApp, url);
     if (saveDigest(JSON.stringify(this.parseDraft(draft))) !== digest) throw nextStatus('飞书草稿内容尚未完整读回，请重试提交');
-    const latest = this.assertSubmission(task.id, requestId, terminalId).task;
+    const { task: latest, meta } = this.assertSubmission(task.id, requestId, terminalId);
     if (latest.topicDigest) this.service.topicDigest.assertTask(latest);
     latest.feishuRoot = task.feishuRoot;
     latest.industryLibrary = task.industryLibrary ?? latest.industryLibrary;
-    latest.queuedSave = { requestId, digest, url, ownerOpenId: bound.openId,
+    latest.queuedSave = { requestId, digest, url, ownerOpenId: bound.openId, turnSequence: meta.turnSequence,
       noUpdates: payload.noUpdates, partial: payload.partial, sourceTitle: payload.sourceTitle };
     if (latest.status === 'failed') {
-      const meta = this.store.terminal(terminalId);
       latest.runs.push({ id: randomUUID(), terminalId, sessionId: meta.sessionId, startedAt: meta.lastTurnStartedAt,
         feishuApp: latest.feishuApp, status: 'running' });
     }
