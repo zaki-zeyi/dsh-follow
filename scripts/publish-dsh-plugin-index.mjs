@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createDshPluginIndex } from './write-dsh-plugin-index.mjs';
-import { newerVersion, npmPackageName } from '../plugin/update-release.mjs';
+import { newerVersion } from '../plugin/update-release.mjs';
 
 // Publish only a verified immutable release. The contents API's expected SHA
 // preserves unrelated main changes and makes concurrent edits retryable.
@@ -13,14 +13,7 @@ export async function publishIndex(version, request, api) {
   if (!response.ok) throw new Error(`Update manifest: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   const ref = await api(`/git/ref/tags/plugin-install-v${version}`);
-  const npm = JSON.parse(bytes).npm;
-  let npmVersion;
-  if (npm) {
-    const response = await request(`https://registry.npmjs.org/${encodeURIComponent(npmPackageName)}/${version}`);
-    if (!response.ok) throw new Error(`npm registry HTTP ${response.status}`);
-    npmVersion = await response.json();
-  }
-  const index = createDshPluginIndex(release, bytes, ref, npmVersion);
+  const index = createDshPluginIndex(release, bytes, ref);
   for (let attempt = 0; attempt < 3; attempt++) {
     const file = await api('/contents/dsh-plugin-index.json?ref=main');
     const current = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));

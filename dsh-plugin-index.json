@@ -29,30 +29,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "@advance-lion/dsh-industry-research",
-      "title": {
-        "zh": "行研工作台（npm）",
-        "en": "Industry Research Workbench (npm)"
-      },
-      "description": {
-        "zh": "公司信息库、专题追踪与日报周报；使用 DSH 官方 npm 更新",
-        "en": "Company research and reports with DSH registry updates"
-      },
-      "repository": {
-        "url": "https://github.com/zaki-zeyi/dsh-industry-research"
-      },
-      "versions": [
-        {
-          "version": "0.13.38",
-          "publishTimestamp": 1796145341,
-          "source": {
-            "type": "npm",
-            "registry": "https://registry.npmjs.org/"
-          }
-        }
-      ]
     }
   ]
 }
