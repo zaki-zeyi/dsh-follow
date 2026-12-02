@@ -5,6 +5,7 @@ import { library, libraryKey, listDriveFolder } from './industry.mjs';
 import { cloudPublications } from './cloud-publications.mjs';
 import { analysisLibrary, analysisKey, ANALYSIS_FOLDER_NAME } from './analysis.mjs';
 import { matchingFolders } from './folder-identity.mjs';
+import { matchingLibraryFolders } from './library-directory-names.mjs';
 import { LEGACY_MATERIAL_DIRECTORY, materialDirectoryNames } from './material-directory-names.mjs';
 import { canonicalDocumentUrl, documentScope, documentOperationKey, documentResourceKey, documentTaskKind } from './document-deletion-state.mjs';
 import { serializeTrash, trashTarget } from './cloud-trash.mjs';
@@ -52,10 +53,12 @@ export class DocumentDeletions {
     let plan;
     if(kind==='company'){
       const index=library(s.store,c.root,c.app),company=index.companies.find(v=>canonicalDocumentUrl(v.url)===c.target);
-      if(!company)throw new ServiceError(404,'当前信息库中没有此公司资料');
+      if(!company)throw new ServiceError(404,'当前全量信息中没有此公司资料');
       plan={companyName:company.name,title:company.name,aliases:[c.target],documents:[]};this.idle(c,plan);
       const roots=await this.list(c,c.root.folderToken);
-      if(!index.folderToken||!matchingFolders(roots,'全量信息库').some(f=>f.token===index.folderToken))throw new ServiceError(409,'全量信息库目录未确认，未执行删除');
+      // A shortcut does not prove the target is actually within this root.
+      const directFolders=roots.filter(f=>f.type==='folder'&&!f.shortcut_info);
+      if(!index.folderToken||!matchingLibraryFolders(directFolders).has(index.folderToken))throw new ServiceError(409,'全量信息目录未确认，未执行删除');
       const wanted={...resource(company.url),label:'公司资料 · '+company.name,parent:index.folderToken};
       if((await this.list(c,index.folderToken)).some(f=>sameFile(f,wanted)))plan.documents.push(wanted);
     }else if(kind==='internal'){

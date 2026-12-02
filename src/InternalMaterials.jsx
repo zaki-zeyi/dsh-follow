@@ -86,10 +86,10 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
     || task.internal.source.toLowerCase().includes(query.toLowerCase()));
 
   return <section className="industry-content">
-    <p className="industry-eyebrow">RESEARCH MATERIALS / 05</p>
+    <p className="industry-eyebrow">RESEARCH MATERIALS / 03</p>
     <div className="industry-heading">
-      <div><h1>其他资料</h1><p>生成可核验逐字稿和会议纪要，自动更新公司信息库。</p></div>
-      <button className="primary" onClick={onCreate}><FileText size={17}/>解析其他资料</button>
+      <div><h1>其他资料</h1><p>生成可核验逐字稿和会议纪要，自动更新全量信息。</p></div>
+      <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
     <StorageOverview path={'飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+' / '+configuredDirectory} description="下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
       {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>

@@ -10,13 +10,13 @@ test('PRD4632 同名根目录切换更新公司链接，空目录清空卡片，
  await page.route('**/api/analysis/reports*',r=>r.fulfill({json:{reports:[]}}));
  await page.route('**/api/feishu-settings/import',async r=>{root=JSON.parse(r.request().postData()).folderUrl.endsWith('RootB')?'B':'C';await r.fulfill({json:{settings:settings(),library:cards(root),import:{status:root==='C'?'empty':'completed',message:'已同步当前目录'}}});});
  try{
-  await page.goto('/?view=library');await expect(page.locator('.industry-company')).toHaveCount(2);
+  await page.goto('/?view=library');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(2);
   hold=true;await page.getByRole('button',{name:'刷新列表',exact:true}).click();await observed;
   async function change(next){await page.getByRole('button',{name:'设置飞书根目录',exact:true}).click();const d=page.getByRole('dialog');await d.getByLabel('使用文件夹链接').check();await d.getByLabel('飞书文件夹链接').fill('https://example.feishu.cn/drive/folder/Root'+next);await d.getByRole('button',{name:'保存设置并导入',exact:true}).click();await expect(d).toHaveCount(0);}
-  await change('B');await expect(page.locator('.industry-company')).toHaveCount(1);await expect(page.getByRole('link',{name:'后摩智能',exact:true})).toHaveAttribute('href','https://example.feishu.cn/docx/B');
+  await change('B');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(1);await expect(page.getByRole('link',{name:'后摩智能',exact:true})).toHaveAttribute('href','https://example.feishu.cn/docx/B');
   release();await done;hold=false;await page.evaluate(()=>new Promise(requestAnimationFrame));
   await expect(page.getByRole('link',{name:'后摩智能',exact:true})).toHaveAttribute('href','https://example.feishu.cn/docx/B');
   await expect(page.getByRole('link',{name:'旧目录公司',exact:true})).toHaveCount(0);
-  await change('C');await expect(page.locator('.industry-company')).toHaveCount(0);await expect(page.getByRole('heading',{name:'从第一轮调研开始积累'})).toBeVisible();
+  await change('C');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(0);await expect(page.getByRole('heading',{name:'从第一轮调研开始积累'})).toBeVisible();
  }finally{release();}
 });

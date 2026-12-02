@@ -164,6 +164,34 @@ test('保存并导入优先读取全量信息库和公司索引，支持分页�
   } finally { f.close(); }
 });
 
+test('PRD6771 刷新可从新目录发现公司，未建索引时仍返回公司列表', async () => {
+  const f = storeFixture();
+  try {
+    const mock = runFor({
+      'root123:': { files: [{ name: '全量信息', token: 'library123', type: 'folder' }], has_more: false },
+      'library123:': { files: [{ name: '后摩智能', type: 'docx', url: docUrl('HoumoDoc') }], has_more: false },
+    }, null);
+    const result = await refreshLibrary(f.store, root, app, mock.run, { command: '/test/lark-cli' });
+    assert.equal(result.status, 'completed');
+    assert.equal(result.folderToken, 'library123');
+    assert.deepEqual(result.companies.map(c => c.url), [docUrl('HoumoDoc')]);
+    assert.equal(mock.calls.length, 2);
+    assert.ok(mock.calls.every(call => call.args.includes('list')));
+  } finally { f.close(); }
+});
+
+test('PRD6771 刷新不会将已记录的公司目录替换为另一别名目录', async () => {
+  const f = storeFixture();
+  try {
+    f.store.saveSetting(libraryKey(root, app), { folderToken: 'legacy', companies: [company('后摩智能')] });
+    const before = library(f.store, root, app);
+    const mock = runFor({ 'root123:': { files: [{ name: '全量信息', token: 'different', type: 'folder' }], has_more: false } }, null);
+    await assert.rejects(refreshLibrary(f.store, root, app, mock.run, { command: '/test/lark-cli' }), { code: 'LIBRARY_CHANGED', status: 409 });
+    assert.deepEqual(library(f.store, root, app), before);
+    assert.equal(mock.calls.length, 1);
+  } finally { f.close(); }
+});
+
 test('已知公司索引时直接读取，不再要求云盘目录列表权限', async () => {
   const f = storeFixture();
   try {
@@ -267,7 +295,7 @@ test('导入权限失败时设置仍保存，错误不泄露 CLI 输出', async 
 });
 
 
-test('公司索引被删除后自动从飞书目录重新发现，导入与刷新均可恢复', async () => {
+test('公司索引被删除后仍在原目录重新发现，导入与刷新不跳到另一别名目录', async () => {
   const f = storeFixture();
   try {
     const oldIndex = docUrl('DeletedIndex');
@@ -282,7 +310,8 @@ test('公司索引被删除后自动从飞书目录重新发现，导入与刷�
       assert.equal(command, '/test/lark-cli');
       if (args.includes('list')) {
         const folder = args[args.indexOf('--folder-token') + 1];
-        if (folder === 'root123') return { stdout: JSON.stringify({ ok: true, data: { files: [{ name: '全量信息库', token: 'library123', type: 'folder' }], has_more: false } }) };
+        if (folder === 'root123') return { stdout: JSON.stringify({ ok: true, data: { files: [{ name: '全量信息', token: 'alternateLibrary', type: 'folder' }, { name: '全量信息库', token: 'library123', type: 'folder' }], has_more: false } }) };
+        assert.equal(folder, 'library123');
         return { stdout: JSON.stringify({ ok: true, data: { files: [{ name: '公司索引', token: 'new-index', type: 'docx', url: newIndex }], has_more: false } }) };
       }
       if (args.includes(oldIndex)) return { stdout: JSON.stringify({ ok: false, error: { code: 3380003, msg: 'Document page has been deleted' } }) };
