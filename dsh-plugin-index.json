@@ -1,15 +1,15 @@
 {
   "format": 1,
   "title": {
-    "zh": "行研工作台",
-    "en": "Industry Research Workbench"
+    "zh": "信息追踪平台",
+    "en": "Information Tracking Platform"
   },
   "plugins": [
     {
       "name": "dsh-industry-research",
       "title": {
-        "zh": "行研工作台",
-        "en": "Industry Research Workbench"
+        "zh": "信息追踪平台",
+        "en": "Information Tracking Platform"
       },
       "description": {
         "zh": "公司信息库、专题追踪与日报周报",
@@ -20,12 +20,12 @@
       },
       "versions": [
         {
-          "version": "0.13.38",
-          "publishTimestamp": 1796145341,
+          "version": "0.13.40",
+          "publishTimestamp": 1796181805,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "c5a2d47519d813262c86bcb708eac490fb5b2229"
+            "commit": "65d59f8d5cd75d57dbc92d0324b56f7192af5a68"
           }
         }
       ]
