@@ -10,6 +10,7 @@ import { QueuedSaveDocuments, plainXml } from '../server/queued-save-documents.m
 import { QueuedSaves } from '../server/queued-saves.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
+import { ServiceError } from '../server/service-error.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { topicTask, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
@@ -405,6 +406,95 @@ test('同一公司按文档排队且重启后去重，其他公司和日报周�
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+async function verifyNativeQueuedRetry(legacyDraft) {
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'queued-native-retry-'));
+  const fixture = cliFixture(), host = mockHost();
+  const payload = { report: '日报验收正文', facts: [first] };
+  const runtime = await runtimeFor(dataDir, fixture, host, new Map(), new Set());
+  const service = runtime.service, store = service.store;
+  const initialSubmission = Promise.withResolvers();
+  const allowReport = Promise.withResolvers();
+  let restored = false, reportAttempts = 0, meta;
+  service.notifications = { send: async () => {}, close: async () => {} };
+  const documents = fixture.adapter;
+  const create = documents.create.bind(documents);
+  documents.create = async (app, folder, ...args) => {
+    if (folder === 'daily-folder') {
+      reportAttempts++;
+      if (!restored) throw Object.assign(new ServiceError(428, '请恢复原飞书账号的授权后重试保存'), { definitelyRejected: true });
+      await allowReport.promise;
+    }
+    return create(app, folder, ...args);
+  };
+  host.sessionController.prompt = async request => {
+    host.emit(request.sessionId, 'turn/start');
+    const task = store.list().find(candidate => candidate.nativeSessionId === request.sessionId);
+    meta = store.terminal(task.terminalId);
+    try { initialSubmission.resolve(await runClient(meta, payload)); }
+    catch (error) { initialSubmission.reject(error); }
+    return { accepted: true };
+  };
+  try {
+    const task = await createTask(runtime, '原生重试验收', 'daily');
+    assert.deepEqual(await initialSubmission.promise, { accepted: true });
+    const failed = await until(() => {
+      const current = service.require(task.id);
+      return current.status === 'failed' && !service.active.has(task.id) && current;
+    });
+    const events = [];
+    service.bus.on(task.id, event => events.push(event));
+    const completedCompany = store.saveJobs(task.id).find(job => job.role === 'company');
+    assert.equal(completedCompany.status, 'done');
+    assert.equal(reportAttempts, 1);
+    assert.equal(failed.queuedSave.turnSequence, store.terminal(meta.id).turnSequence);
+    if (legacyDraft) {
+      delete failed.queuedSave.turnSequence;
+      store.save(failed);
+    }
+    restored = true;
+
+    // Delayed duplicate requests from the same turn must not restart a failed save.
+    assert.deepEqual(await runClient(meta, payload), { accepted: true });
+    assert.equal(service.require(task.id).status, 'failed');
+    host.emit(meta.sessionId, 'turn/end', { kind: 'error' });
+    assert.deepEqual(await runClient(meta, payload), { accepted: true });
+    assert.equal(service.require(task.id).status, 'failed');
+
+    host.emit(meta.sessionId, 'turn/start');
+    await assert.rejects(runClient(meta, { ...payload, report: '不应覆盖原草稿' }), /本轮已提交另一份增量/);
+    assert.equal(service.require(task.id).status, 'failed');
+    assert.deepEqual(await runClient(meta, payload), { accepted: true });
+    assert.deepEqual(await runClient(meta, payload), { accepted: true });
+    host.emit(meta.sessionId, 'turn/end', { kind: 'completed' });
+    assert.equal(service.require(task.id).status, 'running', '仅接收重试，未核对飞书结果前不能显示完成');
+    allowReport.resolve();
+
+    const ready = await until(() => {
+      const current = service.require(task.id);
+      return current.status === 'ready' && current;
+    });
+    assert.equal(ready.stage, 'done');
+    assert.equal(ready.error, null);
+    assert.equal(ready.publication.status, 'published');
+    assert.ok(ready.publication.url);
+    assert.equal(ready.queuedSave.url, failed.queuedSave.url);
+    assert.deepEqual(store.saveJobs(task.id).find(job => job.role === 'company'), completedCompany);
+    assert.equal(fixture.writes.filter(write => write.id === 'one').length, 1);
+    assert.equal(reportAttempts, 2);
+    assert.equal(host.created, 1);
+    assert.ok(events.some(event => event.type === 'state' && event.data.status === 'ready'));
+    const cards = await (await fetch(runtime.url + '/api/briefings?kind=daily')).json();
+    assert.equal(cards.items.find(item => item.id === task.id).status, 'ready');
+  } finally {
+    allowReport.resolve();
+    await runtime.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test('原生会话重试恢复已接收但保存失败的日报，不重复写入已完成文档', () => verifyNativeQueuedRetry(false));
+test('没有轮次序号的旧版保存草稿也可随原生会话重试恢复', () => verifyNativeQueuedRetry(true));
 
 test('首次建档回包丢失时复用唯一公司文档，同事实键的不同表述不重复写入', async () => {
   const dataDir = mkdtempSync(resolve(tmpdir(), 'queued-company-create-'));
