@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { npmCommand } from './npm-command.mjs';
 
 // The official 0.2.2-rc.5 host requires Node >=24.9 and has native fixed-Git updates.
 // Run from a verified `npm run plugin:pack` build; the candidate is the exact packaged directory.
@@ -36,6 +37,17 @@ const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value));
 const diagnostics = resolve(artifacts, 'diagnostics');
 const server = createServer();
 try {
+  // A clean runner may have no pnpm on PATH. Use the installed CLI's package-manager
+  // option just as the desktop launcher does, with an isolated, pinned pnpm entry.
+  const tools = resolve(temp, 'tools');
+  const npm = npmCommand(['install', '--prefix', tools, 'pnpm@11.28.5', '--ignore-scripts', '--no-audit', '--no-fund']);
+  execFileSync(npm.command, npm.args, { cwd: temp, timeout: 120_000, stdio: 'inherit', windowsHide: true });
+  const pnpm = resolve(tools, 'node_modules/pnpm/bin/pnpm.mjs');
+  assert.ok(existsSync(pnpm), 'Pinned pnpm entry is missing');
+  const launcher = resolve(temp, 'run-dsh.mjs');
+  writeFileSync(launcher, `import { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\n` +
+    `await runCli({ packageManager: { command: process.execPath, args: [${JSON.stringify(pnpm)}], env: {} } });\n`);
+
   const expanded = resolve(temp, 'zip');
   extractDesktopZip(resolve(artifacts, zipFilename), expanded);
   const targetDirectory = resolve(expanded, directory);
@@ -98,7 +110,7 @@ try {
       { insert: [{ id: 'native-acceptance', name: resolve(import.meta.dirname, 'fixtures/native-update-probe.mjs'),
         config: { result, phase, profile, indexes, indexed, name } }] },
     ]);
-    const child = spawn(process.execPath, ['--expose-internals', cli, '--profile', 'acceptance', '--patch', patch, '--no-open', '--port', '0'],
+    const child = spawn(process.execPath, ['--expose-internals', launcher, '--profile', 'acceptance', '--patch', patch, '--no-open', '--port', '0'],
       { cwd: temp, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '', childError;
     const closed = new Promise(done => child.once('close', done));
