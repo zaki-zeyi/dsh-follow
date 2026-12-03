@@ -191,7 +191,7 @@ test('PRD 6004 waits for later slots and failed reports, then writes all summari
   assert.equal(f.control.notices.length, 1);
   assert.match(f.control.notices[0].at(-3), /汇总日报 · 2026-11-26已完成/);
   assert.ok(f.control.notices[0].includes(APP.ownerOpenId));
-  assert.equal(f.service.inFlightWrites, 0);
+  assert.equal(f.service.topicDigest.active, null);
   await f.worker().tick();
   assert.equal(f.control.notices.length, 1);
   assert.equal(f.control.creates.length, 1);

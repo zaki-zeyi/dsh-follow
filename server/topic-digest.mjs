@@ -197,7 +197,7 @@ export class TopicDigest {
   }
 
   canCreate(scope, archived) {
-    if (!this.service.nativeSessions || !this.service.queuedSaves || this.closed || this.service.closed || this.service.updating) return false;
+    if (!this.service.nativeSessions || !this.service.queuedSaves || this.closed || this.service.closed) return false;
     const date = this.date(), day = this.days(scope)[date] ?? {}, key = scope + ':' + date;
     const context = this.context();
     if (context.scope !== scope || !context.root.folderToken || archived?.date === date || day.url || day.sent || day.taskId || day.creating ||
@@ -239,7 +239,7 @@ export class TopicDigest {
     if (!context.root.folderToken) throw new ServiceError(409, '请先确认飞书存储位置，再生成日报汇总');
     await this.service.binding.requireBound(context.app);
     if (this.context().scope !== scope) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
-    if (this.closed || this.service.closed || this.service.updating) throw new ServiceError(503, '工作台正在停止或更新，请稍后再试');
+    if (this.closed || this.service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
 
     const date = topicScheduleDate(new Date(this.now()));
     const day = this.days(scope)[date] ?? {};
@@ -424,11 +424,9 @@ export class TopicDigest {
 
   tick() {
     const s = this.service;
-    if (this.active || this.closed || s.closed || s.updating || s.binding.completing ||
+    if (this.active || this.closed || s.closed || s.binding.completing ||
       s.binding.configuring || s.binding.registration?.busy) return this.active;
-    s.inFlightWrites = (s.inFlightWrites ?? 0) + 1;
     this.active = this.process().catch(() => this.store.runtimeLog('topic.digest.worker_failed', {}, 'error')).finally(() => {
-      s.inFlightWrites--;
       this.active = null;
     });
     return this.active;
@@ -441,7 +439,7 @@ export class TopicDigest {
   }
 
   assertCurrent(scope) {
-    if (this.closed || this.service.closed || this.service.updating) throw new ServiceError(503, '工作台正在停止或更新，请稍后再试');
+    if (this.closed || this.service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
     if (this.context().scope !== scope) {
       throw Object.assign(new ServiceError(409, '飞书账号或存储位置已变化，汇总暂停'), { code: 'DIGEST_SCOPE_CHANGED' });
     }
