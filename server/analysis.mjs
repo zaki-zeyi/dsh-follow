@@ -6,9 +6,11 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { analysisReportSchema } from './agent-delivery.mjs';
 import { ANALYSIS_FOLDER_NAME, analysisDefaultPrompt, cleanAnalysisTitle } from './analysis-defaults.mjs';
-import { library } from './industry.mjs';
+import { library, listDriveFolder } from './industry.mjs';
+import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
+import { matchingFolders } from './folder-identity.mjs';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
-import { documentRemoved, taskDocumentRemoved, assertDocumentAvailable } from './document-deletion-state.mjs';
+import { documentRemoved, taskDocumentRemoved, assertDocumentAvailable, documentScope } from './document-deletion-state.mjs';
 
 
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
@@ -25,7 +27,9 @@ export function analysisKey(root, app) {
 }
 
 export function analysisLibrary(store, root, app) {
-  const current = store.setting(analysisKey(root, app)) ?? { reports: [], folderToken: null, manifestUrl: null, syncedAt: null };
+  const cached = store.setting(analysisKey(root, app));
+  const current = cached && !(cached.rootFolderToken && root.folderToken && cached.rootFolderToken !== root.folderToken)
+    ? cached : { reports: [], folderToken: null, manifestUrl: null, syncedAt: null };
   return { ...current, reports: (current.reports ?? []).filter(report=>!documentRemoved(store,root,app,report.url)).map(report => ({ ...report, title: cleanAnalysisTitle(report.title) })) };
 }
 
@@ -45,7 +49,8 @@ export function analysisTaskCards(store, library, root, app) {
   const key = analysisKey(root ?? {}, app);
   const reports = (library.reports ?? []).filter(report=>!documentRemoved(store,root,app,report.url)).map(report => ({ ...report }));
   const newestFirst = (store.list?.() ?? [])
-    .filter(task => task?.analysis && !taskDocumentRemoved(store,task) && Array.isArray(task.analysis.companies) && analysisKey(task.feishuRoot ?? {}, task.feishuApp) === key)
+    .filter(task => task?.analysis && !taskDocumentRemoved(store,task) && Array.isArray(task.analysis.companies) && analysisKey(task.feishuRoot ?? {}, task.feishuApp) === key
+      && !(root?.folderToken && task.feishuRoot?.folderToken && documentScope(task.feishuRoot, task.feishuApp) !== documentScope(root, app)))
     .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
   const claimed = new Set(), pending = [];
   for (const task of newestFirst) {
@@ -129,6 +134,7 @@ export function mergeAnalysisDelivery(store, task, delivery) {
   const entry = { ...report, taskId: task.id };
   const reports = [entry, ...current.reports.filter(item => item.taskId !== task.id && item.url !== report.url)];
   store.saveSetting(key, {
+    rootFolderToken: task.feishuRoot.folderToken ?? current.rootFolderToken,
     folderToken: delivery.analysisFolderToken,
     manifestUrl,
     reports,
@@ -165,10 +171,32 @@ function analysisReadError(error) {
   return mapped;
 }
 
+async function discoverAnalysisIndex(root, app, run, command, knownToken) {
+  if (!root.folderToken) return {};
+  const list = async token => {
+    const listing = await listDriveFolder(run, app, token, { command });
+    if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '飞书目录未读取完整，友商分析本地记录保留');
+    return listing.files;
+  };
+  const { flat, nested } = await companyTrackingChildren(list, root.folderToken);
+  const folders = matchingFolders([...actualFolders(flat), ...nested], ANALYSIS_FOLDER_NAME);
+  const matches = knownToken ? folders.filter(file => file.token === knownToken) : folders;
+  if (knownToken && !matches.length) throw new LibraryRefreshError('LIBRARY_CHANGED', '未找到已记录的友商分析目录；本地记录保留', 409);
+  if (matches.length > 1) throw new LibraryRefreshError('FOLDER_AMBIGUOUS', '飞书存储位置存在多个友商分析目录；本地记录保留', 409);
+  const folderToken = matches[0]?.token;
+  if (!folderToken) return {};
+  const indexes = (await list(folderToken)).filter(file => !file.shortcut_info && ['doc', 'docx', 'wiki'].includes(file.type) && String(file.name).replace(/\.(docx?|md)$/i, '') === '分析报告索引');
+  if (indexes.length > 1) throw new LibraryRefreshError('FOLDER_INDEX_AMBIGUOUS', '友商分析目录存在多个报告索引；本地记录保留', 409);
+  const manifestUrl = indexes[0]?.url;
+  if (indexes.length && !/^https:\/\//.test(manifestUrl ?? '')) throw new LibraryRefreshError('FOLDER_INVALID_RESPONSE', '友商分析报告索引缺少链接；本地记录保留');
+  return { folderToken, manifestUrl };
+}
+
 export async function refreshAnalysisLibrary(store, root, app, run = defaultExec, { command } = {}) {
   const key = analysisKey(root, app), current = analysisLibrary(store, root, app);
-  if (!current.manifestUrl) return current;
-  const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', current.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
+  const found = current.manifestUrl ? current : await discoverAnalysisIndex(root, app, run, command, current.rootFolderToken === root.folderToken ? current.folderToken : undefined);
+  if (!found.manifestUrl) return current;
+  const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', found.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
   const local = resolve(homedir(), '.local/bin/lark-cli');
   const executable = command ?? (existsSync(local) ? local : 'lark-cli');
   let stdout;
@@ -189,14 +217,15 @@ export async function refreshAnalysisLibrary(store, root, app, run = defaultExec
   const reports = remote.filter(report=>!documentRemoved(store,root,app,report.url)).map(report => {
     const localReport = localByUrl.get(report.url);
     if (localReport && Date.parse(localReport.updatedAt) > Date.parse(report.updatedAt)) return localReport;
-    const taskId = localReport?.taskId ?? tasks.find(task => task.analysis && task.analysisReport?.url === report.url)?.id;
+    const taskId = localReport?.taskId ?? tasks.find(task => task.analysis && documentScope(task.feishuRoot, task.feishuApp) === documentScope(root, app) && task.analysisReport?.url === report.url)?.id;
     return { ...report, ...(taskId ? { taskId } : {}) };
   });
   const remoteUrls = new Set(reports.map(report => report.url));
   for (const localReport of latest.reports) {
     if (!remoteUrls.has(localReport.url) && !current.reports.some(report => report.url === localReport.url && report.updatedAt === localReport.updatedAt)) reports.push(localReport);
   }
-  return store.saveSetting(key, { ...latest, reports, syncedAt: new Date().toISOString() });
+  return store.saveSetting(key, { ...latest, folderToken: found.folderToken, manifestUrl: found.manifestUrl,
+    ...(found !== current ? { rootFolderToken: root.folderToken } : {}), reports, syncedAt: new Date().toISOString() });
 }
 
 export { ANALYSIS_FOLDER_NAME };

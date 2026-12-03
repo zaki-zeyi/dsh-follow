@@ -93,7 +93,21 @@ export class ResearchService {
     if (this.cloudOnly && permit !== creationPermit) throw new ServiceError(428, '请先绑定飞书再启动调研');
     const data = createSchema.parse(input); const serialized = JSON.stringify(data);
     assertTopicAvailable(this,data.topic);
-    if (key) { const prior = this.store.request(key); if (prior) { if (prior.input !== serialized) throw new ServiceError(409, '该请求标识已用于不同的任务'); return this.require(prior.task_id); } }
+    const prior = key && this.store.request(key);
+    if (prior) {
+      if (prior.input !== serialized) {
+        // Workbench endpoints keep the submitted prompt inside the feature
+        // metadata. When it was omitted, the outer prompt/title are generated
+        // defaults and may change after an upgrade, not the caller's intent.
+        const feature = metadata.replayGeneratedFeature;
+        const previous = JSON.parse(prior.input);
+        if (!feature || !data[feature] || !previous[feature] || data[feature].prompt !== undefined || previous[feature].prompt !== undefined ||
+            JSON.stringify({ ...data, direction: previous.direction, prompt: previous.prompt }) !== prior.input) {
+          throw new ServiceError(409, '该请求标识已用于不同的任务');
+        }
+      }
+      return this.require(prior.task_id);
+    }
     if (data.internal?.workflowVersion === 1534) data.internal.research = { companies: [...new Set([...DEFAULT_COMPANIES, ...library(this.store, this.feishuSettings(), this.binding?.applicationSnapshot?.()).companies.map(c => c.name)])], dimensions: preferences(this.store).dimensions };
     const id = newId(); const now = new Date().toISOString(); const application = this.binding?.applicationSnapshot?.() ?? { mode: 'default' }; const root = this.feishuSettings(application);
     if (data.topic && !this.cloudOnly) throw new ServiceError(409, '专题追踪需要在 DSH 原生会话中运行，并将报告保存到飞书');

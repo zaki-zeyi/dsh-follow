@@ -11,8 +11,11 @@ const fact = z.object({
   date: z.iso.date(),
   text: z.string().trim().min(1).max(1800).transform(value => value.replace(/\s+/g, ' ')),
   sources: z.array(source).min(1).max(12).transform(urls => [...new Set(urls)]),
+  sourceLabels: z.record(source, z.object({ name: label, date: z.iso.date().optional() }).strict()).optional(),
   conflict: z.boolean().default(false),
-}).strict();
+}).strict().refine(entry => !entry.sourceLabels || Object.keys(entry.sourceLabels).every(url => entry.sources.includes(url)), {
+  path: ['sourceLabels'], message: '只能标注本条事实的来源链接',
+});
 export const savePayloadSchema = z.object({
   report: z.string().trim().min(1).max(250_000).optional(),
   facts: z.array(fact).max(500).default([]),

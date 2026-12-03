@@ -1,19 +1,24 @@
-import { driveType, folderName } from './folder-identity.mjs';
+import { driveToken, driveType, folderName, matchingFolders } from './folder-identity.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
-import { LEGACY_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, topicFolderKey, topicScope } from './topics.mjs';
+import { LEGACY_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicFolderKey, topicScope } from './topics.mjs';
 
 const isDocument = file => ['docx', 'doc', 'wiki'].includes(driveType(file));
 const dateInTitle = /^汇总日报 · (\d{4}-\d{2}-\d{2})(?:\.docx?)?$/i;
 const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), topicTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TOPIC_FOLDER), '总报',
   '专题总报 · ' + TOPIC_DIGEST_FOLDER, '专题调研 · ' + TOPIC_DIGEST_FOLDER, TOPIC_DIGEST_FOLDER]);
 
+export function isDigestDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const time = Date.parse(date);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(date + 'T');
+}
+
 export function digestTitleDate(file) {
   if (!isDocument(file)) return;
   const date = dateInTitle.exec(folderName(file.name))?.[1];
-  const time = Date.parse(date);
-  if (Number.isFinite(time) && new Date(time).toISOString().startsWith(date + 'T')) return date;
+  if (isDigestDate(date)) return date;
 }
 
 export function digestFileDate(file) {
@@ -46,4 +51,53 @@ export function uniqueDigestDocument(files, date) {
   const urls = [...new Set(candidates.map(file => file.url))];
   if (urls.length > 1) throw digestArchiveConflict('DIGEST_DOCUMENT_CONFLICT', '飞书有多份同日汇总，请先核对存储目录');
   return urls[0];
+}
+
+// Share the exact current and legacy archive paths with generation preflight.
+// Resolve shortcuts once per target without ensuring/creating any folder.
+export async function* digestArchiveFolders(list, rootToken) {
+  const roots = await list(rootToken);
+  const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
+  const parents = new Set([...current, ...matchingFolders(roots, LEGACY_TOPIC_FOLDER).map(driveToken)]);
+  const contents = new Map();
+  for (const parent of parents) {
+    for (const folder of matchingFolders(await list(parent), TOPIC_DIGEST_FOLDER)) {
+      const token = driveToken(folder);
+      if (!contents.has(token)) contents.set(token, await list(token));
+      yield {token, legacy:!current.has(parent), files:contents.get(token)};
+    }
+  }
+}
+
+function digestHistoryIdentity(url) {
+  if (typeof url !== 'string' || !documentToken(url)) return;
+  const {origin, pathname} = new URL(url);
+  // Ignore query/fragment and trailing-slash variants, but never synthesize a
+  // replacement link or conflate different tenant hosts or document kinds.
+  return origin + pathname.replace(/\/$/, '');
+}
+
+export function mergeDigestHistory(archive, stored) {
+  const byDate = new Map(), datesByDocument = new Map(), rejected = new Set();
+  for (const {date, url, priority} of [...archive, ...stored]) {
+    const identity = digestHistoryIdentity(url);
+    if (!identity) { rejected.add(date); continue; }
+    const documents = byDate.get(date) ?? new Map();
+    const prior = documents.get(identity);
+    if (!prior || priority < prior.priority || priority === prior.priority && url < prior.url) {
+      documents.set(identity, {date, url, priority});
+    }
+    byDate.set(date, documents);
+    if (!datesByDocument.has(identity)) datesByDocument.set(identity, new Set());
+    datesByDocument.get(identity).add(date);
+  }
+  for (const [date, documents] of byDate) if (documents.size > 1) rejected.add(date);
+  for (const dates of datesByDocument.values()) if (dates.size > 1) for (const date of dates) rejected.add(date);
+  const items = [...byDate].filter(([date]) => !rejected.has(date))
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([, documents]) => {
+      const [{date, url}] = documents.values();
+      return {date, url};
+    });
+  return {items, hasConflicts:rejected.size > 0};
 }
