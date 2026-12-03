@@ -15,6 +15,10 @@ test('FR02 北京时间完整自然日：跨年、闰月、UTC日界、前七个
  assert.equal(reportWindow('weekly',new Date('2026-11-08T15:59:59Z')).end,'2026-11-07T16:00:00.000Z');
  assert.equal(reportWindow('weekly',new Date('2027-01-01T01:00:00Z')).display,'2026-12-25 00:00 至 2026-12-31 23:59（北京时间）');
  assert.equal(reportWindow('weekly',new Date('2026-11-06T01:00:00Z')).display,'2026-10-30 00:00 至 2026-11-05 23:59（北京时间）');
+ const daily=briefingTask(input,new Date('2026-12-31T16:00:00Z'));
+ assert.equal(daily.direction,'公司追踪日报：2027.01.01日');
+ assert.match(daily.prompt,/来源名-YYYYMMDD/);
+ assert.match(briefingTask({...input,kind:'weekly'},new Date('2026-12-31T16:00:00Z')).direction,/^周报 · /);
  assert.throws(()=>briefingTask({...input,kind:'research'}));assert.throws(()=>briefingTask({...input,companies:[]}));
 });
 test('PRD6771 未配置的日报和周报不预选公司，默认全网且不覆盖历史配置',()=>{

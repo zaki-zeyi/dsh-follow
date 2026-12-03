@@ -19,7 +19,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await expect(page.getByRole('heading',{name:'历史日报',exact:true})).toBeVisible();
   await expect(page.getByRole('link',{name:'打开飞书日报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
   await expect(page.getByText('本日无更新')).toBeVisible();
-  const report=page.locator('.briefing-card').filter({hasText:'日报 ·'}).first(),status=report.locator('.company-top .task-status');
+  const report=page.locator('.briefing-card').filter({hasText:/公司追踪日报：\d{4}\.\d{2}\.\d{2}日/}).first(),status=report.locator('.company-top .task-status');
   await expect(status).toHaveText('已完成');
   const cardBox=await report.boundingBox(),statusBox=await status.boundingBox();
   expect(statusBox.x).toBeGreaterThan(cardBox.x+cardBox.width/2);

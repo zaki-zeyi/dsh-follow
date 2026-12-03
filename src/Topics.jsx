@@ -7,6 +7,7 @@ import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs'
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
 import { NotificationRetry } from './NotificationRetry.jsx';
+import './topic-history.css';
 const store=createTabStore({ selectExtra: value => ({
   digest: value?.digest ?? null,
   digestDate: value?.digestDate ?? null,
@@ -25,6 +26,9 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  const selectionKey=config?.topicSelectionScope??key;
  const [query,setQuery]=useState(''),[modal,setModal]=useState(null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>selectedTopics.get(selectionKey)??null);
  const [batchRetry, setBatchRetry] = useState(null);
+ const [historyKey, setHistoryKey] = useState(null);
+ const historyOpen = historyKey === key && Boolean(config?.topicScope);
+ const historyButton = useRef(null), restoreHistoryFocus = useRef(false);
  const batchInFlight = useRef(false), currentKey = useRef(key);
  useEffect(() => {
    currentKey.current = key;
@@ -32,6 +36,13 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
    return () => { currentKey.current = null; };
  }, [key]);
  useEffect(()=>{setSelected(selectedTopics.get(selectionKey)??null);setQuery('');},[selectionKey]);
+ useEffect(() => { setHistoryKey(current => current === key ? current : null); }, [key]);
+ useEffect(() => {
+   if (!historyOpen && restoreHistoryFocus.current) {
+     restoreHistoryFocus.current = false;
+     historyButton.current?.focus();
+   }
+ }, [historyOpen]);
  const loaders={cached:()=>api('/topics'),sync:({force})=>api('/topics?refresh=true'+(force?'&force=true':''))};
  const state=useTabEntry(store,key,loaders),items=state.items;
  const active=items.some(t=>[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
@@ -65,6 +76,10 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
      batchInFlight.current = false;
    }
  }
+ if (historyOpen) return <TopicDigestHistory key={key} scope={config.topicScope} onBack={() => {
+   restoreHistoryFocus.current = true;
+   setHistoryKey(null);
+ }}/>;
  return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'选择一个专题，查看总报与全部专题日报。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
    <button type="button" className="secondary" disabled={Boolean(batch?.pending)||!canRetry} onClick={retryFailedDailies}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
@@ -73,7 +88,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  </div>}</div>{!selected && <TopicDigestCard key={key} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
     generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
-    onOpen={onOpen} onChanged={() => {
+    historyButton={historyButton} onHistory={() => setHistoryKey(key)} onOpen={onOpen} onChanged={() => {
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
     }}/> }
   <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>
@@ -146,7 +161,45 @@ function DigestStatus({label, date, status, retryable, startIssue}) {
   </p>;
 }
 
-function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digestPrompt, digestRetryable, digestCanCreate, scope, onOpen, onChanged}) {
+function TopicDigestHistory({scope, onBack}) {
+  const [attempt, retry] = useState(0), [result, setResult] = useState(null), [error, setError] = useState('');
+  const heading = useRef(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    const controller = new AbortController(), {signal} = controller;
+    api('/topics/digest/history?' + new URLSearchParams({scope}), {signal}).then(data => {
+      if (!signal.aborted) setResult(data);
+    }).catch(failure => {
+      if (!signal.aborted) setError(failure.message);
+    });
+    return () => controller.abort();
+  }, [scope, attempt]);
+
+  return <section className="industry-content topic-digest-history">
+    <p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>
+    <button type="button" className="secondary" onClick={onBack}>← 返回专题列表</button>
+    <div className="industry-heading"><div>
+      <h1 ref={heading} tabIndex={-1}>历史汇总日报</h1>
+      <p>查看已存档的专题日报汇总，阅读正文请打开飞书原文。</p>
+    </div></div>
+    {error ? <div role="alert" className="industry-error">{error}<button type="button" onClick={() => {setError('');retry(n => n + 1);}}>重试读取</button></div>
+      : !result ? <p role="status">正在读取历史汇总日报…</p> : <>
+        {result.hasConflicts && <p role="status" className="industry-error">发现日期或文档链接无法核对的汇总，已略过，请在飞书中核对。</p>}
+        {result.items.length ? <div className="industry-cards">
+          {result.items.map(({date, url}) => <article className="industry-company topic-digest-history-card" key={date}>
+            <div className="company-top"><span className="company-monogram" aria-hidden="true">汇</span></div>
+            <h2>汇总日报 · <time dateTime={date}>{date}</time></h2>
+            <a className="company-title" href={url} target="_blank" rel="noreferrer" aria-label={`打开飞书原文：${date} 汇总日报`}>
+              打开飞书原文 <ArrowUpRight size={14} aria-hidden="true"/>
+            </a>
+          </article>)}
+        </div> : <div className="industry-empty"><h2>{result.hasConflicts ? '暂无可核对的汇总日报' : '暂无历史汇总日报'}</h2></div>}
+      </>}
+  </section>;
+}
+
+function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digestPrompt, digestRetryable, digestCanCreate, scope,
+  historyButton, onHistory, onOpen, onChanged}) {
   const [initialPrompt, setInitialPrompt] = useState(null);
   const [currentPrompt, setCurrentPrompt] = useState(digestPrompt);
   const [saved, setSaved] = useState(false);
@@ -218,6 +271,9 @@ function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digest
     {digest?.url ? <a href={digest.url} target="_blank" rel="noreferrer" className="topic-digest-main" aria-label="打开最新日报汇总">{content}</a>
       : <div className="topic-digest-main">{content}</div>}
     <div className="topic-digest-actions">
+      <button type="button" className="secondary" ref={historyButton} disabled={!scope || startPending || request?.pending} onClick={onHistory}>
+        历史汇总日报
+      </button>
       <button type="button" className="secondary topic-digest-settings" disabled={!scope || currentPrompt == null} onClick={()=>{setSaved(false);setInitialPrompt(currentPrompt);}}>
         <Settings2 size={16} aria-hidden="true"/>设置汇总 Prompt
       </button>
@@ -343,7 +399,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  useEffect(()=>{
    let loading=true;
    live.current=true;
-   Promise.all([api('/industry/preferences'),scheduled?api(schedulePath):null]).then(([p,plan])=>{
+   Promise.all([api('/industry/preference-options'),scheduled?api(schedulePath):null]).then(([p,plan])=>{
      if(!loading)return;
      setPrefs(p);
      if(plan?.research){
@@ -352,8 +408,8 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
        setRequirements(plan.research.requirements);
        const flat=plan.storage?.flat??Boolean(task.topicPath&&!task.topicPath.folderName);
        setPrompt(plan.research.prompt?(flat?normalizeTopicPrompt(plan.research.prompt):withTopicTotalMerge(plan.research.prompt)):null);
-     }else if(task&&!task.topic.sources?.length){
-       setSources(p.sources);
+     }else if(!task?.topic.sources?.length){
+       setSources(p.sources.includes(DEFAULT_RESEARCH_SOURCE)?[DEFAULT_RESEARCH_SOURCE]:[]);
      }
      if(plan){setTime(plan.time);setRange(plan.range??wholeDayTopicRange(plan.lookbackDays));setSavedPlan(plan);}
    }).catch(e=>{if(loading)setError(e.message);});
@@ -379,12 +435,12 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  const available=savedPlan?.available;
  const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
  const change=setter=>v=>{setter(v);setPrompt(null);};
- async function addSource(value){
+ async function changeSource(value, method){
    try{
-     const saved=await api('/industry/preferences',{method:'PUT',body:JSON.stringify({...prefs,sources:[...new Set([...prefs.sources,value])]})});
+     const saved=await api('/industry/preference-options/sources',{method,body:JSON.stringify({name:value})});
      if(!live.current)return false;
      setPrefs(saved);
-     change(setSources)(old=>[...new Set([...old,value])]);
+     change(setSources)(old=>method==='POST'?[...new Set([...old,value])]:old.filter(source=>source!==value));
      return true;
    }catch(e){if(live.current)setError(e.message);return false;}
  }
@@ -418,9 +474,9 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
      <p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p>
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
-         <label className="industry-field">调研方向<textarea aria-label="调研方向" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>
-         {prefs&&<ChoiceGroup title="数据源" values={[...new Set([DEFAULT_RESEARCH_SOURCE,...prefs.sources,...(savedPlan?.research?.sources??task?.topic.sources??[]),...sources])]} selected={sources} onChange={change(setSources)} onAdd={addSource}/>}
-         <label className="industry-field">其他要求<textarea aria-label="其他要求" maxLength={2000} value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
+         <label className="industry-field">调研方向<textarea aria-label="调研方向" placeholder="如：最新大模型发布、最新 AI 行业政策" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>
+         {prefs&&<ChoiceGroup title="数据源" values={prefs.sources} legacy={savedPlan?.research?.sources??task?.topic.sources??[]} selected={sources} onChange={change(setSources)} onAdd={value=>changeSource(value,'POST')} onRemove={value=>changeSource(value,'DELETE')}/>}
+         <label className="industry-field">其他要求<textarea aria-label="其他要求" placeholder="如：用表格呈现参数量、榜单排名和发布日期" maxLength={2000} value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
          {scheduled&&<>
            <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label>
            <TopicRangeFields range={range} onChange={setRange}/>

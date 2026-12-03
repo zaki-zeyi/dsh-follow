@@ -47,13 +47,90 @@ test('PRD6834 新增公司重开仍可选，友商只能勾选已入库公司',a
   await researchModal.getByRole('button',{name:'关闭调研配置'}).click();
   await page.getByRole('button',{name:/^友商分析\s*\d+$/}).click();
   await page.getByRole('button',{name:'新建友商分析',exact:true}).first().click();
-  const comparison=page.getByRole('dialog',{name:'新建友商分析',exact:true}).getByRole('group',{name:'调研公司'});
+  const analysis=page.getByRole('dialog',{name:'新建友商分析',exact:true});
+  const comparison=analysis.getByRole('group',{name:'调研公司'});
   const unavailable=comparison.getByRole('checkbox',{name,exact:true});
   await expect(unavailable).toBeDisabled();
-  await comparison.getByRole('button',{name:'清空',exact:true}).click();
+  await expect(comparison.locator('input:checked')).toHaveCount(0);
   await comparison.getByRole('button',{name:'全选',exact:true}).click();
   await expect(unavailable).not.toBeChecked();
-  await expect(comparison.getByRole('checkbox',{name:'后摩智能',exact:true})).toBeChecked();
+  const company='后摩智能', checked=comparison.getByRole('checkbox',{name:company,exact:true});
+  await expect(checked).toBeChecked();
+  const count=await comparison.locator('input:checked').count();
+  try {
+    await comparison.getByRole('button',{name:`从可选项移除：${company}`,exact:true}).click();
+    await expect(checked).toHaveCount(0);
+    await expect(comparison.locator('input:checked')).toHaveCount(count-1);
+    await analysis.getByRole('button',{name:'关闭友商分析配置'}).click();
+    await page.goto('/?view=analysis');
+    await page.getByRole('button',{name:'新建友商分析',exact:true}).first().click();
+    await expect(comparison.getByRole('checkbox',{name:'光羽芯辰',exact:true})).toBeEnabled();
+    await expect(checked).toHaveCount(0);
+    const library=await (await request.get('/api/industry/library')).json();
+    expect(library.companies.find(item=>item.name===company)?.url).toMatch(/feishu\.cn\/docx\//);
+  } finally {
+    await request.post('/api/industry/company-options',{data:{name:company}});
+  }
+});
+
+test('PRD7466 移除共享选项后新配置不再显示，已有计划仍保留已选项，并可重新添加',async({page,request})=>{
+  const company='7466 临时公司', dimension='7466 临时维度', source='全网';
+  const launch=page.getByRole('button',{name:'启动公司追踪',exact:true}).first();
+  const research=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
+  const group=(dialog,name)=>dialog.getByRole('group',{name,exact:true});
+  const check=(scope,name)=>scope.getByRole('checkbox',{name,exact:true});
+  const remove=(scope,name)=>scope.getByRole('button',{name:`从可选项移除：${name}`,exact:true});
+  const add=async(scope,title,value)=>{
+    await scope.getByRole('textbox',{name:`自定义${title}`,exact:true}).fill(value);
+    await scope.getByRole('button',{name:'＋ 添加',exact:true}).click();
+    await expect(check(scope,value)).toBeChecked();
+  };
+  const close=dialog=>dialog.getByRole('button',{name:'关闭调研配置'}).click();
+  const companyGroup=group(research,'调研公司'), dimensionGroup=group(research,'调研维度'), sourceGroup=group(research,'数据源');
+  const prior={kind:'daily',available:true,enabled:true,time:'09:00',weekday:5,research:{companies:[company],dimensions:[dimension],sources:[source],requirements:''}};
+  let scheduleWrites=0, documentDeletes=0;
+  await page.route('**/api/briefings/schedule?kind=daily',route=>{
+    if(route.request().method()!=='GET') scheduleWrites++;
+    return route.fulfill({json:prior});
+  });
+  page.on('request',req=>{if(req.method()==='DELETE'&&req.url().includes('/document-deletions/')) documentDeletes++;});
+  try {
+    await page.goto('/?view=library');await launch.click();
+    await expect(check(sourceGroup,source)).toBeChecked();
+    await add(companyGroup,'调研公司',company);
+    await add(dimensionGroup,'调研维度',dimension);
+    for(const [scope,name] of [[companyGroup,company],[dimensionGroup,dimension],[sourceGroup,source]]) {
+      await remove(scope,name).click();
+      await expect(check(scope,name)).toHaveCount(0);
+    }
+    await expect(research.getByText(/0 家公司 · \d+ 个维度 · 0 个信源/)).toBeVisible();
+    await close(research);
+    await page.reload();await launch.click();
+    await expect(check(sourceGroup,'企查查')).toBeEnabled();
+    for(const [scope,name] of [[companyGroup,company],[dimensionGroup,dimension],[sourceGroup,source]]) await expect(check(scope,name)).toHaveCount(0);
+    await expect(research.getByRole('button',{name:'启动',exact:true})).toBeDisabled();
+    await close(research);
+    await page.getByRole('button',{name:'设置每日追踪',exact:true}).click();
+    const schedule=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
+    for(const [title,name] of [['调研公司',company],['调研维度',dimension],['数据源',source]]) {
+      await expect(check(group(schedule,title),name)).toBeChecked();
+      await expect(remove(group(schedule,title),name)).toHaveCount(0);
+    }
+    await close(schedule);
+    expect(scheduleWrites).toBe(0);expect(documentDeletes).toBe(0);
+    await launch.click();
+    await add(companyGroup,'调研公司',company);
+    await add(dimensionGroup,'调研维度',dimension);
+    await add(sourceGroup,'数据源',source);
+    await close(research);await launch.click();
+    await expect(check(companyGroup,company)).not.toBeChecked();
+    await expect(check(dimensionGroup,dimension)).toBeChecked();
+    await expect(check(sourceGroup,source)).toBeChecked();
+  } finally {
+    await request.delete('/api/industry/company-options',{data:{name:company}});
+    await request.delete('/api/industry/preference-options/dimensions',{data:{name:dimension}});
+    await request.post('/api/industry/preference-options/sources',{data:{name:source}});
+  }
 });
 
 test('空选禁用启动、失败任务保留并可重试',async({page})=>{

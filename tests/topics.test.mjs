@@ -66,20 +66,21 @@ test('PRD5821 分钟范围跨北京时间日期，报告期独立于截止日',(
  assert.throws(()=>topicScheduleInput.parse({...base,range:{...range,startTime:'18:30:01'}}),/HH:mm/);
  const queued=queuedSavePrompt(task,{queuedSavePath:'/tmp/save',queuedSaveConfig:'/tmp/config'});
  assert.match(queued,/UTC \[2026-11-30T10:30:00.000Z, 2026-12-01T00:45:00.000Z\)/);
- assert.match(queued,/事实正文 \[来源\]\(原始URL\)/);
+ assert.match(queued,/事实正文 \[来源名-YYYYMMDD\]\(原始URL\)/);
  assert.equal(normalizeTopicPrompt('自定义要求。每个信息条目附可点击的原始来源链接和信息日期。'),
   '自定义要求。每个信息条目附可点击的原始来源链接和信息日期，链接紧跟该条正文，放在同一段落或列表项内。');
 });
 test('PRD5821 平台保存专题总报时将链接写在事实正文后',async()=>{
- const url='https://example.com/source',values=new Map();
+ const url='https://example.com/source', known='https://publisher.test/release',values=new Map();
  let content='';
  await mergeQueuedFacts({
   documents:{read:async()=>({content,revision:1}),update:async(_app,_url,_revision,addition)=>{content+=addition;}},
   store:{setting:key=>values.get(key),saveSetting:(key,value)=>values.set(key,value)},
   task:{topic:{topicId:id}},url:'https://example.feishu.cn/docx/Total',check(){},
-  facts:[{dimension:'产品',key:'新品发布',text:'公司发布新品。',date:'2026-11-24',sources:[url]}],
+  facts:[{dimension:'产品',key:'新品发布',text:'公司发布新品。',date:'2026-11-24',sources:[url,known],
+     sourceLabels:{[known]:{name:'发布方',date:'2026-11-23'}}}],
  });
- assert.ok(content.includes('<p>公司发布新品。 <a href="'+url+'">来源 1</a>（2026-11-24）</p>'));
+ assert.ok(content.includes(`<p>公司发布新品。 <a href="${url}">example.com-20261124</a> <a href="${known}">发布方-20261123</a>（2026-11-24）</p>`));
 });
 test('FR05 专题交付保护目录和已有文档，保留部分成果',()=>{
  const values=new Map(),service={store:{setting:k=>values.get(k),saveSetting:(k,v)=>values.set(k,v)}};

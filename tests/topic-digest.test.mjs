@@ -129,9 +129,9 @@ for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default d
   assert.equal(f.control.creates[0].content, [
     '<h2>总体摘要</h2><p>两份日报都有更新。各有不同。</p>',
     '<h2>测试成本 &amp; 供应</h2><p>一句话要点：首份成本 &lt; 10。</p><h3>详细摘要</h3><p>首份摘要。</p><p>进一步说明。</p>',
-    `<p><a href="${reportUrl('First')}">打开原日报</a></p>`,
+    `<p><a href="${reportUrl('First')}">专题日报-20261126</a></p>`,
     '<h2>测试替代路线</h2><p>一句话要点：次份没有成本更新。</p><h3>详细摘要</h3><p>次份摘要。</p>',
-    `<p><a href="${reportUrl('Second')}">打开原日报</a></p>`,
+    `<p><a href="${reportUrl('Second')}">专题日报-20261126</a></p>`,
   ].join(''));
   assert.equal(f.control.notices.length, 1);
 });
@@ -457,4 +457,98 @@ test('digest does not write or expose prior scope after an account or root switc
   assert.equal(f.control.creates.length, 1);
   f.control.app = { ...APP, ownerOpenId: 'ou_another' };
   assert.equal(f.service.topicDigest.latest(), null);
+});
+
+test('PRD 7466 reads current, legacy and same-scope summary archives without writes or individual reports', async t => {
+  const f = fixture(t), worker = f.service.topicDigest;
+  const folder = (name, token) => ({type:'folder', name, token});
+  const doc = (name, url) => ({type:'docx', name, url});
+  const digest = (date, url) => doc(`汇总日报 · ${date}`, url);
+  const newest = reportUrl('Newest') + '?from=archive';
+  const listings = {
+    Root:[folder('专题调研', 'LegacyTopics'), folder('专题追踪', 'CurrentTopics'), folder('专题调研库', 'FlatTopics')],
+    CurrentTopics:[folder('汇总日报', 'CurrentArchive'), folder('芯片专题', 'IndividualTopic')],
+    LegacyTopics:[folder('汇总日报', 'LegacyArchive'), folder('汇总日报', 'LegacyTopicNamedLikeArchive'),
+      {type:'shortcut', name:'汇总日报', shortcut_info:{target_type:'folder',target_token:'CurrentArchive'}}],
+    CurrentArchive:[digest(DATE, newest), digest('2026-11-22', reportUrl('CrossRootA')), digest('2026-11-21'),
+      digest('2026-11-20', reportUrl('Unconfirmed')), digest('2026-02-30', reportUrl('BadDate')),
+      digest('2026-11-18', reportUrl('SameDocument')), digest('2026-11-17', reportUrl('SameDocument') + '/'),
+      doc('专题日报 · 2026-11-19', reportUrl('IndividualDaily'))],
+    LegacyArchive:[digest(DATE, reportUrl('Newest') + '/#duplicate'), digest('2026-11-24', reportUrl('LegacySummary')),
+      digest('2026-11-22', reportUrl('CrossRootB')), digest('2026-11-16', reportUrl('SafeLegacy'))],
+    LegacyTopicNamedLikeArchive:[folder('日报', 'LegacyTopicDailies'), digest('2026-11-23', reportUrl('NotAnArchive'))],
+  };
+  const reads = [];
+  f.service.directories.list = async (app, token) => {
+    assert.equal(app, APP);
+    assert.ok(Object.hasOwn(listings, token), `unexpected read of ${token}`);
+    reads.push(token);
+    return listings[token];
+  };
+  worker.save(f.scope, DATE, {url:reportUrl('Newest'), sent:true});
+  worker.save(f.scope, '2026-11-25', {url:reportUrl('Stored')}); // published, notification not required
+  worker.save(f.scope, '2026-11-21', {url:reportUrl('LocalCannotOverrideConflict')});
+  worker.save(f.scope, '2026-11-20', {creating:true, intent:{url:reportUrl('Unconfirmed')}});
+  worker.save(f.scope, '2026-11-19', {url:'https://malicious.test/docx/Fake'});
+  worker.save(f.scope, '2026-11-15', {url:reportUrl('OtherRecipient'), destination:{notificationRecipient:'ou_other',notificationApp:APP}});
+  worker.save(f.scope + ':different-root', '2026-11-28', {url:reportUrl('OtherScope')});
+  for (const method of ['saveSetting','save','runtimeLog','deleteSetting']) t.mock.method(f.store, method, () => assert.fail(`${method} must not run`));
+  t.mock.method(f.documents, 'read', () => assert.fail('must not fetch document bodies'));
+
+  const server = createApp(f.service).listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => {server.closeAllConnections();server.close(resolve);}));
+  const base = `http://127.0.0.1:${server.address().port}/api/topics`;
+  const history = scope => fetch(base + '/digest/history?' + new URLSearchParams({scope}));
+  assert.equal((await fetch(base + '/digest/history')).status, 400);
+  assert.equal((await history('stale-scope')).status, 409);
+  assert.deepEqual(reads, []);
+  const response = await history(f.scope);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), {items:[
+    {date:DATE, url:newest},
+    {date:'2026-11-25', url:reportUrl('Stored')},
+    {date:'2026-11-24', url:reportUrl('LegacySummary')},
+    {date:'2026-11-16', url:reportUrl('SafeLegacy')},
+  ], hasConflicts:true});
+  assert.equal(reads.filter(token => token === 'CurrentArchive').length, 1);
+  assert.deepEqual((await (await fetch(base)).json()).digest, {date:DATE, url:reportUrl('Newest')});
+  assert.deepEqual([f.control.paths, f.control.creates, f.control.notices], [[], [], []]);
+});
+
+test('PRD 7466 requires authorization and rejects scope or CLI identity changes while reading', async t => {
+  const f = fixture(t), worker = f.service.topicDigest;
+  const history = () => worker.history(f.scope);
+  let reads = 0;
+  f.service.directories.list = async () => { reads++; return []; };
+  f.control.user = 'ou_mismatch';
+  await assert.rejects(history(), {status:428});
+  assert.equal(reads, 0);
+
+  f.control.user = APP.ownerOpenId;
+  const root = f.control.root;
+  f.service.directories.list = async () => {
+    f.control.root = {...root, folderToken:'ChangedRoot'};
+    return [];
+  };
+  await assert.rejects(history(), {status:409, code:'DIGEST_SCOPE_CHANGED'});
+  f.control.root = root;
+  f.service.directories.list = async () => { throw new Error('sensitive CLI output'); };
+  await assert.rejects(history(), error => error.status === 502 && !error.message.includes('sensitive'));
+
+  // Default profiles have no owner in topicScope. Require owner/app proof
+  // before showing a stored receipt not present in the user's live listing.
+  f.control.app = {mode:'default'};
+  f.service.binding.requireBound = async () => ({appId:APP.appId, openId:f.control.user});
+  const {scope} = worker.context();
+  worker.save(scope, DATE, {url:reportUrl('UnknownOwner')});
+  worker.save(scope, '2026-11-25', {url:reportUrl('ConfirmedOwner'), taskId:'digest-job'});
+  f.store.save({id:'digest-job', createdAt:new Date(f.control.now).toISOString(), status:'ready',
+    topicDigest:{date:'2026-11-25', scope}, notificationRecipient:APP.ownerOpenId, notificationApp:APP});
+  f.service.directories.list = async () => [];
+  assert.deepEqual(await worker.history(scope), {items:[{date:'2026-11-25',url:reportUrl('ConfirmedOwner')}],hasConflicts:false});
+  f.service.directories.list = async () => { f.control.user = 'ou_replacement'; return []; };
+  await assert.rejects(worker.history(scope), {status:409});
+  assert.deepEqual(await worker.history(scope), {items:[],hasConflicts:false});
 });

@@ -8,7 +8,7 @@ import { cloudPublications, mergePublicationCards, publicationCacheKey } from '.
 import { createScopedSync } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, companyTaskInput, libraryKey, companyOptions, addCompanyOption } from './industry.mjs';
+import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -96,12 +96,21 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.setHeader('Cache-Control','no-store'); res.sendStatus(204);
   } catch(e) { next(e); } });
   app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),kind:z.enum(['update']).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before,update:query.kind==='update'})}); } catch(e) { next(e); } });
-  app.get('/api/industry/company-options', (_req, res) => res.json(companyOptions(service.store)));
+  function companyOptionDocumentNames(req) {
+    if (req.query.includeDocuments !== 'true') return [];
+    return library(service.store, service.feishuSettings(), service.binding?.applicationSnapshot?.())
+      .companies.filter(company => company.url).map(company => company.name);
+  }
+  app.get('/api/industry/company-options', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(companyOptions(service.store, companyOptionDocumentNames(req))); } catch (e) { next(e); } });
   app.post('/api/industry/company-options', (req, res, next) => { try { res.json(addCompanyOption(service.store, req.body)); } catch (e) { next(e); } });
+  app.delete('/api/industry/company-options', (req, res, next) => { try { res.json(removeCompanyOption(service.store, req.body, companyOptionDocumentNames(req))); } catch (e) { next(e); } });
   app.get('/api/industry/preferences', (_req, res) => res.json(preferences(service.store)));
   app.put('/api/industry/preferences', (req, res, next) => { try { res.json(service.store.saveSetting('industry-preferences', preferencesSchema.parse(req.body))); } catch (e) { next(e); } });
+  app.get('/api/industry/preference-options', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(preferenceOptions(service.store)); });
+  app.post('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(addPreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
+  app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); res.json(req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
-  app.post('/api/industry/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(companyTaskInput(req.body), key)); } catch (e) { next(e); } });
+  app.post('/api/industry/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(companyTaskInput(req.body), key, { replayGeneratedFeature:'industry' })); } catch (e) { next(e); } });
   const publicationSync = createScopedSync();
   const indexSync = createScopedSync({ ttlMs: 0 });
   const internalDirectory = () => configuredMaterialDirectory(service.store);
@@ -142,6 +151,14 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       digestCanCreate:service.topicDigest?.canCreate(scope, digest) ?? false,
       digestArchivedTaskId:service.topicDigest?.archivedTaskId(scope, digest) ?? null});
   }catch(e){next(e);}});
+  app.get('/api/topics/digest/history', async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const scope = z.string().min(1).max(4000).parse(req.query.scope);
+      if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中查看历史汇总日报');
+      res.json(await service.topicDigest.history(scope));
+    } catch (error) { next(error); }
+  });
   app.post('/api/topics/digest/start', async (req, res, next) => {
     try {
       const {scope} = z.object({scope:z.string().min(1).max(4000)}).strict().parse(req.body);
@@ -174,7 +191,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       if(!task.topic||input.topicId&&input.topicId!==task.topic.topicId)throw new ServiceError(409,'该请求标识已用于其他任务');
       // Compare against the era in which this idempotency key was first used.
       const placement={rootName:topicRootName(task.topic),flat:task.topic.workflowVersion!==468,replay:!task.topic.storageRoot};
-      return res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key));
+      return res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'}));
     }
     const cards=topicCards(service,(await cloudPublications(service,'topic')).items);
     const matches=cards.filter(t=>input.topicId?t.topic.topicId===input.topicId:t.topic.question===input.question);
@@ -185,7 +202,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const topicId=input.topicId??existing?.topic.topicId;
     const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
     if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
-    res.status(202).json(await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key));
+    res.status(202).json(await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'}));
   }catch(e){next(e);}});
   app.post('/api/topics/retry-failed-dailies', async (req, res, next) => {
     try {
@@ -243,7 +260,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const local=service.store.list().filter(t=>t.briefing&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,publication:t.publication,notification:t.notification}));
     res.json({items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
   }catch(error){next(libraryReadError(error));} });
-  app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key']));}catch(e){next(e);}});
+  app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
   app.post('/api/briefings/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);if(!t.briefing||t.status!=='ready')throw new ServiceError(409,'报告尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
   app.get('/api/internal-materials', async (req, res, next) => { try {
     const remote=await readPublications('internal',{refresh:req.query.refresh === 'true',force:req.query.force === 'true'});
@@ -295,7 +312,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.delete('/api/briefings/schedule',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.query.kind);res.json(await service.briefingSchedules.stop(kind));}catch(e){next(e);}});
   app.post('/api/briefings/trigger/:kind',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.params.kind);res.status(202).json(await service.briefingSchedules.trigger(kind));}catch(e){next(e);}});
   app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await indexSync.run(analysisKey(root,app),{},()=>analysisLibrary(service.store,root,app),()=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'analysis' }, 'error'); next(safe); } });
-  app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key)); } catch (e) { next(e); } });
+  app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key, { replayGeneratedFeature:'analysis' })); } catch (e) { next(e); } });
   app.get('/api/ai-settings', (_req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); res.setHeader('Cache-Control', 'no-store'); res.json(service.aiSettings.get()); });
   app.put('/api/ai-settings', (req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); try { const input = z.object({ agent: z.enum(['codex', 'dsh']) }).strict().parse(req.body); res.json(service.aiSettings.save(input)); } catch (error) { res.status(400).json({ error: error instanceof z.ZodError ? 'AI 配置字段无效' : error.message }); } });
   app.get('/api/feishu-monitor/logs', (req, res, next) => { try {

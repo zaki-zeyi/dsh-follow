@@ -49,7 +49,7 @@ test('全量信息空状态可启动公司追踪，飞书根目录优先使用�
   await page.route('**/api/config', route => route.fulfill({ json: { feishuRoot } }));
   await page.route('**/api/industry/library*', route => route.fulfill({ json: { companies: [] } }));
   await page.goto('/?view=library');
-  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 全量信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
   await page.locator('.industry-empty').getByRole('button', { name: '启动公司追踪', exact: true }).click();
   const tracking = page.getByRole('dialog', { name: '启动公司追踪', exact: true });
   await expect(tracking).toBeVisible();
@@ -63,7 +63,7 @@ test('全量信息空状态可启动公司追踪，飞书根目录优先使用�
 
   feishuRoot = { rootName: '行研工作台' };
   await page.reload();
-  await expect(page.getByText('飞书云盘 / 行研工作台 / 全量信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
   await openRootSettings();
   await expect(rootSettings.getByLabel('根目录名字')).toHaveValue('行研工作台');
 });

@@ -1,9 +1,14 @@
 import { escapeXml, plainXml } from './queued-save-documents.mjs';
 import { normalizedFact, saveDigest } from './queued-save-payload.mjs';
 import { ServiceError } from './service-error.mjs';
+import { reportCitationLabel } from './report-format.mjs';
 
 const factLine = fact => (fact.conflict ? '【信息冲突】' : '') + fact.text;
-const links = urls => urls.map((url, index) => ' <a href="' + escapeXml(url) + '">来源 ' + (index + 1) + '</a>').join('');
+const links = (fact, urls) => urls.map(url => {
+  const source = fact.sourceLabels?.[url];
+  const label = reportCitationLabel(source?.name ?? new URL(url).hostname, source ? source.date : fact.date);
+  return ` <a href="${escapeXml(url)}">${escapeXml(label)}</a>`;
+}).join('');
 const paragraphs = content => [...content.matchAll(/<(p|li)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)].map(match => match[2]);
 
 function paragraphFor(content, fact) {
@@ -54,8 +59,8 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
         const text = alreadySaved ? '补充来源' : factLine(fact);
         const sources = alreadySaved ? missingSources : fact.sources;
         const body = task.topic && !alreadySaved
-          ? escapeXml(text) + links(sources) + escapeXml(date)
-          : escapeXml(text + date) + links(sources);
+          ? escapeXml(text) + links(fact, sources) + escapeXml(date)
+          : escapeXml(text + date) + links(fact, sources);
         const block = '<p>' + body + '</p>';
         const currentAnchor = headingFor(doc.content, dimension);
         check();

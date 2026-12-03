@@ -62,7 +62,7 @@ test('AC-AN-01 友商分析默认Prompt、去重、至少两家公司与对比�
   assert.equal(normalized.analysis.dimensions.length, 1);
   assert.equal(normalized.sources, '全量信息');
   assert.match(normalized.prompt, /对比报告里的数据必须严格来自【全量信息】/);
-  assert.match(normalized.prompt, /将报告自动保存到飞书根目录的【友商分析】中/);
+  assert.match(normalized.prompt, /将报告自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
   assert.match(normalized.prompt, /对于优势数据要做高亮处理/);
   assert.equal(normalized.prompt, analysisDefaultPrompt(['后摩智能', '光羽芯辰'], ['技术路线']));
   assert.throws(() => analysisInputSchema.parse({ companies: ['后摩智能'], dimensions: ['技术路线'] }), /至少选择两家公司/);

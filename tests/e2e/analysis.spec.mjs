@@ -19,13 +19,16 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: '新建友商分析' })).toBeVisible();
-  await dialog.getByRole('group', { name: '调研公司' }).getByRole('button', { name: '清空', exact: true }).click();
+  const companyGroup = dialog.getByRole('group', { name: '调研公司' });
+  await expect(companyGroup.getByRole('checkbox', { name: '后摩智能', exact: true })).toBeEnabled();
+  await expect(companyGroup.locator('input:checked')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '启动', exact: true })).toBeDisabled();
   await dialog.getByRole('checkbox', { name: '后摩智能', exact: true }).check();
   await dialog.getByRole('checkbox', { name: '光羽芯辰', exact: true }).check();
   await dialog.getByRole('group', { name: '对比维度' }).getByRole('button', { name: '清空', exact: true }).click();
   await dialog.getByRole('checkbox', { name: '技术路线', exact: true }).check();
   await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
-  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/自动保存到飞书根目录的【友商分析】中/);
+  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
   await dialog.getByRole('button', { name: '启动', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: /友商分析 · 后摩智能 × 光羽芯辰/ })).toBeVisible();

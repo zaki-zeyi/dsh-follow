@@ -8,10 +8,12 @@ import { resolve } from 'node:path';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
-import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES } from './industry-defaults.mjs';
+import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_RESEARCH_SOURCE, DEFAULT_SOURCES } from './industry-defaults.mjs';
+import { withReportFormat } from './report-format.mjs';
 import { materialSourceNames } from './material-directory-names.mjs';
 import { LIBRARY_DIRECTORY, selectLibraryFolder } from './library-directory-names.mjs';
 import { driveToken } from './folder-identity.mjs';
+import { companyTrackingChildren } from './company-tracking-folders.mjs';
 export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES };
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
 const maxChoices = 60;
@@ -25,32 +27,76 @@ export function preferences(store) {
 }
 
 const companyOptionsKey = 'industry-company-options';
-const companyOptionSchema = z.object({ name: label }).strict();
-export function companyOptions(store) {
-  const companies = new Set(DEFAULT_COMPANIES);
-  const saved = store.setting(companyOptionsKey);
-  if (Array.isArray(saved)) {
-    for (const value of saved) {
-      const result = label.safeParse(value);
-      if (result.success) companies.add(result.data);
-    }
-  }
-  return { companies: [...companies] };
+const preferenceOptionsKey = 'industry-preference-options';
+const optionNameSchema = z.object({ name: label }).strict();
+const preferenceFieldSchema = z.enum(['dimensions', 'sources']);
+const storedLabels = value => Array.isArray(value) ? value.flatMap(item => {
+  const parsed = label.safeParse(item);
+  return parsed.success ? [parsed.data] : [];
+}) : [];
+function optionChanges(saved) {
+  // The old company setting was an array of custom additions only.
+  return { added: storedLabels(Array.isArray(saved) ? saved : saved?.added), removed: storedLabels(saved?.removed) };
 }
-export function addCompanyOption(store, input) {
-  const { name } = companyOptionSchema.parse(input);
+function optionValues(base, changes, extra = []) {
+  const removed = new Set(changes.removed);
+  return [...new Set([...base, ...changes.added, ...extra])].filter(name => !removed.has(name));
+}
+function updateOption(base, changes, name, { remove, extra, limitMessage, limitCode }) {
+  const visible = optionValues(base, changes, extra);
+  if (visible.includes(name) !== remove) return changes;
+  if (remove) return { added: changes.added.filter(value => value !== name), removed: [...changes.removed, name] };
+  if (visible.length >= maxChoices) throw Object.assign(new Error(limitMessage), { status: 400, code: limitCode });
+  return {
+    added: base.includes(name) ? changes.added : [...changes.added, name],
+    removed: changes.removed.filter(value => value !== name),
+  };
+}
+export function companyOptions(store, extra = []) {
+  return { companies: optionValues(DEFAULT_COMPANIES, optionChanges(store.setting(companyOptionsKey)), extra) };
+}
+function changeCompanyOption(store, input, remove, extra = []) {
+  const { name } = optionNameSchema.parse(input);
   return store.transaction(() => {
-    const { companies } = companyOptions(store);
-    if (companies.includes(name)) return { companies };
-    // The whole catalog must fit the research form's select-all action.
-    if (companies.length >= maxChoices) {
-      throw Object.assign(new Error(`可选公司最多 ${maxChoices} 家`), { status: 400, code: 'COMPANY_OPTIONS_LIMIT' });
-    }
-    companies.push(name);
-    store.saveSetting(companyOptionsKey, companies.filter(company => !DEFAULT_COMPANIES.includes(company)));
-    return { companies };
+    const previous = optionChanges(store.setting(companyOptionsKey));
+    const next = updateOption(DEFAULT_COMPANIES, previous, name, { remove, extra,
+      limitMessage: `可选公司最多 ${maxChoices} 家`, limitCode: 'COMPANY_OPTIONS_LIMIT' });
+    if (next !== previous) store.saveSetting(companyOptionsKey, next);
+    return { companies: optionValues(DEFAULT_COMPANIES, next, extra) };
   });
 }
+export const addCompanyOption = (store, input) => changeCompanyOption(store, input, false);
+export const removeCompanyOption = (store, input, extra) => changeCompanyOption(store, input, true, extra);
+
+function preferenceBase(store) {
+  const { dimensions, sources } = preferences(store);
+  return { dimensions: storedLabels(dimensions), sources: [DEFAULT_RESEARCH_SOURCE, ...storedLabels(sources)] };
+}
+function visiblePreferences(base, changes) {
+  return {
+    dimensions: optionValues(base.dimensions, optionChanges(changes?.dimensions)),
+    sources: optionValues(base.sources, optionChanges(changes?.sources)),
+  };
+}
+// Keep the legacy preferences API (and saved task inputs) independent of
+// chooser-only edits. Existing custom PUT values are part of the chooser base.
+export const preferenceOptions = store => visiblePreferences(preferenceBase(store), store.setting(preferenceOptionsKey));
+function changePreferenceOption(store, inputField, input, remove) {
+  const field = preferenceFieldSchema.parse(inputField);
+  const { name: rawName } = optionNameSchema.parse(input);
+  const name = field === 'sources' ? materialSourceNames([rawName])[0] : rawName;
+  return store.transaction(() => {
+    const base = preferenceBase(store), changes = store.setting(preferenceOptionsKey);
+    const previous = optionChanges(changes?.[field]);
+    const next = updateOption(base[field], previous, name, { remove,
+      limitMessage: `可选${field === 'dimensions' ? '维度' : '信源'}最多 ${maxChoices} 项`, limitCode: 'PREFERENCE_OPTIONS_LIMIT' });
+    const updated = { ...changes, [field]: next };
+    if (next !== previous) store.saveSetting(preferenceOptionsKey, updated);
+    return visiblePreferences(base, updated);
+  });
+}
+export const addPreferenceOption = (store, field, input) => changePreferenceOption(store, field, input, false);
+export const removePreferenceOption = (store, field, input) => changePreferenceOption(store, field, input, true);
 
 // Keep the logical namespace for existing scheduler/lock records. Company
 // documents use the actual root token once known, independently of its label.
@@ -76,7 +122,7 @@ export function library(store, root, app) {
   return {companies:[],folderToken:null};
 }
 export function industryPrompt(input) {
-  return `帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【${LIBRARY_DIRECTORY}】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`;
+  return withReportFormat(`帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【${LIBRARY_DIRECTORY}】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`);
 }
 export function mergeCompanyDelivery(store, task, delivery, {preserveExisting=false}={}) {
   const research = task.industry ?? task.briefing ?? task.internal?.research;
@@ -195,9 +241,12 @@ function mergeImportedCompanies(store, root, app, before, latest, imported) {
 async function discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken } = {}) {
   let libraryFolderToken = selectedToken ?? null;
   if (!libraryFolderToken) {
-    const rootListing = await listDriveFolder(run, app, root.folderToken, { command });
-    if (rootListing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
-    const selected = selectLibraryFolder(rootListing.files, knownToken);
+    const { flat, nested } = await companyTrackingChildren(async token => {
+      const listing = await listDriveFolder(run, app, token, { command });
+      if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
+      return listing.files;
+    }, root.folderToken);
+    const selected = selectLibraryFolder([...flat, ...nested], knownToken);
     if (selected) libraryFolderToken = driveToken(selected);
   }
   const listing = libraryFolderToken ? await listDriveFolder(run, app, libraryFolderToken, { command }) : { files: [], truncated: false };

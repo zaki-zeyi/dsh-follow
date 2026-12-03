@@ -96,9 +96,9 @@ test('跨应用并发首次保存只创建一个缺失子目录，重启解析�
     const b = task({ briefing: { kind: 'daily' }, feishuApp: { profile: 'another', appId: 'cli_another' } });
     await Promise.all([f.directories.prepare(a), f.directories.prepare(b)]);
     assert.equal(a.briefingLibrary.folderToken, b.briefingLibrary.folderToken);
-    assert.deepEqual(f.creates().map(a => a[a.indexOf('--name') + 1]), ['日报']);
+    assert.deepEqual(f.creates().map(a => a[a.indexOf('--name') + 1]), ['公司追踪', '日报']);
     const restarted = new FeishuDirectories(f.store, { command: '/mock/lark-cli', run: f.run });
-    await restarted.prepare(task({ briefing: { kind: 'daily' } })); assert.equal(f.creates().length, 1);
+    await restarted.prepare(task({ briefing: { kind: 'daily' } })); assert.equal(f.creates().length, 2);
   } finally { f.close(); }
 });
 
@@ -108,7 +108,7 @@ test('第二台机器没有目录缓存，仍根据云端实际父目录复用�
     await a.directories.prepare(task({ briefing: { kind: 'daily' } }));
     for (const [k, v] of a.pages) b.pages.set(k, v);
     const t = task({ briefing: { kind: 'daily' } }); await b.directories.prepare(t);
-    assert.equal(t.briefingLibrary.folderToken, 'Created1'); assert.equal(b.creates().length, 0);
+    assert.equal(t.briefingLibrary.folderToken, 'Created2'); assert.equal(b.creates().length, 0);
   } finally { a.close(); b.close(); }
 });
 
@@ -148,7 +148,11 @@ test('创建超时后再次查询：找到实际创建结果就恢复，查不�
   for (const committed of [true, false]) {
     const f = fixture(); let writes = 0;
     const run = async (command, args) => {
-      if (args.includes('+create-folder')) { writes++; if (committed) f.pages.set('Root', [folder('友商分析', 'Recovered')]); throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); }
+      if (args.includes('+create-folder') && args.includes('友商分析')) {
+        writes++;
+        if (committed) f.pages.set(args[args.indexOf('--folder-token') + 1], [folder('友商分析', 'Recovered')]);
+        throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
+      }
       return f.run(command, args);
     };
     try {
@@ -200,14 +204,14 @@ test('获取目录时取消不会发送创建请求', async () => {
   } finally { f.close(); }
 });
 
-test('PRD6771 缺少公司目录时只创建全量信息，重试复用新目录', async () => {
+test('PRD7466 缺少公司目录时创建公司追踪和全量信息，重试复用新目录', async () => {
   const f = fixture({ Root: [document('全量信息库', 'NotFolder')] });
   try {
     const first = task({ industry: {} });
     await f.directories.prepare(first);
-    assert.equal(first.industryLibrary.folderToken, 'Created1');
+    assert.equal(first.industryLibrary.folderToken, 'Created2');
     await f.directories.prepare(task({ industry: {} }));
-    assert.deepEqual(f.creates().map(args => args[args.indexOf('--name') + 1]), ['全量信息']);
+    assert.deepEqual(f.creates().map(args => [args[args.indexOf('--folder-token') + 1], args[args.indexOf('--name') + 1]]), [['Root', '公司追踪'], ['Created1', '全量信息']]);
   } finally { f.close(); }
 });
 
@@ -265,6 +269,67 @@ test('PRD6771 旧公司目录创建未确认时不会换新名字再次创建', 
     assert.equal(t.industryLibrary.folderToken, 'Recovered');
     assert.equal(writes, 1);
   } finally { f.close(); }
+});
+
+test('PRD7466 旧子目录无需迁移，按功能在公司追踪下补建缺失目录，自定义资料目录留在原作用域', async () => {
+  const f = fixture({ Root: [folder('全量信息库', 'Legacy'), folder('日报', 'OldDaily'), folder('专题追踪', 'Topics')] });
+  try {
+    const daily = task({ briefing: { kind: 'daily' } });
+    await f.directories.prepare(daily);
+    assert.equal(daily.briefingLibrary.folderToken, 'OldDaily');
+    assert.equal(daily.industryLibrary.folderToken, 'Legacy');
+    assert.equal(f.creates().length, 0);
+    for (const t of [task({ briefing: { kind: 'weekly' } }), task({ analysis: {} }), task({ internal: {} })]) await f.directories.prepare(t);
+    const custom = task({ internal: { directoryName: '访谈资料' } });
+    await f.directories.prepare(custom);
+    assert.deepEqual(f.creates().map(args => [args[args.indexOf('--folder-token') + 1], args[args.indexOf('--name') + 1]]), [
+      ['Root', '公司追踪'], ['Created1', '周报'], ['Created1', '友商分析'], ['Created1', '其他资料'],
+      ['Created4', '原始资料'], ['Created4', '逐字稿'], ['Created4', '会议纪要'],
+      ['Root', '访谈资料'], ['Created8', '原始资料'], ['Created8', '逐字稿'], ['Created8', '会议纪要'],
+    ]);
+    assert.deepEqual(f.pages.get('Root').slice(0, 3), [folder('全量信息库', 'Legacy'), folder('日报', 'OldDaily'), folder('专题追踪', 'Topics')]);
+  } finally { f.close(); }
+});
+
+test('PRD7466 无缓存时不猜测平铺与新路径冲突，已确认目录仍保留', async () => {
+  const f = fixture({ Root: [folder('全量信息库', 'Legacy'), folder('公司追踪', 'Tracking')], Tracking: [folder('全量信息', 'Nested')] });
+  try {
+    await assert.rejects(f.directories.prepare(task({ industry: {} })), { code: 'LIBRARY_FOLDER_AMBIGUOUS' });
+    await assert.rejects(importLibrary(f.store, root(), app, f.run, { command: '/mock/lark-cli' }), { code: 'LIBRARY_FOLDER_AMBIGUOUS' });
+    f.store.saveSetting(libraryKey(root(), app), { rootFolderToken: 'Root', folderToken: 'Legacy', companies: [] });
+    await importLibrary(f.store, root(), app, f.run, { command: '/mock/lark-cli' });
+    assert.equal(library(f.store, root(), app).folderToken, 'Legacy');
+    assert.equal(f.creates().length, 0);
+  } finally { f.close(); }
+});
+
+test('PRD7466 跨机器只读发现公司和友商索引，已知链接仍可免目录列表直接读', async () => {
+  const f = fixture({ Root: [folder('公司追踪', 'Tracking')], Tracking: [folder('全量信息', 'Nested'), folder('友商分析', 'Analysis')], Nested: [document('公司索引', 'CompanyIndex')], Analysis: [document('分析报告索引', 'AnalysisIndex')] });
+  try {
+    const run = (command, args) => args.includes('https://tenant.feishu.cn/docx/AnalysisIndex')
+      ? { stdout: JSON.stringify({ ok: true, data: { document: { content: '{"reports":[]}' } } }) } : f.run(command, args);
+    assert.equal((await importLibrary(f.store, root(), app, run, { command: '/mock/lark-cli' })).indexFound, true);
+    assert.equal(library(f.store, root(), app).folderToken, 'Nested');
+    const analysis = await refreshAnalysisLibrary(f.store, root(), app, run, { command: '/mock/lark-cli' });
+    assert.equal(analysis.folderToken, 'Analysis');
+    assert.match(analysis.manifestUrl, /AnalysisIndex$/);
+    f.pages.set('Root', new Error('missing_scope'));
+    assert.equal((await importLibrary(f.store, root(), app, run, { command: '/mock/lark-cli' })).indexFound, true);
+    assert.equal((await refreshAnalysisLibrary(f.store, root(), app, run, { command: '/mock/lark-cli' })).folderToken, 'Analysis');
+    assert.equal(f.creates().length, 0);
+  } finally { f.close(); }
+});
+
+test('PRD7466 快捷方式不证明公司追踪父子路径，拒绝在范围外写入', async () => {
+  const link = name => ({ name, type: 'shortcut', token: 'Link', shortcut_info: { target_type: 'folder', target_token: 'Foreign' } });
+  for (const drive of [{ Root: [link('公司追踪')] }, { Root: [folder('公司追踪', 'Tracking')], Tracking: [link('友商分析')] }]) {
+    const f = fixture(drive);
+    try {
+      await assert.rejects(f.directories.prepare(task({ analysis: {} })), { code: 'FOLDER_CHANGED' });
+      assert.equal(f.creates().length, 0);
+      assert.ok(f.calls.every(args => !args.includes('Foreign')));
+    } finally { f.close(); }
+  }
 });
 
 test('友商刷新在真实子进程中支持JS CLI入口，保留所选profile而非回退默认CLI', async () => {

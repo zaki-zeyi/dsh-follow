@@ -32,6 +32,26 @@ test('AC-IND-02 真实API拒绝未绑定，接受可编辑Prompt、幂等重放�
  assert.equal((await create(input)).status,428);assert.equal(f.host.created,0);f.setBound(true);const value={...input,prompt:'请按用户编辑的任务要求开展公司调研并保留来源。'};const a=await(await create(value)).json();await until(()=>f.service.require(a.id).status==='ready');const b=await(await create(value)).json();assert.equal(a.id,b.id);assert.equal(f.host.created,1);assert.equal(f.service.require(a.id).prompt,value.prompt);assert.equal((await create({...value,requirements:'改变要求'})).status,409);
  }finally{await f.close();}
 });
+test('PRD7466 已提交的旧版默认 Prompt 可按原请求重放，不重复启动', async () => {
+  const f = await setup();
+  try {
+    const key = 'old-default-industry';
+    const oldPrompt = '旧版生成的公司研究默认提示，保留原任务提示与文档。';
+    const original = await f.service.createAuthorized({ ...companyTaskInput(input), prompt: oldPrompt }, key);
+    await until(() => f.service.require(original.id).status === 'ready');
+    const create = body => fetch(f.url + '/api/industry/tasks', { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'Idempotency-Key': key,
+    }, body: JSON.stringify(body) });
+    const response = await create(input);
+    assert.equal(response.status, 202);
+    const task = await response.json();
+    assert.equal(task.id, original.id);
+    assert.equal(task.prompt, oldPrompt);
+    assert.equal((await create({ ...input, prompt:'新输入的自定义调研提示不能复用该请求。' })).status, 409);
+    assert.equal((await create({ ...input, companies:['新配置公司'] })).status, 409);
+    assert.equal(f.host.created, 1);
+  } finally { await f.close(); }
+});
 test('AC-IND-03 每公司一文档，卡片可追溯，后续任务复用目录与原文档，所有会话共享工作区',async()=>{
  const prompts=[];const f=await setup((r,p)=>{prompts.push(p);return r;});try{
  const a=await f.service.createAuthorized(companyTaskInput(input));await until(()=>f.service.require(a.id).status==='ready');await until(()=>!f.service.active.size);

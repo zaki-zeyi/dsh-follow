@@ -6,7 +6,8 @@ import { cloudPublications } from './cloud-publications.mjs';
 import { analysisLibrary, analysisKey, ANALYSIS_FOLDER_NAME } from './analysis.mjs';
 import { matchingFolders } from './folder-identity.mjs';
 import { matchingLibraryFolders } from './library-directory-names.mjs';
-import { LEGACY_MATERIAL_DIRECTORY, materialDirectoryNames } from './material-directory-names.mjs';
+import { LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
+import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
 import { canonicalDocumentUrl, documentScope, documentOperationKey, documentResourceKey, documentTaskKind } from './document-deletion-state.mjs';
 import { serializeTrash, trashTarget } from './cloud-trash.mjs';
 
@@ -18,7 +19,7 @@ function resource(url){
   if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.port||!/(^|\.)(feishu\.cn|larksuite\.com)$/.test(parsed.hostname)||!match)throw new ServiceError(409,'只支持回收已确认的飞书文档或上传副本');
   return {url:canonicalDocumentUrl(url),type:match[1]==='docs'?'doc':match[1],token:match[2]};
 }
-const sameFile=(file,target)=>file.type===target.type&&(file.token===target.token||canonicalDocumentUrl(file.url)===target.url);
+const sameFile=(file,target)=>!file.shortcut_info&&file.type===target.type&&file.token===target.token;
 export class DocumentDeletions {
   constructor(service,{publicationRun}={}){this.service=service;this.run=publicationRun;this.busy=new Map();}
   scope(){return documentScope(this.service.feishuSettings(),this.service.binding?.applicationSnapshot?.());}
@@ -55,9 +56,9 @@ export class DocumentDeletions {
       const index=library(s.store,c.root,c.app),company=index.companies.find(v=>canonicalDocumentUrl(v.url)===c.target);
       if(!company)throw new ServiceError(404,'当前全量信息中没有此公司资料');
       plan={companyName:company.name,title:company.name,aliases:[c.target],documents:[]};this.idle(c,plan);
-      const roots=await this.list(c,c.root.folderToken);
+      const {flat,nested}=await companyTrackingChildren(token=>this.list(c,token),c.root.folderToken);
       // A shortcut does not prove the target is actually within this root.
-      const directFolders=roots.filter(f=>f.type==='folder'&&!f.shortcut_info);
+      const directFolders=[...actualFolders(flat),...nested];
       if(!index.folderToken||!matchingLibraryFolders(directFolders).has(index.folderToken))throw new ServiceError(409,'全量信息目录未确认，未执行删除');
       const wanted={...resource(company.url),label:'公司资料 · '+company.name,parent:index.folderToken};
       if((await this.list(c,index.folderToken)).some(f=>sameFile(f,wanted)))plan.documents.push(wanted);
@@ -67,14 +68,17 @@ export class DocumentDeletions {
       const task=local??remote.items.find(t=>t.id===target);
       if(!task)throw new ServiceError(404,'当前目录中没有此资料');
       plan={taskId:local?.id,title:task.publication?.sourceTitle??task.internal.sourceLabel??task.direction,aliases:task.publication?.url?[canonicalDocumentUrl(task.publication.url)]:[],documents:[],protectedShared:false};this.idle(c,plan);
-      const roots=await this.list(c,c.root.folderToken),directory=task.internal.directoryName??LEGACY_MATERIAL_DIRECTORY;
-      const proven=task.internalFolders?.materialFolderToken??task.publication?.materialFolderToken;
-      const materials=proven?roots.filter(f=>f.type==='folder'&&f.token===proven):materialDirectoryNames(directory).flatMap(name=>matchingFolders(roots,name));
+      const directory=task.internal.directoryName??LEGACY_MATERIAL_DIRECTORY;
+      const {flat,nested}=await companyTrackingChildren(token=>this.list(c,token),c.root.folderToken,{nested:isDefaultMaterialDirectory(directory)});
+      const direct=actualFolders(flat),roots=[...direct,...nested];
+      const proven=task.publication?.materialFolderToken??task.internalFolders?.materialFolderToken;
+      const materials=proven?roots.filter(f=>f.token===proven):materialDirectoryNames(directory).flatMap(name=>matchingFolders(roots,name));
+      if(proven&&!materials.length)throw new ServiceError(409,'其他资料目录与当前根目录不一致，未执行删除');
       const roleParents={transcript:[],minutes:[],source:[]};
-      for(const material of materials){const children=await this.list(c,material.token);for(const [role,name] of [['transcript','逐字稿'],['minutes','会议纪要'],['source','原始资料']])roleParents[role].push(...matchingFolders(children,name).map(f=>f.token));}
+      for(const material of materials){const children=actualFolders(await this.list(c,material.token));for(const [role,name] of [['transcript','逐字稿'],['minutes','会议纪要'],['source','原始资料']])roleParents[role].push(...matchingFolders(children,name).map(f=>f.token));}
       // Older receipts used a direct root child for the transcript directory.
       const legacy=task.publication?.reportFolderToken;
-      if(legacy&&roots.some(f=>f.type==='folder'&&f.token===legacy))roleParents.transcript.push(legacy);
+      if(!proven&&legacy&&direct.some(f=>f.token===legacy))roleParents.transcript.push(legacy);
       const candidates=[['transcript','逐字稿',task.publication?.url],['minutes','会议纪要',task.publication?.minutesUrl],...(task.internal.sourceType==='local'?[['source','已上传的原始副本',task.publication?.sourceMaterialUrl]]:[])];
       const others=s.store.list().filter(t=>t.internal&&t.id!==task.id&&documentScope(t.feishuRoot,t.feishuApp)===scope&&canonicalDocumentUrl(t.publication?.url)!==canonicalDocumentUrl(task.publication?.url));
       for(const [role,label,url] of candidates){
@@ -97,8 +101,9 @@ export class DocumentDeletions {
       const label=kind==='analysis'?'友商分析':kind==='daily'?'日报':'周报';
       if(url){
         if(index?.manifestUrl&&canonicalDocumentUrl(index.manifestUrl)===canonicalDocumentUrl(url))throw new ServiceError(409,'报告不能使用共享索引文档，未执行删除');
-        const roots=await this.list(c,c.root.folderToken),parents=matchingFolders(roots,kind==='analysis'?ANALYSIS_FOLDER_NAME:label);
-        const proven=index?.folderToken??task?.publication?.reportFolderToken;
+        const {flat,nested}=await companyTrackingChildren(token=>this.list(c,token),c.root.folderToken);
+        const parents=matchingFolders([...actualFolders(flat),...nested],kind==='analysis'?ANALYSIS_FOLDER_NAME:label);
+        const proven=kind==='analysis'?task?.publication?.analysisFolderToken??index?.folderToken:task?.publication?.reportFolderToken;
         if(proven&&!parents.some(f=>f.token===proven))throw new ServiceError(409,'报告目录与当前根目录不一致，未执行删除');
         const wanted={...resource(url),label};
         for(const parent of parents.filter(f=>!proven||f.token===proven))if((await this.list(c,parent.token)).some(f=>sameFile(f,wanted))){plan.documents.push({...wanted,parent:parent.token});break;}
