@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { libraryKey, listDriveFolder } from './industry.mjs';
 import { LibraryRefreshError } from './library-errors.mjs';
 import { matchingFolders, driveToken, folderName } from './folder-identity.mjs';
-import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, configuredMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
+import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, configuredMaterialDirectory, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
+import { companyTrackingChildren } from './company-tracking-folders.mjs';
 import { documentRemoved } from './document-deletion-state.mjs';
 import { readTopicMinuteTitle } from './topic-window.mjs';
 
@@ -41,9 +42,10 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
   };
   const children = async (parents, name) => [...new Set(await readFolders(parents, async parent => matchingFolders(await list(parent), name).map(driveToken)))];
   if(kind==='topic')return readTopicPublications(service,{root,app,key,list,children});
+  const { flat, nested } = await companyTrackingChildren(list, root.folderToken, { nested: kind !== 'internal' || isDefaultMaterialDirectory(directoryName) });
+  const roots = [...flat, ...nested];
   let entries;
   if (kind === 'internal') {
-    const roots = await list(root.folderToken);
     const folders = new Map();
     for (const name of materialDirectoryNames(directoryName)) {
       for (const file of matchingFolders(roots, name)) if (!folders.has(driveToken(file))) folders.set(driveToken(file), name);
@@ -53,7 +55,8 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
       return (await readFolders(transcripts, list)).map(file => ({ file, directory: folders.get(token) }));
     });
   } else {
-    entries = (await readFolders(await children([root.folderToken], labels[kind]), list)).map(file => ({ file }));
+    const parents = matchingFolders(roots, labels[kind]).map(driveToken);
+    entries = (await readFolders(parents, list)).map(file => ({ file }));
   }
   const files = new Map();
   for (const entry of entries) if (!files.has(entry.file.url ?? entry.file.token)) files.set(entry.file.url ?? entry.file.token, entry);

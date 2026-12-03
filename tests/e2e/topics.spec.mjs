@@ -656,6 +656,69 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
  expect(requests).toBe(1);
 });
 
+test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞书原文链接', async ({page}) => {
+  const {topicScope:scope} = await (await page.request.get('/api/config')).json();
+  const topic = {topicId:'74660000-0000-4000-8000-000000000001',question:'市场追踪专题'};
+  const daily = {id:'individual-daily',topic:{...topic,window:{display:'单专题日报'}},status:'ready',
+    publication:{status:'published',url:'https://example.feishu.cn/docx/IndividualDaily'}};
+  const items = [
+    {date:'2026-11-25',url:'https://example.feishu.cn/docx/LatestDigest?from=archive'},
+    {date:'2026-11-21',url:'https://example.feishu.cn/docx/LegacyDigest'},
+  ];
+  await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{
+    items:[{id:'history-topic',topic,status:'ready',totalReport:null,dailyReports:[daily]}],
+    digest:items[0], digestDate:'2026-11-26', digestPrompt:digestDefaultPrompt,
+  }}));
+  let requests = 0, start;
+  const gate = new Promise(resolve => { start = resolve; });
+  await page.route('**/api/topics/digest/history?*', async route => {
+    expect(route.request().method()).toBe('GET');
+    expect(new URL(route.request().url()).searchParams.get('scope')).toBe(scope);
+    if (++requests === 1) {
+      await gate;
+      return route.fulfill({status:502,json:{error:'未能完整读取飞书汇总归档'}});
+    }
+    return route.fulfill({json:requests === 2 ? {items, hasConflicts:true} : {items:[], hasConflicts:false}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  const query = page.getByRole('textbox',{name:'搜索专题'});
+  await query.fill('市场');
+  const top = page.locator('.topic-digest-card');
+  await expect(top.getByRole('link',{name:'打开最新日报汇总'})).toHaveAttribute('href',items[0].url);
+  expect(requests).toBe(0);
+  const entry = top.getByRole('button',{name:'历史汇总日报',exact:true});
+  await entry.click();
+  await expect(page.getByRole('heading',{name:'历史汇总日报',exact:true})).toBeFocused();
+  await expect(page.getByText('正在读取历史汇总日报…',{exact:true})).toBeVisible();
+  start();
+  const history = page.locator('section.industry-content');
+  await expect(history.getByRole('alert')).toContainText('未能完整读取飞书汇总归档');
+  await page.getByRole('button',{name:'重试读取',exact:true}).click();
+  const cards = page.locator('.topic-digest-history-card');
+  await expect(cards.getByRole('heading')).toHaveText(items.map(({date}) => '汇总日报 · '+date));
+  for (const {date,url} of items) {
+    const link = cards.getByRole('link',{name:`打开飞书原文：${date} 汇总日报`,exact:true});
+    await expect(link).toHaveAttribute('href',url);
+    await expect(link).toHaveAttribute('target','_blank');
+  }
+  await expect(history.getByRole('status')).toContainText('日期或文档链接无法核对');
+  await expect(page.locator('.topic-card,.topic-report-card')).toHaveCount(0);
+  await expect(page.locator(`a[href="${daily.publication.url}"]`)).toHaveCount(0);
+
+  const back = page.getByRole('button',{name:'← 返回专题列表',exact:true});
+  await back.click();
+  await expect(entry).toBeFocused();
+  await expect(query).toHaveValue('市场');
+  await expect(top.getByRole('link',{name:'打开最新日报汇总'})).toHaveAttribute('href',items[0].url);
+  await entry.click();
+  await expect(page.getByRole('heading',{name:'暂无历史汇总日报',exact:true})).toBeVisible();
+  await back.click();
+  await page.getByRole('button',{name:'查看专题：'+topic.question,exact:true}).click();
+  await expect(page.getByRole('link',{name:'打开专题日报',exact:false})).toHaveAttribute('href',daily.publication.url);
+  expect(requests).toBe(3);
+});
+
 for(const asynchronous of [false,true])test(`PRD519 删除专题确认、取消、整卡点击隔离与${asynchronous?'异步续查':'刷新竞态'}`,async({page})=>{
  const topicId='33333333-3333-4333-8333-333333333333',question='删除流程验收专题';
  const total={id:'delete-total',direction:'专题总报 · '+question,status:'ready',createdAt:'2026-11-16T01:00:00Z',topic:{topicId,question,workflowVersion:468},publication:{status:'published',url:'https://example.feishu.cn/docx/DeleteTotal'}};

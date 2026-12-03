@@ -1,0 +1,6 @@
+.topic-digest-history > .secondary { margin-bottom: 16px; }
+.topic-digest-history .industry-heading > div:last-child { display: block; }
+.topic-digest-history .topic-digest-history-card {
+  height: auto;
+  grid-template-rows: auto;
+}

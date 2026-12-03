@@ -5,14 +5,15 @@ import { Settings } from './Settings.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
-import { DEFAULT_MATERIAL_DIRECTORY } from '../server/material-directory-names.mjs';
+import { DEFAULT_MATERIAL_DIRECTORY, materialSourceNames } from '../server/material-directory-names.mjs';
+import { withReportFormat } from '../server/report-format.mjs';
 import { BriefingReportCards, Briefings, briefingActionLabel } from './Briefings.jsx';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2 } from 'lucide-react';
-import { DEFAULT_COMPANIES, DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
+import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
 import './industry.css';
@@ -64,11 +65,18 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     const timer = setInterval(poll, 5000);
     return () => { active = false; clearInterval(timer); };
   }, []);
-  const [companyCatalog, setCompanyCatalog] = useState(DEFAULT_COMPANIES);
-  const updateCompanyCatalog = values => setCompanyCatalog(current => [...new Set([...current, ...values])]);
-  async function addCompany(name) {
-    const { companies } = await api('/industry/company-options', { method: 'POST', body: JSON.stringify({ name }) });
-    updateCompanyCatalog(companies);
+  const [companyCatalog, setCompanyCatalog] = useState(null);
+  const catalogRevision = useRef(0);
+  async function changeCompanyOption(name, method, includeDocuments = false) {
+    const { companies } = await api('/industry/company-options' + (includeDocuments ? '?includeDocuments=true' : ''), { method, body: JSON.stringify({ name }) });
+    catalogRevision.current++;
+    if (includeDocuments) {
+      setCompanyCatalog(current => current?.filter(value => value !== name) ?? null);
+      void loadCompanyCatalog();
+    } else {
+      setCompanyCatalog(companies);
+    }
+    return companies;
   }
   const [companies, setCompanies] = useState([]), [tasks, setTasks] = useState([]), [cursor, setCursor] = useState(null), [query, setQuery] = useState('');
   const [reports, setReports] = useState([]), [analysisTasks, setAnalysisTasks] = useState([]), [reportsSyncedAt, setReportsSyncedAt] = useState(null);
@@ -138,9 +146,15 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     if (library.status === 'rejected') setError(library.reason.message);
     if (analysis.status === 'rejected') setError(analysis.reason.message);
   }
-  async function loadCompanyCatalog() {
-    try { updateCompanyCatalog((await api('/industry/company-options')).companies); }
-    catch (e) { setError(e.message); }
+  async function loadCompanyCatalog({ reportError = true } = {}) {
+    const revision = catalogRevision.current;
+    try {
+      const { companies } = await api('/industry/company-options');
+      if (revision === catalogRevision.current) setCompanyCatalog(companies);
+    } catch (e) {
+      if (!reportError) throw e;
+      if (revision === catalogRevision.current) setError(e.message);
+    }
   }
   async function load() {
     try { await Promise.all([loadConfig(), loadIndex(), loadTasks(), loadCompanyCatalog()]); } finally { setLoading(false); }
@@ -266,46 +280,95 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     }}>{[['library','公司档案'],['history','历史 AI 任务']].map(([value,label]) => <button key={value} id={'library-tab-' + value} role="tab" aria-selected={tab === value} aria-controls="library-panel" tabIndex={tab === value ? 0 : -1} onClick={() => {setTab(value);setQuery('');}}>{label}</button>)}</div>}
     <div id={['library','history'].includes(tab) ? 'library-panel' : undefined} role={['library','history'].includes(tab) ? 'tabpanel' : undefined} aria-labelledby={['library','history'].includes(tab) ? 'library-tab-' + tab : undefined}>
     {config?.mode === 'demo' && <div className="industry-demo">离线演示 · 不执行真实检索或飞书上传；实际调研请在 DSH 中安装本插件。</div>}
-    {tab === 'library' && <div className="industry-overview"><div><span>已收录公司</span><strong>{companies.length}<small>家</small></strong></div><div><span>可选公司</span><strong>{companyCatalog.length}<small>家</small></strong></div><div className="industry-storage"><span><Folder size={14}/>默认存储位置</span><strong>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">指定飞书文件夹 <ArrowUpRight size={14}/></a> : `飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`} / 全量信息</strong><small>沿用已有「全量信息库」目录 · 一个公司一份文档 · 按维度归档 · 来源可追溯{syncedAt && <> · 上次同步 {time(syncedAt)}</>}</small></div></div>}
-    {tab === 'analysis' && <div className="industry-overview"><div><span>友商报告</span><strong>{reports.length}<small>份</small></strong></div><div><span>可对比公司</span><strong>{sourceCompanies.length}<small>家</small></strong></div><div className="industry-storage"><span><Folder size={14}/>存储位置</span><strong>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">指定飞书文件夹 <ArrowUpRight size={14}/></a> : `飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`} / 友商分析</strong><small>严格引用全量信息 · 带原始来源 · 可回到 AI 会话{reportsSyncedAt && <> · 上次同步 {time(reportsSyncedAt)}</>}</small></div></div>}
+    {tab === 'library' && <div className="industry-overview"><div><span>已收录公司</span><strong>{companies.length}<small>家</small></strong></div><div><span>可选公司</span><strong>{companyCatalog?.length ?? '–'}<small>家</small></strong></div><div className="industry-storage"><span><Folder size={14}/>默认存储位置</span><strong>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">指定飞书文件夹 <ArrowUpRight size={14}/></a> : `飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`} / 公司追踪 / 全量信息</strong><small>沿用已有目录 · 一个公司一份文档 · 按维度归档 · 来源可追溯{syncedAt && <> · 上次同步 {time(syncedAt)}</>}</small></div></div>}
+    {tab === 'analysis' && <div className="industry-overview"><div><span>友商报告</span><strong>{reports.length}<small>份</small></strong></div><div><span>可对比公司</span><strong>{sourceCompanies.length}<small>家</small></strong></div><div className="industry-storage"><span><Folder size={14}/>默认存储位置</span><strong>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">指定飞书文件夹 <ArrowUpRight size={14}/></a> : `飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`} / 公司追踪 / 友商分析</strong><small>沿用已有目录 · 严格引用全量信息 · 带原始来源 · 可回到 AI 会话{reportsSyncedAt && <> · 上次同步 {time(reportsSyncedAt)}</>}</small></div></div>}
     <div className="industry-toolbar"><h2>{tab === 'library' ? '公司档案' : tab === 'analysis' ? '分析报告' : '任务记录'} <span>{tab === 'library' ? companies.length : tab === 'analysis' ? analysisCards.length : tasks.length}</span></h2><div><label className="industry-search"><Search size={16}/><input aria-label="搜索" placeholder={tab === 'library' ? '搜索公司名称' : tab === 'analysis' ? '搜索报告、公司或维度' : '搜索任务'} value={query} onChange={e => setQuery(e.target.value)}/></label><button className="industry-icon" aria-label="刷新列表" disabled={refreshing} aria-busy={refreshing} onClick={() => tab === 'analysis' ? refreshReports() : tab === 'library' ? refreshCompanies() : load()}><RefreshCw size={16} className={refreshing ? 'spin' : ''}/></button></div></div>
     {tab === 'history' && <div className="industry-filters">{[['all','全部'],['running','调研中'],['ready','已完成'],['failed','失败'],['interrupted','已中断']].map(([v,l]) => <button className={v === filter ? 'current' : ''} key={v} onClick={() => setFilter(v)}>{l}</button>)}</div>}
     {loading ? <div className="industry-empty"><LoaderCircle className="spin"/>正在读取工作台…</div> : tab === 'library' ? visible.length ? <div className="industry-cards">{visible.map((c,i) => <article className="industry-company" key={c.name}><div className="company-top"><span className={'company-monogram color-' + i % 4}>{c.name.slice(0,1)}</span><span className="company-state">已收录</span></div><a className="company-title" href={c.url} target="_blank" rel="noreferrer">{c.name}<ArrowUpRight size={18}/></a><p>{c.dimensions.length} 个研究维度 · 本次新增 {c.added} 条</p><div className="company-dimensions">{c.dimensions.slice(0,3).map(d => <span key={d}>{d}</span>)}{c.dimensions.length > 3 && <span>+{c.dimensions.length - 3}</span>}</div>{c.conflicts > 0 && <div className="company-conflict"><AlertCircle size={14}/>{c.conflicts} 处信息冲突，请在文档中核对来源</div>}<footer className="document-card-footer"><span>{time(c.updatedAt)}</span><button type="button" className="document-delete" aria-label={'删除公司资料：'+c.name} title="删除公司资料" onClick={()=>setDeletingCompany(c)}><Trash2 size={15}/></button><button disabled={!c.taskId} onClick={() => { if(c.taskId) location.hash=c.taskId; }}>AI 会话 ↗</button></footer></article>)}</div> : <div className="industry-empty"><Building2 size={32}/><h2>{query ? '没有匹配的公司' : '从第一轮调研开始积累'}</h2><p>{query ? '试试其他公司名称。' : '可选择已有公司或新增公司。启动调研后，已完成的公司文档将出现在这里。'}</p>{!query && <button className="secondary" onClick={begin}><Plus size={16}/>{START_COMPANY_TRACKING}</button>}</div> : tab === 'analysis' ? visibleAnalysis.length ? <div className="industry-cards">{visibleAnalysis.map((r,i) => <article className="industry-company analysis-report" key={r.url ?? r.taskId ?? r.title}><div className="company-top"><span className={'company-monogram color-' + i % 4}><GitCompare size={18}/></span><span className={'company-state ' + (r.status ?? 'published')}>{cardStatus(r)}</span></div>{r.url ? <a className="company-title" href={r.url} target="_blank" rel="noreferrer">{r.title}<ArrowUpRight size={18}/></a> : <div className="company-title">{r.title}</div>}<p className="analysis-companies">{(r.companies ?? []).join(' × ')}</p><div className="company-dimensions">{(r.dimensions ?? []).slice(0,3).map(d => <span key={d}>{d}</span>)}{(r.dimensions ?? []).length > 3 && <span>+{(r.dimensions ?? []).length - 3}</span>}</div>{r.insufficient?.length > 0 && <div className="company-conflict"><AlertCircle size={14}/>资料不足：{r.insufficient.join('、')}</div>}{r.error && <div className="company-conflict"><AlertCircle size={14}/>{r.error}</div>}<footer className="document-card-footer"><span>{time(r.updatedAt ?? r.createdAt)}</span><button type="button" className="document-delete" aria-label={'删除友商分析：'+r.title} title="删除友商分析" onClick={()=>setDeletingAnalysis(r)}><Trash2 size={15}/></button><button disabled={!r.taskId} onClick={() => { if(r.taskId) location.hash=r.taskId; }}>AI 会话 ↗</button></footer></article>)}</div> : <div className="industry-empty"><GitCompare size={34}/><h2>{query ? '没有匹配的分析报告' : '从已有公司资料开始对比'}</h2><p>{query ? '试试其他报告标题、公司或维度。' : sourceCompanies.length >= 2 ? '选择至少两家已收录公司，生成只引用全量信息的友商分析报告。' : '全量信息中至少需要两家已收录公司，才能开始友商分析。'}</p>{!query && (sourceCompanies.length >= 2 ? <button className="secondary" onClick={beginAnalysis}><GitCompare size={16}/>新建友商分析</button> : <button className="secondary" onClick={() => { setTab('library'); refreshCompanies(); }}><Library size={16}/>去更新全量信息</button>)}</div> : history.length ? <div className="industry-history">{history.map(t => <article key={t.id} id={'task-card-'+t.id} tabIndex={-1}><span className={'task-status ' + t.status}>{status(t)}</span><div><button onClick={() => open(t)}>{t.direction}</button><p>{time(t.createdAt)} · {t.sources === 'web' ? '全网查询' : t.sources}</p></div>{['failed','interrupted'].includes(t.status) && <button className="secondary" onClick={() => retry(t)}>重试</button>}<button className="secondary" onClick={() => open(t)}>继续会话 <ArrowUpRight size={14}/></button></article>)}{cursor && <button className="secondary" onClick={async () => { try { const page = await api('/tasks?limit=100&cursor=' + cursor); setTasks(v => [...v, ...page.items]); setCursor(page.nextCursor); } catch (e) { setError(e.message); } }}>加载更多</button>}</div> : <div className="industry-empty"><History size={30}/><h2>暂无{filter === 'all' ? '' : '匹配的'}任务记录</h2><p>启动调研后，进度与原生会话会保存在这里。</p></div>}
     <footer className="industry-foot">每一条信息，都有来源。<span>INDUSTRY RESEARCH WORKSPACE</span></footer></div></section>}
-    </main>{deletingAnalysis&&<DocumentDeleteModal kind="analysis" target={deletingAnalysis.url??deletingAnalysis.taskId} title={deletingAnalysis.title} scope={config?.documentScope} onClose={()=>setDeletingAnalysis(null)} onRebind={()=>{setDeletingAnalysis(null);setModal('binding-rebind');}} onDeleted={()=>{reportRevision.current++;setReports(items=>items.filter(r=>r.url!==deletingAnalysis.url||!deletingAnalysis.url&&r.taskId!==deletingAnalysis.taskId));setAnalysisTasks(items=>items.filter(t=>t.taskId!==deletingAnalysis.taskId));setDeletingAnalysis(null);}}/>}{deletingCompany&&<DocumentDeleteModal kind="company" target={deletingCompany.url} title={deletingCompany.name} scope={config?.documentScope} onClose={()=>setDeletingCompany(null)} onRebind={()=>{setDeletingCompany(null);setModal('binding-rebind');}} onDeleted={()=>{const url=deletingCompany.url;libraryRevision.current++;hasLibraryResult.current=true;setCompanies(items=>items.filter(c=>c.url!==url));setDeletingCompany(null);}}/>}{modal === 'cli-setup' && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="飞书环境检查"><div className="modal-heading"><h2>飞书环境检查</h2><button aria-label="关闭飞书环境检查" onClick={() => setModal('')}><X size={20}/></button></div><LarkCliSetup onReady={retryFailedReads}/></section></div>}{['binding','binding-bind','binding-replace','binding-rebind','binding-repair'].includes(modal) && <BindingModal onLocateTask={item=>navigateBlockingTask(item)} onOpenTask={item=>navigateBlockingTask(item,true)} onRepaired={notificationTarget ? notificationRepaired : undefined} repair={modal==='binding-repair'} initialAction={modal==='binding-bind' ? 'initial' : modal==='binding-replace' ? 'replace' : modal==='binding-rebind' ? 'rebind' : undefined} onClose={() => { setNotificationTarget(null); setResumeModal(''); setModal(''); }} onStatus={setBinding} onBound={s => { const next = resumeModal; setBinding(s); setResumeModal(''); setModal(next); setConfig(current => current && { ...current, publicationScopePending: true }); void loadConfig(); }}/>} {modal === 'root' && <RootModal current={config?.feishuRoot} onClose={() => setModal('')} onSaved={result => { libraryRevision.current++; reportRevision.current++; setModal(''); if (result.settings) setConfig(current => current ? { ...current, publicationScopePending: true, feishuRoot: result.settings, feishuTarget: result.settings.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${result.settings.rootName}` } : current); if (result.library) { hasLibraryResult.current = true; setCompanies(result.library.companies ?? []); setSyncedAt(result.library.syncedAt ?? null); } if (result.import?.status === 'failed') { setSyncNotice(''); setSyncError(result.import.message); if (result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED') refreshBinding(); } else { setError(''); setSyncError(''); setSyncNotice(result.import?.message ?? '设置已保存'); } load(); }}/>} {['schedule','research'].includes(modal) && <ResearchModal key={modal === 'schedule' ? scheduleKind : 'research'} kind={modal === 'schedule' ? scheduleKind : null} companyCatalog={companyCatalog} onAddCompany={addCompany} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); }}/>} {modal === 'internal-research' && <InternalMaterialModal directoryName={config?.internalDirectoryName} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); }}/>} {modal === 'analysis' && <AnalysisModal companies={sourceCompanies} companyCatalog={companyCatalog} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); refreshReports(); }}/>}</div>;
+    </main>{deletingAnalysis&&<DocumentDeleteModal kind="analysis" target={deletingAnalysis.url??deletingAnalysis.taskId} title={deletingAnalysis.title} scope={config?.documentScope} onClose={()=>setDeletingAnalysis(null)} onRebind={()=>{setDeletingAnalysis(null);setModal('binding-rebind');}} onDeleted={()=>{reportRevision.current++;setReports(items=>items.filter(r=>r.url!==deletingAnalysis.url||!deletingAnalysis.url&&r.taskId!==deletingAnalysis.taskId));setAnalysisTasks(items=>items.filter(t=>t.taskId!==deletingAnalysis.taskId));setDeletingAnalysis(null);}}/>}{deletingCompany&&<DocumentDeleteModal kind="company" target={deletingCompany.url} title={deletingCompany.name} scope={config?.documentScope} onClose={()=>setDeletingCompany(null)} onRebind={()=>{setDeletingCompany(null);setModal('binding-rebind');}} onDeleted={()=>{const url=deletingCompany.url;libraryRevision.current++;hasLibraryResult.current=true;setCompanies(items=>items.filter(c=>c.url!==url));setDeletingCompany(null);}}/>}{modal === 'cli-setup' && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="飞书环境检查"><div className="modal-heading"><h2>飞书环境检查</h2><button aria-label="关闭飞书环境检查" onClick={() => setModal('')}><X size={20}/></button></div><LarkCliSetup onReady={retryFailedReads}/></section></div>}{['binding','binding-bind','binding-replace','binding-rebind','binding-repair'].includes(modal) && <BindingModal onLocateTask={item=>navigateBlockingTask(item)} onOpenTask={item=>navigateBlockingTask(item,true)} onRepaired={notificationTarget ? notificationRepaired : undefined} repair={modal==='binding-repair'} initialAction={modal==='binding-bind' ? 'initial' : modal==='binding-replace' ? 'replace' : modal==='binding-rebind' ? 'rebind' : undefined} onClose={() => { setNotificationTarget(null); setResumeModal(''); setModal(''); }} onStatus={setBinding} onBound={s => { const next = resumeModal; setBinding(s); setResumeModal(''); setModal(next); setConfig(current => current && { ...current, publicationScopePending: true }); void loadConfig(); }}/>} {modal === 'root' && <RootModal current={config?.feishuRoot} onClose={() => setModal('')} onSaved={result => { libraryRevision.current++; reportRevision.current++; setModal(''); if (result.settings) setConfig(current => current ? { ...current, publicationScopePending: true, feishuRoot: result.settings, feishuTarget: result.settings.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${result.settings.rootName}` } : current); if (result.library) { hasLibraryResult.current = true; setCompanies(result.library.companies ?? []); setSyncedAt(result.library.syncedAt ?? null); } if (result.import?.status === 'failed') { setSyncNotice(''); setSyncError(result.import.message); if (result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED') refreshBinding(); } else { setError(''); setSyncError(''); setSyncNotice(result.import?.message ?? '设置已保存'); } load(); }}/>} {['schedule','research'].includes(modal) && <ResearchModal key={modal === 'schedule' ? scheduleKind : 'research'} kind={modal === 'schedule' ? scheduleKind : null} companyCatalog={companyCatalog} onLoadCompanyCatalog={loadCompanyCatalog} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); }}/>} {modal === 'internal-research' && <InternalMaterialModal directoryName={config?.internalDirectoryName} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); }}/>} {modal === 'analysis' && <AnalysisModal companies={sourceCompanies} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); refreshReports(); }}/>}</div>;
 }
-function AnalysisModal({ companies, companyCatalog, onClose, onCreated }) {
- const names = companies.map(c => c.name), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState(names), [dimensions, setDimensions] = useState([]), [prompt, setPrompt] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+const preferenceOption = (field, name, method) => api('/industry/preference-options/' + field, { method, body: JSON.stringify({ name }) });
+function useOptionMutation(lock, setError) {
+  const [saving, setSaving] = useState(false);
+  async function mutate(update) {
+    if (lock.current) return false;
+    lock.current = true; setSaving(true); setError('');
+    try { await update(); return true; }
+    catch (e) { setError(e.message); return false; }
+    finally { lock.current = false; setSaving(false); }
+  }
+  return [saving, mutate];
+}
+
+function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated }) {
+ const [companyOptions, setCompanyOptions] = useState([]), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState([]), [dimensions, setDimensions] = useState([]), [prompt, setPrompt] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
  const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
- useEffect(() => { let live = true; api('/industry/preferences').then(v => { if (live) { setPrefs(v); setDimensions(v.dimensions); } }).catch(e => setError(e.message)); const previous = document.activeElement; dialog.current?.querySelector('button')?.focus(); const listener = e => { if (e.key === 'Escape' && !lock.current) onClose(); if (e.key === 'Tab') { const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')], first = els[0], last = els.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } } }; document.addEventListener('keydown', listener); return () => { live = false; document.removeEventListener('keydown', listener); previous?.focus(); }; }, []);
- const companyOptions = [...new Set([...companyCatalog, ...names])];
- const eligible = new Set(names);
- const unavailable = new Set(companyOptions.filter(name => !eligible.has(name)));
- const selectedCompanies = selection.filter(name => eligible.has(name));
+ const [saving, mutate] = useOptionMutation(lock, setError);
+ useEffect(() => {
+   let live = true;
+   Promise.all([api('/industry/preference-options'), api('/industry/company-options?includeDocuments=true')]).then(([v, catalog]) => {
+     if (live) { setPrefs(v); setDimensions(v.dimensions); setCompanyOptions(catalog.companies); }
+   }).catch(e => { if (live) setError(e.message); });
+   const previous = document.activeElement;
+   dialog.current?.querySelector('button')?.focus();
+   const listener = e => { if (e.key === 'Escape' && !lock.current) onClose(); if (e.key === 'Tab') { const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')], first = els[0], last = els.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } } };
+   document.addEventListener('keydown', listener);
+   return () => { live = false; document.removeEventListener('keydown', listener); previous?.focus(); };
+ }, []);
+ const documented = new Set(companies.map(c => c.name));
+ const unavailable = new Set(companyOptions.filter(name => !documented.has(name)));
+ const selectedCompanies = selection.filter(name => documented.has(name) && companyOptions.includes(name));
  const generated = analysisDefaultPrompt(selectedCompanies, dimensions);
  const change = setter => value => { setter(value); setPrompt(null); };
- async function addDimension(value) { try { const next = { ...prefs, dimensions: [...new Set([...prefs.dimensions, value])] }; const saved = await api('/industry/preferences', { method: 'PUT', body: JSON.stringify(next) }); setPrefs(saved); setDimensions(old => [...new Set([...old, value])]); setPrompt(null); return true; } catch (e) { setError(e.message); return false; } }
- async function submit(e) { e.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError(''); try { const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, prompt: prompt ?? generated }) }); onCreated(task); } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); } }
- return <div className="industry-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}><section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="analysis-modal-title"><header><span><GitCompare size={18}/> 友商对比</span><button disabled={busy} aria-label="关闭友商分析配置" onClick={onClose}><X size={20}/></button></header><h2 id="analysis-modal-title">新建友商分析</h2><p>只从全量信息已有公司文档中提取资料。未收录的公司不可选；资料不足时会明确标注，不使用库外信息补全。</p><form onSubmit={submit}><fieldset disabled={busy || !prefs} className="industry-form-fields"><ChoiceGroup title="调研公司" values={companyOptions} unavailable={unavailable} selected={selectedCompanies} onChange={change(setSelectedCompanies)}/>{prefs && <ChoiceGroup title="对比维度" values={prefs.dimensions} selected={dimensions} onChange={change(setDimensions)} onAdd={addDimension}/>}<label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt ?? generated} onChange={e => setPrompt(e.target.value)}/></label></fieldset>{error && <p role="alert" className="industry-error">{error}</p>}<footer><span>{selectedCompanies.length} 家公司 · {dimensions.length} 个对比维度</span><button className="primary" disabled={busy || !prefs || selectedCompanies.length < 2 || !dimensions.length}>{busy ? <LoaderCircle className="spin" size={16}/> : <GitCompare size={16}/>}启动</button></footer></form></section></div>;
+ const removeCompany = name => mutate(async () => {
+   setCompanyOptions(await onCompanyOptionChange(name, 'DELETE', true));
+   setSelectedCompanies(old => old.filter(value => value !== name));
+   if (selectedCompanies.includes(name)) setPrompt(null);
+ });
+ const changeDimension = (name, method) => mutate(async () => {
+   const saved = await preferenceOption('dimensions', name, method);
+   setPrefs(saved);
+   if (method === 'POST') change(setDimensions)(old => [...new Set([...old, name])]);
+   else if (dimensions.includes(name)) change(setDimensions)(old => old.filter(value => value !== name));
+ });
+ const editingDisabled = busy || saving;
+ const canSubmit = !editingDisabled && prefs && selectedCompanies.length >= 2 && selectedCompanies.length <= 60 && dimensions.length > 0 && dimensions.length <= 60;
+ async function submit(e) { e.preventDefault(); if (lock.current || !canSubmit) return; lock.current = true; setBusy(true); setError(''); try { const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, prompt: prompt ?? generated }) }); onCreated(task); } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); } }
+ return <div className="industry-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !lock.current) onClose(); }}>
+   <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="analysis-modal-title">
+     <header><span><GitCompare size={18}/> 友商对比</span><button disabled={editingDisabled} aria-label="关闭友商分析配置" onClick={onClose}><X size={20}/></button></header>
+     <h2 id="analysis-modal-title">新建友商分析</h2><p>只从全量信息已有公司文档中提取资料。未收录的公司不可选；资料不足时会明确标注，不使用库外信息补全。</p>
+     <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs} className="industry-form-fields">
+       <ChoiceGroup title="调研公司" values={companyOptions} unavailable={unavailable} selected={selectedCompanies} onChange={change(setSelectedCompanies)} onRemove={removeCompany}/>
+       {prefs && <ChoiceGroup title="对比维度" values={prefs.dimensions} selected={dimensions} onChange={change(setDimensions)} onAdd={v => changeDimension(v, 'POST')} onRemove={v => changeDimension(v, 'DELETE')}/>}
+       <label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt ?? generated} onChange={e => setPrompt(e.target.value)}/></label>
+     </fieldset>{error && <p role="alert" className="industry-error">{error}</p>}
+     <footer><span>{selectedCompanies.length} 家公司 · {dimensions.length} 个对比维度</span><button className="primary" disabled={!canSubmit}>{busy ? <LoaderCircle className="spin" size={16}/> : <GitCompare size={16}/>}启动</button></footer></form>
+   </section>
+ </div>;
 }
-function ResearchModal({ onClose, onCreated, kind, companyCatalog, onAddCompany }) {
+function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompanyCatalog, onCompanyOptionChange }) {
   const scheduled = Boolean(kind);
   const [prefs, setPrefs] = useState(null), [initialResearch,setInitialResearch] = useState(null);
   const [companies,setCompanies] = useState([]);
-  const [dimensions,setDimensions] = useState([]), [sources,setSources] = useState([DEFAULT_RESEARCH_SOURCE]);
+  const [dimensions,setDimensions] = useState([]), [sources,setSources] = useState([]);
   const [requirements,setRequirements] = useState(''), [prompt,setPrompt] = useState(null), [error,setError] = useState(''), [busy,setBusy] = useState(false);
   const [savedPlan,setSavedPlan] = useState(null), [timingChanged,setTimingChanged] = useState(false);
   const [time,setTime]=useState('09:00'), [weekday,setWeekday]=useState(5), [available,setAvailable]=useState(true);
   const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
+  const [saving, mutate] = useOptionMutation(lock, setError);
   useEffect(() => {
     let live = true;
-    Promise.all([api('/industry/preferences'), scheduled ? api('/briefings/schedule?kind='+kind) : null]).then(([v,plan]) => {
+    const schedule = scheduled ? api('/briefings/schedule?kind='+kind) : null;
+    Promise.all([api('/industry/preference-options'), schedule, onLoadCompanyCatalog({ reportError: false })]).then(([v,plan]) => {
       if (!live) return;
-      const research = plan?.research;
+      // A never-configured plan has synthetic research with no companies.
+      const research = plan?.research?.companies?.length ? plan.research : null;
       setInitialResearch(research);
       setPrefs(v);
       setDimensions(research?.dimensions ?? v.dimensions);
-      setSources(research?.sources ?? [DEFAULT_RESEARCH_SOURCE]);
+      setSources(research?.sources ?? (v.sources.includes(DEFAULT_RESEARCH_SOURCE) ? [DEFAULT_RESEARCH_SOURCE] : []));
       if (plan) {
         setAvailable(plan.available);
         if (research) {
@@ -330,16 +393,14 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onAddCompany 
     return () => { live=false; document.removeEventListener('keydown',listener); previous?.focus(); };
   }, []);
   const promptCompanies = companies.length ? companies : ['调研公司'];
-  const generated = scheduled ? briefingPrompt({kind,companies:promptCompanies,dimensions,sources,requirements},{display:'{{时间范围}}'}) : `帮我对【${promptCompanies.join('、')}】在【${sources.join('、')}】进行【${dimensions.join('、')}】的调研${requirements ? `，并满足【${requirements}】` : ''}，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要。`;
+  const generated = scheduled ? briefingPrompt({kind,companies:promptCompanies,dimensions,sources,requirements},{display:'{{时间范围}}'}) : withReportFormat(`帮我对【${promptCompanies.join('、')}】在【${sources.join('、')}】进行【${dimensions.join('、')}】的调研${requirements ? `，并满足【${requirements}】` : ''}，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要。`);
   const change = setter => value => { setter(value); setPrompt(null); };
   const changeTiming = setter => value => { setter(value); setTimingChanged(true); };
-  async function addCompany(value) {
-    try {
-      await onAddCompany(value);
-      change(setCompanies)(old => [...new Set([...old,value])]);
-      return true;
-    } catch(e) { setError(e.message); return false; }
-  }
+  const changeCompany = (name, method) => mutate(async () => {
+    await onCompanyOptionChange(name, method);
+    if (method === 'POST') change(setCompanies)(old => [...new Set([...old, name])]);
+    else if (!initialResearch?.companies.includes(name) && companies.includes(name)) change(setCompanies)(old => old.filter(value => value !== name));
+  });
   async function stopSchedule() {
     if (lock.current || !savedPlan?.enabled) return;
     lock.current = true; setBusy(true); setError('');
@@ -347,15 +408,17 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onAddCompany 
     catch(e) { setError(e.message); }
     finally { lock.current=false; setBusy(false); }
   }
-  async function addPreference(field,value) {
-    try {
-      const next = {...prefs,[field]:[...new Set([...prefs[field],value])]};
-      setPrefs(await api('/industry/preferences',{method:'PUT',body:JSON.stringify(next)}));
-      change(field === 'dimensions' ? setDimensions : setSources)(old => [...new Set([...old,value])]);
-      return true;
-    } catch(e) { setError(e.message); return false; }
-  }
-  const canSubmit = !busy && prefs && (!scheduled || available) && companies.length && dimensions.length && sources.length;
+  const changePreference = (field, name, method) => mutate(async () => {
+    setPrefs(await preferenceOption(field, name, method));
+    const setter = field === 'dimensions' ? setDimensions : setSources;
+    const selected = field === 'dimensions' ? dimensions : sources;
+    const value = field === 'sources' ? materialSourceNames([name])[0] : name;
+    if (method === 'POST') change(setter)(old => [...new Set([...old, value])]);
+    else if (!initialResearch?.[field].includes(value) && selected.includes(value)) change(setter)(old => old.filter(item => item !== value));
+  });
+  const editingDisabled = busy || saving;
+  const canSubmit = !editingDisabled && prefs && companyCatalog && (!scheduled || available) &&
+    [companies, dimensions, sources].every(values => values.length > 0 && values.length <= 60);
   async function submit(e) {
     e.preventDefault();
     if (lock.current || !canSubmit) return;
@@ -371,12 +434,12 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onAddCompany 
     } catch(e) { setError(e.message); }
     finally { lock.current=false; setBusy(false); }
   }
-  return <div className="industry-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
+  return <div className="industry-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!lock.current)onClose();}}>
     <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="research-modal-title">
-      <header><span><Sparkles size={18}/> {scheduled ? '定时任务' : '新一轮调研'}</span><button disabled={busy} aria-label="关闭调研配置" onClick={onClose}><X size={20}/></button></header>
+      <header><span><Sparkles size={18}/> {scheduled ? '定时任务' : '新一轮调研'}</span><button disabled={editingDisabled} aria-label="关闭调研配置" onClick={onClose}><X size={20}/></button></header>
       <h2 id="research-modal-title">{scheduled ? briefingActionLabel(kind) : START_COMPANY_TRACKING}</h2>
       <p>选择研究范围，已有资料将自动去重合并。单次调研超过 30 分钟未完成时标记失败，已完成文档保留。</p>
-      <form onSubmit={submit}><fieldset disabled={busy || !prefs} className="industry-form-fields">
+      <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs || !companyCatalog} className="industry-form-fields">
         {scheduled&&<>
           <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>changeTiming(setTime)(e.target.value)}/></label>
           {kind==='weekly'&&<label className="industry-field">每周<select value={weekday} onChange={e=>changeTiming(setWeekday)(Number(e.target.value))}>{['一','二','三','四','五','六','日'].map((v,i)=><option key={v} value={i+1}>周{v}</option>)}</select></label>}
@@ -386,12 +449,12 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onAddCompany 
           {!timingChanged&&savedPlan?.todayTimePassed&&<p role="status">今天的发送时间已过。若服务在发送时间正常运行，本日不会补跑；若 DSH 在发送时间关闭，重启后会自动补发。</p>}
           {!available&&<p role="alert">当前宿主未启用官方 Schedule 服务。</p>}
         </>}
-        <ChoiceGroup title="调研公司" values={[...new Set([...companyCatalog,...(initialResearch?.companies ?? [])])]} selected={companies} onChange={change(setCompanies)} onAdd={addCompany}/>
+        <ChoiceGroup title="调研公司" values={companyCatalog ?? []} legacy={initialResearch?.companies} selected={companies} onChange={change(setCompanies)} onAdd={v=>changeCompany(v,'POST')} onRemove={v=>changeCompany(v,'DELETE')}/>
         {prefs&&<>
-          <ChoiceGroup title="调研维度" values={[...new Set([...prefs.dimensions,...(initialResearch?.dimensions ?? [])])]} selected={dimensions} onChange={change(setDimensions)} onAdd={v=>addPreference('dimensions',v)}/>
-          <ChoiceGroup title="数据源" values={[...new Set([DEFAULT_RESEARCH_SOURCE,...prefs.sources,...(initialResearch?.sources ?? [])])]} selected={sources} onChange={change(setSources)} onAdd={v=>addPreference('sources',v)}/>
+          <ChoiceGroup title="调研维度" values={prefs.dimensions} legacy={initialResearch?.dimensions} selected={dimensions} onChange={change(setDimensions)} onAdd={v=>changePreference('dimensions',v,'POST')} onRemove={v=>changePreference('dimensions',v,'DELETE')}/>
+          <ChoiceGroup title="数据源" values={prefs.sources} legacy={initialResearch?.sources} selected={sources} onChange={change(setSources)} onAdd={v=>changePreference('sources',v,'POST')} onRemove={v=>changePreference('sources',v,'DELETE')}/>
         </>}
-        <label className="industry-field">其他要求<textarea maxLength={2000} placeholder="例如：优先补充最近一年的融资和产品发布信息" value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
+        <label className="industry-field">其他要求<textarea maxLength={2000} placeholder="例如：优先补充最近一年的融资和产品发布信息，注明原始出处" value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
         <label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
       </fieldset>{error&&<p role="alert" className="industry-error">{error}</p>}
       <footer><span>{companies.length} 家公司 · {dimensions.length} 个维度 · {sources.length} 个信源</span>

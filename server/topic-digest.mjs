@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { notificationContext } from './notification-context.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
-import { driveToken, matchingFolders } from './folder-identity.mjs';
-import { assertDigestArchive, digestTitleDate, uniqueDigestDocument } from './topic-digest-archive.mjs';
+import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDate, mergeDigestHistory, ownsLegacyDigestTopic, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
 import { ServiceError } from './service-error.mjs';
+import { reportCitationLabel, REPORT_FORMAT } from './report-format.mjs';
 import { z } from 'zod';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
@@ -16,6 +16,7 @@ export const defaultDigestPrompt = [
   '开头用 1–2 句话给出总体摘要，概括当天最重要的发现或变化。',
   '每个专题单列章节，以专题题目为标题，先用一句话提炼最重要的要点，再给出详细摘要，最后附上可点击的原日报链接。',
   '仅依据原日报，不补写未经核实的信息；没有更新或资料不足时如实说明。',
+  REPORT_FORMAT,
 ].join('\n');
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
@@ -109,6 +110,54 @@ export class TopicDigest {
   latest(scope = this.context().scope) {
     const [date, state] = Object.entries(this.days(scope)).filter(([, day]) => day.url).sort(([a], [b]) => b.localeCompare(a))[0] ?? [];
     return state ? { date, url: state.url } : null;
+  }
+
+  async history(scope) {
+    this.assertCurrent(scope);
+    const {app, root} = this.context(), {binding, directories} = this.service;
+    if (!root.folderToken) throw new ServiceError(409, '请先确认飞书存储位置，再查看历史汇总日报');
+    async function requireOwner() {
+      const bound = await binding.requireBound(app);
+      if (!bound.openId || !bound.appId || app?.ownerOpenId && app.ownerOpenId !== bound.openId || app?.appId && app.appId !== bound.appId) {
+        throw new ServiceError(428, '请恢复当前飞书账号的授权后再查看历史汇总日报');
+      }
+      return bound;
+    }
+    const owner = await requireOwner();
+    const list = async token => {
+      this.assertCurrent(scope);
+      try { return await directories.list(app, token); }
+      catch { throw new ServiceError(502, '未能完整读取飞书汇总归档，请检查目录访问权限后重试'); }
+    };
+    const folders = [];
+    for await (const folder of digestArchiveFolders(list, root.folderToken)) folders.push(folder);
+    this.assertCurrent(scope);
+    // The default CLI profile can change user without changing the stored
+    // application snapshot. Do not return links if the user changed mid-read.
+    const live = await requireOwner();
+    this.assertCurrent(scope);
+    if (live.openId !== owner.openId || live.appId !== owner.appId) throw new ServiceError(409, '读取期间飞书账号已变化，请重试');
+
+    const tasks = this.store.list(), days = this.days(scope), archive = [], stored = [];
+    for (const {token, legacy, files} of folders) {
+      const topic = ownsLegacyDigestTopic(this.store, root, app, token, files, tasks);
+      for (const file of files) {
+        const date = digestTitleDate(file);
+        if (!date || days[date]?.creating && days[date].url !== file.url) continue;
+        archive.push({date, url:topic ? null : file.url, priority:legacy ? 1 : 0});
+      }
+    }
+    for (const [date, day] of Object.entries(days)) {
+      if (!isDigestDate(date) || !documentToken(day?.url) || day.creating) continue;
+      const task = day.taskId && this.store.get(day.taskId);
+      const delivery = day.destination ?? (task?.topicDigest?.scope === scope && task.topicDigest.date === date ? task : null);
+      // A scope without a recorded user/app does not prove a local receipt
+      // belongs to the current CLI user. The live archive can still prove it.
+      const recipient = delivery?.notificationRecipient ?? delivery?.feishuApp?.ownerOpenId ?? app?.ownerOpenId;
+      const appId = delivery?.notificationApp?.appId ?? delivery?.feishuApp?.appId ?? app?.appId;
+      if (recipient === owner.openId && appId === owner.appId) stored.push({date, url:day.url, priority:2});
+    }
+    return mergeDigestHistory(archive, stored);
   }
 
   date() { return topicScheduleDate(new Date(this.now())); }
@@ -269,22 +318,15 @@ export class TopicDigest {
   }
 
   async findArchived({app,root,scope}, date) {
-    const directories = this.service.directories;
-    const list = token => directories.list(app, token);
-    const roots = await list(root.folderToken);
-    const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
-    const parents = new Set([...current, ...matchingFolders(roots, LEGACY_TOPIC_FOLDER).map(driveToken)]);
+    const list = token => this.service.directories.list(app, token);
     const candidates = [], legacyUrls = new Set();
-    for (const parent of parents) {
-      for (const folder of matchingFolders(await list(parent), TOPIC_DIGEST_FOLDER)) {
-        const token = driveToken(folder), files = await list(token);
-        const sameDay = files.filter(file => digestTitleDate(file) === date);
-        // A coincidentally named old topic is not the new archive. If it contains
-        // a same-day candidate, fail closed rather than guessing or duplicating it.
-        if (current.has(parent) || sameDay.length) assertDigestArchive(this.store, root, app, token, files);
-        candidates.push(...sameDay);
-        if (!current.has(parent)) for (const file of sameDay) legacyUrls.add(file.url);
-      }
+    for await (const {token, legacy, files} of digestArchiveFolders(list, root.folderToken)) {
+      const sameDay = files.filter(file => digestTitleDate(file) === date);
+      // A coincidentally named old topic is not the new archive. If it contains
+      // a same-day candidate, fail closed rather than guessing or duplicating it.
+      if (!legacy || sameDay.length) assertDigestArchive(this.store, root, app, token, files);
+      candidates.push(...sameDay);
+      if (legacy) for (const file of sameDay) legacyUrls.add(file.url);
     }
     this.assertCurrent(scope);
     const url = uniqueDigestDocument(candidates, date);
@@ -594,7 +636,7 @@ export class TopicDigest {
         add('h3', '详细摘要');
       }
       for (const line of paragraphs) add('p', line);
-      blocks.push(`<p><a href="${escapeXml(source)}">打开原日报</a></p>`);
+      blocks.push(`<p><a href="${escapeXml(source)}">${reportCitationLabel('专题日报', date)}</a></p>`);
     }
     if (!url) {
       const content = blocks.join('');

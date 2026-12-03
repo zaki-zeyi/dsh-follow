@@ -1,4 +1,5 @@
 import { withTopicMergeRules } from './library-merge-prompt.mjs';
+import { withReportFormat } from './report-format.mjs';
 export const isFailedTopicDaily = report => report.status === 'failed' && !report.remoteOnly;
 export const TOPIC_FOLDER = '专题追踪';
 export const LEGACY_TOPIC_FOLDER = '专题调研';
@@ -9,15 +10,15 @@ const previousCitationRule = '每个信息条目附可点击的原始来源链�
 export const topicCitationRule = '每个信息条目附可点击的原始来源链接和信息日期，链接紧跟该条正文，放在同一段落或列表项内。';
 export function topicPrompt(v, rootName = TOPIC_FOLDER, replay = false, flat = rootName === LEGACY_FLAT_TOPIC_FOLDER) {
   const research = `帮我对【${v.question}】在【${v.sources.join('、')}】进行调研${v.requirements ? `，并满足【${v.requirements}】` : ''}，生成调研报告。${topicCitationRule}`;
-  if (rootName === null) return research + '自动去重合并保存到飞书云盘中该专题原有的位置，已有文档保留原标题和位置。呈现本次更新摘要。';
+  if (rootName === null) return withReportFormat(research + '自动去重合并保存到飞书云盘中该专题原有的位置，已有文档保留原标题和位置。呈现本次更新摘要。');
   const naming = replay ? '文档命名为' : '仅新建文档时命名为';
-  return research + `自动去重合并保存到飞书云盘【${rootName}】${flat ? '内的原有文档' : '对应专题的【总报】'}中，${naming}【${topicTotalTitle(v.question, rootName)}】。呈现本次更新摘要。`;
+  return withReportFormat(research + `自动去重合并保存到飞书云盘【${rootName}】${flat ? '内的原有文档' : '对应专题的【总报】'}中，${naming}【${topicTotalTitle(v.question, rootName)}】。呈现本次更新摘要。`);
 }
 export function topicDailyPrompt(v,range='{{时间范围}}',rootName=TOPIC_FOLDER,flat=rootName===LEGACY_FLAT_TOPIC_FOLDER) {
   const research = `帮我在【${range}】内，对【${v.question}】在【${v.sources.join('、')}】进行调研，统计区间内的新披露${v.requirements ? `，并满足【${v.requirements}】` : ''}，生成专题日报。${topicCitationRule}`;
-  if (flat && rootName) return research + `去重更新飞书云盘【${rootName}】中的原有文档，保留原标题和位置。呈现本次更新摘要。`;
-  if (rootName === null) return withTopicTotalMerge(research + '保存到飞书云盘中该专题原有的位置，已有文档保留原标题和位置。呈现本次更新摘要。');
-  return withTopicTotalMerge(research + `保存到飞书云盘【${rootName}】对应专题的【日报】目录，每期一份独立报告，不覆盖其他日期的日报。呈现本次更新摘要。`);
+  if (flat && rootName) return withReportFormat(research + `去重更新飞书云盘【${rootName}】中的原有文档，保留原标题和位置。呈现本次更新摘要。`);
+  if (rootName === null) return withReportFormat(withTopicTotalMerge(research + '保存到飞书云盘中该专题原有的位置，已有文档保留原标题和位置。呈现本次更新摘要。'));
+  return withReportFormat(withTopicTotalMerge(research + `保存到飞书云盘【${rootName}】对应专题的【日报】目录，每期一份独立报告，不覆盖其他日期的日报。呈现本次更新摘要。`));
 }
 // Only replace wording from the former built-in template; keep custom research requirements.
 export function normalizeTopicPrompt(prompt) {

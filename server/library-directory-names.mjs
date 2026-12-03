@@ -9,7 +9,7 @@ export function matchingLibraryFolders(files) {
 }
 
 export function ambiguousLibraryFolder() {
-  return new LibraryRefreshError('LIBRARY_FOLDER_AMBIGUOUS', '根目录下存在多个全量信息目录（含旧目录），请先核对唯一目录；本地记录保留', 409);
+  return new LibraryRefreshError('LIBRARY_FOLDER_AMBIGUOUS', '飞书存储位置存在多个全量信息目录（含旧目录），请先核对唯一目录；本地记录保留', 409);
 }
 
 export function selectLibraryFolder(files, knownToken) {

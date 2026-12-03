@@ -60,6 +60,39 @@ test('PRD6771 公司回收接受新旧目录名，但只在已确认的实际目
  }finally{await f.close();}
 });
 
+test('PRD7466 混合历史发现和删除：只从实际分层目录及旧平铺目录确认资源',async()=>{
+  const f=await fixture();try{
+    const nested=['Library','Materials','Analysis','Weekly'];
+    f.files.Tracking=f.files.Root.filter(file=>nested.includes(file.token));
+    f.files.Root=f.files.Root.filter(file=>!nested.includes(file.token));
+    f.files.Root.push(folder('公司追踪','Tracking'),folder('专题追踪','Topics'));
+    f.files.Topics=[folder('周报','TopicWeekly')];f.files.TopicWeekly=[doc('不是公司报告','TopicReport')];
+    f.files.Tracking.push(folder('日报','NestedDaily'));f.files.NestedDaily=[doc('日报 · 分层历史','NestedDay'),doc('日报 · 测试','DailyReport')];
+    const read=async kind=>(await(await fetch(f.runtime.url+'/api/briefings?kind='+kind+'&refresh=true&force=true')).json()).items;
+    const daily=await read('daily');assert.deepEqual(daily.map(t=>t.publication.url.split('/').at(-1)).sort(),['DailyReport','NestedDay','OtherDaily']);
+    const week=(await read('weekly'))[0];assert.equal(week.publication.url.split('/').at(-1),'WeeklyReport');
+    const materials=await (await fetch(f.runtime.url+'/api/internal-materials?refresh=true&force=true')).json();
+    assert.ok(materials.items.some(t=>t.publication.url===transcriptUrl));
+    const analysis=reportTask(f,'analysis');
+    const companyPlan=await f.preview('company',companyUrl),internalPlan=await f.preview('internal',f.task.id);
+    const analysisPlan=await f.preview('analysis',analysis.analysisReport.url),weeklyPlan=await f.preview('weekly',week.id);
+    assert.deepEqual(companyPlan.documents.map(d=>d.parent),['Library']);
+    assert.deepEqual(internalPlan.documents.map(d=>d.parent).sort(),['MinutesFolder','Transcripts']);
+    assert.deepEqual(analysisPlan.documents.map(d=>d.parent),['Analysis']);
+    assert.deepEqual(weeklyPlan.documents.map(d=>d.parent),['Weekly']);
+    f.files.Root=f.files.Root.filter(file=>file.token!=='Tracking');
+    f.files.Root.push({name:'公司追踪',type:'shortcut',token:'Shortcut',shortcut_info:{target_type:'folder',target_token:'Tracking'}});
+    await assert.rejects(f.preview('company',companyUrl),e=>e.status===409);
+    await assert.rejects(f.preview('analysis',analysis.analysisReport.url),e=>e.status===409);
+    assert.equal(f.calls.length,0);
+    f.files.Root.push(folder('公司追踪','Tracking'));
+    assert.equal((await f.s.documentDeletions.remove('weekly',f.body(weeklyPlan))).status,'deleted');
+    assert.deepEqual(f.calls.map(args=>args[args.indexOf('--file-token')+1]),['WeeklyReport']);
+    assert.ok(f.files.TopicWeekly.some(file=>file.token==='TopicReport'));
+    assert.ok(f.files.Daily.some(file=>file.token==='DailyReport'));
+  }finally{await f.close();}
+});
+
 function reportTask(f,kind){
  const id=kind==='analysis'?'33333333-3333-4333-8333-333333333333':kind==='daily'?'44444444-4444-4444-8444-444444444444':'55555555-5555-4555-8555-555555555555';
  const token=kind==='analysis'?'AnalysisReport':kind==='daily'?'DailyReport':'WeeklyReport';
