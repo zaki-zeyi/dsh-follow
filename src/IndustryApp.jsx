@@ -26,6 +26,7 @@ const status = t => t.status === 'running' && t.stage === 'waiting_save' ? '等�
 // Card badges stay short: a report that no local task can be matched to is simply published.
 const cardStatus = item => item.status ? status(item) : '已发布';
 const START_COMPANY_TRACKING = '启动公司追踪';
+const SETTINGS_UPDATE_DESCRIPTION = '有可用的官方插件更新';
 const briefingViews = { daily: '历史日报', weekly: '历史周报' };
 const isBriefingView = view => Object.hasOwn(briefingViews, view);
 const companyViews = [
@@ -45,14 +46,21 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   const [config, setConfig] = useState(null), [binding, setBinding] = useState(null), [tab, setTab] = useState(initialView);
   const currentTab = useRef(tab); currentTab.current = tab;
   const configRevision = useRef(0);
+  const [officialUpdateAvailable, setOfficialUpdateAvailable] = useState(false);
   useEffect(() => {
     let active = true, version;
+    const params = new URLSearchParams(location.search);
+    // The desktop host can omit the referrer; a known referrer takes precedence over its hint.
+    const trustedHost = params.get('embed') === 'dsh' && window.parent !== window &&
+      Boolean(hostOrigin(document.referrer || params.get('hostOrigin')));
     const poll = async () => {
       try {
         const response = await fetch('/api/plugin-update', { cache: 'no-store' });
         if (!response.ok || !active) return;
         const value = await response.json();
-        if (!active || !value.installedVersion) return;
+        if (!active) return;
+        setOfficialUpdateAvailable(trustedHost && value.officialUpdateAvailable === true);
+        if (!value.installedVersion) return;
         if (version && version !== value.installedVersion) {
           const url = new URL(location.href); url.searchParams.set('view', currentTab.current);
           window.history.replaceState(null, '', url.href); location.reload(); return;
@@ -253,7 +261,10 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
       </nav>
       <div className="industry-side-bottom"><span className="live-dot"/>一个公司，一份持续生长的研究<small>DSH · Industry Research</small></div>
     </aside>
-    <main className="industry-main"><header className="industry-top"><span>信息追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => setModal('root')}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
+    <main className="industry-main"><header className="industry-top"><span>信息追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => setModal('root')}><Folder size={14}/>设置飞书根目录</button>
+      <button aria-label="设置" aria-description={officialUpdateAvailable ? SETTINGS_UPDATE_DESCRIPTION : undefined} title={officialUpdateAvailable ? SETTINGS_UPDATE_DESCRIPTION : '设置'} onClick={() => { back(); setTab('settings'); }}>
+        <span className="industry-settings-icon" aria-hidden="true"><SettingsIcon size={17}/>{officialUpdateAvailable && <span className="industry-settings-update-dot" aria-hidden="true"/>}</span>设置
+      </button></div></header>
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">所选应用已保留，但个人授权尚未完成。{binding.operation.error}</div>}
     {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{syncError || reportSyncError || error}<button onClick={() => setModal('cli-setup')}>检查飞书环境</button><button aria-label="关闭错误" onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button></div>}
     {syncNotice && <div className="industry-success" role="status"><Check size={17}/>{syncNotice}<button aria-label="关闭提示" onClick={() => setSyncNotice('')}><X size={16}/></button></div>}

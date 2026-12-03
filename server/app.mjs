@@ -66,7 +66,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.use(traceMiddleware(service.store));
   app.get('/api/plugin-update', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(service.pluginUpdates?.snapshot() ?? { installedVersion: health.version ?? null, supported: false, eligible: false, automatic: false, state: 'unavailable' });
+    const status = service.pluginUpdates?.snapshot() ?? { installedVersion: health.version ?? null, supported: false, eligible: false, automatic: false, state: 'unavailable' };
+    res.json({ ...status, officialUpdateAvailable: service.officialUpdateAvailable?.() === true });
   });
   app.post('/api/plugin-update', async (req, res, next) => {
     try {

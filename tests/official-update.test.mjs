@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { OfficialGitUpdates } from '../plugin/official-update.mjs';
 import { PluginUpdates } from '../plugin/updates.mjs';
 import { activeUpdate, claimUpdate, confirmUpdateRuntime } from '../plugin/update-operation.mjs';
@@ -29,7 +30,9 @@ function fixture(t, options = {}) {
     }
     return { result: { application: options.restart ? 'restart-required' : 'applied' } };
   } };
-  const updater = new OfficialGitUpdates(service, () => manager, options.runtime ?? '1.0.0', { cacheDir, confirmationTimeout: 100 });
+  const updater = new OfficialGitUpdates(service, () => manager, options.runtime ?? '1.0.0', {
+    cacheDir, confirmationTimeout: 100, request: options.request, now: options.now,
+  });
   updater.candidate = { version: '1.1.0', installCommit: 'b'.repeat(40) };
   return { cacheDir, service, manager, updater, calls, logs };
 }
@@ -133,6 +136,63 @@ test('无法持久化安装意图时释放互斥状态且不调用宿主', t => 
   const f = fixture(t); f.updater.file = f.cacheDir;
   assert.throws(() => f.updater.start('1.1.0'));
   assert.equal(activeUpdate(f.cacheDir), undefined); assert.equal(f.calls.length, 0);
+});
+
+function dailyRelease() {
+  const manifest = { schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research', version: '1.1.0',
+    sourceCommit: 'c'.repeat(40), installCommit: 'b'.repeat(40), installTag: 'plugin-install-v1.1.0',
+    archiveSha256: 'd'.repeat(64), archiveName: 'dsh-industry-research-1.1.0.tgz', archiveSize: 42 };
+  const bytes = JSON.stringify(manifest), base = repository.replace(/\.git$/, '') + '/releases/download/v1.1.0/';
+  return {
+    bytes,
+    release: { tag_name: 'v1.1.0', target_commitish: manifest.sourceCommit, immutable: true, draft: false, prerelease: false,
+      published_at: '2026-01-01T00:00:00Z', assets: [
+        { name: 'update-manifest.json', browser_download_url: base + 'update-manifest.json', digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` },
+        { name: manifest.archiveName, browser_download_url: base + manifest.archiveName, digest: `sha256:${manifest.archiveSha256}`, size: manifest.archiveSize },
+      ] },
+  };
+}
+
+test('每日只检查一次正式版；黄点可见但不会自动调用宿主安装', async t => {
+  let now = 0;
+  const { release, bytes } = dailyRelease(), requests = [];
+  const f = fixture(t, { now: () => now, request: async url => {
+    requests.push(url);
+    return new Response(url.endsWith('/releases/latest') ? JSON.stringify(release) : bytes);
+  } });
+  f.updater.candidate = null;
+  await f.updater.checkDaily();
+  assert.equal(f.updater.updateAvailable, true);
+  assert.equal((await f.updater.snapshot()).candidateVersion, '1.1.0');
+  assert.equal(requests.length, 2);
+  assert.match(requests[0], /\/releases\/latest$/);
+  now = 86_399_999;
+  await f.updater.checkDaily();
+  assert.equal(requests.length, 2);
+  now++;
+  release.prerelease = true;
+  await f.updater.checkDaily();
+  assert.equal(requests.length, 3, '预发布版不会下载更新清单');
+  assert.equal(f.updater.updateAvailable, false);
+  assert.equal(f.calls.length, 0);
+});
+
+test('每日检查跳过不支持更新的安装来源、切换期和已关闭服务', async t => {
+  let requests = 0;
+  const request = async () => { requests++; throw new Error('unexpected network request'); };
+  const unsupported = fixture(t, { unpinnedHost: true, request });
+  await unsupported.updater.checkDaily();
+  assert.equal(unsupported.updater.updateAvailable, false);
+  const f = fixture(t, { request });
+  f.service.activationPending = true;
+  await f.updater.checkDaily();
+  f.service.activationPending = false;
+  const lease = claimUpdate(f.cacheDir, 'official');
+  try { await f.updater.checkDaily(); }
+  finally { lease.release(); }
+  f.updater.startDailyChecks(); f.updater.close();
+  await f.updater.checkDaily();
+  assert.equal(requests, 0);
 });
 
 test('宿主退出后遗留的更新租约可由下一进程恢复', t => {

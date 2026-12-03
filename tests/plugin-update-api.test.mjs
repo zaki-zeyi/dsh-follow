@@ -18,7 +18,11 @@ test('设置页通过同源接口读取更新状态，写操作必须携带启�
   try {
     const initial = await fetch(url);
     assert.equal(initial.headers.get('cache-control'), 'no-store');
-    assert.equal((await initial.json()).installedVersion, '0.13.11');
+    const initialStatus = await initial.json();
+    assert.equal(initialStatus.installedVersion, '0.13.11');
+    assert.equal(initialStatus.officialUpdateAvailable, false);
+    f.service.officialUpdateAvailable = () => true;
+    assert.equal((await (await fetch(url)).json()).officialUpdateAvailable, true);
     const post = headers => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: new URL(url).origin, ...headers }, body: JSON.stringify({ action: 'automatic', enabled: true }) });
     assert.equal((await post({})).status, 403);
     assert.equal((await post({ 'X-DSH-Update-Token': 'wrong' })).status, 403);

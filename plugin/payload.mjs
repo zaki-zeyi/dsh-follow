@@ -53,6 +53,8 @@ export function apply(ctx, config = {}) {
     official = new OfficialGitUpdates(runtime.service, () => ctx.get?.('pluginManager'), version,
       { cacheDir: resolve(runtime.dataDir, 'updates') });
     ctx.on?.('plugin-manager/update-state', progress => official.progress(progress));
+    runtime.service.officialUpdateAvailable = () => official.updateAvailable;
+    official.startDailyChecks();
     runtime.service.pluginUpdates = {
       token: updateToken,
       snapshot: () => updateResult(updates.snapshot()),
@@ -143,6 +145,16 @@ export function apply(ctx, config = {}) {
       res.end(JSON.stringify({ error: error.message }));
     }
   } }));
-  ctx.effect(() => async () => { stopped = true; if (official) official.disposed = true; updates?.close(); await updateReady.catch(() => {}); if (runtime?.service) delete runtime.service.pluginUpdates; await runtime?.close(); });
+  ctx.effect(() => async () => {
+    stopped = true;
+    official?.close();
+    updates?.close();
+    await updateReady.catch(() => {});
+    if (runtime?.service) {
+      delete runtime.service.officialUpdateAvailable;
+      delete runtime.service.pluginUpdates;
+    }
+    await runtime?.close();
+  });
   return updateReady;
 }

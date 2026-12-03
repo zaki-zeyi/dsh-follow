@@ -1,13 +1,15 @@
 import { test, expect } from '@playwright/test';
 import { createServer } from 'node:http';
 
-const workbench = 'http://127.0.0.1:3099';
 const frame = 'iframe[title="信息追踪平台"]';
+const updateDot = '.industry-settings-update-dot';
+const settingsButton = scope => scope.locator('.industry-top').getByRole('button', { name: '设置', exact: true });
 
-const hostedPage = test.extend({ embed: async ({ page }, use) => {
-  let state;
+const hostedPage = test.extend({ embed: async ({ page, baseURL }, use) => {
+  const workbench = new URL(baseURL).origin;
+  let state, view;
   const server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`
-    <iframe title="信息追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=settings"></iframe>
+    <iframe title="信息追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=${view}"></iframe>
     <script>
       window.actions = [];
       let state = ${JSON.stringify(state)};
@@ -23,8 +25,9 @@ const hostedPage = test.extend({ embed: async ({ page }, use) => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const host = `http://127.0.0.1:${server.address().port}`;
   try {
-    await use(async value => {
+    await use(async (value, initialView = 'settings') => {
       state = value;
+      view = initialView;
       await page.goto(host);
       return page.frameLocator(frame);
     });
@@ -63,15 +66,72 @@ hostedPage('设置显示官方更新不可用原因，不提供安装按钮', as
   await expect(workbench.getByRole('button', { name: /^更新到/ })).toHaveCount(0);
 });
 
-test('独立打开工作台时仅显示版本与 DSH 更新说明，更新日志仍可查看', async ({ page }) => {
+hostedPage('DSH 工作台设置齿轮随官方更新状态显示和清除黄点，点击仍打开设置', async ({ page, embed }) => {
+  let availability = { officialUpdateAvailable: true }; // The field is usable without installedVersion.
+  await page.clock.install();
+  await page.route('**/api/plugin-update', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: availability });
+  });
+  const workbench = await embed({ runningVersion: '0.13.27', version: '0.13.28', label: '更新到 0.13.28' }, 'topic');
+  const settings = settingsButton(workbench);
+  const dot = settings.locator(updateDot);
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveAttribute('aria-hidden', 'true');
+  await expect(settings).toHaveAccessibleDescription('有可用的官方插件更新');
+  await expect(settings).toHaveAttribute('title', '有可用的官方插件更新');
+  expect(await page.evaluate(() => window.actions)).toEqual([]);
+
+  await settings.click();
+  await expect(workbench.getByRole('tab', { name: '版本与更新' })).toHaveAttribute('aria-selected', 'true');
+  await expect(workbench.getByRole('button', { name: '更新到 0.13.28' })).toBeVisible();
+  expect(await page.evaluate(() => [...new Set(window.actions.map(({ action }) => action))])).toEqual(['watch']);
+
+  for (const unavailable of [{ officialUpdateAvailable: false }, {}]) {
+    availability = unavailable;
+    await page.clock.runFor(5000);
+    await expect(dot).toHaveCount(0);
+    await expect(settings).not.toHaveAttribute('aria-description', /.+/);
+    await expect(settings).toHaveAttribute('title', '设置');
+    if ('officialUpdateAvailable' in unavailable) {
+      availability = { officialUpdateAvailable: true };
+      await page.clock.runFor(5000);
+      await expect(dot).toBeVisible();
+    }
+  }
+});
+
+test('非可信来源的嵌入即使带有 DSH 参数和可用更新也不显示黄点', async ({ page, baseURL }) => {
+  const untrustedOrigin = 'https://workbench-untrusted.test';
+  await page.route(`${untrustedOrigin}/**`, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === '/host') return route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+      `<iframe title="信息追踪平台" style="width:100%;height:850px" src="/?embed=dsh&amp;hostOrigin=${baseURL}"></iframe>` });
+    if (pathname === '/api/plugin-update') return route.fulfill({ json: { officialUpdateAvailable: true } });
+    // Serve the real app under the synthetic origin without a public-to-loopback browser request.
+    await route.fulfill({ response: await route.fetch({ url: new URL(pathname + search, baseURL).href }) });
+  });
+  await Promise.all([page.waitForResponse('**/api/plugin-update'), page.goto(`${untrustedOrigin}/host`)]);
+  const workbench = page.frameLocator(frame);
+  expect(await workbench.locator('body').evaluate(() => document.referrer)).toBe(`${untrustedOrigin}/host`);
+  const settings = settingsButton(workbench);
+  await expect(settings).toBeVisible();
+  await expect(settings.locator(updateDot)).toHaveCount(0);
+  await expect(settings).toHaveAttribute('title', '设置');
+});
+
+test('独立打开工作台时仅显示版本与 DSH 更新说明，更新日志仍可查看', async ({ page, baseURL }) => {
+  await page.route('**/api/plugin-update', route => route.fulfill({ json: { officialUpdateAvailable: true } }));
   await page.route('**/api/runtime-logs?*', async route => route.fulfill({ json: { items: route.request().url().includes('kind=update') ? [
     { seq: 1, at: '2026-11-25T07:00:00Z', event: 'update.official.updated', level: 'info', details: { version: '0.13.28', installedVersion: '0.13.28', operationId: 'update-123' } },
   ] : [] } }));
-  await page.goto('/');
+  await Promise.all([page.waitForResponse('**/api/plugin-update'), page.goto(`/?embed=dsh&hostOrigin=${baseURL}`)]);
   await expect(page.getByRole('button', { name: '平台日志', exact: true })).toHaveCount(0);
-  await page.locator('.industry-top').getByRole('button', { name: '设置', exact: true }).click();
+  const settings = settingsButton(page);
+  await settings.click();
   await expect(page.getByRole('heading', { name: '设置', exact: true })).toHaveCount(0);
   await expect(page.getByText('请在 DSH 中打开信息追踪平台以更新插件。')).toBeVisible();
+  await expect(settings.locator(updateDot)).toHaveCount(0);
   await expect(page.getByRole('button', { name: '检查更新', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '平台日志' }).click();
   await page.getByRole('tab', { name: '更新日志' }).click();

@@ -6,14 +6,40 @@ import { pauseForUpdate } from './update-busy.mjs';
 import { newerVersion, packageName, readVerifiedRelease, repository, trustedGitRepository, trustedGitSource } from './update-release.mjs';
 
 const terminal = new Set(['updated', 'failed', 'restored', 'restart-required', 'interrupted']);
+const dayMs = 24 * 60 * 60 * 1000;
+const checkIntervalMs = 60 * 1000;
 
 export class OfficialGitUpdates {
-  constructor(service, manager, version, { cacheDir, request = fetch, confirmationTimeout = 15_000 } = {}) {
+  constructor(service, manager, version, { cacheDir, request = fetch, confirmationTimeout = 15_000, now = Date.now } = {}) {
     this.service = service; this.manager = manager; this.version = version;
     this.cacheDir = cacheDir; this.request = request;
-    this.confirmationTimeout = confirmationTimeout;
+    this.confirmationTimeout = confirmationTimeout; this.now = now;
     this.file = resolve(cacheDir, 'official-update.json');
     this.candidate = null; this.error = ''; this.checkedAt = null;
+    this.updateAvailable = false;
+  }
+
+  startDailyChecks() {
+    if (this.dailyTimer || this.disposed) return;
+    const tick = async () => {
+      try { await this.checkDaily(); } catch { /* The workbench remains usable if the updater is unavailable. */ }
+      if (!this.disposed) this.dailyTimer = setTimeout(tick, checkIntervalMs).unref();
+    };
+    this.dailyTimer = setTimeout(tick, 0).unref();
+  }
+
+  async checkDaily() {
+    if (this.disposed || this.service.activationPending || this.service.updating || this.checking ||
+      (this.lastCheckAttempt != null && this.now() - this.lastCheckAttempt < dayMs) || activeUpdate(this.cacheDir)) return;
+    const installed = await this.installed();
+    if (this.disposed || this.service.updating || activeUpdate(this.cacheDir)) return;
+    if (!this.eligible(installed)) { this.updateAvailable = false; return; }
+    await this.check();
+  }
+
+  close() {
+    this.disposed = true;
+    clearTimeout(this.dailyTimer);
   }
 
   record() {
@@ -42,12 +68,17 @@ export class OfficialGitUpdates {
 
   async installed() { return (await this.manager()?.listBundles?.() ?? []).find(item => item.name === packageName); }
 
+  eligible(installed, supported = typeof this.manager()?.updateBundle === 'function') {
+    return supported && installed?.installed === true && installed.update === 'git' && trustedGitRepository(installed.source);
+  }
+
   async snapshot() {
     const installed = await this.installed();
     const supported = typeof this.manager()?.updateBundle === 'function';
-    const eligible = supported && installed?.installed === true && installed.update === 'git' && trustedGitRepository(installed.source);
+    const eligible = this.eligible(installed, supported);
     const candidate = this.candidate && newerVersion(this.candidate.version, installed?.version) &&
       !newerVersion(this.version, this.candidate.version) ? this.candidate : null;
+    this.updateAvailable = Boolean(eligible && candidate && newerVersion(candidate.version, this.version));
     let operation = this.record();
     // Recover only the legacy acknowledgement failure, with a receipt emitted
     // by this boot after the new runtime passed health and activation checks.
@@ -85,12 +116,12 @@ export class OfficialGitUpdates {
       try {
         const installed = await this.installed();
         this.candidate = await readVerifiedRelease(this.request, installed?.version);
-        this.checkedAt = new Date().toISOString();
+        this.checkedAt = new Date(this.now()).toISOString();
       } catch (error) { this.error = error.message; this.candidate = null; }
-      finally { this.checking = null; }
+      finally { this.lastCheckAttempt = this.now(); this.checking = null; }
     })();
     await this.checking;
-    return this.snapshot();
+    if (!this.disposed) return this.snapshot();
   }
 
   start(version) {
@@ -124,6 +155,7 @@ export class OfficialGitUpdates {
       const application = result?.result?.application;
       const current = (await manager.listBundles()).find(item => item.name === packageName);
       const matches = current?.installed && current.version === target.version && trustedGitSource(current.source) && current.source.endsWith(`#${target.installCommit}`);
+      if (matches) this.updateAvailable = false;
       if (application === 'restart-required' && matches) {
         this.save(operation, 'restart-required', { error: 'DSH 已安装新版，当前宿主需要重启后生效' });
       } else if (application === 'applied' && matches) {
