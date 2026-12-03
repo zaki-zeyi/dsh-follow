@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createDshPluginIndex } from './write-dsh-plugin-index.mjs';
-import { newerVersion } from '../plugin/update-release.mjs';
+import { newerVersion } from './release-validation.mjs';
 
 // Publish only a verified immutable release. The contents API's expected SHA
 // preserves unrelated main changes and makes concurrent edits retryable.

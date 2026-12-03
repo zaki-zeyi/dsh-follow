@@ -21,7 +21,6 @@ import { configuredMaterialDirectory } from './material-directory-names.mjs';
 import { traceMiddleware, traceFor, withTrace, traceActions } from './connection-trace.mjs';
 import { requireIdleBinding } from './binding-blockers.mjs';
 import { inspectLarkCli } from './lark-setup.mjs';
-import { updateTransition } from './update-transition.mjs';
 
 export function createApp(service, { dist = resolve('dist'), health = {}, libraryRun, libraryImportRun, analysisRun, publicationRun, cliRun } = {}) {
   const app = express(); app.disable('x-powered-by');
@@ -34,27 +33,6 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
     next();
   });
-  app.use((req, res, next) => {
-    if (updateTransition(service, req, res)) return;
-    if (req.path !== '/api/health' && req.path !== '/api/plugin-update' &&
-      !req.path.endsWith('/events') && !req.path.endsWith('/stream')) {
-      service.inFlightRequests = (service.inFlightRequests ?? 0) + 1;
-      let released = false;
-      const release = () => { if (!released) { released = true; service.inFlightRequests--; } };
-      res.once('finish', release); res.once('close', release);
-    }
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-    service.inFlightWrites = (service.inFlightWrites ?? 0) + 1;
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      service.inFlightWrites--;
-    };
-    res.once('finish', release);
-    res.once('close', release);
-    next();
-  });
   app.post('/api/tasks/:id/queued-save', express.json({ limit: '2mb' }), async (req, res, next) => {
     try {
       if (!service.queuedSaves) throw new ServiceError(404, '当前运行模式未启用保存队列');
@@ -64,23 +42,6 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.use(express.json({ limit: '32kb' }));
   app.use(traceMiddleware(service.store));
-  app.get('/api/plugin-update', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(service.pluginUpdates?.snapshot() ?? { installedVersion: health.version ?? null, supported: false, eligible: false, automatic: false, state: 'unavailable' });
-  });
-  app.post('/api/plugin-update', async (req, res, next) => {
-    try {
-      res.setHeader('Cache-Control', 'no-store');
-      const controller = service.pluginUpdates;
-      if (!controller) return res.status(503).json({ error: '请在 DSH 插件中打开更新设置' });
-      if (req.headers['x-dsh-update-token'] !== controller.token) return res.status(403).json({ error: '更新操作来源无效' });
-      if (req.body?.action === 'check') return res.json(await controller.check());
-      if (req.body?.action === 'automatic' && typeof req.body.enabled === 'boolean') return res.json(controller.automatic(req.body.enabled));
-      if (req.body?.action === 'install') return res.status(202).json(controller.install());
-      if (req.body?.action === 'retry') return res.status(202).json(controller.retry());
-      return res.status(400).json({ error: '更新操作无效' });
-    } catch (error) { next(error); }
-  });
   app.get('/api/feishu-cli', async (_req, res, next) => { try {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await inspectLarkCli(service.binding?.command, { run: cliRun }));
@@ -216,7 +177,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       if (service.cloudOnly) await service.binding.requireBound();
       const remote = await cloudPublications(service, 'topic');
       checkScope();
-      if (service.closed || service.updating) throw new ServiceError(503, '工作台正在停止或更新，请稍后再试');
+      if (service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
       const candidates = topicCards(service, remote.items)
         .filter(group => !group.deletion)
         .flatMap(group => group.dailyReports.filter(isFailedTopicDaily));
@@ -375,8 +336,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   } catch(e) { next(e instanceof ServiceError ? e : new ServiceError(404, 'Agent 尚未生成可显示的二维码，请在终端查看授权指引')); } });
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, ...health, ready: !service.activationPending && !service.updating,
-      state: service.activationPending ? 'checking' : service.updating ? 'switching' : 'ready' });
+    res.json({ ok: true, ...health, ready: true, state: 'ready' });
   });
   app.get('/api/tasks', (req, res, next) => { try {
     const limit = z.coerce.number().int().min(1).max(100).default(30).parse(req.query.limit);

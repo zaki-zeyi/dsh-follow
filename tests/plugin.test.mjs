@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { startRuntime } from '../server/runtime.mjs';
+import { dataIdentity, startRuntime } from '../server/runtime.mjs';
+import { newId, Store } from '../server/store.mjs';
 import { connectRuntime, apply } from '../plugin/index.mjs';
 
 function temp(t) { const dir = mkdtempSync(resolve(tmpdir(), 'dsh-research-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
@@ -41,29 +42,71 @@ test('插件卸载注销路由并关闭自身服务，初始化期间卸载也�
     const next = await connectRuntime({ dataDir, port: 0, mode: 'demo' }); await next.close();
   }
 });
-test('桌面自定义协议的更新写操作使用随机令牌验证', async t => {
-  const cleanups = [], routes = new Map();
-  const ctx = { effect(fn) { cleanups.push(fn()); }, webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } } };
-  const dataDir = mkdtempSync(resolve(tmpdir(), 'dsh-research-update-'));
-  t.after(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); rmSync(dataDir, { recursive: true, force: true }); });
-  await apply(ctx, { dataDir, port: 0, mode: 'demo' });
-  const route = routes.get('/industry-research/update');
-  const call = async (method, token) => {
-    let body;
-    const res = { statusCode: 200, setHeader() {}, end(value) { body = JSON.parse(value); } };
-    await route.handler({ method, url: '/industry-research/update?action=automatic&enabled=0',
-      headers: { origin: 'null', host: '127.0.0.1:1234', 'x-dsh-update-token': token } }, res);
-    return { status: res.statusCode, body };
-  };
-  const initial = await call('GET');
-  assert.equal(initial.status, 200);
-  assert.match(initial.body.actionToken, /^[a-f0-9]{64}$/);
-  assert.equal((await call('POST')).status, 403);
-  assert.equal((await call('POST', '0'.repeat(64))).status, 403);
-  const updated = await call('POST', initial.body.actionToken);
-  assert.equal(updated.status, 200);
-  assert.equal(updated.body.automatic, false);
-  assert.equal(updated.body.actionToken, initial.body.actionToken);
+test('DSH 直接启动已安装版本，忽略旧更新槽位并保留数据库与日志', async t => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const selection of ['active', 'pending']) await t.test(selection, async t => {
+    const cleanups = [], routes = new Map();
+    const ctx = {
+      effect(fn) { cleanups.push(fn()); },
+      webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } },
+      plugin() { assert.fail('The installed plugin must not mount a slot child'); },
+      get(key) { assert.notEqual(key, 'pluginManager'); },
+    };
+    const dataDir = mkdtempSync(resolve(tmpdir(), 'dsh-research-legacy-slot-'));
+    const cleanup = async () => { while (cleanups.length) await cleanups.pop()(); };
+    t.after(async () => { await cleanup(); rmSync(dataDir, { recursive: true, force: true }); });
+
+    const active = { kind: 'slot', version: '999.0.0', sha256: 'a'.repeat(64) };
+    const target = { kind: 'slot', version: '999.0.1', sha256: 'b'.repeat(64) };
+    const slots = JSON.stringify({ schema: 1, active, pending: selection === 'pending' ? { target, previous: active } : null });
+    const slotState = resolve(dataDir, 'updates', 'slots.json');
+    const loadedSlot = resolve(dataDir, 'updates', 'slot-imported');
+    const payload = `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(loadedSlot)}, 'unexpected slot import');\n`;
+    const slotPaths = [active, target].map(slot => resolve(dataDir, 'updates', 'slots', slot.sha256, 'package', 'plugin'));
+    for (const dir of slotPaths) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(resolve(dir, 'payload.mjs'), payload);
+    }
+    writeFileSync(slotState, slots);
+    const dbPath = resolve(dataDir, 'research.sqlite');
+    const seed = new Store(dbPath);
+    const id = newId(), direction = '旧数据库中的调研任务', draft = '保留的调研草稿';
+    const updateSetting = { automatic: true, pending: { version: target.version } };
+    try {
+      seed.save({ id, direction, draft, status: 'running', stage: 'research', createdAt: new Date().toISOString(),
+        publication: { target: 'demo', status: 'pending' }, runs: [{ status: 'running' }] });
+      seed.saveSetting('plugin-update', updateSetting);
+      seed.runtimeLog('feishu.registration.failed', { code: 'ETIMEDOUT' }, 'error');
+    } finally { seed.close(); }
+
+    await apply(ctx, { dataDir, mode: 'demo' });
+    assert.deepEqual([...routes.keys()], ['/industry-research/status', '/industry-research/theme.css', '/industry-research/session']);
+    let status;
+    routes.get('/industry-research/status').handler({}, { setHeader() {}, end(value) { status = JSON.parse(value); } });
+    assert.equal(status.state, 'ready');
+    assert.equal(status.version, version);
+    assert.equal(status.owned, true);
+    const health = await (await fetch(`${status.url}/api/health`)).json();
+    assert.deepEqual(health, { ok: true, application: 'industry-research', version,
+      dataIdentity: dataIdentity(dataDir), transport: 'json', ready: true, state: 'ready' });
+    const { task } = await (await fetch(`${status.url}/api/tasks/${id}`)).json();
+    assert.equal(task.direction, direction);
+    assert.equal(task.draft, draft);
+    assert.equal(task.status, 'interrupted', 'normal recovery runs before readiness');
+    const { items } = await (await fetch(`${status.url}/api/runtime-logs`)).json();
+    assert.ok(items.some(item => item.event === 'feishu.registration.failed' && item.details.code === 'ETIMEDOUT'));
+    for (const method of ['GET', 'POST']) {
+      assert.equal((await fetch(`${status.url}/api/plugin-update`, { method })).status, 404);
+    }
+
+    await cleanup();
+    assert.equal(readFileSync(slotState, 'utf8'), slots);
+    for (const dir of slotPaths) assert.equal(readFileSync(resolve(dir, 'payload.mjs'), 'utf8'), payload);
+    assert.throws(() => readFileSync(loadedSlot), { code: 'ENOENT' });
+    const persisted = new Store(dbPath);
+    try { assert.deepEqual(persisted.setting('plugin-update'), updateSetting); }
+    finally { persisted.close(); }
+  });
 });
 test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会话标识', () => {
   let loaded;
@@ -79,25 +122,13 @@ test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会
   assert.deepEqual(Object.keys(panel.children), ['industry-research.session']);
 });
 
-test('PRD6533 宿主 Git 更新入口保留新品牌，main 不为 npm 包提供更新入口', () => {
-  let loaded, state;
+test('插件客户端不向 DSH 插件详情页注入更新按钮、标记或面板', () => {
+  let loaded;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
-  const client = loaded.factory(() => ({
-    createElement(type, props, ...children) { return { type, props: props ?? {}, children }; },
-    useSyncExternalStore() { return state; },
-    useEffect() {},
-  }));
-  const slots = new Map();
-  client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { slots.set(options.name, component); } } });
-  state = {};
-  const render = slot => slots.get(slot)({ subject: { kind: 'bundle', pkg: { name: 'dsh-industry-research' } } }).type();
-  assert.equal(render('plugins.detail.actions').props['aria-label'], '信息追踪平台官方 Git 更新');
-  const section = render('plugins.detail.section');
-  assert.equal(section.props['aria-label'], '信息追踪平台更新服务');
-  assert.equal(section.children[0].children[0], '信息追踪平台更新');
-  for (const slot of ['plugins.detail.actions', 'plugins.detail.section']) {
-    assert.equal(slots.get(slot)({ subject: { kind: 'bundle', pkg: { name: '@advance-lion/dsh-industry-research' } } }), null);
-  }
+  const client = loaded.factory(() => ({ createElement() {} }));
+  const slots = [];
+  client.apply({ slots: { inject(_name, fn) { fn(); }, register(options) { slots.push(options.name); } } });
+  for (const name of ['plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section']) assert.ok(!slots.includes(name));
 });
 
 test('无端口配置安装后自动启动，不依赖开发项目目录或固定端口', async t => {
