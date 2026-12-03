@@ -44,27 +44,7 @@ function initialView() {
 }
 export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   const [config, setConfig] = useState(null), [binding, setBinding] = useState(null), [tab, setTab] = useState(initialView);
-  const currentTab = useRef(tab); currentTab.current = tab;
   const configRevision = useRef(0);
-  useEffect(() => {
-    let active = true, version;
-    const poll = async () => {
-      try {
-        const response = await fetch('/api/plugin-update', { cache: 'no-store' });
-        if (!response.ok || !active) return;
-        const value = await response.json();
-        if (!active || !value.installedVersion) return;
-        if (version && version !== value.installedVersion) {
-          const url = new URL(location.href); url.searchParams.set('view', currentTab.current);
-          window.history.replaceState(null, '', url.href); location.reload(); return;
-        }
-        version = value.installedVersion;
-      } catch {}
-    };
-    void poll();
-    const timer = setInterval(poll, 5000);
-    return () => { active = false; clearInterval(timer); };
-  }, []);
   const [companyCatalog, setCompanyCatalog] = useState(null);
   const catalogRevision = useRef(0);
   async function changeCompanyOption(name, method, includeDocuments = false) {

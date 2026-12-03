@@ -1,14 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { verifyRelease } from '../plugin/update-release.mjs';
+import { verifyRelease } from './release-validation.mjs';
 
 const name = 'dsh-industry-research';
 const repo = `zaki-zeyi/${name}`;
 const repository = `https://github.com/${repo}`;
 const stableTag = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
-const commit = /^[a-f0-9]{40}$/;
 
 export function createDshPluginIndex(release, manifestBytes, installerRef) {
   const version = stableTag.exec(release.tag_name)?.[1];
@@ -18,22 +16,13 @@ export function createDshPluginIndex(release, manifestBytes, installerRef) {
     throw new Error('The DSH index requires a published, immutable stable GitHub release');
   }
 
-  const digest = `sha256:${createHash('sha256').update(manifestBytes).digest('hex')}`;
-  if (!release.assets?.some(asset => asset.name === 'update-manifest.json' && asset.digest === digest)) {
-    throw new Error('The update manifest does not match the immutable release asset');
-  }
-  const manifest = JSON.parse(manifestBytes);
-  const installTag = `plugin-install-v${version}`;
-  if (manifest.schema !== 'dsh-industry-research/update/v1' || manifest.name !== name || manifest.version !== version ||
-      manifest.installTag !== installTag || !commit.test(manifest.installCommit ?? '') ||
-      installerRef.ref !== `refs/tags/${installTag}` || installerRef.object?.type !== 'commit' ||
+  const manifest = verifyRelease(release, manifestBytes);
+  if (installerRef.ref !== `refs/tags/${manifest.installTag}` || installerRef.object?.type !== 'commit' ||
       installerRef.object.sha !== manifest.installCommit) {
     throw new Error('The update manifest and published installer tag do not identify the same plugin version and commit');
   }
 
-  // Store only the public fields the updater verifies. This mirror remains
-  // readable from GitHub Raw when the anonymous REST API quota is exhausted.
-  verifyRelease(release, manifestBytes);
+  // Keep the verified public mirror for deployed legacy clients during migration. Native Discover uses plugins only.
   const verifiedRelease = { schema: 'dsh-industry-research/release-mirror/v1', manifest: manifestBytes.toString('utf8'),
     release: { tag_name: release.tag_name, target_commitish: release.target_commitish, immutable: release.immutable,
       draft: release.draft, prerelease: release.prerelease, published_at: release.published_at,
