@@ -703,6 +703,22 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
     await expect(link).toHaveAttribute('target','_blank');
   }
   await expect(history.getByRole('status')).toContainText('日期或文档链接无法核对');
+  const originalViewport = page.viewportSize();
+  for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+    await page.setViewportSize(viewport);
+    const first = cards.first();
+    await expect(first.getByRole('heading')).toHaveCSS('font-size', '15px');
+    await expect(first.getByRole('link')).toHaveCSS('font-size', '13px');
+    const layout = await first.evaluate(card => {
+      const box = card.getBoundingClientRect();
+      return { height:box.height, bottomGap:box.bottom-card.querySelector('a').getBoundingClientRect().bottom,
+        overflow:document.documentElement.scrollWidth>innerWidth };
+    });
+    expect(layout.height).toBeLessThan(140);
+    expect(layout.bottomGap).toBeGreaterThanOrEqual(12);
+    expect(layout.overflow).toBe(false);
+  }
+  await page.setViewportSize(originalViewport);
   await expect(page.locator('.topic-card,.topic-report-card')).toHaveCount(0);
   await expect(page.locator(`a[href="${daily.publication.url}"]`)).toHaveCount(0);
 
