@@ -1,39 +1,35 @@
-name: Publish verified plugin
+name: Publish verified npm test versions
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths-ignore:
-      - dsh-plugin-index.json
+    branches: [codex/npm-registry-test-20261204]
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: plugin-release
+  group: npm-registry-test-20261204
   cancel-in-progress: false
-  queue: max
+env:
+  DSH_NPM_PACKAGE_NAME: ${{ vars.DSH_NPM_PACKAGE_NAME || '@advance-lion/dsh-industry-research' }}
 jobs:
-  prepare:
-    if: github.ref == 'refs/heads/main'
+  pack:
+    if: github.ref == 'refs/heads/codex/npm-registry-test-20261204'
     runs-on: ubuntu-latest
-    outputs:
-      needed: ${{ steps.release.outputs.needed }}
-      sha: ${{ steps.release.outputs.sha }}
-      version: ${{ steps.release.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Verify version and pin the release source
-        id: release
-        run: node scripts/check-release-version.mjs
+          node-version: '24'
+      - run: gh release download v0.13.51 --repo "$GITHUB_REPOSITORY" --pattern 'dsh-industry-research-0.13.51.tgz' --pattern 'plugin-release.json' --dir artifacts/npm-test-base
+      - run: node scripts/pack-npm-registry-test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-test-packages
+          path: artifacts/npm-test/
+          if-no-files-found: error
   verify:
-    needs: prepare
-    if: needs.prepare.outputs.needed == 'true'
+    needs: pack
     strategy:
       fail-fast: false
       matrix:
@@ -41,117 +37,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npx playwright install chromium
-      - id: build
-        run: node scripts/ci-check.mjs build
-      - id: unit
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node scripts/ci-check.mjs test
-      - id: browser
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node scripts/ci-check.mjs test:e2e
-      - run: npm run plugin:pack
-      - run: npm run plugin:check-pack
-      - run: node scripts/release-acceptance.mjs
-      - name: Verify cold installation from the source branch
-        shell: bash
-        env:
-          GIT_SOURCE: github:${{ github.repository }}#${{ needs.prepare.outputs.sha }}
-        run: |
-          set -e
-          npm install --prefix "$RUNNER_TEMP/dsh-pnpm" pnpm@11.28.5 --ignore-scripts --no-audit --no-fund
-          node scripts/git-install-acceptance.mjs --pnpm-cli "$RUNNER_TEMP/dsh-pnpm/node_modules/pnpm/bin/pnpm.mjs" --source "$GIT_SOURCE"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify native DSH Discover and fixed-Git host updates
-        shell: bash
-        env:
-          DSH_CLI_PATH: ${{ runner.temp }}/dsh-cli/node_modules/@deepseek-ai/dsh/lib/bin.js
-        run: |
-          npm install --prefix "$RUNNER_TEMP/dsh-cli" @deepseek-ai/dsh@0.2.2-rc.5 --ignore-scripts --no-audit --no-fund
-          node scripts/native-update-acceptance.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: diagnostics-${{ matrix.os }}
-          path: |
-            artifacts/diagnostics
-            playwright-report
-            test-results
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.os }}
-          path: |
-            artifacts/*.tgz
-            artifacts/*desktop.zip
-            artifacts/*.sha256
-            artifacts/plugin-release.json
-          retention-days: 14
-  publish:
-    needs: [prepare, verify]
-    runs-on: windows-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
-          name: release-windows-latest
-          path: artifacts
-      - name: Publish exact verified directory and release assets
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $release = Get-Content artifacts/plugin-release.json | ConvertFrom-Json
-          if ($release.sourceCommit -ne '${{ needs.prepare.outputs.sha }}') { throw 'Artifact source differs from prepared commit' }
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($release.version -ne $version) { throw 'Artifact version mismatch' }
-          $notes = "docs/release-$version.md"
-          if (!(Test-Path -LiteralPath $notes)) { throw 'Release notes missing' }
-          $existingSource = gh release view "v$version" --repo '${{ github.repository }}' --json targetCommitish --jq .targetCommitish 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            if ($existingSource -ne $release.sourceCommit) { throw 'Version already published from different source' }
-            exit 0
-          }
-          Expand-Archive -LiteralPath "artifacts/$($release.zipFilename)" -DestinationPath artifacts
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          gh auth setup-git --hostname github.com
-          if ($LASTEXITCODE -ne 0) { throw 'Git credential setup failed' }
-          $published = node scripts/publish-git-plugin.mjs --output "$env:RUNNER_TEMP/plugin-release" --push | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'Release installation branch publication failed' }
-          node scripts/write-update-manifest.mjs $published.commit $published.installTag
-          if ($LASTEXITCODE -ne 0) { throw 'Update manifest publication failed' }
-          npm install --prefix "$env:RUNNER_TEMP/pnpm" pnpm@10.11.0 --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { throw 'pnpm installation failed' }
-          node scripts/git-install-acceptance.mjs --pnpm-cli "$env:RUNNER_TEMP/pnpm/node_modules/pnpm/bin/pnpm.cjs" --expected-version $version
-          if ($LASTEXITCODE -ne 0) { throw 'Public GitHub installation failed' }
-          gh release create "v$version" artifacts/*.tgz artifacts/*desktop.zip artifacts/*.sha256 artifacts/plugin-release.json artifacts/update-manifest.json --target '${{ needs.prepare.outputs.sha }}' --title "v$version" --notes-file $notes
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
-  index:
-    needs: [prepare, publish]
+          name: npm-test-packages
+          path: artifacts/npm-test
+      - run: node scripts/run-npm-registry-test.mjs verify
+  publish:
+    needs: verify
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node scripts/publish-dsh-plugin-index.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-test-packages
+          path: artifacts/npm-test
+      - run: node scripts/run-npm-registry-test.mjs publish
