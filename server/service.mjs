@@ -144,7 +144,10 @@ export class ResearchService {
     const t = this.require(id);
     try {
       if (stage === 'research') {
-        t.status = 'running'; t.stage = 'research'; t.error = null; t.mode = this.mode === 'native' && !t.nativeSession ? (t.mode ?? 'codex') : this.mode;
+        const dispatchingRetry = t.nativeSession && Boolean(t.runs.length || t.nativeSessionId) &&
+          Boolean(t.topicDigest || t.topic?.window || t.briefing?.kind === 'daily');
+        t.status = 'running'; t.stage = dispatchingRetry ? 'dispatch' : 'research'; t.error = null;
+        t.mode = this.mode === 'native' && !t.nativeSession ? (t.mode ?? 'codex') : this.mode;
         const run = { id: newId(), ...(t.cloudOnly ? { feishuApp: t.feishuApp ?? { mode: 'default' } } : {}), startedAt: new Date().toISOString(), sessionId: null, status: 'running' }; t.runs.push(run); this.save(t);
         if (t.briefing) { t.briefingLibrary = this.store.setting(briefingKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); }
         if (t.internal) { t.internalFolders = this.store.setting(internalFolderKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
@@ -170,6 +173,12 @@ export class ResearchService {
             this.topicDigest.assertSources(t);
             this.topicDigest.assertNativeIdle(priorTerminalId);
             this.topicDigest.assertNativeIdle(t.terminalId);
+          } : undefined,
+          onPromptAccepted: dispatchingRetry ? () => {
+            const latest = this.require(id);
+            if (latest.stage !== 'dispatch' || latest.status !== 'running' || latest.runs.at(-1)?.id !== run.id) return;
+            t.stage = latest.stage = 'research';
+            this.save(latest);
           } : undefined,
           emit: (type, data) => this.event(id, type, type === 'cli' ? { ...data, runId: run.id } : data),
           session: sessionId => { run.sessionId = sessionId; if (t.nativeSession) t.nativeSessionId = sessionId; this.save(t); },

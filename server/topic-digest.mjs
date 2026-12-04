@@ -40,10 +40,8 @@ const sourceIdentity = url => {
   const {origin, pathname} = new URL(url);
   return origin + pathname.replace(/\/$/, '');
 };
-function hasSourceLinks(content, links) {
-  // Feishu can reserialize attributes and add tracking parameters. Compare
-  // actual anchor targets, without conflating different tenants or doc types.
-  const found = new Set();
+function anchorTargets(content) {
+  const targets = [];
   const markup = content.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '');
   for (const [, attrs] of markup.matchAll(/<a(?=\s|\/?>)((?:"[^"]*"|'[^']*'|[^'"<>])*)>/g)) {
     for (const [, name, double, single] of attrs.matchAll(/(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
@@ -53,11 +51,44 @@ function hasSourceLinks(content, links) {
         const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
         return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
       });
-      const identity = sourceIdentity(href);
-      if (identity) found.add(identity);
+      targets.push(href);
     }
   }
+  return targets;
+}
+function hasSourceLinks(content, links) {
+  // Ignore tracking parameters on the original report links, while retaining
+  // the document type and tenant identity.
+  const found = new Set(anchorTargets(content).map(sourceIdentity).filter(Boolean));
   return links.every(link => found.has(sourceIdentity(link)));
+}
+
+function linkedBlockHash(text, targets) {
+  return textHash(JSON.stringify([canonical(text), targets.map(url => new URL(url).href)]));
+}
+
+function linkedReadbackHashes(texts) {
+  return Object.fromEntries(texts.flatMap(text => {
+    const targets = [];
+    // Feishu renders [label](URL) as an anchor with visible text [label].
+    const rendered = text.replace(/\[([^\[\]\n]+)\]\((https?:\/\/[^\s<>)]+)\)/g, (link, label, url) => {
+      if (!URL.canParse(url)) return link;
+      targets.push(url);
+      return '[' + label + ']';
+    });
+    return targets.length ? [[textHash(text), linkedBlockHash(rendered, targets)]] : [];
+  }));
+}
+
+function missingReadbackBlocks(content, expected, linked = {}) {
+  const blocks = [...content.matchAll(/<(h[1-6]|p)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g)].map(match => match[2]);
+  const present = new Set(blocks.map(block => textHash(plainXml(block))));
+  const rendered = new Set();
+  if (Object.keys(linked).length) for (const block of blocks) {
+    const urls = anchorTargets(block);
+    if (urls.length && urls.every(url => URL.canParse(url))) rendered.add(linkedBlockHash(plainXml(block), urls));
+  }
+  return expected.filter(hash => !present.has(hash) && !rendered.has(linked[hash]));
 }
 const deliveryFor = task => ({ notificationRecipient:task.notificationRecipient ?? task.feishuApp?.ownerOpenId,
   notificationApp:task.notificationApp ?? task.feishuApp });
@@ -215,10 +246,12 @@ export class TopicDigest {
     const day = this.days(scope)[date];
     // Retain the user's request until every source is ready. This survives a
     // restart and never claims a second task or replaces a published digest.
+    const task = day.taskId && this.store.get(day.taskId);
+    const delivery = day.url ? 'notification' : day.intent || task?.queuedSave ? 'archive' : null;
     const ready = day.url || day.intent || this.readyTasks(scope, date, this.roster(scope, date, day));
     this.save(scope, date, { retryRequested:true, retryAt:undefined, modelRetryAt:undefined });
     void this.tick();
-    return ready ? 'submitted' : 'waiting';
+    return ready ? delivery ?? 'submitted' : 'waiting';
   }
 
   canCreate(scope, archived) {
@@ -435,9 +468,13 @@ export class TopicDigest {
     const details = task ? {taskId:task.id,prompt:task.prompt} : {};
     if (day.sent) return {date, ...details, status:'sent'};
     const ready = day.url || day.intent || this.readyTasks(scope, date, this.roster(scope, date, day));
-    const status = day.retryRequested ? (ready ? 'retrying' : 'waiting') :
-      day.retryAt || day.modelRetryAt ? 'retrying' : task && task.status !== 'ready' ? task.status : ready ? 'queued' : 'waiting';
-    return {date, ...details, status};
+    let status;
+    if (day.url) status = day.retryAt ? 'notification_failed' : 'notifying';
+    else if (!ready && (day.retryRequested || task?.queuedSave)) status = 'waiting';
+    else if (day.intent || task?.queuedSave) status = day.retryAt ? 'archive_failed' : 'archiving';
+    else if (day.retryRequested || task?.stage === 'dispatch' && task.status === 'running') status = 'retry_queued';
+    else status = day.retryAt || day.modelRetryAt ? 'retrying' : task && task.status !== 'ready' ? task.status : ready ? 'queued' : 'waiting';
+    return {date, ...details, status, ...(status === 'archive_failed' && day.deliveryIssue ? { deliveryIssue:day.deliveryIssue } : {})};
   }
 
   remoteVisible(scope, digest) {
@@ -534,11 +571,11 @@ export class TopicDigest {
         if (task.status === 'failed') this.retrySession(scope, date, day, task);
         continue;
       }
-      if (task?.status === 'interrupted') continue;
+      if (task?.status === 'interrupted' && !url && !day.intent) continue;
       this.publishing = key;
       try {
         if (!url && day.intent) {
-          url = await this.reconcileCreated(context, date, day.intent);
+          url = await this.reconcileCreated(context, date, day.intent, task);
           this.save(scope, date, { url, destination, creating:undefined, intent:undefined });
         }
         if (!url) {
@@ -568,10 +605,12 @@ export class TopicDigest {
         }
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
         await this.notify(context, date, url, destination);
-        this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined });
+        this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {
         const attempt = (day.attempt ?? 0) + 1;
-        this.save(scope, date, { attempt, retryAt: this.now() + Math.min(delay * 2 ** Math.min(attempt - 1, 5), 300_000) });
+        const deliveryIssue = error.code === 'DIGEST_READBACK_INCOMPLETE' ? '飞书文档已创建，摘要或原文链接未通过读回校验。'
+          : error.code === 'DIGEST_CREATE_UNCONFIRMED' ? '上次创建结果尚未确认，正在核对原归档。' : undefined;
+        this.save(scope, date, { attempt, deliveryIssue, retryAt: this.now() + Math.min(delay * 2 ** Math.min(attempt - 1, 5), 300_000) });
         this.store.runtimeLog('topic.digest.retry', { phase: url ? 'notification' : 'publication',
           code: error.code ?? 'DIGEST_DELIVERY_FAILED', attempt }, 'warn');
       } finally { this.publishing = null; }
@@ -679,7 +718,7 @@ export class TopicDigest {
       await this.requireSourceOwner(context, tasks);
       const expected = this.verifyRoster(scope, date, tasks);
       const intent = { folder, destination:deliveryFor(tasks[0]), links:sections.map(section => section.source),
-        hashes:texts.map(textHash) };
+        hashes:texts.map(textHash), linkedHashes:linkedReadbackHashes(texts) };
       this.save(scope, date, { expected, creating:true, intent });
       try { url = await this.documents.create(app, folder, title, content); }
       catch (error) {
@@ -692,8 +731,8 @@ export class TopicDigest {
     }
     this.assertCurrent(scope);
     const { content } = await this.documents.read(app, url);
-    const body = plainXml(content).replace(/\s+/g, ' ');
-    if (!texts.every(line => body.includes(canonical(line))) || !hasSourceLinks(content, sections.map(({source}) => source))) {
+    if (missingReadbackBlocks(content, texts.map(textHash), linkedReadbackHashes(texts)).length ||
+        !hasSourceLinks(content, sections.map(({source}) => source))) {
       throw Object.assign(new Error('汇总日报尚未核对到所有摘要和原文链接'), { code: 'DIGEST_READBACK_INCOMPLETE' });
     }
     await this.requireSourceOwner(context, tasks);
@@ -702,16 +741,22 @@ export class TopicDigest {
     return { url, reused:false };
   }
 
-  async reconcileCreated(context, date, intent) {
+  async reconcileCreated(context, date, intent, task) {
     const {app,scope} = context;
     await this.requireSourceOwner(context, [intent.destination]);
     let {url} = intent;
     if (!url) url = uniqueDigestDocument(await this.documents.files(app, intent.folder), date);
     if (!url) throw Object.assign(new Error('上次创建尚未确认，继续核对'), { code:'DIGEST_CREATE_UNCONFIRMED' });
     const {content} = await this.documents.read(app, url);
-    const hashes = new Set([...content.matchAll(/<(h[1-6]|p)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g)]
-      .map(match => textHash(plainXml(match[2]))));
-    if (!intent.hashes.every(hash => hashes.has(hash)) || !hasSourceLinks(content, intent.links)) {
+    let missing = missingReadbackBlocks(content, intent.hashes, intent.linkedHashes);
+    if (missing.length && !intent.linkedHashes && task?.queuedSave) {
+      // Old intents stored only raw text hashes. Recover equivalent
+      // rich-text signatures from the original, integrity-checked draft.
+      const lines = reportLines(this.validateSubmission(await this.service.queuedSaves.readDraft(task), task).report);
+      const texts = task.topicDigest.readable ? [lines[0], ...lines.slice(1).map(line => '一句话要点：' + line)] : lines;
+      missing = missingReadbackBlocks(content, missing, linkedReadbackHashes(texts));
+    }
+    if (missing.length || !hasSourceLinks(content, intent.links)) {
       throw Object.assign(new Error('汇总日报尚未核对到所有摘要和原文链接'), { code:'DIGEST_READBACK_INCOMPLETE' });
     }
     this.assertCurrent(scope);

@@ -533,7 +533,7 @@ test('PRD6264 同日存档文档与失败任务状态同时可见，仍可打开
   await expect(page.getByRole('region', {name:'DSH 原生会话'})).toBeVisible();
 });
 
-test('PRD6264 / PRD6282 仅汇总失败可从顶部重试，重试中可以打开本期原生会话', async ({page}) => {
+test('仅汇总失败可从顶部重试，等待宿主接收时可打开本期原生会话', async ({page}) => {
   const scope = (await (await page.request.get('/api/config')).json()).topicScope;
   const date = '2026-01-02', previousDate = '2026-01-01', taskId = '62640000-0000-4000-8000-000000000003';
   const url = 'https://example.feishu.cn/docx/CompletedDigest', previousUrl = 'https://example.feishu.cn/docx/PreviousDigest';
@@ -550,7 +550,7 @@ test('PRD6264 / PRD6282 仅汇总失败可从顶部重试，重试中可以打�
     items:[], digestDate:date, digestPrompt:digestDefaultPrompt, digestRetryable:status === 'failed',
     digest:status === 'sent' ? {date,url} : {date:previousDate,url:previousUrl},
     digestArchivedTaskId:status === 'sent' ? taskId : archivedTaskId,
-    digestGeneration:status === 'retrying' ? {status,taskId} : {date,status,taskId}, syncedAt:new Date().toISOString(),
+    digestGeneration:{date,status,taskId}, syncedAt:new Date().toISOString(),
   }}));
   await page.route('**/api/tasks/'+taskId, route => route.fulfill({json:{task}}));
   await page.route('**/api/tasks/'+archivedTaskId, route => {
@@ -559,7 +559,7 @@ test('PRD6264 / PRD6282 仅汇总失败可从顶部重试，重试中可以打�
   });
   await page.route('**/api/topics/retry-failed-dailies', route => {
     expect(route.request().postDataJSON()).toEqual({scope});
-    status = 'queued';
+    status = 'retry_queued';
     return route.fulfill({status:202,json:{accepted:0,rejected:[],digestRetry:'submitted'}});
   });
   await page.goto('/');
@@ -574,16 +574,13 @@ test('PRD6264 / PRD6282 仅汇总失败可从顶部重试，重试中可以打�
   await expect(retry).toBeEnabled();
   const listUrl = page.url();
   await retry.click();
-  await expect(page.locator('.topic-batch-result').getByRole('status')).toHaveText('已提交日报汇总重试。');
-  await expect(taskStatus).toContainText('排队中');
+  await expect(page.locator('.topic-batch-result').getByRole('status')).toHaveText('汇总重试已排队，将向日报汇总的 AI 会话发送 Prompt。');
+  await expect(taskStatus).toContainText('等待发送 Prompt');
   await expect(retry).toBeDisabled();
   await expect(link).toHaveAttribute('href',previousUrl);
   await expect(page).toHaveURL(listUrl);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  status = 'retrying';
-  await page.getByRole('button', {name:'刷新',exact:true}).click();
   await expect(taskStatus).toContainText('本期任务 · '+date);
-  await expect(taskStatus).toContainText('重试中');
   await expect(link).toHaveAttribute('href',previousUrl);
   await expect(page).toHaveURL(listUrl);
   await card.getByRole('button',{name:'AI 会话详情',exact:true}).click();
