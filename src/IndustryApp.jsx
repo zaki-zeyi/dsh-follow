@@ -224,7 +224,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     if (next === 'library') enterLibrary();
     if (next === 'analysis') enterAnalysis();
   }
-  const pageIntro = tab === 'library' ? '让分散的信息，成为持续积累的洞察。' : tab === 'analysis' ? '从全量信息中提取证据，比较相同点、差异点与竞争优势。' : '每一次调研都有迹可循，随时回到原生会话继续探索。';
+  const pageIntro = tab === 'library' ? '追踪公司最新信息，自动聚合总库，长期沉淀信息库。' : tab === 'analysis' ? '定制比较方式，对比公司差距' : '每一次调研都有迹可循，随时回到原生会话继续探索。';
   const primaryLabel = tab === 'analysis' ? '新建友商分析' : START_COMPANY_TRACKING;
   const primaryDisabled = tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
@@ -246,7 +246,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
           </li>
         </ul>
       </nav>
-      <div className="industry-side-bottom"><span className="live-dot"/>一个公司，一份持续生长的研究<small>DSH · Industry Research</small></div>
+      <div className="industry-side-bottom"><span className="live-dot"/>定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。<small>DSH · Industry Research</small></div>
     </aside>
     <main className="industry-main"><header className="industry-top"><span>信息追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => setModal('root')}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">所选应用已保留，但个人授权尚未完成。{binding.operation.error}</div>}

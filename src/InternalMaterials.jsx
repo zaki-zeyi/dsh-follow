@@ -88,7 +88,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
   return <section className="industry-content">
     <p className="industry-eyebrow">RESEARCH MATERIALS / 03</p>
     <div className="industry-heading">
-      <div><h1>其他资料</h1><p>导入已有报告、录音和会议纪要，将提到的公司信息合并到「全量信息」对应的公司资料。</p></div>
+      <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
     <StorageOverview pathLabel={isDefaultMaterialDirectory(configuredDirectory)?'默认存储位置':'存储位置'} path={'飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
