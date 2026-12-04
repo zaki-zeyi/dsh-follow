@@ -35,6 +35,30 @@ const reportLines = (report = '') => report.split(/\r?\n/).map(line => line.trim
 const sourceList = tasks => tasks.map(task => ({ title: task.topic.question, url: task.publication.url }));
 const canonical = value => value.replace(/\s+/g, ' ').trim();
 const textHash = value => createHash('sha256').update(canonical(value)).digest('hex');
+const sourceIdentity = url => {
+  if (!documentToken(url)) return;
+  const {origin, pathname} = new URL(url);
+  return origin + pathname.replace(/\/$/, '');
+};
+function hasSourceLinks(content, links) {
+  // Feishu can reserialize attributes and add tracking parameters. Compare
+  // actual anchor targets, without conflating different tenants or doc types.
+  const found = new Set();
+  const markup = content.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+  for (const [, attrs] of markup.matchAll(/<a(?=\s|\/?>)((?:"[^"]*"|'[^']*'|[^'"<>])*)>/g)) {
+    for (const [, name, double, single] of attrs.matchAll(/(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      if (name !== 'href') continue;
+      const href = (double ?? single).replace(/&(?:#(\d+)|#x([\da-fA-F]+)|amp|lt|gt|quot|apos);/g, (entity, decimal, hex) => {
+        if (!decimal && !hex) return plainXml(entity);
+        const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+      });
+      const identity = sourceIdentity(href);
+      if (identity) found.add(identity);
+    }
+  }
+  return links.every(link => found.has(sourceIdentity(link)));
+}
 const deliveryFor = task => ({ notificationRecipient:task.notificationRecipient ?? task.feishuApp?.ownerOpenId,
   notificationApp:task.notificationApp ?? task.feishuApp });
 
@@ -180,6 +204,7 @@ export class TopicDigest {
     const key = scope + ':' + date;
     if (!day || day.sent || day.retryRequested || this.starting.has(key) || this.publishing === key) return false;
     const task = day.taskId && this.store.get(day.taskId);
+    if (task && !day.url && !day.intent && !task.queuedSave && this.modelBusy(task)) return false;
     return Boolean(day.retryAt || ['failed', 'interrupted'].includes(task?.status));
   }
 
@@ -286,14 +311,11 @@ export class TopicDigest {
       let task;
       if (prior) {
         if (!['failed', 'interrupted'].includes(prior.status) || this.service.active.has(prior.id)) throw new ServiceError(409, '汇总会话正在处理，请稍后再试');
-        // Reuse the existing task and its native session, but never replace a
-        // draft already committed for publication by this same session.
-        if (!prior.queuedSave) {
-          if (prompt !== undefined) {
-            prior.prompt = prompt;
-            delete prior.topicDigest.readable;
-          }
-          prior.topicDigest.sources = sourceList(tasks);
+        // Never replace a draft already committed for publication.
+        if (!prior.queuedSave && prompt !== undefined) {
+          this.prepareResearchRetry(prior);
+          prior.prompt = prompt;
+          delete prior.topicDigest.readable;
           this.store.save(prior);
         }
         task = this.service.retry(prior.id, 'research');
@@ -331,6 +353,30 @@ export class TopicDigest {
     this.assertCurrent(scope);
     const url = uniqueDigestDocument(candidates, date);
     return url && { url, legacy:legacyUrls.has(url) };
+  }
+
+  nativeTurnActive(terminalId) {
+    const meta = terminalId && this.store.terminal(terminalId);
+    return meta?.agent === 'dsh-native' && meta.activity === 'working';
+  }
+
+  modelBusy(task) {
+    return this.service.active.has(task.id) || this.nativeTurnActive(task.terminalId);
+  }
+
+  assertNativeIdle(terminalId) {
+    if (this.nativeTurnActive(terminalId)) throw new ServiceError(409, '汇总会话正在处理，请等待本轮结束后重试');
+  }
+
+  prepareResearchRetry(task) {
+    this.assertTask(task);
+    if (!['failed', 'interrupted'].includes(task.status)) return;
+    this.assertNativeIdle(task.terminalId);
+    const {scope,date} = task.topicDigest, day = this.days(scope)[date];
+    if (day.intent || day.creating) throw new ServiceError(409, '汇总文档正在核对，不会重新发送 Prompt');
+    const tasks = this.readyTasks(scope, date, this.roster(scope, date, day));
+    if (!tasks) throw new ServiceError(409, '当天日报尚未全部完成，请等日报补齐后再重试');
+    task.topicDigest.sources = sourceList(tasks);
   }
 
   assertSources(task) {
@@ -467,14 +513,8 @@ export class TopicDigest {
           if (task && !day.url && ['failed', 'interrupted'].includes(task.status)) {
             await this.requireSourceOwner(context, [...tasks, task]);
             const current = this.store.get(task.id);
-            if (['failed', 'interrupted'].includes(current.status)) {
-              if (!current.queuedSave) {
-                current.topicDigest.sources = sourceList(tasks);
-                this.assertSources(current);
-                this.store.save(current);
-              }
-              task = this.service.retry(current.id, 'research');
-            } else task = current;
+            task = ['failed', 'interrupted'].includes(current.status) && (current.queuedSave || !day.intent)
+              ? this.service.retry(current.id, 'research') : current;
           }
           this.save(scope, date, { retryRequested:undefined, retryAt:undefined, modelRetries:0, modelRetryAt:undefined });
         } catch (error) {
@@ -485,13 +525,13 @@ export class TopicDigest {
       }
       const destination = snapshot ?? deliveryFor(tasks[0]);
       let url = day.url;
-      if (!task && !url && !day.creating && this.service.nativeSessions && this.service.queuedSaves) {
+      if (!task && !url && !day.intent && !day.creating && this.service.nativeSessions && this.service.queuedSaves) {
         try { await this.startSession(scope, undefined, null, { date, automatic:true }); }
         catch { /* startSession records preflight errors for the card and worker. */ }
         continue;
       }
-      if (task && !url && !task.queuedSave) {
-        if (task.status === 'failed') this.retrySession(scope, date, day, task, tasks);
+      if (task && !url && !day.intent && !task.queuedSave) {
+        if (task.status === 'failed') this.retrySession(scope, date, day, task);
         continue;
       }
       if (task?.status === 'interrupted') continue;
@@ -538,15 +578,13 @@ export class TopicDigest {
     }
   }
 
-  retrySession(scope, date, day, task, sources) {
-    if (this.service.active.has(task.id) || (day.modelRetries ?? 0) >= retryLimit) return;
+  retrySession(scope, date, day, task) {
+    if (this.modelBusy(task) || day.creating || (day.modelRetries ?? 0) >= retryLimit) return;
     if (!day.modelRetryAt) {
       this.save(scope, date, { modelRetryAt:this.now() + delay * 2 ** (day.modelRetries ?? 0) });
       return;
     }
     if (day.modelRetryAt > this.now()) return;
-    task.topicDigest.sources = sourceList(sources);
-    this.store.save(task);
     this.service.retry(task.id, 'research');
     this.save(scope, date, { modelRetries:(day.modelRetries ?? 0) + 1, modelRetryAt:undefined });
   }
@@ -655,8 +693,7 @@ export class TopicDigest {
     this.assertCurrent(scope);
     const { content } = await this.documents.read(app, url);
     const body = plainXml(content).replace(/\s+/g, ' ');
-    if (!texts.every(line => body.includes(canonical(line))) ||
-      !sections.every(({source}) => content.includes(`href="${escapeXml(source)}"`))) {
+    if (!texts.every(line => body.includes(canonical(line))) || !hasSourceLinks(content, sections.map(({source}) => source))) {
       throw Object.assign(new Error('汇总日报尚未核对到所有摘要和原文链接'), { code: 'DIGEST_READBACK_INCOMPLETE' });
     }
     await this.requireSourceOwner(context, tasks);
@@ -674,7 +711,7 @@ export class TopicDigest {
     const {content} = await this.documents.read(app, url);
     const hashes = new Set([...content.matchAll(/<(h[1-6]|p)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g)]
       .map(match => textHash(plainXml(match[2]))));
-    if (!intent.hashes.every(hash => hashes.has(hash)) || !intent.links.every(link => content.includes(`href="${escapeXml(link)}"`))) {
+    if (!intent.hashes.every(hash => hashes.has(hash)) || !hasSourceLinks(content, intent.links)) {
       throw Object.assign(new Error('汇总日报尚未核对到所有摘要和原文链接'), { code:'DIGEST_READBACK_INCOMPLETE' });
     }
     this.assertCurrent(scope);

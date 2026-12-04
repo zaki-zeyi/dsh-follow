@@ -283,6 +283,7 @@ function useOptionMutation(lock, setError) {
 
 function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated }) {
  const [companyOptions, setCompanyOptions] = useState([]), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState([]), [dimensions, setDimensions] = useState([]), [prompt, setPrompt] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+ const [requirements, setRequirements] = useState('');
  const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
  const [saving, mutate] = useOptionMutation(lock, setError);
  useEffect(() => {
@@ -299,7 +300,8 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
  const documented = new Set(companies.map(c => c.name));
  const unavailable = new Set(companyOptions.filter(name => !documented.has(name)));
  const selectedCompanies = selection.filter(name => documented.has(name) && companyOptions.includes(name));
- const generated = analysisDefaultPrompt(selectedCompanies, dimensions);
+ const extra = requirements.trim();
+ const generated = analysisDefaultPrompt(selectedCompanies, dimensions, extra);
  const change = setter => value => { setter(value); setPrompt(null); };
  const removeCompany = name => mutate(async () => {
    setCompanyOptions(await onCompanyOptionChange(name, 'DELETE', true));
@@ -314,7 +316,14 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
  });
  const editingDisabled = busy || saving;
  const canSubmit = !editingDisabled && prefs && selectedCompanies.length >= 2 && selectedCompanies.length <= 60 && dimensions.length > 0 && dimensions.length <= 60;
- async function submit(e) { e.preventDefault(); if (lock.current || !canSubmit) return; lock.current = true; setBusy(true); setError(''); try { const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, prompt: prompt ?? generated }) }); onCreated(task); } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); } }
+ async function submit(e) {
+   e.preventDefault(); if (lock.current || !canSubmit) return;
+   lock.current = true; setBusy(true); setError('');
+   try {
+     const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, prompt: prompt ?? generated, ...(extra ? { requirements: extra } : {}) }) });
+     onCreated(task);
+   } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); }
+ }
  return <div className="industry-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !lock.current) onClose(); }}>
    <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="analysis-modal-title">
      <header><span><GitCompare size={18}/> 友商对比</span><button disabled={editingDisabled} aria-label="关闭友商分析配置" onClick={onClose}><X size={20}/></button></header>
@@ -322,6 +331,7 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
      <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs} className="industry-form-fields">
        <ChoiceGroup title="调研公司" values={companyOptions} unavailable={unavailable} selected={selectedCompanies} onChange={change(setSelectedCompanies)} onRemove={removeCompany}/>
        {prefs && <ChoiceGroup title="对比维度" values={prefs.dimensions} selected={dimensions} onChange={change(setDimensions)} onAdd={v => changeDimension(v, 'POST')} onRemove={v => changeDimension(v, 'DELETE')}/>}
+       <label className="industry-field">其他要求 <small>选填</small><textarea maxLength={2000} placeholder="如：使用框图对比公司营收增长趋势" value={requirements} onChange={e => change(setRequirements)(e.target.value)}/></label>
        <label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt ?? generated} onChange={e => setPrompt(e.target.value)}/></label>
      </fieldset>{error && <p role="alert" className="industry-error">{error}</p>}
      <footer><span>{selectedCompanies.length} 家公司 · {dimensions.length} 个对比维度</span><button className="primary" disabled={!canSubmit}>{busy ? <LoaderCircle className="spin" size={16}/> : <GitCompare size={16}/>}启动</button></footer></form>

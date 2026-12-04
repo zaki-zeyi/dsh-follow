@@ -7,12 +7,14 @@ import { startRuntime } from '../server/runtime.mjs';
 import { analysisInputSchema, analysisKey, analysisLibrary, analysisTaskCards, analysisTaskInput, mergeAnalysisDelivery, parseAnalysisManifest, refreshAnalysisLibrary } from '../server/analysis.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { analysisReportSchema } from '../server/agent-delivery.mjs';
+import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { libraryKey } from '../server/industry.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
 
 const url = name => `https://example.feishu.cn/docx/${name}`;
 const input = { companies: ['后摩智能', '光羽芯辰'], dimensions: ['主营业务及产品', '技术路线'] };
+const requirements = '使用框图对比公司营收增长趋势';
 const sourceCompany = name => ({ name, url: url(name === '后摩智能' ? 'HoumoSource' : 'OtherSource'), updatedAt: '2026-11-03T12:00:00+08:00', dimensions: ['主营业务及产品', '技术路线'], conflicts: 0, added: 3 });
 
 async function setup({ omitReport = false, reportCompanies } = {}) {
@@ -69,12 +71,35 @@ test('AC-AN-01 友商分析默认Prompt、去重、至少两家公司与对比�
   assert.throws(() => analysisInputSchema.parse({ companies: ['后摩智能', '光羽芯辰'], dimensions: [] }), /至少选择一项/);
 });
 
+test('友商分析其他要求选填、进入默认 Prompt，但不覆盖手动 Prompt', () => {
+  const original = analysisTaskInput(input);
+  assert.deepEqual(original.analysis, input);
+  assert.deepEqual(analysisTaskInput({ ...input, requirements: ' \n\t ' }), original);
+  assert.throws(() => analysisTaskInput({ ...input, requirements: '字'.repeat(2001) }), /2000/);
+
+  const withRequirements = analysisTaskInput({ ...input, requirements: ` ${requirements} ` });
+  assert.equal(withRequirements.analysis.requirements, requirements);
+  assert.match(withRequirements.prompt, /其他要求：使用框图对比公司营收增长趋势/);
+  const queued = queuedSavePrompt(withRequirements, { queuedSavePath: 'save.mjs', queuedSaveConfig: 'save.json' });
+  assert.ok(queued.startsWith(`${withRequirements.prompt}\n\n`));
+
+  const custom = '请按我手动编辑的方式呈现分析结果。';
+  assert.equal(analysisTaskInput({ ...input, requirements, prompt: custom }).prompt, custom);
+});
+
 test('AC-AN-02 只使用全量信息来源，生成报告元信息并复用友商分析目录', async () => {
   const f = await setup();
   try {
-    const a = await f.service.createAuthorized(analysisTaskInput(input));
+    const response = await fetch(`${f.url}/api/analysis/tasks`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...input, requirements }),
+    });
+    assert.equal(response.status, 202);
+    const a = await response.json();
     await until(() => f.service.require(a.id).status === 'ready');
     const task = f.service.require(a.id);
+    assert.equal(task.analysis.requirements, requirements);
+    assert.equal(task.prompt, analysisDefaultPrompt(input.companies, input.dimensions, requirements));
+    assert.ok(f.prompts[0].includes(`${task.prompt}\n\n以下 JSON 是用户配置`));
     assert.equal(task.report, null);
     assert.match(task.analysisReport.url, /\/docx\/AnalysisReport/);
     assert.equal(task.analysisReport.taskId, a.id);

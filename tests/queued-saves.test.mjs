@@ -227,6 +227,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       if (prompts.length < 4) host.emit(request.sessionId, 'turn/end', {kind:'error'});
       else {
         assert.deepEqual(await runClient(meta, {report:'按编辑后的要求输出综合观察。'}), {accepted:true});
+        assert.deepEqual(await runClient(meta, {report:'按编辑后的要求输出综合观察。'}), {accepted:true});
         host.emit(request.sessionId, 'turn/end', {kind:'completed'});
       }
       return {accepted:true};
@@ -243,16 +244,39 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.equal(prompts[0].id, prompts[1].id);
     assert.ok(prompts[1].text.startsWith(prompt));
     assert.equal((await card()).digestRetryable,true);
-    const immediate = await retry();
-    assert.equal(immediate.status,202);
-    assert.deepEqual(await immediate.json(), {accepted:0,rejected:[],digestRetry:'submitted'});
-    await until(() => prompts.length === 3 && store.get(failed.id)?.status === 'failed' && !service.active.has(failed.id));
+    // AI 会话详情 → 重试任务 uses the generic task API. A source can be
+    // replaced between turns; update its snapshot before dispatching the retry.
+    const retryTask = () => fetch(`${runtime.url}/api/tasks/${failed.id}/retry`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({stage:'research'}),
+    });
+    fixture.seed('updatedSourceReport', '更新后的源日报', 'topic-daily-folder', '## 摘要\n已核对替换后的日报摘要。');
+    store.save({...task,publication:{status:'published',url:url('updatedSourceReport')}});
+    assert.equal((await retryTask()).status,202);
+    const retried = await until(() => {
+      const current = store.get(failed.id);
+      return current.status === 'failed' && current.runs.length === 3 && !service.active.has(failed.id) && current;
+    });
+    assert.equal(retried.nativeSessionId, failed.nativeSessionId);
+    assert.equal(prompts.length,3, 'a successful task retry must dispatch to the host');
     assert.equal(prompts[0].id,prompts[2].id);
+    assert.ok(prompts[2].text.startsWith(prompt));
+    assert.match(prompts[2].text, /\/docx\/updatedSourceReport/);
+
+    store.saveSetting('feishu', {...root,folderToken:'otherRoot'});
+    assert.equal((await retryTask()).status,409);
+    store.saveSetting('feishu', root);
+    host.emit(failed.nativeSessionId, 'turn/start'); // A turn started directly in the host.
+    try {
+      assert.equal((await retryTask()).status,409);
+      assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:null});
+      assert.equal(prompts.length,3);
+    } finally { host.emit(failed.nativeSessionId, 'turn/end', {kind:'error'}); }
     // Simulate a source going back to failed before the next batch retry.
     // Keep the real retry queue but gate execution so this test controls publication.
     const drain = service.drain;
     service.drain = () => {};
     store.save({ ...task, status:'failed', runs:[] });
+    assert.equal((await retryTask()).status,409); // The digest must wait for the source.
     const response = await retry();
     assert.equal(response.status, 202);
     assert.deepEqual(await response.json(), {accepted:1,rejected:[],digestRetry:'waiting'});
@@ -274,7 +298,31 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.deepEqual((await card()).digestGeneration,{date:day,status:'retrying',taskId:failed.id,prompt});
     assert.equal(notices.length,0);
     fixture.docs.delete(url('legacyTotal')); // Simulates the folder owner resolving the genuine conflict.
-    now += 16_000;
+    const priorArchive = {date:'2026-11-25',url:url('priorDigest')};
+    digest.save(scope, priorArchive.date, {url:priorArchive.url,sent:true});
+    fixture.afterCreate(async doc => {
+      if (doc.folder !== 'digest-folder') return;
+      // Feishu created the document, but the first XML readback is incomplete.
+      doc.originalContent = doc.content;
+      doc.content = doc.content.replace(/<a [^>]+>/g, '<a>');
+    });
+    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'submitted'});
+    await until(async () => {
+      await digest.tick();
+      return store.runtimeLogs({limit:30}).some(row => row.event === 'topic.digest.retry' && row.details.code === 'DIGEST_READBACK_INCOMPLETE');
+    });
+    fixture.afterCreate(async () => {});
+    const [[pendingUrl, pendingDoc]] = [...fixture.docs].filter(([,entry]) => entry.folder === 'digest-folder' && entry.title.startsWith('汇总日报 · '));
+    assert.ok(store.get(failed.id).queuedSave);
+    assert.deepEqual(digest.latest(scope), priorArchive);
+    assert.equal(digest.remoteVisible(scope, {date:day,url:pendingUrl}), null);
+    assert.equal(notices.length, 0);
+    // A readback may spell the same source link differently. Retry delivery,
+    // even if that day's source report is no longer locally marked ready.
+    pendingDoc.content = pendingDoc.originalContent.replace('href="https://example.feishu.cn/docx/sourceReport"',
+      "id='citation' href = 'https&#58;//example.feishu.cn/docx/sourceReport/?from=doc&amp;view=full#citation'");
+    store.save({...task,status:'interrupted'});
+    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'submitted'});
     const finished = await until(async () => {
       await digest.tick();
       return digest.manualStatus(scope)?.status === 'sent' && store.get(failed.id);
@@ -288,7 +336,8 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.equal(fixture.docs.get(url('archiveNotes')).content,'<p>现有文档，必须保留</p>');
     assert.match(doc.content,/按编辑后的要求输出综合观察/);
     assert.match(doc.content,/测试原日报的完整摘要/);
-    assert.match(doc.content,/href="https:\/\/example\.feishu\.cn\/docx\/sourceReport"/);
+    assert.match(doc.originalContent,/href="https:\/\/example\.feishu\.cn\/docx\/sourceReport"/);
+    assert.equal(digestUrl,pendingUrl);
     assert.equal(finished.publication.url,digestUrl);
     assert.equal(notices.length, 1);
     assert.equal((await generate('当天汇总已存在，不应创建另一份文档。')).status, 409);

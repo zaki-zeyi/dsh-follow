@@ -18,7 +18,7 @@ process.stdout.write(run(['run', 'build']));
 const stage = resolve(root, 'artifacts/package-stage');
 rmSync(stage, { recursive: true, force: true }); mkdirSync(stage, { recursive: true });
 try {
-  for (const path of ['server', 'plugin', 'dist', 'scripts/prepare-pty.mjs', 'scripts/terminal-turn-notify.mjs', 'scripts/repair-legacy-schedule-reference.mjs']) cpSync(resolve(root, path), resolve(stage, path), { recursive: true });
+  for (const path of ['server', 'plugin', 'dist', 'locale', 'scripts/prepare-pty.mjs', 'scripts/terminal-turn-notify.mjs', 'scripts/repair-legacy-schedule-reference.mjs']) cpSync(resolve(root, path), resolve(stage, path), { recursive: true });
   cpSync(resolve(root, 'docs'), resolve(stage, 'docs'), { recursive: true, filter: path => !path.includes('/screenshots') });
   cpSync(resolve(root, 'docs/plugin-install.md'), resolve(stage, 'README.md'));
   const source = JSON.parse(readFileSync(resolve(root, 'package.json')));
@@ -50,7 +50,7 @@ try {
   const packed = result[0];
   const archive = resolve(root, 'artifacts', packed.filename);
   const files = packed.files.map(file => file.path);
-  for (const required of ['dist/index.html', 'plugin/index.mjs', 'plugin/payload.mjs', 'node_modules/node-pty/lib/index.js', 'node_modules/express/index.js']) if (!files.includes(required)) throw new Error(`安装包缺少 ${required}`);
+  for (const required of ['dist/index.html', 'plugin/index.mjs', 'plugin/payload.mjs', 'locale/en.json', 'locale/zh.json', 'node_modules/node-pty/lib/index.js', 'node_modules/express/index.js']) if (!files.includes(required)) throw new Error(`安装包缺少 ${required}`);
   for (const platform of ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64']) {
     const native = platform.startsWith('win32') ? 'conpty.node' : 'pty.node';
     if (!files.includes(`node_modules/node-pty/prebuilds/${platform}/${native}`)) throw new Error(`缺少 ${platform} 原生终端文件`);
