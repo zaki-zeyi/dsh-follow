@@ -46,7 +46,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 每次更新合入 `main` 自动触发 **Publish verified plugin**，包括代码、界面、配置和文档；只有 `dsh-plugin-index.json` 单独变更不另发版本。仓库长期规则见 [AGENTS.md](../AGENTS.md)。
 
-每次修改代码时按仓库规则同步递增补丁版本（或用户指定的更高正式版本），更新 `package.json` / `package-lock.json` 并新增 `docs/release-<版本>.md`。Windows/macOS 两项必过验收都会运行 `check-release-version.mjs`：漏升版本、复用已发布或安装标签占用的版本、锁文件版本不一致、缺少发布说明时，PR 无法通过。构建、验收及 Release 均绑定合入后的同一个源码提交。
+每次发布按仓库规则递增版本，更新 `package.json` 和 `package-lock.json`，新增 `docs/release-<版本>.md`。在 `README.md` 的第一个二级章节使用「最新版本 · v<版本>」作为标题，并用项目符号列出本版特性。Windows 和 macOS 的必过验收均通过 `check-release-version.mjs` 检查版本、发布说明和 README。构建、验收及 Release 都绑定合入后的同一个源码提交。
 
 发布流程串行排队，不取消正在发布的任务；已发布源码或单独的索引变更不会重复发版。`main` 受 PR 和双平台必过检查保护，发布机器人不直接向 `main` 提交版本号。工作流内置 `GITHUB_TOKEN` 生成的提交不会再次触发 push 工作流（[GitHub 官方说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)）。保持 Release immutability 已开启。
 

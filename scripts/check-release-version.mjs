@@ -46,6 +46,12 @@ export function checkReleaseVersion(cwd, base) {
     `Every source update needs a new version: ${version} is already reserved; increase package.json and package-lock.json beyond ${latest}`);
   const notes = resolve(cwd, `docs/release-${version}.md`);
   assert.ok(existsSync(notes) && readFileSync(notes, 'utf8').trim(), `Release notes missing: docs/release-${version}.md`);
+  const readmePath = resolve(cwd, 'README.md');
+  assert.ok(existsSync(readmePath), 'Release summary missing: README.md');
+  const [, summary = ''] = readFileSync(readmePath, 'utf8').split(/^##[ \t]+/m);
+  const [heading, ...lines] = summary.split(/\r?\n/);
+  assert.equal(heading.trim(), `最新版本 · v${version}`, `README.md must start with a release section for v${version}`);
+  assert.ok(lines.some(line => /^-\s+\S/.test(line)), `README.md needs a release highlight for v${version}`);
   return { needed: true, version, sha };
 }
 
