@@ -20,6 +20,7 @@ export const analysisInputSchema = z.object({
   companies: z.array(label).max(60).transform(v => [...new Set(v)]).refine(v => v.length >= 2, '至少选择两家公司'),
   dimensions: uniqueChoices,
   prompt: z.string().trim().min(10).max(14000).optional(),
+  requirements: z.string().trim().max(2000).optional(),
 }).strict();
 
 export function analysisKey(root, app) {
@@ -91,15 +92,15 @@ export function analysisTaskCards(store, library, root, app) {
 }
 
 export function analysisTaskInput(input) {
-  const value = analysisInputSchema.parse(input);
+  const { requirements, ...value } = analysisInputSchema.parse(input);
   const names = value.companies.length <= 3
     ? value.companies.join(' × ')
     : `${value.companies.slice(0, 2).join(' × ')} 等 ${value.companies.length} 家`;
   return {
     direction: `友商分析 · ${names}`.slice(0, 200),
     sources: '全量信息',
-    prompt: value.prompt ?? analysisDefaultPrompt(value.companies, value.dimensions),
-    analysis: value,
+    prompt: value.prompt ?? analysisDefaultPrompt(value.companies, value.dimensions, requirements),
+    analysis: requirements ? { ...value, requirements } : value,
   };
 }
 

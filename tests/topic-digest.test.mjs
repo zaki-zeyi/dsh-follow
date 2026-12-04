@@ -405,6 +405,28 @@ test('late schedule edits are reflected before publication, without dropping fai
   assert.match(f.control.creates[0].content, /第二份/);
 });
 
+test('a same-title document with matching abstracts and reserialized source links is reused', async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## 摘要\n第一份关键内容。');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n第二份关键内容。');
+  f.documents.archive.push({ name:'汇总日报 · ' + DATE, type:'docx', url:digestUrl });
+  const content = '<h2>测试成本 &amp; 供应</h2><p><b>第一份关键内容。</b></p><h2>测试替代路线</h2><p>第二份关键内容。</p>' +
+    "<a href = 'https&#x3a;//example.feishu.cn/docx/First/?open=1&amp;from=archive#body'>第一份</a>";
+  // The same token on a different tenant and a link embedded in an unrelated
+  // attribute must not count as a link to the expected source.
+  f.documents.reports.set(digestUrl, content + `<a href="https://other.feishu.cn/docx/Second">第二份</a><p title='href="${reportUrl('Second')}"'/>`);
+  await f.service.topicDigest.tick();
+  assert.equal(f.service.topicDigest.latest(), null);
+  assert.equal(f.control.notices.length, 0);
+  assert.equal(f.control.creates.length, 0);
+  f.documents.reports.set(digestUrl, content + `<a href="${reportUrl('Second')}">第二份</a>`);
+  f.control.now += 16_000;
+  await f.service.topicDigest.tick();
+  assert.deepEqual(f.service.topicDigest.latest(), {date:DATE,url:digestUrl});
+  assert.equal(f.control.notices.length, 1);
+  assert.equal(f.control.creates.length, 0);
+});
+
 test('a same-title document without the report abstracts is not announced', async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n第一份关键内容。');

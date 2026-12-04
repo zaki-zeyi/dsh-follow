@@ -122,13 +122,34 @@ test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会
   assert.deepEqual(Object.keys(panel.children), ['industry-research.session']);
 });
 
-test('插件客户端不向 DSH 插件详情页注入更新按钮、标记或面板', () => {
+test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更新入口', () => {
   let loaded;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
-  const client = loaded.factory(() => ({ createElement() {} }));
+  const client = loaded.factory(() => ({ createElement(tag, props, ...children) { return {tag, props, children}; } }));
   const slots = [];
-  client.apply({ slots: { inject(_name, fn) { fn(); }, register(options) { slots.push(options.name); } } });
-  for (const name of ['plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section']) assert.ok(!slots.includes(name));
+  client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { slots.push({options, component}); } } });
+  const detail = slots.filter(({options}) => options.name.startsWith('plugins.detail.'));
+  assert.equal(detail.length, 1);
+  const [{options, component}] = detail;
+  assert.equal(options.name, 'plugins.detail.actions');
+  for (const name of ['dsh-industry-research', '@zaki-zeyi/dsh-industry-research']) {
+    const pkg = {name, rows: [{rowId: 'dsh-industry-research', moduleName: name}]};
+    const link = component({subject: {kind: 'bundle', pkg}});
+    assert.equal(link.tag, 'a');
+    assert.equal(link.children[0], 'GitHub');
+    assert.equal(link.props.href, 'https://github.com/zaki-zeyi/dsh-industry-research');
+    assert.equal(link.props.rel, 'noopener noreferrer');
+    assert.equal(component({subject: {kind: 'row', pkg}}), null);
+  }
+  assert.equal(component({subject: {kind: 'bundle', pkg: {name: 'other-plugin', rows: []}}}), null);
+  assert.equal(component({subject: {kind: 'item', id: 'dsh-industry-research'}}), null);
+});
+
+test('DSH 用本地化展示名，不更换插件包名和标识', async () => {
+  const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-industry-research/' + name)), 'utf8'));
+  assert.equal(packageFile('package.json').name, 'dsh-industry-research');
+  assert.equal(packageFile('locale/zh.json').meta.title, '信息追踪平台');
+  assert.equal(packageFile('locale/en.json').meta.title, 'Information tracking platform');
 });
 
 test('无端口配置安装后自动启动，不依赖开发项目目录或固定端口', async t => {

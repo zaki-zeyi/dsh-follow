@@ -42,10 +42,13 @@ try {
   manifest.version = version;
   manifest.repository = { type: 'git', url: 'git+https://github.com/zaki-zeyi/dsh-industry-research.git' };
   manifest.publishConfig = { access: 'public', registry: 'https://registry.npmjs.org/', tag };
-  manifest.exports['./locale/*.json'] = './locale/*.json';
-  manifest.files.push('locale/*.json');
+  // Older verified GitHub archives did not package shared display metadata yet.
+  if (!manifest.exports['./locale/*.json']) {
+    manifest.exports['./locale/*.json'] = './locale/*.json';
+    manifest.files.push('locale/*.json');
+    cpSync(resolve('locale'), resolve(dir, 'locale'), { recursive: true });
+  }
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  cpSync(resolve('packaging/npm/locale'), resolve(dir, 'locale'), { recursive: true });
   const readme = readFileSync(resolve('packaging/npm/README.md'), 'utf8');
   writeFileSync(resolve(dir, 'README.md'), readme.replaceAll('{{PACKAGE_NAME}}', name));
 

@@ -4,6 +4,14 @@ window.__ModuleLoader__.load({
     const React = require('react'), h = React.createElement;
     const productName = '信息追踪平台';
     let hostContext, lastTask = '';
+    function GitHubAction({ subject }) {
+      if (subject?.kind !== 'bundle' || !subject.pkg.rows.some(row =>
+        row.rowId === 'dsh-industry-research' && row.moduleName === subject.pkg.name)) return null;
+      return h('a', { href: 'https://github.com/zaki-zeyi/dsh-industry-research', target: '_blank', rel: 'noopener noreferrer',
+        style: { display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, padding: '0 8px', borderRadius: 6,
+          border: '1px solid var(--dsw-alias-line-default, #9aa49d)', color: 'var(--dsw-alias-label-primary, currentColor)',
+          fontSize: 13, textDecoration: 'none' } }, 'GitHub', h('span', { 'aria-hidden': true }, '↗'));
+    }
     function Panel({ SessionProvider, renderSlot }) {
       const frame = React.useRef(null), reference = React.useRef(null), revision = React.useRef(0), frameSource = React.useRef(null), pending = React.useRef(null);
       const [status, setStatus] = React.useState({ state: 'starting' }), [conversation, setConversation] = React.useState(null), [startupAttempt, setStartupAttempt] = React.useState(0);
@@ -127,6 +135,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'layout', 'sessions', 'uiSession'],
       apply(ctx) {
         hostContext = ctx;
+        ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({ name: 'plugins.detail.actions', id: 'dsh-industry-research-github', order: 40 }, GitHubAction));
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dsh-industry-research', children: { 'industry-research.session': { kind: 'single', scope: 'session' } } }, Panel));
         ctx.slots.inject('industry-research.session', () => ctx.slots.register({ name: 'industry-research.session' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false })));
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: productName, order: 50 }, ({ size = 20 }) => h('span', { style: { fontSize: size }, 'aria-hidden': true }, '▤')));
