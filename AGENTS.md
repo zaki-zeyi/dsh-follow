@@ -2,7 +2,7 @@
 
 ## 更新方式的分支边界
 
-- `main` 保留 DSH 官方 Git 更新和 GitHub Release 安装包发布。npm 包通过独立的 `npm-release.yml` 手动打包、验收与发布，使用已发布的不可变 GitHub Release 产物。
+- `main` 保留 DSH 官方 Git 更新和 GitHub Release 安装包发布。每次正式 GitHub Release 成功后，由 `main` 触发 `npm-release.yml` 打包、双平台验收并发布同版本 npm 包，只使用对应的不可变 GitHub Release 产物。保留从 `main` 手动验收和补发的入口。
 - npm 用户使用 DSH 官方管理器的 registry 更新。工作台不维护自研更新器，现有 DSH 发现索引继续指向 Git 安装。
 
 ## 每次更新都发布 Release
