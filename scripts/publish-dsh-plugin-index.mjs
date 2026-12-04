@@ -21,7 +21,7 @@ export async function publishIndex(version, io) {
   const bytes = await io.loadManifest(asset.browser_download_url);
   const index = createDshPluginIndex(release, bytes, io.loadInstallerRef(`plugin-install-v${version}`));
 
-  const { base, pending } = io.fetchHeads();
+  const { base, pending, pendingOnBase } = io.fetchHeads();
   const current = io.readIndex(base);
   if (newerVersion(indexVersion(current), version) || same(current, index)) {
     return { status: 'already-current', version: indexVersion(current) };
@@ -30,7 +30,7 @@ export async function publishIndex(version, io) {
   if (queued && newerVersion(indexVersion(queued), version)) {
     return { status: 'superseded', version: indexVersion(queued) };
   }
-  if (!same(queued, index)) {
+  if (!same(queued, index) || !pendingOnBase) {
     io.writeBranch(base, pending, JSON.stringify(index, null, 2) + '\n', version);
   }
   const pullRequest = io.ensurePullRequest();
@@ -44,15 +44,17 @@ export function indexGit(cwd) {
   return {
     fetchHeads() {
       const pending = git(['ls-remote', '--heads', 'origin', branchRef]);
-      git(['fetch', '--no-tags', 'origin', `+refs/heads/main:${tracked('main')}`,
+      const depth = git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : [];
+      git(['fetch', '--no-tags', ...depth, 'origin', `+refs/heads/main:${tracked('main')}`,
         ...(pending ? [`+${branchRef}:${tracked(branch)}`] : [])]);
       const base = git(['rev-parse', tracked('main')]);
       const head = pending ? git(['rev-parse', tracked(branch)]) : null;
-      if (head && (git(['show', '-s', '--format=%ae', head]) !== email ||
-          git(['diff', '--name-only', `${head}^1`, head]) !== file)) {
-        throw new Error(`Refusing to modify ${branch}: its tip is not a generated index commit`);
+      const fork = head && git(['merge-base', base, head]);
+      const changed = fork && git(['diff', '--name-only', fork, head]);
+      if (changed && changed !== file) {
+        throw new Error(`Refusing to modify ${branch}: it contains non-index changes`);
       }
-      return { base, pending: head };
+      return { base, pending: head, pendingOnBase: fork === base };
     },
     readIndex: sha => JSON.parse(git(['show', `${sha}:${file}`])),
     writeBranch(base, pending, content, version) {
@@ -91,17 +93,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return Buffer.from(await response.arrayBuffer());
     },
     ensurePullRequest() {
-      const list = () => gh('pr', 'list', '--repo', repo, '--base', 'main', '--head', branch, '--state', 'open',
-        '--json', 'url,isCrossRepository', '--jq', '[.[] | select(.isCrossRepository | not)][0].url // empty');
+      const pulls = `repos/${repo}/pulls`;
+      const list = () => gh('api', '--method', 'GET', pulls, '-f', 'base=main',
+        '-f', `head=${repo.split('/')[0]}:${branch}`, '-f', 'state=open', '--jq', '.[0].html_url // empty');
       const existing = list();
       if (existing) return existing;
       try {
-        return gh('pr', 'create', '--repo', repo, '--base', 'main', '--head', branch,
-          '--title', '同步 DSH「发现」插件索引', '--body', [
+        return gh('api', '--method', 'POST', pulls, '-f', 'base=main', '-f', `head=${branch}`,
+          '-f', 'title=同步 DSH「发现」插件索引', '-f', 'body=' + [
             'This is by an automated agent, not a human.', '',
             '仅更新 DSH「发现」索引，指向已验证的不可变 Release 的固定 Git 安装提交。',
             '待 Windows / macOS 验收通过后人工合入。合入后，用户可在原「发现」地址看到新版。',
-          ].join('\n'));
+          ].join('\n'), '--jq', '.html_url');
       } catch (error) {
         const created = list();
         if (created) return created;

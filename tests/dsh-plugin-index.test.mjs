@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { createDshPluginIndex } from '../scripts/write-dsh-plugin-index.mjs';
 import { indexGit, publishIndex } from '../scripts/publish-dsh-plugin-index.mjs';
@@ -21,7 +22,7 @@ function fixture(manifestOverrides = {}) {
   return {
     manifest,
     release: { tag_name: 'v0.13.16', target_commitish: source, immutable: true, draft: false, prerelease: false, published_at: published,
-      assets: [{ name: 'update-manifest.json', digest: 'sha256:' + createHash('sha256').update(manifest).digest('hex'),
+      assets: [{ name: 'update-manifest.json', size: manifest.length, digest: 'sha256:' + createHash('sha256').update(manifest).digest('hex'),
         browser_download_url: 'https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.16/update-manifest.json' },
       { name: 'dsh-industry-research-0.13.16.tgz', size: 123, digest: 'sha256:' + 'c'.repeat(64),
         browser_download_url: 'https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.16/dsh-industry-research-0.13.16.tgz' }] },
@@ -76,7 +77,7 @@ test('publication queues the verified index; a retry opens a missing PR without 
   let pending, writes = 0, opens = 0;
   const io = {
     ...releaseIO(),
-    fetchHeads: () => ({ base: 'main-tip', pending: pending ? 'queued-tip' : null }),
+    fetchHeads: () => ({ base: 'main-tip', pending: pending ? 'queued-tip' : null, pendingOnBase: !!pending }),
     readIndex: sha => sha === 'main-tip' ? indexed('0.13.15') : pending,
     writeBranch: (base, old, json, version) => {
       assert.equal(base, 'main-tip'); assert.equal(old, null); assert.equal(version, '0.13.16');
@@ -93,6 +94,21 @@ test('publication queues the verified index; a retry opens a missing PR without 
     status: 'awaiting-merge', version: '0.13.16', pullRequest: 'https://example.test/pull/1',
   });
   assert.equal(writes, 1);
+});
+
+test('retry refreshes an identical pending index when main has advanced', async () => {
+  const { release, manifest, ref } = fixture();
+  const queued = createDshPluginIndex(release, manifest, ref);
+  let refreshed = false;
+  await publishIndex('0.13.16', {
+    ...releaseIO(), fetchHeads: () => ({ base: 'new-main', pending: 'old-branch', pendingOnBase: false }),
+    readIndex: sha => sha === 'new-main' ? indexed('0.13.15') : queued,
+    writeBranch: (base, old, json) => {
+      assert.equal(base, 'new-main'); assert.equal(old, 'old-branch');
+      assert.deepEqual(JSON.parse(json), queued); refreshed = true;
+    },
+    ensurePullRequest: () => { assert.ok(refreshed); return 'https://example.test/pull/1'; },
+  });
 });
 
 test('stale release reruns cannot replace a newer merged or pending index', async () => {
@@ -138,9 +154,13 @@ test('automation pushes only an index diff against current main without changing
 
   writeFileSync(join(cwd, 'app.js'), 'new source\n');
   git('add', 'app.js'); git('commit', '-m', 'Later source update'); git('push', 'origin', 'main');
-  const second = adapter.fetchHeads();
+  const clone = join(cwd, 'runner');
+  git('clone', '--branch', 'main', '--depth', '1', pathToFileURL(remote).href, clone);
+  const runner = indexGit(clone);
+  const second = runner.fetchHeads();
   assert.equal(second.pending, first);
-  adapter.writeBranch(second.base, first, JSON.stringify(indexed('0.13.17')), '0.13.17');
+  assert.equal(second.pendingOnBase, false);
+  runner.writeBranch(second.base, first, JSON.stringify(indexed('0.13.17')), '0.13.17');
   const latest = adapter.fetchHeads();
   assert.deepEqual(adapter.readIndex(latest.base), indexed('0.13.15'));
   assert.deepEqual(adapter.readIndex(latest.pending), indexed('0.13.17'));
@@ -149,4 +169,11 @@ test('automation pushes only an index diff against current main without changing
   assert.equal(git('diff', '--name-only', latest.base, latest.pending), file);
   assert.equal(git('rev-parse', 'HEAD'), latest.base);
   assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(latest.pendingOnBase, true);
+
+  git('switch', '--detach', latest.pending);
+  writeFileSync(join(cwd, 'app.js'), 'unrelated change on the automation branch\n');
+  git('add', 'app.js'); git('commit', '-m', 'Unrelated change');
+  git('push', 'origin', 'HEAD:refs/heads/automation/dsh-discovery-index');
+  assert.throws(() => adapter.fetchHeads(), /non-index changes/);
 });
