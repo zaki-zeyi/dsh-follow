@@ -142,6 +142,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Public GitHub installation failed' }
           gh release create "v$version" artifacts/*.tgz artifacts/*desktop.zip artifacts/*.sha256 artifacts/plugin-release.json artifacts/update-manifest.json --target '${{ needs.prepare.outputs.sha }}' --title "v$version" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
+  npm:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: v${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Publish npm bundle from the exact GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Releases created with GITHUB_TOKEN don't trigger release events in Actions.
+          # Dispatch on main to preserve the npm-release.yml trusted publisher identity.
+          run_id="$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/npm-release.yml/dispatches" \
+            -f ref=main -F return_run_details=true \
+            -f "inputs[release_tag]=$RELEASE_TAG" -f 'inputs[verify_only]=false' --jq .workflow_run_id)"
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          echo "npm for $RELEASE_TAG: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          # Keep the parent release queue locked until this version finishes npm publishing.
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 15 --exit-status
   index:
     needs: [prepare, publish]
     runs-on: ubuntu-latest

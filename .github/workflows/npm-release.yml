@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/npm-release.yml'
+      - '.github/workflows/release.yml'
       - 'packaging/npm/**'
       - 'scripts/pack-npm-bundle.mjs'
       - 'scripts/npm-bundle-release.mjs'
@@ -92,6 +93,7 @@ jobs:
     concurrency:
       group: npm-registry-release
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write
