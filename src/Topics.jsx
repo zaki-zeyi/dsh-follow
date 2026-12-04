@@ -17,10 +17,11 @@ const store=createTabStore({ selectExtra: value => ({
   digestRetryable: value?.digestRetryable === true,
   digestCanCreate: value?.digestCanCreate === true,
 }) });
-const digestIsActive = generation => ['preparing', 'start_failed', 'queued', 'running', 'waiting', 'retrying'].includes(generation?.status);
+const digestIsActive = generation => ['preparing', 'start_failed', 'queued', 'running', 'waiting', 'retrying',
+  'retry_queued', 'archiving', 'archive_failed', 'notifying', 'notification_failed'].includes(generation?.status);
 async function api(path,options={}){const r=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const v=await r.json();if(!r.ok){const error=new Error(v.error??'请求失败');error.code=v.code;throw error;}return v;}
 const selectedTopics=new Map();
-const taskStatus=t=>t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
+const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
 export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  const key='topics:'+(config?.topicScope??config?.publicationScope);
  const selectionKey=config?.topicSelectionScope??key;
@@ -127,8 +128,12 @@ function TopicStorage({root, detail, topicPath, syncedAt}) {
 function TopicBatchResult({result:{accepted, rejected, digestRetry}}) {
   const dailyResult = accepted > 0 ? `已提交 ${accepted} 份专题日报重试。`
     : rejected.length ? '本次未提交任何专题日报。' : '';
-  const digestResult = digestRetry === 'submitted' ? '已提交日报汇总重试。'
-    : digestRetry === 'waiting' ? '日报汇总正在等待日报补齐，全部恢复后将自动重试。' : '';
+  const digestResult = {
+    submitted: '汇总重试已排队，将向日报汇总的 AI 会话发送 Prompt。',
+    waiting: '日报汇总正在等待日报补齐，全部恢复后将自动重试。',
+    archive: '已提交汇总归档重试，将复用现有草稿或飞书文档。',
+    notification: '已提交汇总通知重试，将使用已归档的飞书文档。',
+  }[digestRetry];
   return <div className="topic-batch-result">
     <p role="status">{[dailyResult, rejected.length ? `${rejected.length} 份未能提交。` : '', digestResult]
       .filter(Boolean).join(' ') || '当前没有可重试的专题日报或汇总。'}</p>
@@ -142,7 +147,12 @@ const digestStates = {
   queued: ['排队中', '汇总任务等待处理。', 'active'],
   running: ['生成中', '完成后会发送飞书通知。', 'active'],
   waiting: ['等待日报', '专题日报尚未全部生成，补齐后会继续汇总。', 'waiting'],
-  retrying: ['重试中', '汇总或飞书通知暂未完成，系统会继续重试。', 'waiting'],
+  retry_queued: ['等待发送 Prompt', '正在等待 DSH 接收汇总重试指令。', 'waiting'],
+  retrying: ['等待重试', '汇总生成尚未完成，系统会继续重试。', 'waiting'],
+  archiving: ['归档中', '正在保存汇总稿并核对飞书文档。', 'active'],
+  archive_failed: ['归档待核对', '汇总稿已保留，系统会继续尝试归档。', 'failed'],
+  notifying: ['通知中', '汇总已归档，正在发送飞书通知。', 'active'],
+  notification_failed: ['通知待重试', '汇总已归档，系统会继续尝试发送飞书通知。', 'failed'],
   failed: ['失败', '汇总生成失败。', 'failed'],
   interrupted: ['已中断', '汇总任务已中断。', 'failed'],
   sent: ['已完成', '汇总已生成并发送飞书通知。', 'done'],
@@ -150,9 +160,9 @@ const digestStates = {
   idle: ['未生成', '本期尚无汇总任务。', 'idle'],
 };
 
-function DigestStatus({label, date, status, retryable, startIssue}) {
+function DigestStatus({label, date, status, retryable, startIssue, deliveryIssue}) {
   const [text, detail, tone] = digestStates[status] ?? [status, '', 'idle'];
-  const note = [status === 'start_failed' ? startIssue : detail,
+  const note = [status === 'start_failed' ? startIssue : deliveryIssue ?? detail,
     tone === 'failed' && retryable && '可通过上方“日报一键重试”提交。'].filter(Boolean).join(' ');
   return <p className="topic-digest-status">
     <span>{label}{date && <> · <time dateTime={date}>{date}</time></>}</span>
@@ -286,9 +296,9 @@ function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digest
     </div>
     {(digestDate || generation) && <div className="topic-digest-state" role="status">
       {(digestDate || currentGeneration) && <DigestStatus label="本期任务" date={digestDate ?? currentGeneration?.date} status={currentStatus}
-        retryable={digestRetryable} startIssue={currentGeneration?.startIssue}/>}
+        retryable={digestRetryable} startIssue={currentGeneration?.startIssue} deliveryIssue={currentGeneration?.deliveryIssue}/>}
       {historicalGeneration && <DigestStatus label="最近任务" date={historicalGeneration.date} status={historicalGeneration.status}
-        retryable={digestRetryable} startIssue={historicalGeneration.startIssue}/>}
+        retryable={digestRetryable} startIssue={historicalGeneration.startIssue} deliveryIssue={historicalGeneration.deliveryIssue}/>}
     </div>}
     {saved && <p className="topic-digest-feedback" role="status">汇总 Prompt 已保存。</p>}
     {startError && <p className="topic-digest-feedback topic-digest-error" role="alert">{startError}</p>}

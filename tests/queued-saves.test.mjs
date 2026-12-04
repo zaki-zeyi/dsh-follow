@@ -167,6 +167,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
   const fixture = cliFixture(), host = mockHost(), notices = [];
   const appId = 'cli_digest';
   let directoryReadError, waitBeforeTurn;
+  const retryGate = Promise.withResolvers();
   const binding = { applicationSnapshot: () => app, requireBound: async () => ({ openId:app.ownerOpenId, appId }), close() {},
     async json(args) {
       if (args[0] === 'auth') return { appId, identities:{user:{openId:app.ownerOpenId,available:true,verified:true},bot:{available:true,verified:true}} };
@@ -217,17 +218,18 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     store.saveRequest(topicScheduleRequestKey(scope,topicId,day), '', task.id);
     digest.expect(scope, day, topicId);
 
+    const summary = '按编辑后的要求输出综合观察。[来源](https://example.com/evidence?a=1&b=2)';
     const prompts = [];
     host.sessionController.prompt = async request => {
-      host.emit(request.sessionId, 'turn/start');
-      if (waitBeforeTurn) await waitBeforeTurn;
       const current = store.list().find(candidate => candidate.nativeSessionId === request.sessionId);
       const meta = store.terminal(current.terminalId);
-      prompts.push({id:request.sessionId,text:readFileSync(meta.promptPath,'utf8')});
+      prompts.push({id:request.sessionId,message:request.content[0].text,path:meta.promptPath,text:readFileSync(meta.promptPath,'utf8')});
+      if (waitBeforeTurn) await waitBeforeTurn;
+      host.emit(request.sessionId, 'turn/start');
       if (prompts.length < 4) host.emit(request.sessionId, 'turn/end', {kind:'error'});
       else {
-        assert.deepEqual(await runClient(meta, {report:'按编辑后的要求输出综合观察。'}), {accepted:true});
-        assert.deepEqual(await runClient(meta, {report:'按编辑后的要求输出综合观察。'}), {accepted:true});
+        assert.deepEqual(await runClient(meta, {report:summary}), {accepted:true});
+        assert.deepEqual(await runClient(meta, {report:summary}), {accepted:true});
         host.emit(request.sessionId, 'turn/end', {kind:'completed'});
       }
       return {accepted:true};
@@ -288,14 +290,24 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     // A genuine conflict introduced after the model turn starts must leave the
     // accepted draft intact. Once gone, publication retries the saved draft, not AI.
     fixture.seed('legacyTotal', '汇总日报专题调研总报', 'digest-folder', '<p>旧专题</p>');
+    waitBeforeTurn = retryGate.promise;
     store.save(task);
     service.drain = drain;
+    await digest.tick();
+    await until(() => prompts.length === 4);
+    assert.deepEqual((await card()).digestGeneration,{date:day,status:'retry_queued',taskId:failed.id,prompt});
+    assert.equal(prompts[3].id, failed.nativeSessionId);
+    assert.notEqual(prompts[3].path, prompts[2].path);
+    assert.ok(prompts[3].message.includes(prompts[3].path));
+    assert.match(prompts[3].message, /同一任务的重试/);
+    waitBeforeTurn = null;
+    retryGate.resolve();
     await until(async () => {
       await digest.tick();
       return store.runtimeLogs({limit:30}).some(row=>row.event==='topic.digest.retry' && row.details.code==='DIGEST_FOLDER_CONFLICT');
     });
     assert.ok(store.get(failed.id).queuedSave);
-    assert.deepEqual((await card()).digestGeneration,{date:day,status:'retrying',taskId:failed.id,prompt});
+    assert.deepEqual((await card()).digestGeneration,{date:day,status:'archive_failed',taskId:failed.id,prompt});
     assert.equal(notices.length,0);
     fixture.docs.delete(url('legacyTotal')); // Simulates the folder owner resolving the genuine conflict.
     const priorArchive = {date:'2026-11-25',url:url('priorDigest')};
@@ -306,7 +318,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       doc.originalContent = doc.content;
       doc.content = doc.content.replace(/<a [^>]+>/g, '<a>');
     });
-    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'submitted'});
+    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'archive'});
     await until(async () => {
       await digest.tick();
       return store.runtimeLogs({limit:30}).some(row => row.event === 'topic.digest.retry' && row.details.code === 'DIGEST_READBACK_INCOMPLETE');
@@ -317,12 +329,28 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.deepEqual(digest.latest(scope), priorArchive);
     assert.equal(digest.remoteVisible(scope, {date:day,url:pendingUrl}), null);
     assert.equal(notices.length, 0);
+    assert.equal((await card()).digestGeneration.status, 'archive_failed');
+    assert.match((await card()).digestGeneration.deliveryIssue, /读回校验/);
     // A readback may spell the same source link differently. Retry delivery,
     // even if that day's source report is no longer locally marked ready.
-    pendingDoc.content = pendingDoc.originalContent.replace('href="https://example.feishu.cn/docx/sourceReport"',
+    const rendered = pendingDoc.originalContent.replace(
+      '[来源](https://example.com/evidence?a=1&amp;b=2)',
+      '<a href="https://example.com/evidence?a=1&amp;b=2">[来源]</a>',
+    ).replace('href="https://example.feishu.cn/docx/sourceReport"',
       "id='citation' href = 'https&#58;//example.feishu.cn/docx/sourceReport/?from=doc&amp;view=full#citation'");
+    assert.notEqual(rendered, pendingDoc.originalContent);
+    pendingDoc.content = rendered.replace('evidence?a=1', 'wrong?a=1');
     store.save({...task,status:'interrupted'});
-    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'submitted'});
+    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'archive'});
+    await digest.active;
+    assert.equal(digest.manualStatus(scope).status, 'archive_failed', 'a different anchor URL does not satisfy readback');
+    assert.equal(notices.length, 0);
+    // Simulate upgrading with a document already created by the old worker.
+    const {linkedHashes, ...legacyIntent} = digest.days(scope)[day].intent;
+    assert.ok(Object.keys(linkedHashes).length);
+    digest.save(scope, day, {intent:legacyIntent});
+    pendingDoc.content = rendered;
+    assert.deepEqual(await (await retry()).json(), {accepted:0,rejected:[],digestRetry:'archive'});
     const finished = await until(async () => {
       await digest.tick();
       return digest.manualStatus(scope)?.status === 'sent' && store.get(failed.id);
@@ -393,7 +421,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.equal(host.created,2);
     assert.equal(notices.length,2);
     assert.equal((await createDigest()).status,409);
-  } finally { await runtime.close(); rmSync(dataDir,{recursive:true,force:true}); }
+  } finally { retryGate.resolve(); await runtime.close(); rmSync(dataDir,{recursive:true,force:true}); }
 });
 
 test('同一公司按文档排队且重启后去重，其他公司和日报周报并行，索引独立合并', async () => {
@@ -453,6 +481,53 @@ test('同一公司按文档排队且重启后去重，其他公司和日报周�
     failAfterWrite();
     await runtime.close();
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('公司日报向原宿主会话重发 Prompt，宿主拒收时仍显示失败', async () => {
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'daily-prompt-retry-'));
+  const fixture = cliFixture(), host = mockHost();
+  const runtime = await runtimeFor(dataDir, fixture, host, new Map(), new Set());
+  const {service, url} = runtime;
+  const gate = Promise.withResolvers(), received = [];
+  host.sessionController.prompt = async request => {
+    received.push(request);
+    if (received.length === 1) {
+      host.emit(request.sessionId, 'turn/start');
+      host.emit(request.sessionId, 'turn/end', {kind:'error'});
+      return {accepted:true};
+    }
+    return gate.promise;
+  };
+  try {
+    const task = await createTask(runtime, '原会话重发', 'daily');
+    const failed = await until(() => {
+      const current = service.require(task.id);
+      return current.status === 'failed' && !service.active.has(task.id) && current;
+    });
+    // Older incomplete bindings can retain the session ID without a terminal ID.
+    delete failed.terminalId;
+    service.store.save(failed);
+    const response = await fetch(`${url}/api/tasks/${task.id}/retry`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({stage:'research'}),
+    });
+    assert.equal(response.status, 202);
+    await until(() => received.length === 2);
+    assert.equal(received[1].sessionId, received[0].sessionId);
+    assert.match(received[1].content[0].text, /同一任务的重试/);
+    assert.equal(host.created, 1);
+    assert.equal(service.require(task.id).stage, 'dispatch');
+    gate.resolve({accepted:false});
+    const rejected = await until(() => {
+      const current = service.require(task.id);
+      return current.status === 'failed' && !service.active.has(task.id) && current;
+    });
+    assert.match(rejected.error, /宿主会话未接受指令/);
+    assert.equal(rejected.nativeSessionId, failed.nativeSessionId);
+  } finally {
+    gate.resolve({accepted:false});
+    await runtime.close();
+    rmSync(dataDir, {recursive:true, force:true});
   }
 });
 
