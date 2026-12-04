@@ -1,10 +1,15 @@
 # dsh-industry-research · 信息追踪平台
 
-0.13.28：修复直接使用 GitHub 仓库地址安装后缺少运行依赖的问题。发布流程同时验证源码 Git 安装和预构建安装包。
+## 最新版本 · v0.13.56
+
+- 更新工作台导航标语，以及全量信息、专题追踪、友商分析和其他资料的页面副标题。
+- 每次发版在 README 概述本版特性，由双平台验收检查版本号和更新条目。
+
+[完整发布说明](docs/release-0.13.56.md)
 
 ## 产品需求文档（PRD）
 
-[《全网信息追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc) · 本轮已确认的公司及专题追踪变更：修订版 7466
+[《全网信息追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc) · 已确认修订版 7940
 
 ## 项目概览
 
@@ -20,6 +25,8 @@ DeepSeek Harness 插件，在独立命名空间内提供公司全量信息、日
 
 <details>
 <summary>查看历史版本更新</summary>
+
+0.13.28：修复直接使用 GitHub 仓库地址安装后缺少运行依赖的问题。发布流程同时验证源码 Git 安装和预构建安装包。
 
 0.13.16：已在 Windows 桌面 DSH 中通过插件内按钮完成 0.13.15 → 0.13.16 的真实更新验收，DSH 与 Host 进程未重启，页面版本、三个阶段进度及更新日志均已核对。详见 [发布说明](docs/release-0.13.16.md)。
 

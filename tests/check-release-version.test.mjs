@@ -18,13 +18,14 @@ function fixture(t) {
     write('package.json', JSON.stringify({ version: value }));
     write('package-lock.json', JSON.stringify({ version: value, packages: { '': { version: value } } }));
   };
+  const summary = value => write('README.md', `# Test project\n\n## 最新版本 · v${value}\n\n- New behavior\n`);
   const commit = () => { git('add', '.'); git('commit', '-m', 'Test source update'); return git('rev-parse', 'HEAD'); };
   version('1.0.0');
   mkdirSync(join(cwd, 'docs'));
   write('docs/release-1.0.0.md', '# First release\n');
   const initial = commit();
   git('tag', 'v1.0.0');
-  return { cwd, git, write, version, commit, initial, run: base => checkReleaseVersion(cwd, base) };
+  return { cwd, git, write, version, summary, commit, initial, run: base => checkReleaseVersion(cwd, base) };
 }
 
 test('source changes without a new version fail the required check', t => {
@@ -33,7 +34,13 @@ test('source changes without a new version fail the required check', t => {
   assert.throws(() => f.run(), /Every source update needs a new version/);
   f.version('1.0.1'); f.commit();
   assert.throws(() => f.run(), /Release notes missing/);
-  f.write('docs/release-1.0.1.md', '# New behavior'); const sha = f.commit();
+  f.write('docs/release-1.0.1.md', '# New behavior'); f.commit();
+  assert.throws(() => f.run(), /Release summary missing/);
+  f.summary('1.0.0'); f.commit();
+  assert.throws(() => f.run(), /release section for v1.0.1/);
+  f.write('README.md', '# Test project\n\n## 最新版本 · v1.0.1\n\n## History\n\n- Old behavior\n'); f.commit();
+  assert.throws(() => f.run(), /release highlight for v1.0.1/);
+  f.summary('1.0.1'); const sha = f.commit();
   assert.deepEqual(f.run(), { needed: true, version: '1.0.1', sha });
 });
 test('duplicate release and index-only changes do not publish again', t => {
@@ -50,7 +57,7 @@ test('concurrent PR cannot reuse a main version whose release is still running',
   f.version('1.0.1'); f.write('docs/release-1.0.1.md', '# Next'); const merged = f.commit();
   f.write('app.js', 'another PR'); f.commit();
   assert.throws(() => f.run(merged), /including versions still awaiting publication/);
-  f.version('1.0.2'); f.write('docs/release-1.0.2.md', '# Following'); f.commit();
+  f.version('1.0.2'); f.write('docs/release-1.0.2.md', '# Following'); f.summary('1.0.2'); f.commit();
   assert.equal(f.run(merged).version, '1.0.2');
 });
 test('partial installation publication reserves its version; explicit minor version remains valid', t => {
@@ -58,7 +65,7 @@ test('partial installation publication reserves its version; explicit minor vers
   f.git('tag', 'plugin-install-v1.0.1');
   f.version('1.0.1'); f.write('docs/release-1.0.1.md', '# Update'); f.commit();
   assert.throws(() => f.run(), /beyond 1.0.1/);
-  f.version('1.1.0'); f.write('docs/release-1.1.0.md', '# Minor release'); f.commit();
+  f.version('1.1.0'); f.write('docs/release-1.1.0.md', '# Minor release'); f.summary('1.1.0'); f.commit();
   assert.equal(f.run().version, '1.1.0');
   f.write('package-lock.json', JSON.stringify({ version: '1.0.1' })); f.commit();
   assert.throws(() => f.run(), /must match/);

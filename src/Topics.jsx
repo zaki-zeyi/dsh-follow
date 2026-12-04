@@ -81,7 +81,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
    restoreHistoryFocus.current = true;
    setHistoryKey(null);
  }}/>;
- return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'选择一个专题，查看总报与全部专题日报。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
+ return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'定制专题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
    <button type="button" className="secondary" disabled={Boolean(batch?.pending)||!canRetry} onClick={retryFailedDailies}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>

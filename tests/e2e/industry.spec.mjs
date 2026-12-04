@@ -2,6 +2,21 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
+test('PRD 7940 工作台导航与页面副标题', async ({page}) => {
+  await page.goto('/?view=library');
+  await expect(page.getByText('定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。', {exact:true})).toBeVisible();
+  const heading = page.locator('.industry-heading');
+  await expect(heading).toContainText('追踪公司最新信息，自动聚合总库，长期沉淀信息库。');
+  for (const [pageName, subtitle] of [
+    ['友商分析', '定制比较方式，对比公司差距'],
+    ['其他资料', '导入现有报告、录音、会议纪要、智能聚合到【全量信息】'],
+    ['专题追踪', '定制专题要求，每日追踪信息。'],
+  ]) {
+    await page.getByRole('navigation', {name:'研究空间'}).getByRole('button', {name:pageName, exact:true}).click();
+    await expect(heading).toContainText(subtitle);
+  }
+});
+
 test('完整公司调研流程：默认配置、自定义持久化、可编辑Prompt、文档卡片、冲突和历史',async({page,request})=>{
  await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息',exact:true})).toBeVisible();
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
