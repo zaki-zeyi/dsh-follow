@@ -80,12 +80,12 @@ export class NativeSessions {
   async create(task) {
     const prior = task.terminalId ? this.store.terminal(task.terminalId) : null;
     const id = newId(), cwd = resolve(this.workRoot, task.id); mkdirSync(cwd, { recursive: true });
-    const retained = prior?.agent === 'dsh-native' ? prior.sessionId : task.topicDigest && task.nativeSessionId;
-    const created = retained ? null : await this.createHostSession(task.topicDigest ? sessionId => {
+    const retained = prior?.agent === 'dsh-native' ? prior.sessionId : task.nativeSessionId;
+    const created = retained ? null : await this.createHostSession(sessionId => {
       // Keep the link even if subsequent host binding or agent setup fails.
       task.nativeSessionId = sessionId;
-      this.store.save(task);
-    } : undefined);
+      if (this.store.get(task.id)) this.store.save(task);
+    });
     const sessionId = created?.sessionId ?? retained;
     const workspace = await this.bindSession(sessionId);
     const resolved = await this.host.sessionController.resolveAgent(sessionId);
@@ -107,8 +107,14 @@ export class NativeSessions {
   async send(id, text) {
     const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.lastTurnCompletedAt = null; meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
     try {
-      await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId: newId(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
-    } catch (cause) { meta.activity = 'waiting_input'; this.store.saveTerminal(meta); throw Object.assign(new ServiceError(503, '宿主会话未接受指令，请检查 DSH 模型配置后重试'), { cause }); }
+      const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId: newId(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
+      if (receipt?.accepted === false) throw new Error('Host rejected prompt');
+    } catch (cause) {
+      const latest = this.get(id);
+      latest.activity = 'waiting_input';
+      this.store.saveTerminal(latest);
+      throw Object.assign(new ServiceError(503, '宿主会话未接受指令，请检查 DSH 模型配置后重试'), { cause });
+    }
   }
   cancel(id) { this.host.sessionController.cancel({ sessionId: this.get(id).sessionId }); }
   observeEvent(sessionId, event) {
@@ -184,13 +190,16 @@ export class NativeSessions {
 export class NativeResearcher {
   transport = 'dsh-native';
   constructor(sessions, { timeoutMs = RESEARCH_TIMEOUT_MS, legacy } = {}) { this.sessions = sessions; this.timeoutMs = timeoutMs; this.legacy = legacy; }
-  async run(task, { signal, terminal, session, checkpoint, beforePrompt }) {
+  async run(task, { signal, terminal, session, checkpoint, beforePrompt, onPromptAccepted }) {
     if (!task.nativeSession && this.legacy) return this.legacy.run(task, { signal, terminal, session, checkpoint });
     const meta = await this.sessions.create(task); terminal(meta.id); session(meta.sessionId);
     const cancel = () => { try { this.sessions.cancel(meta.id); } catch {} }; signal.addEventListener('abort', cancel, { once: true });
     try {
       if (beforePrompt) await beforePrompt();
-      signal.throwIfAborted(); await this.sessions.send(meta.id, `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。`);
+      signal.throwIfAborted();
+      const retry = onPromptAccepted ? '这是对同一任务的重试。' : '';
+      await this.sessions.send(meta.id, `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`);
+      onPromptAccepted?.();
       if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs });
       const start = Date.now(); let previous, invalid, report;
       while (Date.now() - start < this.timeoutMs) {

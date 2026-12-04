@@ -21,7 +21,8 @@ import './industry-binding.css';
 import './analysis.css';
 async function api(path, options = {}) { const r = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const value = await r.json(); if (!r.ok) throw new Error(value.error ?? '请求失败'); return value; }
 const time = value => new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(value));
-const status = t => t.status === 'running' && t.stage === 'waiting_save' ? '等待保存' :
+const status = t => t.status === 'running' && t.stage === 'dispatch' ? '等待发送重试 Prompt' :
+  t.status === 'running' && t.stage === 'waiting_save' ? '等待保存' :
   t.status === 'running' && t.stage === 'saving' ? '正在保存' :
   ({ ready: '已完成', failed: '失败', interrupted: '已中断', running: '调研中', queued: '排队中' })[t.status] ?? t.status;
 // Card badges stay short: a report that no local task can be matched to is simply published.

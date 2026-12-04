@@ -21,7 +21,8 @@ async function api(path) {
   if (!response.ok) throw new Error(value.error ?? '无法读取报告记录');
   return value;
 }
-const statusLabel = task => task.status === 'running' && task.stage === 'waiting_save' ? '等待保存' :
+const statusLabel = task => task.status === 'running' && task.stage === 'dispatch' ? '等待发送重试 Prompt' :
+  task.status === 'running' && task.stage === 'waiting_save' ? '等待保存' :
   task.status === 'running' && task.stage === 'saving' ? '正在保存' :
   ({ ready: '已完成', failed: '失败', interrupted: '已中断', queued: '排队中', running: '调研中' })[task.status] ?? task.status;
 const isActive = task => task.status === 'running' || task.status === 'queued';

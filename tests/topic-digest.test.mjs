@@ -333,10 +333,10 @@ test('manual generation retries an unconfirmed notice without creating a new dig
   const worker = f.service.topicDigest;
   await worker.generate(f.scope);
   await worker.active;
-  assert.deepEqual(worker.manualStatus(f.scope), { date:DATE, status:'retrying' });
+  assert.deepEqual(worker.manualStatus(f.scope), { date:DATE, status:'notification_failed' });
   assert.deepEqual(worker.latest(), { date:DATE, url:digestUrl });
   f.control.loseNotificationReply = false;
-  await worker.generate(f.scope);
+  assert.equal(worker.retryBatch(f.scope), 'notification');
   await worker.active;
   assert.deepEqual(worker.manualStatus(f.scope), { date:DATE, status:'sent' });
   assert.equal(f.control.creates.length, 1);
