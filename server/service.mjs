@@ -157,15 +157,19 @@ export class ResearchService {
           this.save(t);
         }
         if (t.cloudOnly) { await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }); const pendingRoot=this.store.setting(folderCacheKey(t.feishuRoot));if(!this.directories&&(this.researcher.transport!=='dsh-native'||(pendingRoot?.owner&&!pendingRoot.folderToken&&pendingRoot.owner!==t.id&&!this.active.has(pendingRoot.owner))))this.prepareCloudRoot(t); this.save(t); }
+        const priorTerminalId = t.terminalId;
         if (t.topicDigest) {
           this.topicDigest.assertTask(t);
           this.topicDigest.assertSources(t);
+          this.topicDigest.assertNativeIdle(priorTerminalId);
         }
         const report = await this.researcher.run(t, {
           signal,
           beforePrompt: t.topicDigest ? async () => {
             if (!await this.topicDigest.checkTaskOwner(t)) throw new ServiceError(428, '请恢复本次汇总绑定的飞书账号后重试');
             this.topicDigest.assertSources(t);
+            this.topicDigest.assertNativeIdle(priorTerminalId);
+            this.topicDigest.assertNativeIdle(t.terminalId);
           } : undefined,
           emit: (type, data) => this.event(id, type, type === 'cli' ? { ...data, runId: run.id } : data),
           session: sessionId => { run.sessionId = sessionId; if (t.nativeSession) t.nativeSessionId = sessionId; this.save(t); },
@@ -225,7 +229,10 @@ export class ResearchService {
   }
   retry(id, stage) {
     const t = this.require(id);
-    if (t.topicDigest) this.topicDigest.assertTask(t);
+    if (t.topicDigest) {
+      if (stage !== 'publish' && !t.queuedSave) this.topicDigest.prepareResearchRetry(t);
+      else this.topicDigest.assertTask(t);
+    }
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.retry(t);
     assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);
     assertDocumentAvailable(this,t);

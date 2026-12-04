@@ -4,20 +4,26 @@ async function waitReady(request, id) {
   await expect.poll(async () => (await (await request.get(`/api/tasks/${id}`)).json()).task.status, { timeout: 15000 }).toBe('ready');
 }
 
-test('友商分析：从全量信息生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
+const requirements = '使用框图对比公司营收增长趋势';
+const analysisPost = request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/analysis/tasks';
+
+async function seedCompanies(request) {
   const created = await request.post('/api/industry/tasks', {
     data: { companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '' },
   });
   expect(created.status()).toBe(202);
   const task = await created.json();
   await waitReady(request, task.id);
+}
 
+test('友商分析：从全量信息生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
+  await seedCompanies(request);
   await page.goto('/');
   await page.locator('.industry-sidebar').getByRole('button', { name: /友商分析/ }).click();
   await expect(page.getByRole('heading', { name: '友商分析', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '新建友商分析', exact: true }).first().click();
 
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: '新建友商分析' });
   await expect(dialog.getByRole('heading', { name: '新建友商分析' })).toBeVisible();
   const companyGroup = dialog.getByRole('group', { name: '调研公司' });
   await expect(companyGroup.getByRole('checkbox', { name: '后摩智能', exact: true })).toBeEnabled();
@@ -27,9 +33,18 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   await dialog.getByRole('checkbox', { name: '光羽芯辰', exact: true }).check();
   await dialog.getByRole('group', { name: '对比维度' }).getByRole('button', { name: '清空', exact: true }).click();
   await dialog.getByRole('checkbox', { name: '技术路线', exact: true }).check();
-  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
-  await expect(dialog.getByLabel('任务 Prompt', { exact: false })).toHaveValue(/自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
+  const extra = dialog.getByRole('textbox', { name: /其他要求/ });
+  const prompt = dialog.getByRole('textbox', { name: /任务 Prompt/ });
+  await expect(extra).toHaveAttribute('placeholder', `如：${requirements}`);
+  await expect(extra).toHaveValue('');
+  await expect(prompt).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
+  await expect(prompt).toHaveValue(/自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
+  await extra.fill(` ${requirements} `);
+  await expect(prompt).toHaveValue(/其他要求：使用框图对比公司营收增长趋势/);
+  const submittedPrompt = await prompt.inputValue();
+  const submitted = page.waitForRequest(analysisPost);
   await dialog.getByRole('button', { name: '启动', exact: true }).click();
+  expect((await submitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'], requirements, prompt: submittedPrompt });
 
   await expect(page.getByRole('heading', { name: /友商分析 · 后摩智能 × 光羽芯辰/ })).toBeVisible();
   await expect(page.getByText(/已完成 ·/)).toBeVisible({ timeout: 15000 });
@@ -44,6 +59,35 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   const reports = await (await request.get('/api/analysis/reports')).json();
   expect(reports.reports).toHaveLength(1);
   expect(reports.reports[0].taskId).toBeTruthy();
+});
+
+test('友商分析：手动编辑的 Prompt 原样提交，空白要求不改变默认 Prompt 或请求形状', async ({ page, request }) => {
+  await seedCompanies(request);
+  await page.route('**/api/analysis/tasks', route => route.fulfill({ status: 409, json: { error: '测试拦截提交' } }));
+  await page.goto('/');
+  await page.locator('.industry-sidebar').getByRole('button', { name: /友商分析/ }).click();
+  await page.getByRole('button', { name: '新建友商分析', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: '新建友商分析' });
+  await dialog.getByRole('checkbox', { name: '后摩智能', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: '光羽芯辰', exact: true }).check();
+  const extra = dialog.getByRole('textbox', { name: /其他要求/ });
+  const prompt = dialog.getByRole('textbox', { name: /任务 Prompt/ });
+  const start = dialog.getByRole('button', { name: '启动', exact: true });
+  const baseline = await prompt.inputValue();
+  const manual = '请按我手动编辑的方式呈现分析结果。';
+
+  await extra.fill(requirements);
+  await prompt.fill(manual);
+  const edited = page.waitForRequest(analysisPost);
+  await start.click();
+  expect((await edited).postDataJSON()).toMatchObject({ requirements, prompt: manual });
+  await expect(dialog.getByRole('alert')).toHaveText('测试拦截提交');
+
+  await extra.fill('  ');
+  await expect(prompt).toHaveValue(baseline);
+  const omitted = page.waitForRequest(analysisPost);
+  await start.click();
+  expect((await omitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: expect.any(Array), prompt: baseline });
 });
 
 test('友商分析：缓存读取后仍展示进行中和失败任务卡片', async ({ page }) => {
