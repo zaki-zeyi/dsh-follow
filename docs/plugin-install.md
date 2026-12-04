@@ -58,9 +58,11 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 4. 把安装目录写成 release 分支的发布提交：父提交同时指向上一发布提交和产出该产物的源码提交，内容为源码目录叠加验证产物，使用普通 push 保留历史，不强制覆盖。
 5. 冷缓存安装显式带 #release 的公开 GitHub 链接，断言安装版本等于源码版本并运行安装包验收。
 6. 创建与源码提交绑定的版本标签和 GitHub Release，上传版本包、校验文件及来源清单。
-7. 正式 Release 发布后，CI 运行 `publish-dsh-plugin-index.mjs`，校验不可变发布并同步官方插件索引；遇到并发修改会重读并重试，不覆盖更高版本。当前 main 分支保护要求所有修改通过 PR：如果 CI 写入被保护规则拦截，维护者应使用 `node scripts/write-dsh-plugin-index.mjs`（需要已登录的 `gh`）生成已验证索引，通过单独 PR 合入 `dsh-plugin-index.json`，然后重试失败的发布作业完成核对。脚本校验发布清单摘要及安装标签指向的固定提交；失败时不会覆盖索引。DSH「发现」只会在索引合入后看到新版，不会直接追踪 `release` 分支。
+7. 正式 Release 发布后，`publish-dsh-plugin-index.mjs` 校验不可变 Release、更新清单摘要及安装标签，从最新 `main` 生成仅改动 `dsh-plugin-index.json` 的 PR。`automation/dsh-discovery-index` 专供流水线使用；若已有未合入的索引 PR，新版更新同一个 PR，重跑旧版本不会覆盖已排队或已合入的新版。Windows/macOS 验收通过后由维护者人工合入，用户无需改动「发现」地址。索引合入不会再触发发版。
 
-验收失败时不创建 Release，可在 Actions 重跑失败作业。若安装标签已发布但后续失败，先检查能否重试失败作业完成同一验证产物的发布；如需改动源码或重新构建，则递增补丁版本，经 PR 合入后重新发布，不覆盖已占用标签。若 Release 已完成而索引同步失败，重跑发布作业只核对该 Release 的源码和不可变发布清单并补齐索引，不覆盖资产。不同源码不得复用同名正式版本。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
+自动开索引 PR 需要在仓库 **Settings → Actions → General** 启用 **Allow GitHub Actions to create and approve pull requests**（流水线只创建 PR，不批准也不合入）。若 GitHub 将该 PR 的验收标记为待批准运行，维护者需先批准运行，再等双平台检查通过。若仓库策略不允许 Actions 创建 PR，维护者可从流水线已生成的 `automation/dsh-discovery-index` 分支手动开 PR。若未生成分支，可用 `node scripts/write-dsh-plugin-index.mjs`（需要已登录的 `gh`）生成已验证索引并单独提交；不向 `main` 直接写入。
+
+验收失败时不创建 Release，可在 Actions 重跑失败作业。若安装标签已发布但后续失败，先检查能否重试失败作业完成同一验证产物的发布；如需改动源码或重新构建，则递增补丁版本，经 PR 合入后重新发布，不覆盖已占用标签。若 Release 已完成而索引任务失败，重跑索引作业会重新核对同一个不可变 Release 并补齐 PR，不覆盖资产，也不会重复创建已有 PR。不同源码不得复用同名正式版本。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
 
 `release` 与 `main` 共享历史。两种安装方式共用源码清单里的版本号和依赖列表。构建正式包时才添加 `bundledDependencies`，对应的全部生产依赖一并内置。发布校验会检查这项生成字段及其余清单内容，因此源码 Git 安装仍会解析依赖，正式安装包仍可离线安装。前端构建依赖列入 `devDependencies`，`files` 限制实际打包内容。
 

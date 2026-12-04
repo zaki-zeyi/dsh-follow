@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createDshPluginIndex } from '../scripts/write-dsh-plugin-index.mjs';
-import { publishIndex } from '../scripts/publish-dsh-plugin-index.mjs';
+import { indexGit, publishIndex } from '../scripts/publish-dsh-plugin-index.mjs';
 
 const installer = 'a'.repeat(40);
 const source = 'b'.repeat(40);
@@ -61,29 +65,88 @@ test('a mismatched manifest, moved installer tag or unpinned commit cannot repla
   }
 });
 
-test('index publication retries SHA conflicts and never overwrites a newer version', async () => {
-  const f = fixture();
-  let reads = 0, writes = 0, currentVersion = '0.13.15';
-  const api = async (path, options) => {
-    if (path.startsWith('/releases/')) return f.release;
-    if (path.startsWith('/git/')) return f.ref;
-    if (!options) { reads++; return { sha: `sha-${reads}`, content: Buffer.from(JSON.stringify({ plugins: [{ name: 'dsh-industry-research', versions: [{ version: currentVersion }] }] })).toString('base64') }; }
-    writes++; assert.equal(options.body.sha, `sha-${reads}`); assert.equal(options.body.branch, 'main');
-    if (writes === 1) throw Object.assign(new Error('conflict'), { status: 409 });
-    return { commit: { sha: 'published' } };
-  };
-  const result = await publishIndex('0.13.16', async () => new Response(f.manifest), api);
-  assert.equal(result.changed, true); assert.equal(reads, 2); assert.equal(writes, 2);
-  currentVersion = '0.13.17';
-  assert.equal((await publishIndex('0.13.16', async () => new Response(f.manifest), api)).changed, false);
-  assert.equal(writes, 2);
+const indexed = version => ({ plugins: [{ name: 'dsh-industry-research', versions: [{ version }] }] });
+const releaseIO = (f = fixture()) => ({
+  loadRelease: tag => { assert.equal(tag, 'v0.13.16'); return f.release; },
+  loadManifest: async () => f.manifest,
+  loadInstallerRef: tag => { assert.equal(tag, installTag); return f.ref; },
 });
 
-test('unverified release never starts an index write', async () => {
+test('publication queues the verified index; a retry opens a missing PR without rewriting the branch', async () => {
+  let pending, writes = 0, opens = 0;
+  const io = {
+    ...releaseIO(),
+    fetchHeads: () => ({ base: 'main-tip', pending: pending ? 'queued-tip' : null }),
+    readIndex: sha => sha === 'main-tip' ? indexed('0.13.15') : pending,
+    writeBranch: (base, old, json, version) => {
+      assert.equal(base, 'main-tip'); assert.equal(old, null); assert.equal(version, '0.13.16');
+      pending = JSON.parse(json); writes++;
+      assert.equal(pending.plugins[0].versions[0].source.commit, installer);
+    },
+    ensurePullRequest: () => {
+      if (++opens === 1) throw new Error('PR permission unavailable');
+      return 'https://example.test/pull/1';
+    },
+  };
+  await assert.rejects(publishIndex('0.13.16', io), /PR permission/);
+  assert.deepEqual(await publishIndex('0.13.16', io), {
+    status: 'awaiting-merge', version: '0.13.16', pullRequest: 'https://example.test/pull/1',
+  });
+  assert.equal(writes, 1);
+});
+
+test('stale release reruns cannot replace a newer merged or pending index', async () => {
+  for (const [main, pending, status] of [
+    ['0.13.17', undefined, 'already-current'],
+    ['0.13.15', '0.13.17', 'superseded'],
+  ]) {
+    const result = await publishIndex('0.13.16', {
+      ...releaseIO(), fetchHeads: () => ({ base: 'main', pending }),
+      readIndex: sha => indexed(sha === 'main' ? main : pending),
+      writeBranch: () => assert.fail('stale release must not be written'),
+      ensurePullRequest: () => assert.fail('stale release must not open a PR'),
+    });
+    assert.deepEqual(result, { status, version: '0.13.17' });
+  }
+});
+
+test('unverified release never accesses the index branch', async () => {
   const f = fixture(); f.release.immutable = false;
-  await assert.rejects(publishIndex('0.13.16', async () => new Response(f.manifest), async path => {
-    if (path.startsWith('/releases/')) return f.release;
-    if (path.startsWith('/git/')) return f.ref;
-    assert.fail('Index must not be accessed for an invalid release');
+  await assert.rejects(publishIndex('0.13.16', {
+    ...releaseIO(f), fetchHeads: () => assert.fail('invalid release must not access the branch'),
   }), /immutable/);
+});
+
+test('automation pushes only an index diff against current main without changing the checkout', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'discovery-index-test-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const file = 'dsh-plugin-index.json';
+  const remote = join(cwd, 'remote.git');
+  git('init', '--bare', remote);
+  git('init', '--initial-branch=main');
+  git('config', 'user.name', 'Index Test');
+  git('config', 'user.email', 'index@example.test');
+  git('remote', 'add', 'origin', remote);
+  writeFileSync(join(cwd, file), JSON.stringify(indexed('0.13.15')));
+  git('add', file); git('commit', '-m', 'Initial index'); git('push', 'origin', 'main');
+  const adapter = indexGit(cwd);
+  const { base, pending } = adapter.fetchHeads();
+  assert.equal(pending, null);
+  adapter.writeBranch(base, pending, JSON.stringify(indexed('0.13.16')), '0.13.16');
+  const first = adapter.fetchHeads().pending;
+
+  writeFileSync(join(cwd, 'app.js'), 'new source\n');
+  git('add', 'app.js'); git('commit', '-m', 'Later source update'); git('push', 'origin', 'main');
+  const second = adapter.fetchHeads();
+  assert.equal(second.pending, first);
+  adapter.writeBranch(second.base, first, JSON.stringify(indexed('0.13.17')), '0.13.17');
+  const latest = adapter.fetchHeads();
+  assert.deepEqual(adapter.readIndex(latest.base), indexed('0.13.15'));
+  assert.deepEqual(adapter.readIndex(latest.pending), indexed('0.13.17'));
+  assert.equal(git('merge-base', latest.base, latest.pending), latest.base);
+  assert.equal(git('merge-base', first, latest.pending), first);
+  assert.equal(git('diff', '--name-only', latest.base, latest.pending), file);
+  assert.equal(git('rev-parse', 'HEAD'), latest.base);
+  assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
 });

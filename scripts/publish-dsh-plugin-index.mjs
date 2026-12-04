@@ -1,45 +1,116 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createDshPluginIndex } from './write-dsh-plugin-index.mjs';
 import { newerVersion } from './release-validation.mjs';
 
-// Publish only a verified immutable release. The contents API's expected SHA
-// preserves unrelated main changes and makes concurrent edits retryable.
-export async function publishIndex(version, request, api) {
-  const release = await api(`/releases/tags/v${version}`);
+const file = 'dsh-plugin-index.json';
+const branch = 'automation/dsh-discovery-index';
+const email = '41898282+github-actions[bot]@users.noreply.github.com';
+const repo = 'zaki-zeyi/dsh-industry-research';
+const indexVersion = index => index.plugins?.find(item => item.name === 'dsh-industry-research')?.versions?.[0]?.version;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+export async function publishIndex(version, io) {
+  const release = io.loadRelease(`v${version}`);
   const asset = release.assets?.find(item => item.name === 'update-manifest.json');
   if (!asset?.browser_download_url) throw new Error('Published update manifest missing');
-  const response = await request(asset.browser_download_url);
-  if (!response.ok) throw new Error(`Update manifest: HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const ref = await api(`/git/ref/tags/plugin-install-v${version}`);
-  const index = createDshPluginIndex(release, bytes, ref);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const file = await api('/contents/dsh-plugin-index.json?ref=main');
-    const current = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
-    const previous = current.plugins?.find(item => item.name === 'dsh-industry-research')?.versions?.[0]?.version;
-    if (newerVersion(previous, version) || JSON.stringify(current) === JSON.stringify(index)) return { changed: false, version: previous };
-    try {
-      const result = await api('/contents/dsh-plugin-index.json', { method: 'PUT', body: {
-        branch: 'main', sha: file.sha, message: `Publish DSH plugin index for ${version}`,
-        content: Buffer.from(JSON.stringify(index, null, 2) + '\n').toString('base64'),
-      } });
-      return { changed: true, version, commit: result.commit.sha };
-    } catch (error) { if (error.status !== 409 || attempt === 2) throw error; }
+  if (release.tag_name !== `v${version}`) throw new Error('Release tag does not match the prepared version');
+  const bytes = await io.loadManifest(asset.browser_download_url);
+  const index = createDshPluginIndex(release, bytes, io.loadInstallerRef(`plugin-install-v${version}`));
+
+  const { base, pending } = io.fetchHeads();
+  const current = io.readIndex(base);
+  if (newerVersion(indexVersion(current), version) || same(current, index)) {
+    return { status: 'already-current', version: indexVersion(current) };
   }
+  const queued = pending && io.readIndex(pending);
+  if (queued && newerVersion(indexVersion(queued), version)) {
+    return { status: 'superseded', version: indexVersion(queued) };
+  }
+  if (!same(queued, index)) {
+    io.writeBranch(base, pending, JSON.stringify(index, null, 2) + '\n', version);
+  }
+  const pullRequest = io.ensurePullRequest();
+  return { status: 'awaiting-merge', version, pullRequest };
+}
+
+export function indexGit(cwd) {
+  const git = (args, options) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000, ...options }).trim();
+  const branchRef = `refs/heads/${branch}`;
+  const tracked = name => `refs/remotes/origin/${name}`;
+  return {
+    fetchHeads() {
+      const pending = git(['ls-remote', '--heads', 'origin', branchRef]);
+      git(['fetch', '--no-tags', 'origin', `+refs/heads/main:${tracked('main')}`,
+        ...(pending ? [`+${branchRef}:${tracked(branch)}`] : [])]);
+      const base = git(['rev-parse', tracked('main')]);
+      const head = pending ? git(['rev-parse', tracked(branch)]) : null;
+      if (head && (git(['show', '-s', '--format=%ae', head]) !== email ||
+          git(['diff', '--name-only', `${head}^1`, head]) !== file)) {
+        throw new Error(`Refusing to modify ${branch}: its tip is not a generated index commit`);
+      }
+      return { base, pending: head };
+    },
+    readIndex: sha => JSON.parse(git(['show', `${sha}:${file}`])),
+    writeBranch(base, pending, content, version) {
+      const temp = mkdtempSync(join(tmpdir(), 'dsh-index-'));
+      try {
+        // Exact current main tree plus the generated file. Keep the previous
+        // automation tip as a parent so publication never needs a force push.
+        const options = { env: { ...process.env, GIT_INDEX_FILE: join(temp, 'index') } };
+        git(['read-tree', base], options);
+        const blob = git(['hash-object', '-w', '--stdin'], { input: content });
+        git(['update-index', '--cacheinfo', `100644,${blob},${file}`], options);
+        const tree = git(['write-tree'], options);
+        const parents = pending && pending !== base ? ['-p', pending] : [];
+        const commit = git(['-c', 'user.name=github-actions[bot]', '-c', `user.email=${email}`,
+          'commit-tree', tree, '-p', base, ...parents, '-m', `Sync verified DSH Discover index for v${version}`]);
+        git(['push', 'origin', `${commit}:${branchRef}`]);
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    },
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   if (!process.env.GH_TOKEN) throw new Error('GH_TOKEN is required');
-  const api = async (path, options = {}) => {
-    const response = await fetch(`https://api.github.com/repos/zaki-zeyi/dsh-industry-research${path}`, {
-      method: options.method ?? 'GET', headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json', 'User-Agent': 'dsh-industry-research-release' },
-      ...(options.body ? { body: JSON.stringify(options.body) } : {}), signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw Object.assign(new Error(`GitHub index publication: HTTP ${response.status}`), { status: response.status });
-    return response.json();
-  };
-  console.log(JSON.stringify(await publishIndex(version, (url) => fetch(url, { signal: AbortSignal.timeout(30_000) }), api)));
+  const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', timeout: 30_000 }).trim();
+  const api = path => JSON.parse(gh('api', `repos/${repo}/${path}`));
+  const result = await publishIndex(version, {
+    ...indexGit(process.cwd()),
+    loadRelease: tag => api(`releases/tags/${tag}`),
+    loadInstallerRef: tag => api(`git/ref/tags/${tag}`),
+    loadManifest: async url => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!response.ok) throw new Error(`Update manifest: HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    },
+    ensurePullRequest() {
+      const list = () => gh('pr', 'list', '--repo', repo, '--base', 'main', '--head', branch, '--state', 'open',
+        '--json', 'url,isCrossRepository', '--jq', '[.[] | select(.isCrossRepository | not)][0].url // empty');
+      const existing = list();
+      if (existing) return existing;
+      try {
+        return gh('pr', 'create', '--repo', repo, '--base', 'main', '--head', branch,
+          '--title', '同步 DSH「发现」插件索引', '--body', [
+            'This is by an automated agent, not a human.', '',
+            '仅更新 DSH「发现」索引，指向已验证的不可变 Release 的固定 Git 安装提交。',
+            '待 Windows / macOS 验收通过后人工合入。合入后，用户可在原「发现」地址看到新版。',
+          ].join('\n'));
+      } catch (error) {
+        const created = list();
+        if (created) return created;
+        throw new Error('Could not open the index PR. Check Actions PR creation permissions or open it from the generated automation branch.', { cause: error });
+      }
+    },
+  });
+  console.log(JSON.stringify(result));
+  if (result.pullRequest && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `DSH Discover index v${result.version}: ${result.pullRequest} (awaiting checks and human merge)\n`);
+  }
 }
