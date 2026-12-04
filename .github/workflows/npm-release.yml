@@ -1,0 +1,109 @@
+name: Publish verified npm bundle
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/npm-release.yml'
+      - 'packaging/npm/**'
+      - 'scripts/pack-npm-bundle.mjs'
+      - 'scripts/npm-bundle-release.mjs'
+      - 'scripts/release-validation.mjs'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Immutable GitHub Release tag (empty uses the latest stable Release)'
+        type: string
+      npm_version:
+        description: 'Exact release version or same version with -beta.N (empty uses the release version)'
+        type: string
+      verify_only:
+        description: 'Build and verify the tarball without publishing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DSH_NPM_PACKAGE_NAME: ${{ vars.DSH_NPM_PACKAGE_NAME || '@zaki-zeyi/dsh-industry-research' }}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      NPM_VERSION: ${{ inputs.npm_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download immutable release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG:-}"
+          if [[ -z "$tag" ]]; then
+            tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          mkdir -p artifacts/npm-base
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$tag" > artifacts/npm-base/github-release.json
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir artifacts/npm-base \
+            --pattern "dsh-industry-research-${tag#v}.tgz" --pattern update-manifest.json
+      - run: node scripts/pack-npm-bundle.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-npm-candidate
+          path: artifacts/npm-bundle/
+          if-no-files-found: error
+
+  verify:
+    needs: pack
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-npm-candidate
+          path: artifacts/npm-bundle
+      - run: node scripts/npm-bundle-release.mjs verify
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.verify_only
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: npm-registry-release
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-npm-candidate
+          path: artifacts/npm-bundle
+      - run: node scripts/npm-bundle-release.mjs publish

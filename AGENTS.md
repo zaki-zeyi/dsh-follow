@@ -2,8 +2,8 @@
 
 ## 更新方式的分支边界
 
-- `main` 保留 DSH 官方 Git 更新和 GitHub Release 安装包发布，不接入 npm 插件更新、npm 插件索引或 npm 包自动发布。
-- npm 更新实现保存在 `codex/npm-update-development` 开发分支；未经用户明确要求，不将其重新合入 `main`。普通 npm 构建依赖和打包工具仍可使用。
+- `main` 保留 DSH 官方 Git 更新和 GitHub Release 安装包发布。npm 包通过独立的 `npm-release.yml` 手动打包、验收与发布，使用已发布的不可变 GitHub Release 产物。
+- npm 用户使用 DSH 官方管理器的 registry 更新。工作台不维护自研更新器，现有 DSH 发现索引继续指向 Git 安装。
 
 ## 每次更新都发布 Release
 
