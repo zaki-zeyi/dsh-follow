@@ -5,7 +5,7 @@ import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
 import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
-import { topicScope } from '../server/topics.mjs';
+import { topicScheduleRequestKey, topicScope } from '../server/topics.mjs';
 
 const APP = { appId: 'cli_demo', ownerOpenId: 'ou_fixture' };
 const DATE = '2026-11-26';
@@ -102,6 +102,48 @@ function nativeDigest({ service, store, control }) {
   return service.topicDigest;
 }
 const nativePrompt = task => queuedSavePrompt(task, { queuedSavePath:'save.mjs', queuedSaveConfig:'save.json' });
+
+test('a missed host callback is recovered while running and unblocks the digest only after the daily report is published', async t => {
+  const f = fixture(t);
+  const {store, scope, service, control} = f;
+  const schedules = service.topicSchedules;
+  const plans = schedules.all();
+  plans[scope + ':' + IDs[1]].activatedAt = new Date(slot('00:00')).toISOString();
+  store.saveSetting('topic-schedules', plans);
+  service.nativeSessions = {};
+  control.now = slot('10:59');
+  t.mock.timers.enable({apis:['Date','setInterval'], now:control.now});
+  f.record(await f.trigger(0), 'First', '## 摘要\n第一份。');
+  const lateKey = topicScheduleRequestKey(scope, IDs[1], DATE);
+  schedules.start();
+  try {
+    await schedules.catchingUp;
+    assert.equal(service.topicDigest.manualStatus(scope).status, 'waiting');
+    for (const time of ['11:00', '11:01']) {
+      control.now = slot(time);
+      t.mock.timers.tick(60_000);
+      await schedules.catchingUp;
+      assert.equal(store.request(lateKey), undefined);
+    }
+
+    control.now = slot('11:02');
+    t.mock.timers.tick(60_000);
+    await schedules.catchingUp;
+    const recovered = store.get(store.request(lateKey).task_id);
+    assert.equal(recovered.scheduled.scheduledFor, new Date(slot('11:00')).toISOString());
+    assert.equal((await f.trigger(1)).id, recovered.id);
+    await service.topicDigest.tick();
+    assert.equal(control.creates.length, 0);
+
+    f.record(recovered, 'Second', '## 摘要\n第二份。');
+    await service.topicDigest.tick();
+    assert.equal(service.topicDigest.manualStatus(scope).status, 'sent');
+    assert.equal(control.creates.length, 1);
+    assert.equal(store.list().length, 2);
+  } finally {
+    await schedules.close();
+  }
+});
 
 for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default digest renders readable sections with the right links`, async t => {
   const f = fixture(t);

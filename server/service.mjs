@@ -79,6 +79,10 @@ export class ResearchService {
       !bound?.openId || bound.openId !== metadata.digestOwner.openId || bound.appId !== metadata.digestOwner.appId)) {
       throw new ServiceError(409, '飞书账号或存储位置已变化，请重新打开汇总');
     }
+    if (metadata.topicScheduleScope && (this.closed || this.topicSchedules.scope() !== metadata.topicScheduleScope ||
+      !this.topicSchedules.get(input.topic.topicId).enabled)) {
+      throw new ServiceError(409, '专题日报计划、飞书账号或存储位置已变化');
+    }
     const task = this.create(input, key, creationPermit, metadata);
     if ((task.briefing || task.internal || task.topic?.window) && !task.notificationRecipient && bound?.openId) {
       task.notificationRecipient = bound.openId;
@@ -447,5 +451,5 @@ export class ResearchService {
     }
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(); await Promise.allSettled([...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close()]); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(); await Promise.allSettled([...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close()]); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

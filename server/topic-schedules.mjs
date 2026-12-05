@@ -9,6 +9,8 @@ const daysAgoInput = z.number().int().nonnegative();
 const rangeInput = z.object({
   startDaysAgo: daysAgoInput, startTime: timeInput, endDaysAgo: daysAgoInput, endTime: timeInput,
 }).strict();
+const catchUpInterval = 60_000;
+const hostTriggerGrace = 120_000;
 export const topicScheduleInput=z.object({
   time:timeInput,
   lookbackDays:z.number().int().positive().default(1),
@@ -76,7 +78,7 @@ export class TopicSchedules {
     this.service.topicDigest?.expect(scope,day,id);
     const old=this.service.store.request(key);if(old)return this.service.require(old.task_id);
     const input=topicTask({...p.research,topicId:id},date,p.range,p.storage);
-    return this.service.createAuthorized(input,key,{scheduled:{kind:'topic',scheduledFor:date.toISOString()}});
+    return this.service.createAuthorized(input,key,{scheduled:{kind:'topic',scheduledFor:date.toISOString()},topicScheduleScope:scope});
   }
   #assertScope(scope){
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新核对专题'),{status:409});
@@ -108,10 +110,37 @@ export class TopicSchedules {
     });
   }
   removeTopic(id,scope){return this.#enqueue(()=>this.#disable(id,scope,{deleting:true}));}
-  async catchUpMissed(now=Date.now()){
-    for(const p of Object.values(this.all())){if(!p.enabled||p.scope!==this.scope())continue;
-      const slot=previousScheduleRun({...p,kind:'daily'},now);if(!p.activatedAt||Date.parse(p.activatedAt)>Date.parse(slot))continue;
-      try{await this.trigger(p.topicId,{scope:p.scope,scheduledFor:Date.parse(slot)});}catch(error){this.service.store.runtimeLog('topic.catchup.failed',{code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');}
+  start() {
+    void Promise.resolve(this.recoverMissed(0)).finally(() => this.service.topicDigest?.tick());
+    if (this.service.nativeSessions) {
+      this.catchUpTimer = setInterval(() => void this.recoverMissed(hostTriggerGrace), catchUpInterval);
+      this.catchUpTimer.unref();
+    }
+  }
+  async close() {
+    clearInterval(this.catchUpTimer);
+    await this.catchingUp;
+  }
+  recoverMissed(graceMs) {
+    const binding = this.service.binding;
+    if (this.service.closed || binding?.completing || binding?.configuring || binding?.registration?.busy) return;
+    this.catchingUp ??= this.catchUpMissed(Date.now(), graceMs).catch(() => {
+      this.service.store.runtimeLog('topic.catchup.failed', {code:'TOPIC_SCHEDULE_FAILED'}, 'warn');
+    }).finally(() => { this.catchingUp = null; });
+    return this.catchingUp;
+  }
+  async catchUpMissed(now = Date.now(), graceMs = 0) {
+    for (const plan of Object.values(this.all())) {
+      if (this.service.closed) return;
+      if (!plan.enabled || plan.scope !== this.scope()) continue;
+      const slot = Date.parse(previousScheduleRun({...plan, kind:'daily'}, now));
+      if (!plan.activatedAt || Date.parse(plan.activatedAt) > slot || now - slot < graceMs) continue;
+      const key = topicScheduleRequestKey(plan.scope, plan.topicId, topicScheduleDate(new Date(slot)));
+      // The host may have advanced the schedule without creating a report.
+      // Give its callback time, then recover the same slot using its request key.
+      if (graceMs && this.service.store.request(key)) continue;
+      try { await this.trigger(plan.topicId, {scope:plan.scope, scheduledFor:slot}); }
+      catch (error) { this.service.store.runtimeLog('topic.catchup.failed', {code:error.code ?? 'TOPIC_SCHEDULE_FAILED'}, 'warn'); }
     }
   }
 }
