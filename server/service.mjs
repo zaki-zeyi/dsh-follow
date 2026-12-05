@@ -127,7 +127,9 @@ export class ResearchService {
       this.store.event(id, 'user', task.prompt);
       if (key) this.store.saveRequest(key, serialized, id);
     });
-    this.enqueue(id, 'research'); return this.require(id);
+    this.enqueue(id, 'research');
+    metadata.onCreated?.(id);
+    return this.require(id);
   }
   enqueue(id, stage) { if (this.closed) return; if(this.active.has(id)||this.queue.some(j=>j.id===id))return; this.queue.push({ id, stage }); queueMicrotask(() => this.drain()); }
   drain() {

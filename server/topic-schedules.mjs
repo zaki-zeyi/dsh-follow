@@ -4,6 +4,8 @@ import { topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleD
 import { withTopicTotalMerge } from './topic-defaults.mjs';
 import { previousScheduleRun, scheduleTiming } from './briefings.mjs';
 import { topicMinuteWindow, topicRangeError, topicTimePattern, wholeDayTopicRange } from './topic-window.mjs';
+const DEFAULT_TOPIC_DAILY_TIME = '10:00';
+const autoDailyKey = task => 'topic-auto-daily:' + task.id;
 const timeInput = z.string().regex(topicTimePattern, '时间格式应为 HH:mm');
 const daysAgoInput = z.number().int().nonnegative();
 const rangeInput = z.object({
@@ -25,7 +27,7 @@ export class TopicSchedules {
   scope(){return topicScope(this.service.feishuSettings(),this.service.binding?.applicationSnapshot?.());}
   all(){return this.service.store.setting('topic-schedules')??{};}
   get(id){
-    const p=this.all()[this.scope()+':'+id]??{topicId:id,time:'09:00',enabled:false};
+    const p=this.all()[this.scope()+':'+id]??{topicId:id,time:DEFAULT_TOPIC_DAILY_TIME,enabled:false};
     const storage=p.research?(topicStoragePlacement(this.service,id)??p.storage??{rootName:LEGACY_TOPIC_FOLDER,flat:false}):undefined;
     return {...p,storage,lookbackDays:p.lookbackDays??1,range:p.range??wholeDayTopicRange(p.lookbackDays),
       ...(p.research?.prompt&&!storage?.flat?{research:{...p.research,prompt:withTopicTotalMerge(p.research.prompt)}}:{}),
@@ -36,8 +38,46 @@ export class TopicSchedules {
     this.chain=job.catch(()=>{});
     return job;
   }
+  // Serialize topic identity matching and request creation separately from plan
+  // mutations. Replayed/concurrent POSTs must see the first committed task.
+  #submissionChain = Promise.resolve();
+  submitTopic(submit) {
+    const job = this.#submissionChain.then(submit);
+    this.#submissionChain = job.catch(() => {});
+    return job;
+  }
+  unconfirmedAutoDaily() { return {status:'unconfirmed',time:DEFAULT_TOPIC_DAILY_TIME}; }
+  autoDailyResult(task) {
+    const outcome = this.service.store.setting(autoDailyKey(task));
+    if (outcome?.status === 'enabled') {
+      const scope = topicScope(task.feishuRoot, task.feishuApp);
+      const plan = this.all()[scope+':'+task.topic.topicId];
+      if (scope !== this.scope() || !plan?.enabled || plan.time !== outcome.time) return undefined;
+    }
+    return outcome ?? undefined;
+  }
+  initializeDaily(task, {question,sources,requirements}, verifiedScope, expectedBinding) {
+    const id = task.topic.topicId, scope = topicScope(task.feishuRoot, task.feishuApp);
+    return this.#enqueue(async () => {
+      const key = autoDailyKey(task);
+      if (this.service.store.setting(key)) return this.autoDailyResult(task);
+      if (this.all()[scope+':'+id]) return undefined; // Includes explicitly disabled plans.
+      // Claim before calling the host. A replay must not retry an interrupted
+      // or ambiguous host save, even if no enabled plan was recorded.
+      const unconfirmed = this.unconfirmedAutoDaily();
+      this.service.store.saveSetting(key, unconfirmed);
+      if (!task.feishuRoot.folderToken || verifiedScope !== scope || scope !== this.scope()) return unconfirmed;
+      try {
+        const plan = await this.commit(id,{time:DEFAULT_TOPIC_DAILY_TIME,research:{question,sources,requirements}},scope,{newOnly:true,expectedBinding});
+        if (plan.enabled) return this.service.store.saveSetting(key,{status:'enabled',time:plan.time});
+      } catch (error) {
+        this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id,code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');
+      }
+      return unconfirmed;
+    });
+  }
   save(id,input){const scope=this.scope();return this.#enqueue(()=>this.commit(id,input,scope));}
-  async commit(id,input,scope){
+  async commit(id,input,scope,{newOnly=false,expectedBinding}={}){
     z.string().uuid().parse(id);const v=topicScheduleInput.parse(input);
     const placement=topicStoragePlacement(this.service,id)??this.get(id).storage;
     const documentTask={topic:{topicId:id},feishuRoot:this.service.feishuSettings(),feishuApp:this.service.binding?.applicationSnapshot?.()};
@@ -49,8 +89,9 @@ export class TopicSchedules {
     assertTopicAvailable(this.service,{topicId:id});
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
     if(!this.schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
-    if(v.enabled)await this.service.binding.requireBound();
-    if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
+    const bound=v.enabled?await this.service.binding.requireBound():null;
+    if(scope!==this.scope()||expectedBinding&&['openId','appId'].some(field=>expectedBinding[field]&&expectedBinding[field]!==bound?.[field]))
+      throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
     const key=scope+':'+id,old=this.all()[key]??{};
     let sessionId=old.sessionId;
     if(v.enabled&&!sessionId){sessionId=(await this.service.nativeSessions.createHostSession()).sessionId;const r=await this.host.sessionController.resolveAgent(sessionId);this.host.permissionPresets.set(r.agent.session,'danger-full-access');}
@@ -62,8 +103,17 @@ export class TopicSchedules {
     if(v.enabled){
       const endpoint=this.service.briefingSchedules.endpointFile;
       const prompt=`使用 Node.js 读取 ${JSON.stringify(endpoint)} 的 url，向该 url 加 /api/topics/trigger/${id} 发起 POST，Content-Type application/json，body ${JSON.stringify({scope})}。不要自行调研，平台会创建独立会话并通知用户。`;
-      try{plan.record=await saveHostSchedule(this.schedule,sessionId,{title:'专题日报 · '+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);}
-      catch(error){this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:Object.keys(old).length?{...old,sessionId}:{...v,topicId:id,scope,sessionId,storage,enabled:false}});this.service.store.runtimeLog('topic.schedule.failed',{phase:'schedule_save',code:typeof error.code==='string'?error.code:'SCHEDULE_SAVE_FAILED'},'error');throw scheduleFailure(error);}
+      const schedule = this.schedule;
+      if (newOnly) this.#assertScope(scope);
+      try {
+        plan.record=await saveHostSchedule(schedule,sessionId,{title:'专题日报 · '+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);
+        if (newOnly && scope !== this.scope()) {
+          // The old-scope callback cannot trigger a report. Remove its host
+          // record if possible rather than activating it under a new scope.
+          await removeHostSchedule(schedule,sessionId,plan.record.id).catch(() => {});
+          throw Object.assign(new Error('保存日报期间飞书目录或账号已变化'),{status:409});
+        }
+      } catch(error){this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:Object.keys(old).length?{...old,sessionId}:{...v,topicId:id,scope,sessionId,storage,enabled:false}});this.service.store.runtimeLog('topic.schedule.failed',{phase:'schedule_save',code:typeof error.code==='string'?error.code:'SCHEDULE_SAVE_FAILED'},'error');throw scheduleFailure(error);}
     }
     if(!v.enabled&&old.record){try{await removeHostSchedule(this.schedule,sessionId,old.record.id);}catch(error){throw scheduleFailure(error);}}
     plan.enabled=v.enabled;plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();persist();return this.get(id);

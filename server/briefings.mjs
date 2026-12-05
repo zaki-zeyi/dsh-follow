@@ -39,6 +39,7 @@ export function briefingCloudPrompt(task, meta) {
 全量信息无更新时 companies 为 []，已有目录与索引仍保留。仅当日报/周报与全部应更新的公司资料都保存并核对完成后回传 published，部分成功标 partial true 并明确未完成公司。摘要列出每家公司新增条数、冲突与资料缺口。
 创建子目录后先回传 status publishing 及目录 token。失败 status failed，error 填原因，保留目录 token 与已有链接。不要自行发送 IM，工作台会以绑定应用的机器人身份通知当前绑定用户。成功后在用户 AI 会话呈现最终飞书文档链接；确认全部无更新则同时发送“本${b.kind === 'daily' ? '日' : '周'}无更新”。回执仅含元信息，无正文或凭据。结束本轮，保留会话供续聊。`;
 }
+const defaultTime = '10:00';
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const scheduleInput = z.object({ daily: clock, weekly: clock, weekday: z.number().int().min(1).max(7), enabled: z.boolean(), research: industryInputSchema }).strict();
 export const singleScheduleInput = z.object({kind:z.enum(['daily','weekly']),time:clock,weekday:z.number().int().min(1).max(7).default(5),enabled:z.boolean(),research:industryInputSchema}).strict();
@@ -77,7 +78,7 @@ export class BriefingSchedules {
     // Existing enabled plans without explicit research retain their old defaults.
     const legacyResearch={companies:DEFAULT_COMPANIES,...options,requirements:''};
     const plans=Object.fromEntries(['daily','weekly'].map(k=>{
-      const plan={kind:k,time:saved[k]??'09:00',weekday:saved.weekday??5,enabled:saved.enabled??false,...saved.plans?.[k]};
+      const plan={kind:k,time:saved[k]??defaultTime,weekday:saved.weekday??5,enabled:saved.enabled??false,...saved.plans?.[k]};
       plan.research??=saved.research??(plan.enabled?legacyResearch:research);
       if(plan.research.prompt)plan.research={...plan.research,prompt:withLibraryMergeRules(plan.research.prompt)};
       const timing=plan.enabled?scheduleTiming(plan):{nextRunAt:null,todayTimePassed:false};
@@ -109,20 +110,62 @@ export class BriefingSchedules {
     this.chain = job.catch(() => {});
     return job;
   }
-  async commitOne(v) {
-    if(!this.schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
+  enableDefaults(task) {
+    const {prompt: _oneOffPrompt, ...research} = task.industry;
+    const assertCurrent = () => {
+      const app = this.service.binding.applicationSnapshot(), root=this.service.feishuSettings();
+      const before=task.feishuRoot;
+      if (['mode','appId','profile','ownerOpenId'].some(field=>app[field]!==task.feishuApp[field]) ||
+        root.rootName!==before.rootName || root.folderUrl!==before.folderUrl ||
+        (before.folderToken && root.folderToken!==before.folderToken)) {
+        throw Object.assign(new Error('飞书绑定或存储目录已变化'), {status:409});
+      }
+    };
+    const job = this.chain.then(async () => {
+      const outcome = {};
+      for (const kind of ['daily','weekly']) {
+        const saved = this.service.store.setting('briefing-schedule') ?? {};
+        if (Object.hasOwn(saved.plans ?? {}, kind) || saved.records?.[kind] || Object.hasOwn(saved, kind) || Object.hasOwn(saved, 'enabled')) {
+          outcome[kind] = 'unchanged';
+          continue;
+        }
+        try {
+          await this.commitOne({kind,time:defaultTime,weekday:5,enabled:true,research}, assertCurrent);
+          outcome[kind] = 'enabled';
+        } catch (error) {
+          this.service.store.runtimeLog('briefing.schedule.auto_enable.failed',{kind,taskId:task.id, code:error.code??'BRIEFING_SCHEDULE_FAILED'},'warn');
+          outcome[kind] = 'unconfirmed';
+        }
+      }
+      return outcome;
+    });
+    this.chain = job.catch(() => {});
+    return job;
+  }
+  async commitOne(v, assertCurrent) {
+    const schedule=this.schedule;
+    if(!schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
     if(v.enabled&&this.service.cloudOnly)await this.service.binding.requireBound();
-    const old=this.get(),plans={...old.plans},records={...old.records};let sessionId=old.sessionId;
+    assertCurrent?.();
+    const saved=this.service.store.setting('briefing-schedule')??{};
+    const plans={...saved.plans},records={...saved.records};let sessionId=saved.sessionId;
     if(!sessionId&&v.enabled){const created=await this.service.nativeSessions.createHostSession();sessionId=created.sessionId;const r=await this.host.sessionController.resolveAgent(sessionId);this.host.permissionPresets.set(r.agent.session,'danger-full-access');}
     if(sessionId&&v.enabled)await this.service.nativeSessions.bindSession(sessionId);
-    const persist=()=>this.service.store.saveSetting('briefing-schedule',{...old,sessionId,plans,records});
-    if(records[v.kind]){await removeHostSchedule(this.schedule,sessionId,records[v.kind].id);delete records[v.kind];}
+    assertCurrent?.();
+    const persist=()=>this.service.store.saveSetting('briefing-schedule',{...saved,sessionId,plans,records});
+    if(records[v.kind]){await removeHostSchedule(schedule,sessionId,records[v.kind].id);delete records[v.kind];}
     const previousPlan=plans[v.kind];
     const activationChanged=!previousPlan?.activatedAt||previousPlan.time!==v.time||previousPlan.weekday!==v.weekday||(!previousPlan.enabled&&v.enabled);
     plans[v.kind]={...v,enabled:false};persist();
     if(v.enabled){
       const prompt=`使用终端 Node.js 读取 ${this.endpointFile} 的 url 字段，向该 url 加 /api/briefings/trigger/${v.kind} 发起 POST，Content-Type application/json，body {}。这会创建独立调研会话。不要自行调研。失败在此会话说明原因；成功后保持安静，报告会话及飞书机器人通知用户。`;
-      records[v.kind]=await saveHostSchedule(this.schedule,sessionId,{title:'行研'+labelFor(v.kind),prompt,[v.kind]:{time:v.time+':00',time_zone:'Asia/Shanghai',...(v.kind==='weekly'?{weekdays:[v.weekday]}:{})}});
+      records[v.kind]=await saveHostSchedule(schedule,sessionId,{title:'行研'+labelFor(v.kind),prompt,[v.kind]:{time:v.time+':00',time_zone:'Asia/Shanghai',...(v.kind==='weekly'?{weekdays:[v.weekday]}:{})}});
+      try { assertCurrent?.(); }
+      catch (error) {
+        // Never activate against a user who switched binding during host save.
+        try { await removeHostSchedule(schedule,sessionId,records[v.kind].id);delete records[v.kind]; } catch { /* Record retained for manual cleanup. */ }
+        persist();throw error;
+      }
     }
     plans[v.kind]={...v,...(v.enabled?{activatedAt:activationChanged?new Date().toISOString():previousPlan.activatedAt}:{})};persist();return this.get(v.kind);
   }
