@@ -1,7 +1,11 @@
 import {test,expect} from '@playwright/test';
 import { defaultDigestPrompt as digestDefaultPrompt } from '../../server/topic-digest.mjs';
 
-test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签隔离',async({page})=>{
+test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签隔离',async({page},testInfo)=>{
+ const {rootName,folderUrl}=await (await page.request.get('/api/feishu-settings')).json();
+ const confirmed=await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl:'https://example.feishu.cn/drive/folder/RootFixture'}});
+ expect(confirmed.ok()).toBe(true);
+ try{
  await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
  await expect(page.getByRole('heading',{name:'专题追踪',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
@@ -33,11 +37,14 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:'← 返回工作台'}).click();
  await expect(page.getByRole('link',{name:'打开总报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await expect(page.locator('.topic-report-card .task-status')).toHaveText('已完成');
+  const scheduled=page.getByText('专题日报 · 每天 10:00（北京时间）',{exact:true});
+  await expect(scheduled).toBeVisible();
+  await testInfo.attach('新专题的默认日报已启用',{body:await scheduled.screenshot(),contentType:'image/png'});
  await page.getByRole('button',{name:'设置日报',exact:true}).click();
  await expect(dialog).toHaveAccessibleName('设置专题追踪日报');
  await expect(dialog.getByLabel('调研方向',{exact:true})).toHaveValue('国产推理芯片的软件生态如何发展？');
  await expect(dialog.getByRole('group',{name:/^数据源/})).toHaveClass('industry-choices');
- await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('09:00');
+ await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
  const startDay=dialog.getByLabel('开始日期（发送日前几天）');
  const startTime=dialog.getByLabel('开始时间',{exact:true});
  const endDay=dialog.getByLabel('结束日期（发送日前几天）');
@@ -74,6 +81,37 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:/^查看专题：/}).click();await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/fr05-topic-library.png',fullPage:true});
  await page.getByRole('button',{name:'AI 会话详情',exact:false}).click();await expect(page.getByRole('button',{name:'← 返回工作台'})).toBeVisible();
+ }finally{
+   await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl}});
+ }
+});
+
+test('PRD7974 专题日报未确认启用时保留已提交的调研并提示手动开启',async({page},testInfo)=>{
+  const topicId='79740000-0000-4000-8000-000000000001',question='专题日报服务暂不可用';
+  const topic={topicId,question,sources:['全网'],requirements:''};
+  const task={id:'79740000-0000-4000-8000-000000000002',topic,status:'queued',publication:{status:'pending'}};
+  let submitted=false;
+  await page.route(/\/api\/topics(?:\?.*)?$/,async route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().headers()['x-start-topic-daily']).toBe('true');
+      submitted=true;
+      return route.fulfill({status:202,json:{...task,autoDaily:{status:'unconfirmed',time:'10:00'}}});
+    }
+    return route.fulfill({json:{items:submitted?[{...task,totalReport:task,dailyReports:[],schedule:{enabled:false}}]:[]}});
+  });
+  await page.route('**/api/topics/'+topicId+'/schedule',route=>route.fulfill({json:{time:'10:00',enabled:false,available:true}}));
+  await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('调研方向',{exact:true}).fill(question);
+  await dialog.getByRole('button',{name:'启动',exact:true}).click();
+  const notice=page.getByRole('alert').filter({hasText:'调研已提交，未能确认启用专题日报'});
+  await expect(notice).toBeVisible();
+  await expect(page.getByText('专题日报 · 每天 10:00（北京时间）',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();
+  await testInfo.attach('总报已提交但日报未确认启用',{body:await notice.screenshot(),contentType:'image/png'});
+  await page.getByRole('button',{name:'设置日报',exact:true}).click();
+  await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
 });
 
 test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计划', async ({page}) => {
@@ -118,7 +156,7 @@ test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计
   await settings.click();
   await expect(complete).toBeEnabled();
   await expect(stop).toHaveCount(0);
-  await expect(time).toHaveValue('09:00');
+  await expect(time).toHaveValue('10:00');
   await expect(start).toHaveValue('00:00');
   await expect(source).toBeChecked();
   await expect(web).not.toBeChecked();

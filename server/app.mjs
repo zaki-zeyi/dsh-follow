@@ -71,7 +71,21 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(addPreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); res.json(req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
-  app.post('/api/industry/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(companyTaskInput(req.body), key, { replayGeneratedFeature:'industry' })); } catch (e) { next(e); } });
+  app.post('/api/industry/tasks', async (req, res, next) => { try {
+    const key = req.headers['idempotency-key'];
+    if (key) z.string().min(1).max(100).parse(key);
+    let created = false;
+    const task = await service.createAuthorized(companyTaskInput(req.body), key, {
+      replayGeneratedFeature:'industry', onCreated: () => { created = true; },
+    });
+    // Only the interactive Start action opts in; existing API callers and
+    // idempotent replays never create schedules as a side effect.
+    if (!created || !service.cloudOnly || req.get('X-Start-Briefing-Schedules') !== 'true') return res.status(202).json(task);
+    let autoBriefings;
+    try { autoBriefings = await service.briefingSchedules.enableDefaults(task); }
+    catch { autoBriefings = {daily:'unconfirmed',weekly:'unconfirmed'}; }
+    res.status(202).json({...task, autoBriefings});
+  } catch (e) { next(e); } });
   const publicationSync = createScopedSync();
   const indexSync = createScopedSync({ ttlMs: 0 });
   const internalDirectory = () => configuredMaterialDirectory(service.store);
@@ -146,24 +160,65 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.post('/api/topics',async(req,res,next)=>{try{
     const key=req.headers['idempotency-key'];if(key)z.string().min(1).max(100).parse(key);
-    const input=topicInput.parse(req.body),prior=key&&service.store.request(key);
-    if(prior){
-      const task=service.require(prior.task_id);
-      if(!task.topic||input.topicId&&input.topicId!==task.topic.topicId)throw new ServiceError(409,'该请求标识已用于其他任务');
-      // Compare against the era in which this idempotency key was first used.
-      const placement={rootName:topicRootName(task.topic),flat:task.topic.workflowVersion!==468,replay:!task.topic.storageRoot};
-      return res.status(202).json(await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'}));
-    }
-    const cards=topicCards(service,(await cloudPublications(service,'topic')).items);
-    const matches=cards.filter(t=>input.topicId?t.topic.topicId===input.topicId:t.topic.question===input.question);
-    if(matches.length>1)throw new ServiceError(409,'存在多个同名专题，请核对对应卡片，或使用不同的调研方向');
-    const existing=matches[0];
-    if(input.question.normalize('NFC')===TOPIC_DIGEST_FOLDER&&existing?.topic.question.normalize('NFC')!==TOPIC_DIGEST_FOLDER)
-      throw new ServiceError(409,'“汇总日报”是系统目录名称，请使用其他调研方向');
-    const topicId=input.topicId??existing?.topic.topicId;
-    const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
-    if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
-    res.status(202).json(await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'}));
+    const input=topicInput.parse(req.body), schedules=service.topicSchedules;
+    const startDaily=req.get('X-Start-Topic-Daily')==='true';
+    const result=await schedules.submitTopic(async()=>{
+      const prior=key&&service.store.request(key);
+      if(prior){
+        const task=service.require(prior.task_id);
+        if(!task.topic||input.topicId&&input.topicId!==task.topic.topicId)throw new ServiceError(409,'该请求标识已用于其他任务');
+        // Compare against the era in which this idempotency key was first used.
+        const placement={rootName:topicRootName(task.topic),flat:task.topic.workflowVersion!==468,replay:!task.topic.storageRoot};
+        const replay=await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'});
+        return startDaily?{...replay,autoDaily:schedules.autoDailyResult(replay)}:replay;
+      }
+      const question=input.question.normalize('NFC');
+      const matching=remote=>topicCards(service,remote.items).filter(t=>input.topicId?t.topic.topicId===input.topicId:t.topic.question.normalize('NFC')===question);
+      const scope=()=>topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.());
+      const changed=()=>new ServiceError(409,'核对专题期间飞书账号或存储位置已变化，请重新提交');
+      let currentScope=scope(), bound;
+      let matches=matching(await cloudPublications(service,'topic'));
+      if(startDaily&&scope()!==currentScope)throw changed();
+      const reserved=question===TOPIC_DIGEST_FOLDER;
+      if(startDaily&&!input.topicId&&!matches.length&&!reserved&&!service.feishuSettings().folderToken&&service.directories?.findDefaultRoot&&!service.store.setting('feishu')){
+        // Read-only discovery may confirm an existing default root. Do not
+        // create a Drive folder merely to install the schedule.
+        const app=JSON.stringify(service.binding.applicationSnapshot());
+        bound=await service.binding.requireBound();
+        if(scope()!==currentScope)throw changed();
+        try{await service.discoverDefaultFeishuRoot();}
+        catch{/* Normal task authorization decides whether this read can be retried. */}
+        if(service.store.setting('feishu')||JSON.stringify(service.binding.applicationSnapshot())!==app)throw changed();
+        currentScope=scope();
+        matches=matching(await cloudPublications(service,'topic'));
+        if(scope()!==currentScope)throw changed();
+      }
+      let verifiedScope=service.feishuSettings().folderToken?currentScope:undefined;
+      if(startDaily&&!input.topicId&&!matches.length&&!reserved&&verifiedScope&&(service.directories||publicationRun)){
+        // Cache absence does not prove this is new: a same-named Feishu topic
+        // can be reused by saving the total report before it is indexed here.
+        bound??=await service.binding.requireBound();
+        if(scope()!==currentScope)throw changed();
+        try{matches=matching(await syncPublications('topic',{force:true}));}
+        catch{verifiedScope=undefined;}
+        if(scope()!==currentScope)throw changed();
+      }
+      if(matches.length>1)throw new ServiceError(409,'存在多个同名专题，请核对对应卡片，或使用不同的调研方向');
+      const existing=matches[0];
+      if(reserved&&existing?.topic.question.normalize('NFC')!==TOPIC_DIGEST_FOLDER)
+        throw new ServiceError(409,'“汇总日报”是系统目录名称，请使用其他调研方向');
+      const topicId=input.topicId??existing?.topic.topicId;
+      const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
+      if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
+      let created=false;
+      const task=await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic',onCreated:()=>{created=true;}});
+      if(!startDaily||topicId||!created)return task;
+      // The total-report task is already persisted. Never turn a schedule
+      // failure into a misleading total-report submission failure.
+      try{return {...task,autoDaily:await schedules.initializeDaily(task,input,verifiedScope,bound)};}
+      catch{return {...task,autoDaily:schedules.unconfirmedAutoDaily()};}
+    });
+    res.status(202).json(result);
   }catch(e){next(e);}});
   app.post('/api/topics/retry-failed-dailies', async (req, res, next) => {
     try {

@@ -62,12 +62,72 @@ test('FR02 API 原生会话交付、独立历史、无更新回执、报告链�
 });
 test('FR02 官方 Schedule 默认时间、修改与停用、重复触发幂等',async()=>{
  const f=await setup();try{
- const s=f.service.briefingSchedules;assert.equal(s.get().daily,'09:00');assert.equal(s.get().weekday,5);
+ const s=f.service.briefingSchedules;assert.equal(s.get().daily,'10:00');assert.equal(s.get().weekly,'10:00');assert.equal(s.get().weekday,5);
  const v={daily:'09:01',weekly:'09:30',weekday:5,enabled:true,research:{...input}};delete v.research.kind;
  await s.save(v);assert.equal(f.records.size,2);const daily=[...f.records.values()][0];assert.equal(daily.daily.time_zone,'Asia/Shanghai');assert.equal(daily.daily.time,'09:01:00');assert.match(daily.prompt,/briefing-endpoint.json/);
  const a=await s.trigger('daily'),b=await s.trigger('daily');assert.equal(a.id,b.id);await until(()=>f.service.require(a.id).status==='ready');
  await s.save({...v,enabled:false});assert.equal(f.records.size,0);await assert.rejects(()=>s.trigger('daily'),/未启用/);
  }finally{await f.close();}
+});
+
+test('PRD7974 启动公司追踪自动启用默认日报和周报，API 老调用和幂等重放不重复注册',async()=>{
+  const f=await setup();try{
+    const {kind,...research}=input;
+    const body={...research,requirements:'比较最近的融资',prompt:'这是单次调研的自定义提示，不进入周期计划。'};
+    const post=(key,interactive=false)=>fetch(f.url+'/api/industry/tasks',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,...(interactive?{'X-Start-Briefing-Schedules':'true'}:{})},body:JSON.stringify(body)});
+    const legacy=await (await post('legacy')).json();
+    assert.equal(legacy.autoBriefings,undefined);
+    assert.equal((await (await post('legacy',true)).json()).autoBriefings,undefined);
+    assert.equal(f.records.size,0);
+    const replies=await Promise.all([post('one-click',true),post('one-click',true)]);
+    assert.ok(replies.every(response=>response.status===202));
+    const [a,b]=await Promise.all(replies.map(response=>response.json()));
+    assert.ok(a.id);assert.equal(a.id,b.id);
+    assert.deepEqual([a,b].flatMap(task=>task.autoBriefings?[task.autoBriefings]:[]),[{daily:'enabled',weekly:'enabled'}]);
+    assert.equal(f.records.size,2);
+    const [daily,weekly]=[...f.records.values()];
+    assert.deepEqual(daily.daily,{time:'10:00:00',time_zone:'Asia/Shanghai'});
+    assert.deepEqual(weekly.weekly,{time:'10:00:00',time_zone:'Asia/Shanghai',weekdays:[5]});
+    const s=f.service.briefingSchedules;
+    assert.deepEqual(s.get('daily').research,{...research,requirements:'比较最近的融资'});
+    assert.equal(f.service.require(a.id).industry.prompt,body.prompt);
+    await s.stop('weekly');
+    const saved=f.service.store.setting('briefing-schedule');
+    assert.deepEqual((await (await post('new-research',true)).json()).autoBriefings,{daily:'unchanged',weekly:'unchanged'});
+    assert.deepEqual(f.service.store.setting('briefing-schedule'),saved);
+  }finally{await f.close();}
+});
+
+test('PRD7974 保留已停用的自定义计划，新增计划登记失败不隐瞒已受理任务',async()=>{
+  const f=await setup();try{
+    const s=f.service.briefingSchedules,{kind,...research}=input;
+    await s.save({kind:'daily',time:'08:15',enabled:false,research});
+    f.host.schedule.create=async()=>{throw new Error('fixture rejected');};
+    const response=await fetch(f.url+'/api/industry/tasks',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'partial','X-Start-Briefing-Schedules':'true'},body:JSON.stringify(research)});
+    assert.equal(response.status,202);
+    const task=await response.json();
+    assert.ok(f.service.store.get(task.id));
+    assert.deepEqual(task.autoBriefings,{daily:'unchanged',weekly:'unconfirmed'});
+    assert.equal(s.get('daily').time,'08:15');assert.equal(s.get('daily').enabled,false);
+    assert.equal(s.get('weekly').enabled,false);assert.equal(f.records.size,0);
+  }finally{await f.close();}
+});
+
+test('PRD7974 登记期间切换飞书账号不激活自动追踪',async()=>{
+  const f=await setup();try{
+    const {kind,...research}=input,s=f.service.briefingSchedules;
+    const create=f.host.schedule.create.bind(f.host.schedule);
+    f.host.schedule.create=async (...args)=>{
+      const record=await create(...args);
+      f.service.binding.applicationSnapshot=()=>({mode:'default',ownerOpenId:'ou_other'});
+      return record;
+    };
+    const response=await fetch(f.url+'/api/industry/tasks',{method:'POST',headers:{'Content-Type':'application/json','X-Start-Briefing-Schedules':'true'},body:JSON.stringify(research)});
+    assert.equal(response.status,202);
+    assert.deepEqual((await response.json()).autoBriefings,{daily:'unconfirmed',weekly:'unconfirmed'});
+    assert.equal(s.get('daily').enabled,false);assert.equal(s.get('weekly').enabled,false);
+    assert.equal(f.records.size,0);
+  }finally{await f.close();}
 });
 
 test('PRD6834 关闭定时追踪只停所选计划，保留配置和已交付的报告',async()=>{

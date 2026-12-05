@@ -251,6 +251,133 @@ test('PRD6497 同名新旧专题在列表中独立，显式选择保留目录和
  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });
 
+test('PRD7974 新专题仅创建一份北京时间 10:00 日报，重放和已有计划不被改写',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-default-daily-')),host=mockHost({noReport:true});
+  const creates=[], edits=[];
+  host.schedule={async create(request){creates.push(request);return {...request,id:'daily-'+creates.length};},async edit(request){edits.push(request);return {id:request.id};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding:{requireBound:async()=>({openId:'ou_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}}});
+  try{
+    const {service}=runtime;
+    service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+    const post=(data,key,optIn=true)=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,...(optIn?{'X-Start-Topic-Daily':'true'}:{})},body:JSON.stringify(data)});
+    const payload={...input,sources:[' 官网 ','官网','行业公告'],requirements:' 附原始出处 ',prompt:'人工编辑的总报专用指令，不是周期配置。'};
+    const legacy={...payload,question:'旧调用不启用计划'};
+    assert.equal((await (await post(legacy,'legacy',false)).json()).autoDaily,undefined);
+    assert.equal((await (await post(legacy,'legacy')).json()).autoDaily,undefined);
+    assert.equal(creates.length,0);
+    const replies=await Promise.all([post(payload,'same-key'),post(payload,'same-key')]);
+    assert.deepEqual(replies.map(r=>r.status),[202,202]);
+    const [first,replay]=await Promise.all(replies.map(r=>r.json()));
+    assert.equal(first.id,replay.id);
+    assert.deepEqual(first.autoDaily,{status:'enabled',time:'10:00'});
+    assert.deepEqual(replay.autoDaily,first.autoDaily);
+    assert.equal(creates.length,1);
+    assert.deepEqual(creates[0].timing,{kind:'daily',daily:{time:'10:00:00',time_zone:'Asia/Shanghai'}});
+    assert.match(creates[0].prompt,new RegExp('/api/topics/trigger/'+first.topic.topicId));
+    assert.equal(first.topic.prompt,payload.prompt);
+    const get=async topicId=>(await (await fetch(runtime.url+'/api/topics/'+topicId+'/schedule')).json());
+    const plan=await get(first.topic.topicId);
+    assert.equal(plan.enabled,true);
+    assert.deepEqual(plan.range,wholeDayTopicRange());
+    assert.deepEqual(plan.research,{question:input.question,sources:['官网','行业公告'],requirements:'附原始出处'});
+    assert.equal(new Date(plan.nextRunAt).getUTCHours(),2);
+    const daily=await service.topicSchedules.trigger(first.topic.topicId,{scheduledFor:Date.parse('2026-12-08T02:00:00Z')});
+    assert.equal(daily.topic.window.start,'2026-12-06T16:00:00.000Z');
+    assert.equal(daily.topic.window.end,'2026-12-07T16:00:00.000Z');
+    assert.match(daily.prompt,/附原始出处/);
+    assert.doesNotMatch(daily.prompt,/总报专用指令/);
+    assert.equal((await post({...payload,requirements:'不同请求'},'same-key')).status,409);
+    const existing=await post(payload,'different-key');
+    assert.equal(existing.status,202);assert.equal((await existing.json()).topic.topicId,first.topic.topicId);
+    assert.equal(creates.length,1);assert.equal(edits.length,0);
+    await service.topicSchedules.save(first.topic.topicId,{time:'11:15',research:input});
+    const custom=await get(first.topic.topicId);
+    assert.equal(custom.time,'11:15');
+    assert.equal((await post({...payload,topicId:first.topic.topicId},'continue-custom')).status,202);
+    assert.deepEqual(await get(first.topic.topicId),custom);
+    await service.topicSchedules.stop(first.topic.topicId,plan.scope);
+    const stopped=await get(first.topic.topicId);
+    assert.equal(stopped.enabled,false);
+    assert.equal((await (await post(payload,'same-key')).json()).autoDaily,undefined);
+    assert.equal((await post(payload,'continue-stopped')).status,202);
+    assert.deepEqual(await get(first.topic.topicId),stopped);
+    assert.equal(creates.length,1);
+    assert.deepEqual(edits.map(call=>call.action),['update','delete']);
+    const unscheduled=await service.createAuthorized(topicTask({...input,question:'已存在但未配置日报'}));
+    assert.equal((await post({...input,question:unscheduled.topic.question},'existing-no-plan')).status,202);
+    const manual=await get(unscheduled.topic.topicId);
+    assert.equal(manual.enabled,false);assert.equal(manual.time,'10:00');
+    assert.equal(creates.length,1);
+  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PRD7974 只读确认默认根目录，不启用尚未同步的已有飞书专题',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-default-daily-discovery-')),host=mockHost({noReport:true});
+  let discoveries=0,creates=0;
+  host.schedule={async create(_session,plan){creates++;return {...plan,id:'discovered-daily'};}};
+  const question='云端已经存在的专题';
+  const contents={Root:[{type:'folder',token:'Topics',name:'专题追踪'}],Topics:[{type:'folder',token:'ExistingTopic',name:question}],ExistingTopic:[]};
+  const binding={requireBound:async()=>({openId:'ou_test',appId:'cli_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}};
+  const directories={async findDefaultRoot(){discoveries++;return {rootName:'信息追踪平台',folderToken:'Root'};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,directories,
+    publicationRun:async(_command,args)=>({stdout:JSON.stringify({ok:true,data:{files:contents[args[args.indexOf('--folder-token')+1]]??[],has_more:false}})})});
+  try{
+    const {service}=runtime;
+    assert.equal(service.feishuSettings().folderToken,undefined);
+    const post=(payload,key)=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,'X-Start-Topic-Daily':'true'},body:JSON.stringify(payload)});
+    const existing=await post({...input,question},'found-in-drive');assert.equal(existing.status,202);
+    const known=await existing.json();assert.equal(known.autoDaily,undefined);
+    assert.equal(service.feishuSettings().folderToken,'Root');
+    assert.equal(service.topicSchedules.get(known.topic.topicId).enabled,false);
+    assert.equal(creates,0);
+    const response=await post({...input,question:'新的专题方向'},'new-in-discovered-root');assert.equal(response.status,202);
+    assert.deepEqual((await response.json()).autoDaily,{status:'enabled',time:'10:00'});
+    assert.equal(discoveries,1);assert.equal(creates,1);
+  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PRD7974 启用过程中切换根目录不在新目录启用或报告成功',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-default-daily-scope-')),host=mockHost({noReport:true});
+  const started=Promise.withResolvers(), release=Promise.withResolvers(),edits=[];
+  host.schedule={async create(){started.resolve();await release.promise;return {id:'old-root-daily'};},async edit(request){edits.push(request);return {deleted:true};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding:{requireBound:async()=>({openId:'ou_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}}});
+  try{
+    const {service}=runtime;
+    service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+    const oldScope=service.topicSchedules.scope();
+    const pending=fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'root-switch','X-Start-Topic-Daily':'true'},body:JSON.stringify(input)});
+    await started.promise;
+    service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/NextRoot'});
+    release.resolve();
+    const response=await pending;assert.equal(response.status,202);
+    const task=await response.json();
+    assert.deepEqual(task.autoDaily,{status:'unconfirmed',time:'10:00'});
+    assert.deepEqual(edits,[{id:'old-root-daily',action:'delete'}]);
+    assert.equal(service.topicSchedules.all()[oldScope+':'+task.topic.topicId].enabled,false);
+    assert.equal(service.topicSchedules.get(task.topic.topicId).enabled,false);
+  }finally{release.resolve();await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+for (const failure of ['missing host', 'unconfirmed host save', 'unresolved root']) test(`PRD7974 部分成功保留调研并且重放不再尝试启用：${failure}`,async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-default-daily-partial-')),host=mockHost({noReport:true});
+  let creates=0;
+  if(failure!=='missing host')host.schedule={async create(){creates++;return {};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding:{requireBound:async()=>({openId:'ou_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}}});
+  try{
+    if(failure!=='unresolved root')runtime.service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+    const post=()=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'partial','X-Start-Topic-Daily':'true'},body:JSON.stringify(input)});
+    const response=await post();assert.equal(response.status,202);
+    const first=await response.json();
+    assert.deepEqual(first.autoDaily,{status:'unconfirmed',time:'10:00'});
+    assert.equal(runtime.service.require(first.id).topic.topicId,first.topic.topicId);
+    assert.equal(runtime.service.topicSchedules.get(first.topic.topicId).enabled,false);
+    host.schedule={async create(){creates++;return {id:'newly-available'};}};
+    const replay=await post();assert.equal(replay.status,202);
+    const prior=await replay.json();assert.equal(prior.id,first.id);assert.deepEqual(prior.autoDaily,first.autoDaily);
+    assert.equal(creates,failure==='unconfirmed host save'?1:0);
+  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});
+
 test('FR05 专题日报消息包含问题，通知幂等且失败保留报告',async()=>{
  const {BriefingNotifications}=await import('../server/briefing-notifications.mjs');
  const task={id,status:'ready',topic:{question:input.question,window:{display:'昨天'}},feishuApp:{appId:'cli_test',ownerOpenId:'ou_test'},notificationRecipient:'ou_test',publication:{status:'published',url:'https://example.feishu.cn/docx/Topic',noUpdates:true}};
