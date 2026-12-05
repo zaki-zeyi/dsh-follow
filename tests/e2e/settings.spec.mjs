@@ -6,7 +6,8 @@ const workbench = 'http://127.0.0.1:3099';
 async function expectVersionOnly(view, version) {
   await expect(view.getByRole('tab', { name: '版本信息' })).toHaveAttribute('aria-selected', 'true');
   await expect(view.locator('.settings-version-number')).toHaveText(version);
-  await expect(view.getByText('如需更新，请前往 DSH「插件 → 发现」。')).toBeVisible();
+  await expect(view.getByText('通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。')).toBeVisible();
+  await expect(view.getByText('如需更新，请前往 DSH「插件 → 发现」。')).toHaveCount(0);
   await expect(view.getByRole('button', { name: /检查更新|更新到|安装已校验版本/ })).toHaveCount(0);
   await expect(view.getByRole('checkbox', { name: '空闲时自动更新' })).toHaveCount(0);
 }

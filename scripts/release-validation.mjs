@@ -12,10 +12,10 @@ export function newerVersion(candidate, installed) {
   return false;
 }
 
-// The DSH index may only advertise the installation commit of a verified, immutable GitHub Release.
+// Downstream packaging must use the exact assets of an immutable, stable GitHub Release.
 export function verifyRelease(release, bytes) {
   if (release.immutable !== true || release.draft !== false || release.prerelease !== false) {
-    throw new Error('The DSH index requires an immutable stable release');
+    throw new Error('An immutable stable release is required');
   }
   const asset = release.assets?.find(item => item.name === 'update-manifest.json');
   if (!asset || `sha256:${createHash('sha256').update(bytes).digest('hex')}` !== asset.digest) {
