@@ -2,26 +2,26 @@
   "format": 1,
   "verifiedRelease": {
     "schema": "dsh-industry-research/release-mirror/v1",
-    "manifest": "{\n  \"schema\": \"dsh-industry-research/update/v1\",\n  \"name\": \"dsh-industry-research\",\n  \"version\": \"0.13.51\",\n  \"sourceCommit\": \"fd973b5e39bc0221bb59f19674a67fdef3b8ba6b\",\n  \"installCommit\": \"9e141d89bd477a4544324b0e7fb80cf415271878\",\n  \"installTag\": \"plugin-install-v0.13.51\",\n  \"archiveName\": \"dsh-industry-research-0.13.51.tgz\",\n  \"archiveSize\": 21558318,\n  \"archiveSha256\": \"6062499d5f9f46bcf324b53a4a95c0af736dec4eff2db32afcc3bb04de29ad12\"\n}\n",
+    "manifest": "{\n  \"schema\": \"dsh-industry-research/update/v1\",\n  \"name\": \"dsh-industry-research\",\n  \"version\": \"0.13.56\",\n  \"sourceCommit\": \"32b7e6cbf057d30124c5cd8a1d410f8d330b9d8f\",\n  \"installCommit\": \"619b171ce21bf05dbd50b8684730b6318ac92621\",\n  \"installTag\": \"plugin-install-v0.13.56\",\n  \"archiveName\": \"dsh-industry-research-0.13.56.tgz\",\n  \"archiveSize\": 21564696,\n  \"archiveSha256\": \"af81864a3310a127ce36f8d8b1511cd3811c9f31743ec72c9ad41425ca51a293\"\n}\n",
     "release": {
-      "tag_name": "v0.13.51",
-      "target_commitish": "fd973b5e39bc0221bb59f19674a67fdef3b8ba6b",
+      "tag_name": "v0.13.56",
+      "target_commitish": "32b7e6cbf057d30124c5cd8a1d410f8d330b9d8f",
       "immutable": true,
       "draft": false,
       "prerelease": false,
-      "published_at": "2026-12-04T02:43:33Z",
+      "published_at": "2026-12-04T17:28:08Z",
       "assets": [
         {
-          "name": "dsh-industry-research-0.13.51.tgz",
-          "size": 21558318,
-          "digest": "sha256:6062499d5f9f46bcf324b53a4a95c0af736dec4eff2db32afcc3bb04de29ad12",
-          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.51/dsh-industry-research-0.13.51.tgz"
+          "name": "dsh-industry-research-0.13.56.tgz",
+          "size": 21564696,
+          "digest": "sha256:af81864a3310a127ce36f8d8b1511cd3811c9f31743ec72c9ad41425ca51a293",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.56/dsh-industry-research-0.13.56.tgz"
         },
         {
           "name": "update-manifest.json",
           "size": 445,
-          "digest": "sha256:f875f40852119c04340c42e26e4ca199d82456e154fab39643600110eb717c91",
-          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.51/update-manifest.json"
+          "digest": "sha256:7bf850815f1999b3bca57c5957c6087fdcadb9f3898514a9092c9f0fc591f56c",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.56/update-manifest.json"
         }
       ]
     }
@@ -46,12 +46,12 @@
       },
       "versions": [
         {
-          "version": "0.13.51",
-          "publishTimestamp": 1796352213,
+          "version": "0.13.56",
+          "publishTimestamp": 1796405288,
           "source": {
             "type": "git",
             "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "9e141d89bd477a4544324b0e7fb80cf415271878"
+            "commit": "619b171ce21bf05dbd50b8684730b6318ac92621"
           }
         }
       ]
