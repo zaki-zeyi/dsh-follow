@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { newerVersion, verifyRelease } from '../scripts/release-validation.mjs';
-import { createDshPluginIndex } from '../scripts/write-dsh-plugin-index.mjs';
 
 const version = '1.1.0', source = 'a'.repeat(40), installer = 'b'.repeat(40);
 const archiveName = `dsh-industry-research-${version}.tgz`;
@@ -39,17 +41,25 @@ test('release publishing rejects a different source, wrong URL, or mismatched ar
   }
 });
 
-test('publishing maintains the historical verified mirror without changing the native Git entry', () => {
-  const { release, bytes, manifest } = fixture();
-  const ref = { ref: `refs/tags/${manifest.installTag}`, object: { type: 'commit', sha: installer } };
-  const index = createDshPluginIndex(release, bytes, ref);
-  assert.equal(index.verifiedRelease.schema, 'dsh-industry-research/release-mirror/v1');
-  assert.equal(index.verifiedRelease.manifest, bytes.toString('utf8'));
-  assert.deepEqual(verifyRelease(index.verifiedRelease.release, bytes), manifest);
-  assert.deepEqual(index.plugins[0].versions[0].source, { type: 'git', url: 'https://github.com/zaki-zeyi/dsh-industry-research', commit: installer });
+test('the legacy release step skips Discover publication without GitHub credentials', () => {
+  const script = fileURLToPath(new URL('../scripts/publish-dsh-plugin-index.mjs', import.meta.url));
+  const output = execFileSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, GH_TOKEN: '' } });
+  assert.match(output, /Discover index is frozen; no publication is needed/);
 });
 
-test('a synchronizer may not overwrite a newer stable index, including across patch boundaries', () => {
+test('the frozen Discover index still points to its verified historical Git installation', () => {
+  const index = JSON.parse(readFileSync(new URL('../dsh-plugin-index.json', import.meta.url), 'utf8'));
+  assert.equal(index.format, 1);
+  const { schema, manifest: bytes, release } = index.verifiedRelease;
+  assert.equal(schema, 'dsh-industry-research/release-mirror/v1');
+  const manifest = verifyRelease(release, Buffer.from(bytes));
+  const [entry] = index.plugins;
+  assert.equal(entry.name, manifest.name);
+  assert.deepEqual(entry.versions, [{ version: manifest.version, publishTimestamp: Date.parse(release.published_at) / 1000,
+    source: { type: 'git', url: 'https://github.com/zaki-zeyi/dsh-industry-research', commit: manifest.installCommit } }]);
+});
+
+test('npm publishing compares stable versions without moving latest backwards', () => {
   assert.equal(newerVersion('0.13.10', '0.13.9'), true);
   assert.equal(newerVersion('0.14.0', '0.13.99'), true);
   assert.equal(newerVersion('0.13.9', '0.13.10'), false);

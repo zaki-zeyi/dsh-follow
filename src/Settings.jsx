@@ -14,7 +14,7 @@ function VersionSettings() {
   return <section className="settings-card" aria-label="版本信息">
     <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的信息追踪平台版本</p></div><ShieldCheck size={22}/></div>
     <div className="settings-version-number">{version ?? '—'}</div>
-    <p>如需更新，请前往 DSH「插件 → 发现」。</p>
+    <p>通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。</p>
   </section>;
 }
 
