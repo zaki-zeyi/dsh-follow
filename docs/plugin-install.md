@@ -19,7 +19,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 先核对安装页面显示的版本，再启用插件。下载 ZIP/TGZ 后可使用同名 `.sha256` 校验文件。Windows 示例：`Get-FileHash <文件> -Algorithm SHA256`。
 
-宿主需要模型、检索工具及 Lark CLI。桌面版在本机安装 CLI，网页版在服务器安装；首次使用扫码绑定飞书。原始资料在网页版使用网络链接；本地原始文件选择需要桌面路径桥接。安装包不包含凭据、数据库或真实报告。
+运行环境需要 Node.js ≥22.13，宿主需配置模型、检索工具及 Lark CLI。桌面版在本机安装 CLI，网页版在服务器安装；首次使用扫码绑定飞书。原始资料在网页版使用网络链接；本地原始文件选择需要桌面路径桥接。安装包不包含凭据、数据库或真实报告。
 
 默认数据目录 `~/.dsh/industry-research`。升级保留数据，插件本身不依赖精选第三方插件。
 
@@ -39,7 +39,9 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 每次更新合入 `main` 自动触发 **Publish verified plugin**，包括代码、界面、配置和文档；只有 `dsh-plugin-index.json` 单独变更不另发版本。仓库长期规则见 [AGENTS.md](../AGENTS.md)。
 
-每次发布按仓库规则递增版本，更新 `package.json` 和 `package-lock.json`，新增 `docs/release-<版本>.md`。在 `README.md` 的第一个二级章节使用「最新版本 · v<版本>」作为标题，用一个项目符号写一句话概括本版特性，并链接完整发布说明；更新时把上一版摘要和说明链接移入历史版本列表，不删除旧记录。Windows 和 macOS 的必过验收均通过 `check-release-version.mjs` 检查版本、发布说明和 README。构建、验收及 Release 都绑定合入后的同一个源码提交。
+每次发布按仓库规则递增版本，更新 `package.json` 和 `package-lock.json`，新增 `docs/release-<版本>.md`。README 只保留以下六节，按顺序排列：最新版本、项目简介、安装和更新、项目 PRD 链接、历史版本、功能列表。
+
+第一节标题为「最新版本 · v<版本>」，用一个项目符号写一句话概括本版特性，并链接完整发布说明；更新时将上一版的一句话摘要及发布说明链接移入历史版本列表，不删除旧记录。项目简介和功能列表的每项说明各用一句话；详细内容留在[工作台功能详解](workbench-features.md)和[开发与验证](development.md)。Windows 和 macOS 的必过验收均通过 `check-release-version.mjs` 检查版本、发布说明和 README。构建、验收及 Release 都绑定合入后的同一个源码提交。
 
 发布流程串行排队，不取消正在发布的任务；已发布源码不会重复发版。`main` 受 PR 和双平台必过检查保护，发布机器人不直接向 `main` 提交版本号。保持 Release immutability 已开启。
 
