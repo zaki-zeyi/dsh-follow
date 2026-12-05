@@ -21,12 +21,14 @@ const digestIsActive = generation => ['preparing', 'start_failed', 'queued', 'ru
   'retry_queued', 'archiving', 'archive_failed', 'notifying', 'notification_failed'].includes(generation?.status);
 async function api(path,options={}){const r=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const v=await r.json();if(!r.ok){const error=new Error(v.error??'请求失败');error.code=v.code;throw error;}return v;}
 const selectedTopics=new Map();
+const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
 export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  const key='topics:'+(config?.topicScope??config?.publicationScope);
  const selectionKey=config?.topicSelectionScope??key;
  const [query,setQuery]=useState(''),[modal,setModal]=useState(null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>selectedTopics.get(selectionKey)??null);
  const [batchRetry, setBatchRetry] = useState(null);
+ const [autoDailyNotice, setAutoDailyNotice] = useState(null);
  const [historyKey, setHistoryKey] = useState(null);
  const historyOpen = historyKey === key && Boolean(config?.topicScope);
  const historyButton = useRef(null), restoreHistoryFocus = useRef(false);
@@ -93,6 +95,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
     }}/> }
   <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>
+  {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用专题日报，可在「设置日报」中手动开启。</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索专题" placeholder="搜索专题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {!selected&&batch?.error&&<p role="alert" className="industry-error">{batch.error}</p>}
  {!selected&&batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}
@@ -101,7 +104,13 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  {modal?.key===key&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
    store.reload(key,loaders,{supersede:true});
-   if(t){select(t.topic.topicId);onOpen(t);}
+   if(!t){setAutoDailyNotice(null);return;}
+    select(t.topic.topicId);
+    if(t.autoDaily?.status==='unconfirmed'){
+      setAutoDailyNotice({scope:selectionKey,topicId:t.topic.topicId});
+      return;
+    }
+    onOpen(t);
  }}/>}</section>;
 }
 function TopicStorage({root, detail, topicPath, syncedAt}) {
@@ -403,7 +412,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);
  const [question,setQuestion]=useState(task?.topic.question??''),[sources,setSources]=useState(task?.topic.sources??[DEFAULT_RESEARCH_SOURCE]);
  const [requirements,setRequirements]=useState(task?.topic.requirements??''),[prompt,setPrompt]=useState(task?.topic.prompt?normalizeTopicPrompt(task.topic.prompt):null);
- const [time,setTime]=useState('09:00'),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
+ const [time,setTime]=useState(DEFAULT_TOPIC_DAILY_TIME),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
  const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null),live=useRef(false);
  const schedulePath=scheduled?'/topics/'+task.topic.topicId+'/schedule':null;
  useEffect(()=>{
@@ -469,7 +478,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
    if(windowError){setError(windowError);return;}
    const payload={...research,prompt:prompt??generated};
    return mutate('save',()=>api(schedulePath??'/topics',{
-     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current},
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research:payload}:task?{...payload,topicId:task.topic.topicId}:payload),
    }));
  }
@@ -482,6 +491,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
      <header><span>专题追踪</span><button disabled={Boolean(busy)} aria-label="关闭专题配置" onClick={onClose}>×</button></header>
      <h2 id="topic-modal-title">{scheduled?'设置专题追踪日报':task?'生成专题总报':'启动专题追踪'}</h2>
      <p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p>
+      {!scheduled&&!task&&<p>新专题默认开启每天 {DEFAULT_TOPIC_DAILY_TIME}（北京时间）的日报，已有专题的设置不变。</p>}
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
          <label className="industry-field">调研方向<textarea aria-label="调研方向" placeholder="如：最新大模型发布、最新 AI 行业政策" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>

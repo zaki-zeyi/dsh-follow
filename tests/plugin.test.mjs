@@ -119,7 +119,10 @@ test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会
   assert.equal(panel.key, 'dsh-industry-research');
   assert.equal(sidebar.id, panel.key);
   assert.equal(sidebar.label, '信息追踪平台');
-  assert.deepEqual(Object.keys(panel.children), ['industry-research.session']);
+  assert.equal(panel.children['industry-research.session'].kind, 'single');
+  assert.equal(panel.children['industry-research.session'].scope, 'session');
+  assert.equal(panel.children['industry-research.registry-update'].kind, 'single');
+  assert.equal(panel.children['industry-research.registry-update'].scope, 'root');
 });
 
 test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更新入口', () => {
@@ -161,6 +164,8 @@ test('无端口配置安装后自动启动，不依赖开发项目目录或固�
   } finally { await runtime.close(); }
 });
 
+const workbenchFrame = tree => tree.children.find(child => child?.type === 'iframe');
+
 function embeddedClientFixture({ wait } = {}) {
   let loaded, receive, position = 0, fetches = 0; const hooks = [], effects = [], replies = [], retained = [], released = [];
   const taskId = 'b3490d6c-98ac-4774-9dcb-95ed0cc9e523', frameWindow = { postMessage(value, origin) { replies.push({ value, origin }); } };
@@ -175,8 +180,8 @@ function embeddedClientFixture({ wait } = {}) {
   const rows = [], client = loaded.factory(() => React);
   client.apply({ sessions: { retain(id, options) { retained.push({ id, source: options.source }); return { sessionId: id, ready: wait ?? Promise.resolve(), release() { released.push(id); } }; } }, slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
   const panel = rows.find(x => x.options.name === 'main').component;
-  const render = () => { position = 0; effects.length = 0; return panel({ SessionProvider() {}, renderSlot() { return 'native-conversation-factory'; } }); };
-  const tree = render(); tree.children[0].props.ref.current = { contentWindow: frameWindow }; const dispose = effects[1]();
+  const render = () => { position = 0; effects.length = 0; return panel({ SessionProvider() {}, renderSlot(name) { return name === 'industry-research.session' ? 'native-conversation-factory' : null; } }); };
+  workbenchFrame(render()).props.ref.current = { contentWindow: frameWindow }; const dispose = effects[1]();
   const send = (data, origin = 'http://127.0.0.1:4000', source = frameWindow) => receive({ origin, source, data });
   return { taskId, render, send, dispose, replies, retained, released, get fetches() { return fetches; } };
 }
@@ -185,7 +190,7 @@ test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释
   const f = embeddedClientFixture(), data = { type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'embed-1' };
   await f.send(data, 'https://evil.example'); await f.send(data, undefined, {}); assert.equal(f.fetches, 0);
   await f.send(data); assert.equal(f.retained.length, 1); assert.equal(f.retained[0].id, 'host-native-session');
-  const tree = f.render(), [iframe, conversation] = tree.children;
+  const tree = f.render(), iframe = workbenchFrame(tree), conversation = tree.children.find(child => child?.type === 'section');
   assert.equal(iframe.props.style.display, 'none');
   assert.equal(iframe.props.title, '信息追踪平台');
   assert.equal(conversation.props['aria-label'], '信息追踪平台原生对话');
@@ -193,7 +198,7 @@ test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释
   assert.equal(breadcrumb.children.find(child => child?.type === 'strong')?.children[0], '信息追踪平台');
   const buttons = []; const visit = node => { if (!node || typeof node !== 'object') return; if (node.type === 'button') buttons.push(node); for (const child of node.children ?? []) visit(child); }; visit(tree);
   buttons.find(x => x.children[0] === '调研报告').props.onClick();
-  assert.equal(f.released.length, 1); assert.equal(f.render().children[0].props.style.display, 'block'); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report');
+  assert.equal(f.released.length, 1); assert.equal(workbenchFrame(f.render()).props.style.display, 'block'); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report');
   f.dispose();
 });
 
@@ -202,7 +207,7 @@ test('PRD1511 离开对话时使待加载引用失效，迟到的会话不得覆
   const data = { type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'embed-pending' }, opening = f.send(data);
   await new Promise(r => setTimeout(r, 0)); assert.equal(f.retained.length, 1);
   await f.send({ type: 'industry-research:hide-session', taskId: f.taskId, requestId: data.requestId }); assert.equal(f.released.length, 1, '加载中离开也要立即释放引用'); ready(); await opening;
-  assert.equal(f.released.length, 1); assert.equal(f.render().children[0].props.style.display, 'block'); assert.equal(f.replies.some(x => x.value.ok === true), false); f.dispose();
+  assert.equal(f.released.length, 1); assert.equal(workbenchFrame(f.render()).props.style.display, 'block'); assert.equal(f.replies.some(x => x.value.ok === true), false); f.dispose();
 });
 
 test('PRD1511 插件卸载只释放客户端会话引用，不发起新的调研或取消宿主Agent', async () => {
@@ -214,5 +219,5 @@ test('PRD1567 对话页返回工作台首页并释放引用，保持iframe和宿
   const f = embeddedClientFixture(); await f.send({ type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'back-dashboard' });
   const buttons = []; const visit = node => { if (!node || typeof node !== 'object') return; if (node.type === 'button') buttons.push(node); for (const child of node.children ?? []) visit(child); }; visit(f.render());
   const back = buttons.find(x => x.children.includes('返回')); assert.ok(back); back.props.onClick();
-  assert.equal(f.replies.at(-1).value.taskId, ''); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report'); assert.equal(f.released.length, 1); assert.equal(f.render().children[0].props.style.display, 'block'); f.dispose();
+  assert.equal(f.replies.at(-1).value.taskId, ''); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report'); assert.equal(f.released.length, 1); assert.equal(workbenchFrame(f.render()).props.style.display, 'block'); f.dispose();
 });

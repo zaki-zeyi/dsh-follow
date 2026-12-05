@@ -34,7 +34,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await button(page,'返回全量信息').click();
   await button(weekly,'设置每周追踪').click();
   const weeklySettings=page.getByRole('dialog',{name:'设置每周追踪',exact:true});
-  await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('09:00');
+  await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
   await expect(weeklySettings.getByLabel('每周')).toHaveValue('5');
   await expect(weeklySettings.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();
   await expect(button(weeklySettings,'保存')).toBeDisabled();
@@ -57,7 +57,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   expect(stopped.research.companies).toEqual(['后摩智能']);
   await button(daily,'设置每日追踪').click();
   const dailySettings=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
-  await expect(dailySettings.getByLabel('发送时间（北京时间）')).toHaveValue('09:00');
+  await expect(dailySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
   await expect(dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).not.toBeChecked();
   await dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true}).check();
   await button(dailySettings,'保存').click();
@@ -68,6 +68,25 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   expect((await(await request.get('/api/briefings/schedule?kind=daily')).json()).enabled).toBe(false);
   await button(daily,'历史日报').click();
   await expect(page.getByRole('link',{name:'打开飞书日报'})).toBeVisible();
+});
+
+test('PRD7974 公司追踪启动前说明自动时间，调研已提交与计划登记失败分别展示',async({page,request})=>{
+  const accepted=await request.post('/api/industry/tasks',{data:{companies:['光羽芯辰'],dimensions:['技术路线'],sources:['全网']}});
+  expect(accepted.status()).toBe(202);
+  const task=await accepted.json();
+  await page.route('**/api/industry/tasks',async route=>{
+    expect(route.request().headers()['x-start-briefing-schedules']).toBe('true');
+    await route.fulfill({status:202,json:{...task,autoBriefings:{daily:'enabled',weekly:'unconfirmed'}}});
+  });
+  await page.goto('/?view=library');
+  await button(page,'启动公司追踪').first().click();
+  const start=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
+  await expect(start.getByText(/北京时间每天 10:00、每周五 10:00/)).toBeVisible();
+  await start.getByRole('checkbox',{name:'光羽芯辰',exact:true}).check();
+  await button(start,'启动').click();
+  const notice=page.getByRole('status').filter({hasText:'已启用公司日报定时追踪'});
+  await expect(notice).toContainText('本次调研已提交，但未确认启用公司周报');
+  await expect(page).toHaveURL(new RegExp('#'+task.id+'$'));
 });
 
 test('当前报告卡片不拿旧报告冒充当期，重试原有任务',async({page})=>{
