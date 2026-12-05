@@ -2,6 +2,7 @@ import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { ChoiceGroup } from './ChoiceGroup.jsx';
 import { Topics } from './Topics.jsx';
 import { Settings } from './Settings.jsx';
+import { RegistryUpdateNotice } from './RegistryUpdateNotice.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
@@ -12,7 +13,7 @@ import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2 } from 'lucide-react';
+import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History } from 'lucide-react';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
@@ -237,6 +238,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   return <div className="industry-shell">
     <aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}><span>研</span>信息追踪平台</a>
+      <RegistryUpdateNotice/>
       <div className="side-caption" id="industry-nav-label">研究空间</div>
       <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
         <ul role="list">

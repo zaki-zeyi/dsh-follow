@@ -7,42 +7,49 @@ const client = {
     const updateSlot = 'industry-research.registry-update';
     let hostContext, lastTask = '';
 
-    function RegistryUpdateNotice({ scope }) {
-      const [version, setVersion] = React.useState(null);
+    function RegistryUpdateBridge({ scope, frame, frameOrigin }) {
       React.useEffect(() => {
         const manager = scope.remote.pluginManager;
         if (typeof manager?.listVersions !== 'function') return;
-        let pending, disposed = false;
+        let pending, disposed = false, version = null;
+        const send = () => frame.current?.contentWindow?.postMessage({ type: 'industry-research:registry-version', version }, frameOrigin);
+        const receive = event => {
+          const target = frame.current?.contentWindow;
+          if (!target || event.source !== target || event.origin !== frameOrigin) return;
+          if (event.data?.type === 'industry-research:registry-version-request') send();
+          if (event.data?.type === 'industry-research:open-update-details' && version && event.data.version === version &&
+              window.navigator.userActivation?.isActive) {
+            // Only navigate to this bundle's detail. The frame cannot name a target or install anything.
+            scope.get('pluginNavigation')?.openBundle(client.id);
+          }
+        };
         const refresh = async () => {
           if (disposed) return;
           pending?.abort();
           const controller = pending = new AbortController();
-          setVersion(null);
+          version = null;
+          send();
           try {
-            // Use the registered package identity (the npm packer sets it for scoped builds).
-            // This official RPC rejects non-registry installs before consulting any registry.
+            // The official RPC uses the actual installed package ID and refuses non-registry installs.
             const result = await manager.listVersions(client.id, {}, controller.signal);
             if (controller.signal.aborted || !result.ok || result.value?.status !== 'listed') return;
             // Match the Plugins panel's default candidate. The Host already orders newer versions.
             const candidate = result.value.versions.find(item => typeof item?.version === 'string' && item.bundle === true &&
               item.prerelease === false && item.incompatible === undefined && item.deprecated === undefined);
-            if (candidate) setVersion(candidate.version);
+            if (candidate) { version = candidate.version; send(); }
           } catch { /* An unavailable manager must not interrupt the workbench. */ }
         };
+        window.addEventListener('message', receive);
         const stopChanges = scope.remote.$on('plugin-manager/changed', refresh);
         const stopReset = scope.on('connection/reset', refresh);
         void refresh();
-        return () => { disposed = true; stopChanges(); stopReset(); pending?.abort(); };
-      }, [scope]);
-      if (!version) return null;
-      // The notice and navigation stay in DSH; the iframe cannot supply a destination or invoke the action.
-      return h('div', { role: 'status', style: { flexShrink: 0, padding: '8px 16px' } },
-        h('button', { type: 'button', onClick: () => scope.get('pluginNavigation')?.openBundle(client.id),
-          style: { width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap',
-            gap: '2px 12px', padding: '8px 12px', minHeight: 36, borderRadius: 6, cursor: 'pointer', textAlign: 'start',
-            border: '1px solid var(--dsw-alias-line-default, #92b6a4)', background: 'var(--dsw-alias-bg-secondary, #edf6ef)',
-            color: 'var(--dsw-alias-label-primary, #234a35)', font: 'inherit', fontSize: 13 } },
-        `${productName}发现新版本 v${version}`, h('span', { style: { textDecoration: 'underline' } }, '查看插件详情', h('span', { 'aria-hidden': true }, ' →'))));
+        return () => {
+          disposed = true; stopChanges(); stopReset(); pending?.abort();
+          window.removeEventListener('message', receive);
+          if (version) { version = null; send(); }
+        };
+      }, [scope, frame, frameOrigin]);
+      return null;
     }
     function GitHubAction({ subject }) {
       if (subject?.kind !== 'bundle' || !subject.pkg.rows.some(row =>
@@ -157,7 +164,7 @@ const client = {
       const stateLabel = conversation?.publicationStatus === 'awaiting_authorization' ? '待飞书授权' : conversation?.publicationStatus === 'published' ? '已保存飞书' : conversation?.publicationStatus === 'publishing' ? '正在保存飞书' : conversation?.publicationStatus === 'failed' ? '飞书保存待处理' : conversation?.reportReady ? '报告已生成' : conversation?.status === 'failed' ? '调研失败' : conversation?.status === 'interrupted' ? '已中断' : '调研中';
       const created = conversation?.createdAt ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai', hour12: false }).format(new Date(conversation.createdAt)) : '';
       return h('div', { style: { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' } },
-        !conversation && renderSlot?.(updateSlot, {}),
+        !conversation && renderSlot?.(updateSlot, { frame, frameOrigin: status.url }),
         h('iframe', { key: status.version, title: productName, ref: frame, src: frameSource.current, style: { width: '100%', height: '100%', minHeight: 400, border: 0, display: conversation ? 'none' : 'block', flex: 1 }, allow: 'clipboard-write' }),
         conversation && h('section', { className: 'rw-workspace', 'aria-label': `${productName}原生对话`, style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' } },
           h('header', { className: 'rw-topbar' }, h('div', { className: 'rw-breadcrumb' }, '工作空间', h('span', null, '/'), h('strong', null, productName), h('span', null, '/'), h('span', null, '调研详情')), h('span', { className: 'rw-host-label' }, 'DSH 原生会话')),
@@ -181,7 +188,7 @@ const client = {
         ctx.slots.inject('industry-research.session', () => ctx.slots.register({ name: 'industry-research.session' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false })));
         ctx.inject?.(['slots', 'pluginNavigation', 'remote', 'remote.pluginManager', 'remoteAccess'], scope => {
           scope.remoteAccess.whenAccess('pluginManager/listVersions', () => scope.slots.inject(updateSlot, () =>
-            scope.slots.register({ name: updateSlot }, () => h(RegistryUpdateNotice, { scope }))));
+            scope.slots.register({ name: updateSlot }, ({ frame, frameOrigin }) => h(RegistryUpdateBridge, { scope, frame, frameOrigin }))));
         });
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: productName, order: 50 }, ({ size = 20 }) => h('span', { style: { fontSize: size }, 'aria-hidden': true }, '▤')));
       },
