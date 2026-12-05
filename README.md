@@ -1,5 +1,8 @@
 # dsh-industry-research · 信息追踪平台
 
+## 安装和更新方法
+在 DSH 的「插件 → 添加插件」输入 @zaki-zeyi/dsh-industry-research。安装并启用后，在「已安装」的插件详情页查看版本或更新。
+
 ## 最新版本 · v0.13.58
 
 - npm 安装可在工作台顶部查看新版提示，点击后由 DSH 官方插件详情提供更新。
