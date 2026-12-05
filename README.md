@@ -1,10 +1,10 @@
 # dsh-industry-research · 信息追踪平台
 
-## 最新版本 · v0.13.60
+## 最新版本 · v0.13.61
 
-- README 按固定顺序展示项目、安装更新、PRD、版本和功能，详细用法与维护说明移入独立文档。
+- npm 安装有可用新版时，工作台左栏标题下显示带小黄点的短提示，点击可打开 DSH 插件详情页。
 
-[完整发布说明](docs/release-0.13.60.md)
+[完整发布说明](docs/release-0.13.61.md)
 
 ## 项目简介
 
@@ -13,7 +13,7 @@
 ## 安装和更新
 
 - **npm 安装**：在 DSH「插件 → 添加插件」输入 `@zaki-zeyi/dsh-industry-research`，按提示安装并启用。
-- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 信息追踪平台」详情页确认更新，工作台首页的新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
+- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 信息追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
 - **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
 
 ## 项目 PRD 链接
@@ -25,6 +25,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.60](docs/release-0.13.60.md)：README 按固定顺序展示项目、安装更新、PRD、版本和功能，详细用法与维护说明移入独立文档。
 - [0.13.59](docs/release-0.13.59.md)：新版仅通过 DSH「已安装」的 npm 插件详情页提供原地更新，「发现」索引停更且不再自动提交索引 PR，GitHub Release 安装包和 npm 仍照常发布。
 - [0.13.58](docs/release-0.13.58.md)：首页提示 npm 新版并可打开插件详情，公司追踪启用尚未配置的日报和周报，新专题自动启用日报，已有计划不变。
 - [0.13.56](docs/release-0.13.56.md)：按 PRD 7940 更新导航标语及全量信息、专题追踪、友商分析和其他资料的页面副标题，并将 README 版本和更新条目纳入双平台发布检查。
