@@ -255,7 +255,11 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
           </li>
         </ul>
       </nav>
-      <div className="industry-side-bottom"><span className="live-dot"/>定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。<small>DSH · Industry Research</small></div>
+      <div className="industry-side-bottom">
+        <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-industry-research" target="_blank" rel="noopener noreferrer">🌟点个Star支持一下</a>
+        <div><span className="live-dot"/>定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。</div>
+        <small>DSH · Industry Research</small>
+      </div>
     </aside>
     <main className="industry-main"><header className="industry-top"><span>信息追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => setModal('root')}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
     {briefingNotice && <div className="industry-demo" role="status">{briefingNotice} <button className="industry-icon" aria-label="关闭定时追踪提示" onClick={() => setBriefingNotice('')}><X size={16}/></button></div>}
