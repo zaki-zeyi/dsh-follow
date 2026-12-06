@@ -19,6 +19,22 @@ test('PRD 7940 工作台导航与页面副标题', async ({page}) => {
   }
 });
 
+test('侧栏 Star 链接只打开 GitHub 仓库并保留工作台', async ({page, context}) => {
+  const repository = 'https://github.com/zaki-zeyi/dsh-industry-research';
+  await context.route(repository, route => route.fulfill({contentType:'text/plain', body:'Repository fixture'}));
+  await page.goto('/?view=library');
+  const workbenchUrl = page.url();
+  const star = page.locator('.industry-side-bottom').getByRole('link', {name:'🌟点个Star支持一下'});
+  await expect(star).toHaveAttribute('href', repository);
+  await expect(star).toHaveAttribute('rel', 'noopener noreferrer');
+  await star.focus();
+  const [opened] = await Promise.all([context.waitForEvent('page'), star.press('Enter')]);
+  await expect(opened).toHaveURL(repository);
+  expect(await opened.evaluate(() => window.opener === null)).toBe(true);
+  await expect(page).toHaveURL(workbenchUrl);
+  await expect(page.getByRole('heading', {name:'全量信息',exact:true})).toBeVisible();
+});
+
 test('完整公司调研流程：默认配置、自定义持久化、可编辑Prompt、文档卡片、冲突和历史',async({page,request})=>{
  await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息',exact:true})).toBeVisible();
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
