@@ -13,8 +13,8 @@ const delay = 15_000;
 const retryLimit = 3;
 export const defaultDigestPrompt = [
   '汇总当日已完成的专题日报，优先保证可读性：先说结论，语言简明，便于快速扫读。',
-  '开头用 1–2 句话给出总体摘要，概括当天最重要的发现或变化。',
-  '每个专题单列章节，以专题题目为标题，先用一句话提炼最重要的要点，再给出详细摘要，最后附上可点击的原日报链接。',
+  '用 1–2 句话概括当天最重要的发现或变化，工作台会将它放在一级标题「总摘要」下。',
+  '每个专题用一句话写结论；工作台会用「专题 N：专题名」作一级标题，在结论后附上详细摘要和可点击的专题原文链接。',
   '仅依据原日报，不补写未经核实的信息；没有更新或资料不足时如实说明。',
   REPORT_FORMAT,
 ].join('\n');
@@ -349,17 +349,18 @@ export class TopicDigest {
           this.prepareResearchRetry(prior);
           prior.prompt = prompt;
           delete prior.topicDigest.readable;
+          delete prior.topicDigest.numberedHeadings;
           this.store.save(prior);
         }
         task = this.service.retry(prior.id, 'research');
         this.save(scope, date, { modelRetries:0, modelRetryAt:undefined });
       } else {
         const savedPrompt = this.savedPrompt(scope);
-        // Snapshot the layout alongside the prompt. Old tasks and user overrides
-        // (even a copy of the built-in text) keep the plain-text intro protocol.
-        const readable = prompt == null && savedPrompt == null;
+        // Only newly started default tasks use the new layout. Old readable
+        // drafts keep their layout; user overrides still supply a free-form intro.
+        const layout = prompt == null && savedPrompt == null ? { readable:true, numberedHeadings:true } : {};
         task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? savedPrompt ?? defaultDigestPrompt }, undefined,
-          { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...(readable ? { readable } : {}) } });
+          { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...layout } });
       }
       return { date, status:'queued', task };
     } catch (error) {
@@ -594,7 +595,7 @@ export class TopicDigest {
               throw new ServiceError(409, '汇总来源已变化，请用最新日报重试');
             }
           }
-          const published = await this.publish(context, date, day, tasks, synthesis, task?.topicDigest.readable);
+          const published = await this.publish(context, date, day, tasks, synthesis, task?.topicDigest);
           url = published.url;
           if (published.reused) {
             this.save(scope, date, { url, sent:true, creating:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined });
@@ -660,7 +661,7 @@ export class TopicDigest {
     return { openId: bound.openId, appId: bound.appId };
   }
 
-  async publish(context, date, day, tasks, synthesis, readable) {
+  async publish(context, date, day, tasks, synthesis, { readable, numberedHeadings } = {}) {
     const { app, root, scope } = context, { directories } = this.service;
     await this.requireSourceOwner(context, tasks);
     if (!day.creating) {
@@ -700,18 +701,26 @@ export class TopicDigest {
       blocks.push(`<${tag}>${escapeXml(text)}</${tag}>`);
       texts.push(text);
     };
+    const useNumberedHeadings = readable && numberedHeadings;
     if (readable) {
-      add('h2', '总体摘要');
+      if (useNumberedHeadings) add('h1', '总摘要');
+      else add('h2', '总体摘要');
       add('p', synthesisLines[0]);
     } else for (const line of synthesisLines) add('p', line);
     for (const [index, {title, paragraphs, source}] of sections.entries()) {
-      add('h2', title);
-      if (readable) {
-        add('p', '一句话要点：' + synthesisLines[index + 1]);
-        add('h3', '详细摘要');
+      if (useNumberedHeadings) {
+        add('h1', `专题 ${index + 1}：${title}`);
+        add('p', synthesisLines[index + 1]);
+      } else {
+        add('h2', title);
+        if (readable) {
+          add('p', '一句话要点：' + synthesisLines[index + 1]);
+          add('h3', '详细摘要');
+        }
       }
       for (const line of paragraphs) add('p', line);
-      blocks.push(`<p><a href="${escapeXml(source)}">${reportCitationLabel('专题日报', date)}</a></p>`);
+      const label = reportCitationLabel(useNumberedHeadings ? '专题原文链接' : '专题日报', date);
+      blocks.push(`<p><a href="${escapeXml(source)}">${label}</a></p>`);
     }
     if (!url) {
       const content = blocks.join('');
