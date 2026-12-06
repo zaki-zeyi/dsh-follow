@@ -103,7 +103,7 @@ function nativeDigest({ service, store, control }) {
 }
 const nativePrompt = task => queuedSavePrompt(task, { queuedSavePath:'save.mjs', queuedSaveConfig:'save.json' });
 
-for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default digest renders readable sections with the right links`, async t => {
+for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default digest uses numbered Heading 1 sections and source links`, async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n- 首份摘要。\n- 进一步说明。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
@@ -112,7 +112,8 @@ for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default d
   else await digest.startManual(f.scope);
   const task = f.store.get(digest.manualStatus(f.scope).taskId);
   assert.equal(task.prompt, defaultDigestPrompt);
-  assert.match(task.prompt, /可读性.*\n.*1–2 句话.*总体摘要.*\n.*专题题目为标题.*一句话.*要点.*详细摘要.*原日报链接/);
+  assert.equal(task.topicDigest.numberedHeadings, true);
+  assert.match(task.prompt, /可读性.*\n.*1–2 句话.*一级标题「总摘要」.*\n.*一句话.*「专题 N：专题名」作一级标题.*详细摘要.*原文链接/);
   assert.match(nativePrompt(task), /report 为 3 行纯文本：第一行用 1–2 句话给出总体摘要；以后严格按上方顺序，每份日报用一行写一句话要点/);
   assert.throws(() => digest.validateSubmission({report:'只交一段总述。'}, task), {status:400});
   // Settings edited while the task is in flight apply only to the next task.
@@ -127,12 +128,34 @@ for (const launch of ['automatic', 'manual']) test(`PRD 6467 ${launch} default d
   await f.worker().tick();
   assert.equal(f.control.creates.length, 1);
   assert.equal(f.control.creates[0].content, [
-    '<h2>总体摘要</h2><p>两份日报都有更新。各有不同。</p>',
-    '<h2>测试成本 &amp; 供应</h2><p>一句话要点：首份成本 &lt; 10。</p><h3>详细摘要</h3><p>首份摘要。</p><p>进一步说明。</p>',
-    `<p><a href="${reportUrl('First')}">专题日报-20261126</a></p>`,
-    '<h2>测试替代路线</h2><p>一句话要点：次份没有成本更新。</p><h3>详细摘要</h3><p>次份摘要。</p>',
-    `<p><a href="${reportUrl('Second')}">专题日报-20261126</a></p>`,
+    '<h1>总摘要</h1><p>两份日报都有更新。各有不同。</p>',
+    '<h1>专题 1：测试成本 &amp; 供应</h1><p>首份成本 &lt; 10。</p><p>首份摘要。</p><p>进一步说明。</p>',
+    `<p><a href="${reportUrl('First')}">专题原文链接-20261126</a></p>`,
+    '<h1>专题 2：测试替代路线</h1><p>次份没有成本更新。</p><p>次份摘要。</p>',
+    `<p><a href="${reportUrl('Second')}">专题原文链接-20261126</a></p>`,
   ].join(''));
+  assert.equal(f.control.notices.length, 1);
+});
+
+test('an already-queued default draft keeps its previous layout through an uncertain write', async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
+  const digest = nativeDigest(f);
+  const { task } = await digest.startManual(f.scope);
+  delete task.topicDigest.numberedHeadings; // Existing 0.13.61 tasks have only the readable flag.
+  const payload = {report:'两份日报已完成。\n首份成本下降。\n次份无变化。'};
+  f.store.save({ ...task, status:'running', queuedSave:{ payload } });
+  f.control.loseCreateReply = true;
+  await digest.tick();
+  const [{content}] = f.control.creates;
+  assert.match(content, /^<h2>总体摘要<\/h2><p>两份日报已完成。<\/p><h2>测试成本 &amp; 供应<\/h2><p>一句话要点：首份成本下降。<\/p><h3>详细摘要<\/h3>/);
+  assert.doesNotMatch(content, /<h1>/);
+  assert.equal(f.control.notices.length, 0);
+  f.control.now += 16_000;
+  await f.worker().tick();
+  assert.equal(f.control.creates.length, 1);
+  assert.equal(f.documents.reports.get(digestUrl), content);
   assert.equal(f.control.notices.length, 1);
 });
 
