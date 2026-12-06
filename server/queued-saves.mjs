@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { analysisLibrary, parseAnalysisManifest } from './analysis.mjs';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { briefingKey } from './briefings.mjs';
@@ -23,12 +24,39 @@ const prerequisites = (job, jobs) => isIndex(job) ? jobs.filter(candidate => !is
 const draftBlocks = payload => Buffer.from(JSON.stringify(payload)).toString('base64').match(/.{1,4000}/g)
   .map(chunk => '<p>' + chunk + '</p>').join('');
 
+// Recognize only the DocxXML shapes we can update without touching other blocks.
+// In particular, stripping all tags is not evidence that the body is empty.
+const xmlAttributes = String.raw`(?:\s+[\w:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*\s*`;
+const xmlText = String.raw`(?:[^<>&]|&(?:amp|lt|gt|quot|apos|#39);)*`;
+const indexTitle = new RegExp(`^<title${xmlAttributes}>${xmlText}</title>[ \\t\\r\\n]*`, 'i');
+const indexBlock = new RegExp(`^<pre(${xmlAttributes})>[ \\t\\r\\n]*<code${xmlAttributes}>(${xmlText})</code>[ \\t\\r\\n]*</pre>$`, 'i');
+function scopedIndexManifest(content, field, parse) {
+  const body = content.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '').replace(indexTitle, '');
+  if (!body) return { entries: [], empty: true };
+  const block = indexBlock.exec(body);
+  if (!block) return;
+  const anchors = [...block[1].matchAll(/\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)]
+    .filter(match => /^(?:id|block-id)$/i.test(match[1])).map(match => match[2] ?? match[3]);
+  const [anchor] = anchors;
+  if (anchors.length > 1 || anchors.length && !/^\w[\w-]*$/.test(anchor)) return;
+  try {
+    const text = plainXml(block[2]);
+    const raw = JSON.parse(text);
+    // Match the emitted JSON apart from formatting whitespace. Do not drop
+    // unknown fields or accept duplicate keys that JSON.parse would discard.
+    const compact = text.replace(/"(?:[^"\\]|\\[\s\S])*"|[ \t\r\n]+/g, value => value[0] === '"' ? value : '');
+    if (!raw || !Object.hasOwn(raw, field) || Object.keys(raw).length !== 1 || JSON.stringify(raw) !== compact) return;
+    return { entries: parse(text), anchor };
+  } catch { /* Malformed or unrecognized manifest; no write is safe. */ }
+}
+
 export class QueuedSaves {
-  constructor(service, documents, { retryMs = 1000 } = {}) {
+  constructor(service, documents, { retryMs = 1000, scopedIndexWrites = false } = {}) {
     this.service = service;
     this.store = service.store;
     this.documents = documents;
     this.retryMs = retryMs;
+    this.scopedIndexWrites = scopedIndexWrites;
     this.running = new Map();
     this.submissions = new Map();
     this.drafts = new Map();
@@ -87,6 +115,7 @@ export class QueuedSaves {
 
   async submit(id, { requestId, terminalId, input }) {
     const task = this.service.require(id);
+    if (this.service.binding.transport === 'openapi') this.service.assertOpenApiTaskActor(task);
     const payload = task.topicDigest ? this.service.topicDigest.validateSubmission(input, task) : validateSavePayload(task, input);
     const digest = saveDigest(JSON.stringify(payload));
     if (task.queuedSave?.requestId === requestId && task.terminalId === terminalId) {
@@ -107,7 +136,8 @@ export class QueuedSaves {
   }
 
   async accept(task, payload, { requestId, terminalId, digest, signal }) {
-    const bound = await this.service.binding.requireBound(task.feishuApp);
+    const bound = await (this.service.binding.transport === 'openapi' ? this.service.requireOpenApiTaskActor(task)
+        : this.service.binding.requireBound(task.feishuApp));
     const owner = task.topicDigest ? task.notificationRecipient : task.feishuApp.ownerOpenId;
     if (owner && bound.openId !== owner) throw conflict('飞书账号与本次调研的绑定不一致');
     if (task.topicDigest) this.service.topicDigest.assertTask(task);
@@ -307,7 +337,8 @@ export class QueuedSaves {
         task.stage = 'saving';
         this.service.save(task);
       }
-      const bound = await this.service.binding.requireBound(task.feishuApp);
+      const bound = await (this.service.binding.transport === 'openapi' ? this.service.requireOpenApiTaskActor(task)
+        : this.service.binding.requireBound(task.feishuApp));
       if (task.queuedSave.ownerOpenId && bound.openId !== task.queuedSave.ownerOpenId) throw new ServiceError(428, '请恢复提交时的飞书账号后继续保存');
       const payload = await this.readDraft(task);
       const dependency = job.depends && this.store.saveJobs(task.id).find(candidate => candidate.id === job.depends);
@@ -420,13 +451,18 @@ export class QueuedSaves {
     };
     job.updatedAt = entry.updatedAt;
     this.store.putSaveJob(job);
-    const url = await this.ensure(job, task, jsonBlock({ [field]: [] }));
+    const scoped = this.scopedIndexWrites || job.indexWriteDigest;
+    const url = await this.ensure(job, task, scoped ? undefined : jsonBlock({ [field]: [] }));
     this.check(job, task, url);
     const doc = await this.documents.read(app, url);
+    const matches = value => company ? value.name === entry.name : value.url === entry.url;
+    if (scoped) {
+      return this.writeScopedIndex(job, task, url, doc, field, parse, entry, matches);
+    }
+    // Preserve the existing CLI caller's formats until scoped updates are selected.
     const content = doc.content.replace(/<title(?:\s[^>]*)?>[\s\S]*?<\/title>/i, '').trim();
     const current = (!plainXml(content).trim() && job.previousIndex ? job.previousIndex : parse(plainXml(content)))
       .filter(item => !documentRemoved(this.store, task.feishuRoot, task.feishuApp, item.url));
-    const matches = value => company ? value.name === entry.name : value.url === entry.url;
     const old = current.find(matches);
     if (company && old && old.url !== entry.url) throw conflict('索引中的公司链接已变更，请核对后重试');
     if (company && old) entry.dimensions = [...new Set([...old.dimensions, ...entry.dimensions])];
@@ -444,6 +480,54 @@ export class QueuedSaves {
     }
     delete job.previousIndex;
     return { url, entry };
+  }
+
+  async writeScopedIndex(job, task, url, doc, field, parse, entry, matches) {
+    const state = scopedIndexManifest(doc.content, field, parse);
+    const pending = () => nextStatus('索引写入结果尚未确认，平台将重新核对');
+    const digest = entries => saveDigest(JSON.stringify(entries));
+    const reconcile = observed => {
+      const confirmed = observed?.entries.find(matches);
+      if (!confirmed || digest(observed.entries) !== job.indexWriteDigest) throw pending();
+      return { url, entry: confirmed };
+    };
+    if (job.indexWriteDigest) return reconcile(state);
+    if (!state) {
+      if (job.previousIndex) throw pending();
+      throw conflict('无法核对索引正文，未修改原文档');
+    }
+    const current = (job.previousIndex ?? state.entries)
+      .filter(item => !documentRemoved(this.store, task.feishuRoot, task.feishuApp, item.url));
+    const old = current.find(matches);
+    if (job.role === 'companyIndex' && old) {
+      if (old.url !== entry.url) throw conflict('索引中的公司链接已变更，请核对后重试');
+      entry.dimensions = [...new Set([...old.dimensions, ...entry.dimensions])];
+    }
+    const manifest = { [field]: [...current.filter(value => !matches(value)), entry] };
+    const expected = parse(JSON.stringify(manifest));
+    // An old unanchored overwrite may have been sent; a blank export is not
+    // evidence of rejection, and its local snapshot is not safe to append.
+    if (job.previousIndex) {
+      if (!isDeepStrictEqual(state.entries, expected)) throw pending();
+      return { url, entry: expected.at(-1) };
+    }
+    if (isDeepStrictEqual(old, expected.at(-1))) return { url, entry };
+    if (!state.empty && !state.anchor) throw conflict('无法定位索引文档块，未修改原文档');
+    this.check(job, task, url);
+    // The base revision alone cannot prove that an update did not apply.
+    // Persist the expected readback before sending, including before an append.
+    job.indexWriteDigest = digest(expected);
+    this.store.putSaveJob(job);
+    try {
+      await this.documents.update(task.feishuApp, url, doc.revision, jsonBlock(manifest), state.anchor, !state.empty);
+    } catch (error) {
+      if (error.definitelyRejected) {
+        delete job.indexWriteDigest;
+        this.store.putSaveJob(job);
+      }
+      throw error;
+    }
+    return reconcile(scopedIndexManifest((await this.documents.read(task.feishuApp, url)).content, field, parse));
   }
 
   recordProgress(taskId, job) {
@@ -533,6 +617,7 @@ export class QueuedSaves {
   }
 
   retry(task) {
+    if (this.service.binding.transport === 'openapi') this.service.assertOpenApiTaskActor(task);
     if (!['failed', 'interrupted'].includes(task.status)) throw conflict('当前任务不需要重试保存');
     this.assertTask(task);
     this.store.transaction(() => {

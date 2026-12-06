@@ -1,6 +1,6 @@
 {
   "name": "dsh-industry-research",
-  "version": "0.13.63",
+  "version": "0.13.64",
   "private": true,
   "type": "module",
   "engines": {
@@ -29,8 +29,10 @@
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "1.76.0",
+    "@napi-rs/keyring": "2.1.2",
     "express": "4.22.3",
     "node-pty": "1.1.0",
+    "qrcode": "1.5.4",
     "ws": "8.22.0",
     "zod": "4.6.7"
   },

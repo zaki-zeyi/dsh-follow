@@ -2,10 +2,12 @@ import {test,expect} from '@playwright/test';
 import { defaultDigestPrompt as digestDefaultPrompt } from '../../server/topic-digest.mjs';
 
 test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签隔离',async({page},testInfo)=>{
- const {rootName,folderUrl}=await (await page.request.get('/api/feishu-settings')).json();
- const confirmed=await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl:'https://example.feishu.cn/drive/folder/RootFixture'}});
- expect(confirmed.ok()).toBe(true);
+ const settings=await page.request.get('/api/feishu-settings',{maxRetries:1});
+ await expect(settings).toBeOK();
+ const {rootName,folderUrl}=await settings.json();
  try{
+  const confirmed=await page.request.put('/api/feishu-settings',{maxRetries:1,data:{rootName,folderUrl:'https://example.feishu.cn/drive/folder/RootFixture'}});
+  await expect(confirmed).toBeOK();
  await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
  await expect(page.getByRole('heading',{name:'专题追踪',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
@@ -82,7 +84,10 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.screenshot({path:'artifacts/fr05-topic-library.png',fullPage:true});
  await page.getByRole('button',{name:'AI 会话详情',exact:false}).click();await expect(page.getByRole('button',{name:'← 返回工作台'})).toBeVisible();
  }finally{
-   await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl}});
+   // This idempotent fixture reset must not leak into the next test when a
+    // Windows runner loses its pooled loopback connection (ECONNRESET).
+    const restored=await page.request.put('/api/feishu-settings',{maxRetries:1,data:{rootName,folderUrl}});
+    await expect(restored).toBeOK();
  }
 });
 

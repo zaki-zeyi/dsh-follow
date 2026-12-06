@@ -6,6 +6,16 @@ const openId = value => /^ou_[A-Za-z0-9]+$/.test(value ?? '');
 function reject(code, message) { throw Object.assign(new Error(message), { code }); }
 
 export async function notificationContext(service, task, { currentUser = false } = {}) {
+  if (service.binding.verifyNotificationRecipient) {
+    const expected = task.notificationApp ?? task.feishuApp, application = service.binding.applicationSnapshot();
+    const recipient = task.notificationRecipient ?? expected?.ownerOpenId;
+    if (!openId(recipient) || !expected?.appId || expected.appId !== application?.appId ||
+        !expected.ownerOpenId || expected.ownerOpenId !== application.ownerOpenId || !notificationApplicationMatches(expected, application)) {
+      reject('BINDING_CHANGED', 'current binding application changed');
+    }
+    await service.binding.verifyNotificationRecipient(application, recipient);
+    return { recipient, application, idempotencyKey: task.id };
+  }
   if (currentUser) {
     const application = { ...service.binding.applicationSnapshot?.() };
     const identity = await service.binding.json(['auth','status','--json','--verify'], application);
@@ -52,6 +62,14 @@ export async function notificationContext(service, task, { currentUser = false }
     recordTrace(service.store,'feishu.notification.recipient_restored',{taskId:task.id,appId:application.appId,phase:'notification_preflight',status:'completed'});
   }
   return { recipient, application, idempotencyKey:task.id };
+}
+
+export async function sendBotNotification(binding, application, recipient, text, idempotencyKey) {
+  if (binding.sendBotNotification) return (await binding.sendBotNotification(application, recipient, text, idempotencyKey)).messageId;
+  const response = await binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', recipient,
+    '--text', text, '--idempotency-key', idempotencyKey], application);
+  if (response?.ok !== true) throw Object.assign(new Error('unconfirmed notification'), { stderr: JSON.stringify(response) });
+  return response.data?.message_id ?? response.message_id;
 }
 
 export function notificationSent(task, context) {

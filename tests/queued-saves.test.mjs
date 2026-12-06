@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { briefingKey } from '../server/briefings.mjs';
 import { library, libraryKey, parseLibraryManifest } from '../server/industry.mjs';
-import { QueuedSaveDocuments, plainXml } from '../server/queued-save-documents.mjs';
+import { QueuedSaveDocuments, jsonBlock, plainXml } from '../server/queued-save-documents.mjs';
 import { QueuedSaves } from '../server/queued-saves.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
@@ -88,6 +88,156 @@ function cliFixture() {
     afterUpdate: fn => { afterUpdate = fn; },
     beforeReport: fn => { beforeReport = fn; }, afterCreate: fn => { afterCreate = fn; } };
 }
+
+const indexUpdatedAt = '2026-11-20T00:00:00.000Z';
+const indexTitle = `<title id="page">公司索引 &amp; 原标题</title>`;
+const indexCompany = (name, id, dimensions = ['技术路线']) => ({ name, url: url(id), updatedAt: indexUpdatedAt, dimensions, added: 1, conflicts: 0 });
+const indexDependency = indexCompany(nameA, 'one');
+
+function scopedIndexFixture(t, content) {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const task = { id: '22222222-2222-4222-8222-222222222222', feishuApp: app, feishuRoot: root };
+  const job = { id: 'index-job', taskId: task.id, status: 'pending', role: 'companyIndex', parent: 'company-folder', url: url('index') };
+  const doc = { content, revision: 7 };
+  const updates = [];
+  const service = { store, cloudWrites: { completedOperations: () => [] } };
+  const saved = () => store.saveJobs(task.id)[0];
+  const documents = {
+    async read(application, link, format) {
+      assert.equal(application, app);
+      assert.equal(link, job.url);
+      assert.ok(!format || format === 'xml');
+      return { ...doc };
+    },
+    async update(application, link, revision, data, anchor, replace) {
+      assert.equal(application, app);
+      assert.equal(link, job.url);
+      assert.equal(revision, doc.revision);
+      assert.match(saved().indexWriteDigest, /^[a-f0-9]{64}$/);
+      updates.push({ anchor, replace, data });
+      await fixture.mutate(data, anchor, replace);
+    },
+  };
+  const queue = new QueuedSaves(service, documents, { scopedIndexWrites: true });
+  const fixture = {
+    doc, job, task, updates, saved, documents, service,
+    write: (current = job, writer = queue, dependency = indexDependency, payload = {}) => writer.writeIndex(current, task, payload, dependency),
+    mutate: async data => { doc.content += data; doc.revision++; },
+  };
+  return fixture;
+}
+
+test('scoped index appends only the manifest to a blank or title-only export', async t => {
+  for (const [label, body] of [['blank', '  \n'], ['title-only', indexTitle]]) {
+    await t.test(label, async t => {
+      const fixture = scopedIndexFixture(t, body);
+      const result = await fixture.write();
+      assert.deepEqual(result, { url: fixture.job.url, entry: { ...indexDependency, taskId: fixture.task.id } });
+      assert.deepEqual(fixture.updates.map(({ anchor, replace }) => [anchor, replace]), [[undefined, false]]);
+      assert.equal(fixture.doc.content, body + fixture.updates[0].data);
+      assert.deepEqual(await fixture.write(fixture.saved()), result);
+      assert.equal(fixture.updates.length, 1);
+    });
+  }
+});
+
+test('scoped index replaces an anchored manifest and preserves its title and prior entries', async t => {
+  const previous = indexCompany(nameB, 'two', ['历史维度', '研发 & 投入']);
+  const existing = jsonBlock({ companies: [previous] }).replace('<pre ', "<pre block-id='manifest_1' ");
+  const fixture = scopedIndexFixture(t, indexTitle + existing);
+  fixture.mutate = async data => {
+    const [entry] = parseLibraryManifest(plainXml(data)).slice(-1);
+    fixture.doc.content = indexTitle + jsonBlock({ companies: [entry] }); // An incomplete readback is not success.
+    fixture.doc.revision++;
+  };
+  await assert.rejects(fixture.write(), error => error.status === 503);
+  fixture.doc.content = indexTitle + fixture.updates[0].data;
+  const result = await fixture.write(fixture.saved());
+  assert.deepEqual(fixture.updates.map(({ anchor, replace }) => [anchor, replace]), [['manifest_1', true]]);
+  assert.deepEqual(parseLibraryManifest(plainXml(fixture.doc.content)), [previous, result.entry]);
+});
+
+test('scoped index creates a title-only analysis index before appending its first report', async t => {
+  const title = '分析报告索引';
+  const fixture = scopedIndexFixture(t, `<title>${title}</title>`);
+  const indexUrl = fixture.job.url;
+  delete fixture.job.url;
+  Object.assign(fixture.job, { role: 'analysisIndex', parent: 'analysis-folder', title, unique: true });
+  Object.assign(fixture.task, { direction: '分析报告', analysis: { companies: [nameA, nameB], dimensions: ['技术路线'] } });
+  fixture.documents.find = async () => undefined;
+  fixture.documents.create = async (application, parent, name, content) => {
+    assert.deepEqual([application, parent, name, content], [app, fixture.job.parent, title, undefined]);
+    assert.equal(fixture.saved().creating, true);
+    return indexUrl;
+  };
+  const reportUrl = url('report');
+  const result = await fixture.write(fixture.job, undefined, { url: reportUrl }, { insufficient: [nameB] });
+  assert.equal(result.entry.url, reportUrl);
+  assert.deepEqual(result.entry.insufficient, [nameB]);
+  assert.deepEqual(fixture.updates.map(({ anchor, replace }) => [anchor, replace]), [[undefined, false]]);
+  assert.equal(fixture.doc.content, `<title>${title}</title>` + fixture.updates[0].data);
+  assert.deepEqual(JSON.parse(plainXml(fixture.updates[0].data)), { reports: [result.entry] });
+});
+
+test('scoped index refuses nonempty XML it cannot safely update', async t => {
+  const manifest = jsonBlock({ companies: [] });
+  const anchored = manifest.replace('<pre ', '<pre id="manifest" ');
+  for (const [label, body] of [
+    ['unanchored manifest', manifest], ['image only', '<img src="asset" />'], ['extra block', '<p></p>' + anchored],
+    ['non-XML whitespace as body', '\u00a0'],
+    ['alternate ID attribute', manifest.replace('<pre ', '<pre data-id="wrong" ')],
+    ['body quoting an ID', manifest.replace('<pre ', `<pre note=' id="nested"' `)],
+    ['duplicate IDs', anchored.replace('<pre ', '<pre block-id="other" ')],
+    ['unexpected manifest fields', jsonBlock({ companies: [], extra: 'must preserve' }).replace('<pre ', '<pre id="manifest" ')],
+    ['malformed code', anchored.replace('</code>', '<img src="asset" /></code>')],
+  ]) {
+    await t.test(label, async t => {
+      const fixture = scopedIndexFixture(t, indexTitle + body);
+      await assert.rejects(fixture.write(), error => error.status === 409);
+      assert.deepEqual(fixture.updates, []);
+      assert.equal(fixture.doc.content, indexTitle + body);
+    });
+  }
+});
+
+test('scoped index reconciles a lost append response after restart without resending it', async t => {
+  const fixture = scopedIndexFixture(t, indexTitle);
+  const lostResponse = new Error('synthetic response lost');
+  fixture.mutate = async () => { throw lostResponse; }; // The first reads still show the pre-write revision.
+  await assert.rejects(fixture.write(), error => error === lostResponse);
+  // Even if scoped writes are no longer selected, the stored intent takes precedence.
+  const resumed = new QueuedSaves(fixture.service, fixture.documents);
+  await assert.rejects(fixture.write(fixture.saved(), resumed), error => error.status === 503);
+  fixture.doc.content = indexTitle + fixture.updates[0].data + '<img src="asset" />';
+  await assert.rejects(fixture.write(fixture.saved(), resumed), error => error.status === 503);
+  fixture.doc.content = indexTitle + fixture.updates[0].data;
+  fixture.doc.revision++;
+  assert.equal((await fixture.write(fixture.saved(), resumed)).entry.taskId, fixture.task.id);
+  assert.equal(fixture.updates.length, 1);
+});
+
+test('scoped index retries only a definite rejection and never appends over an unresolved legacy overwrite', async t => {
+  const fixture = scopedIndexFixture(t, indexTitle);
+  const apply = fixture.mutate;
+  fixture.mutate = async () => { throw Object.assign(new ServiceError(428, 'synthetic rejection'), { definitelyRejected: true }); };
+  await assert.rejects(fixture.write(), error => error.status === 428);
+  assert.equal(fixture.saved().indexWriteDigest, undefined);
+  fixture.mutate = apply;
+  await fixture.write(fixture.saved());
+  assert.equal(fixture.updates.length, 2);
+
+  const legacy = scopedIndexFixture(t, indexTitle);
+  const previous = indexCompany(nameB, 'two');
+  legacy.job.previousIndex = [previous];
+  legacy.job.updatedAt = indexUpdatedAt;
+  await assert.rejects(legacy.write(), error => error.status === 503);
+  legacy.doc.content += jsonBlock({ companies: [{ ...indexDependency, taskId: legacy.task.id }] });
+  await assert.rejects(legacy.write(legacy.saved()), error => error.status === 503, 'missing prior entries is not success');
+  legacy.doc.content = indexTitle + jsonBlock({ companies: [previous, { ...indexDependency, taskId: legacy.task.id }] });
+  assert.equal((await legacy.write(legacy.saved())).entry.taskId, legacy.task.id);
+  assert.deepEqual(legacy.updates, []);
+});
 
 function runClient(meta, payload) {
   return new Promise((resolve, reject) => {
@@ -639,8 +789,9 @@ test('首次建档回包丢失时复用唯一公司文档，同事实键的不�
     const a = await createTask(runtime, '初次建档');
     await until(() => [...fixture.docs.values()].some(doc => doc.title === nameA));
     const b = await createTask(runtime, '再次更新');
-    await until(() => [a, b].every(task => runtime.service.require(task.id).status === 'ready'));
-    assert.ok(ended.has(a.id) && ended.has(b.id));
+    // The queue can finish before the fake host exits its submission process.
+    // Observe both milestones without assuming which one the runner sees first.
+    await until(() => [a, b].every(task => runtime.service.require(task.id).status === 'ready' && ended.has(task.id)));
     const documents = [...fixture.docs.values()].filter(doc => doc.title === nameA);
     assert.equal(documents.length, 1);
     assert.equal(fixture.writes.filter(write => write.id === documents[0].id).length, 1);

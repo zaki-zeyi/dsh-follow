@@ -14,7 +14,13 @@ export class InternalReconciliation {
   }
   scope(task){const s=this.service;if(libraryKey(task.feishuRoot,task.feishuApp)!==libraryKey(s.feishuSettings(),s.binding?.applicationSnapshot?.()))throw new ServiceError(409,'请切回该任务的飞书账号和存储位置，再核对已完成结果');}
   async read(url,app){
-    let result;try{result=await this.service.binding.json(['docs','+fetch','--doc',url,'--doc-format','markdown','--as','user'],app);}catch{throw new ServiceError(503,'云端结果暂时无法读回，请检查飞书连接后重试；未修改任务状态');}
+    let result;
+    try {
+      if (this.service.openApiStorage) {
+        const document = await this.service.openApiStorage.read(app, url, 'markdown');
+        result = { data: { document } };
+      } else result = await this.service.binding.json(['docs','+fetch','--doc',url,'--doc-format','markdown','--as','user'],app);
+    } catch { throw new ServiceError(503,'云端结果暂时无法读回，请检查飞书连接后重试；未修改任务状态'); }
     const content=result?.data?.document?.content;
     if(result.ok===false||typeof content!=='string'||!content.trim())throw new ServiceError(409,'云端文档未能验证，请在原会话核对；未修改任务状态');
     return content;

@@ -13,7 +13,7 @@ import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History } from 'lucide-react';
+import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, Download, FileText, GitCompare, Settings as SettingsIcon, Trash2, History } from 'lucide-react';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
@@ -189,7 +189,31 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     document.addEventListener('visibilitychange', resume);
     return () => { live = false; clearTimeout(timer); document.removeEventListener('visibilitychange', resume); };
   }, []);
-  useEffect(() => { let live = true; const sync = () => { if (document.hidden) return; const id = taskIdFromHash(); if (taskIdPattern.test(id)) api('/tasks/' + id).then(v => { if (live && taskIdFromHash() === id) setSelected(v.task); }).catch(e => setError(e.message)); else setSelected(null); }; sync(); window.addEventListener('hashchange', sync); const timer = setInterval(sync, 2000); return () => { live = false; clearInterval(timer); window.removeEventListener('hashchange', sync); }; }, []);
+  const detailRevision = useRef(0);
+  useEffect(() => {
+    let live = true;
+    const sync = () => {
+      if (document.hidden) return;
+      const id = taskIdFromHash();
+      if (!taskIdPattern.test(id)) { setSelected(null); return; }
+      const revision = detailRevision.current;
+      const isCurrent = () => live && taskIdFromHash() === id && revision === detailRevision.current;
+      api('/tasks/' + id).then(({ task }) => { if (isCurrent()) setSelected(task); }).catch(e => { if (isCurrent()) setError(e.message); });
+    };
+    sync(); window.addEventListener('hashchange', sync);
+    const timer = setInterval(sync, 2000);
+    return () => { live = false; clearInterval(timer); window.removeEventListener('hashchange', sync); };
+  }, []);
+  function legacyReportSaved(task) {
+    if (taskIdFromHash() !== task.id) return;
+    // A poll started before the save completed must not restore the old save control.
+    detailRevision.current++;
+    setSelected(current => current?.id === task.id ? {
+      ...current, ...task,
+      report: task.report ?? current.report,
+      legacyFeishuSave: task.legacyFeishuSave ?? current.legacyFeishuSave,
+    } : current);
+  }
   useEffect(() => { const receive = e => { const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (origin && e.origin === origin && e.source === window.parent && e.data?.type === 'industry-research:show-report' && (e.data.taskId === '' || /^[a-f0-9-]{36}$/.test(e.data.taskId ?? ''))) location.hash = e.data.taskId; }; window.addEventListener('message', receive); return () => window.removeEventListener('message', receive); }, []);
   const [briefingNotice, setBriefingNotice] = useState('');
   const open = t => { setCardTarget(null); setSelected(t); location.hash = t.id; };
@@ -224,6 +248,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   const briefingConfig = config?.publicationScopePending ? null : config;
   const companyTab = tab === 'history' || isBriefingView(tab) ? 'library' : tab;
   const companyView = companyViews.find(([key]) => key === companyTab);
+  const hasLocalLegacyReport = selected?.cloudOnly === false && selected.legacyFeishuSave && typeof selected.report?.markdown === 'string';
   const pageName = selected ? 'AI 会话' : ({ topic: '专题追踪', settings: '设置', history: '历史 AI 任务' })[tab] ?? (isBriefingView(tab) ? briefingViews[tab] : companyView?.[1]);
   function navigate(next) {
     back();
@@ -266,7 +291,16 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">所选应用已保留，但个人授权尚未完成。{binding.operation.error}</div>}
     {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{syncError || reportSyncError || error}<button onClick={() => setModal('cli-setup')}>检查飞书环境</button><button aria-label="关闭错误" onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button></div>}
     {syncNotice && <div className="industry-success" role="status"><Check size={17}/>{syncNotice}<button aria-label="关闭提示" onClick={() => setSyncNotice('')}><X size={16}/></button></div>}
-    {selected ? <section className="industry-content"><button className="secondary" onClick={back}>← 返回工作台</button><div className="industry-heading"><div><p className="industry-eyebrow">RESEARCH SESSION</p><h1>{selected.direction}</h1><p>{status(selected)} · {time(selected.createdAt)}</p></div>{['failed', 'interrupted'].includes(selected.status) && <button className="primary" onClick={() => retry(selected)}>重试任务</button>}</div>{selected.error && <div role="alert" className="industry-error">{selected.error}</div>}{selected.nativeSession ? <Conversation task={selected}/> : <div className="industry-empty"><Sparkles/><h2>{config?.mode === 'demo' ? '离线流程演示' : '请从 DSH 打开原生会话'}</h2><p>当前任务状态：{status(selected)}。演示不会检索真实资料或上传飞书。</p></div>}</section> : tab === 'topic' ? <Topics config={config} onRebind={()=>setModal('binding-rebind')} onOpen={open} onRetry={retry} onFixNotification={repairNotification}/> : tab === 'settings' ? <Settings/> : isBriefingView(tab) ? <Briefings key={tab} focusRequest={cardTarget} kind={tab} config={briefingConfig} onBack={() => navigate('library')} onOpen={open} onRetry={retry} onFixNotification={repairNotification} onRebind={()=>setModal('binding-rebind')} notificationRevision={notificationRevision}/> : tab === 'internal' ? <InternalMaterials onRebind={()=>setModal('binding-rebind')} focusRequest={cardTarget} config={config} onConfigChanged={directoryName => setConfig(current => ({ ...current, internalDirectoryName: directoryName }))} onCreate={beginInternal} onOpen={open} onRetry={retry} onFixNotification={repairNotification} notificationRevision={notificationRevision}/> : <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / {tab === 'analysis' ? '02' : '01'}</p><div className="industry-heading"><div><h1>{pageName}</h1><p>{pageIntro}</p></div><button className="primary" disabled={primaryDisabled} title={primaryDisabled && tab === 'analysis' ? '至少需要 2 家已有全量信息报告的公司' : undefined} onClick={tab === 'analysis' ? beginAnalysis : begin}>{tab === 'analysis' ? <GitCompare size={17}/> : <Plus size={17}/>} {primaryLabel}</button></div>
+    {selected ? <section className="industry-content">
+      <button className="secondary" onClick={back}>← 返回工作台</button>
+      <div className="industry-heading"><div><p className="industry-eyebrow">RESEARCH SESSION</p><h1>{selected.direction}</h1><p>{status(selected)} · {time(selected.createdAt)}</p></div>
+        {!hasLocalLegacyReport && ['failed', 'interrupted'].includes(selected.status) && <button className="primary" onClick={() => retry(selected)}>重试任务</button>}
+      </div>
+      {selected.error && <div role="alert" className="industry-error">{selected.error}</div>}
+      {hasLocalLegacyReport ? <LegacyReport key={selected.id} task={selected} onSaved={legacyReportSaved}/>
+        : selected.nativeSession ? <Conversation task={selected}/>
+        : <div className="industry-empty"><Sparkles/><h2>{config?.mode === 'demo' ? '离线流程演示' : '请从 DSH 打开原生会话'}</h2><p>当前任务状态：{status(selected)}。演示不会检索真实资料或上传飞书。</p></div>}
+    </section> : tab === 'topic' ? <Topics config={config} onRebind={()=>setModal('binding-rebind')} onOpen={open} onRetry={retry} onFixNotification={repairNotification}/> : tab === 'settings' ? <Settings/> : isBriefingView(tab) ? <Briefings key={tab} focusRequest={cardTarget} kind={tab} config={briefingConfig} onBack={() => navigate('library')} onOpen={open} onRetry={retry} onFixNotification={repairNotification} onRebind={()=>setModal('binding-rebind')} notificationRevision={notificationRevision}/> : tab === 'internal' ? <InternalMaterials onRebind={()=>setModal('binding-rebind')} focusRequest={cardTarget} config={config} onConfigChanged={directoryName => setConfig(current => ({ ...current, internalDirectoryName: directoryName }))} onCreate={beginInternal} onOpen={open} onRetry={retry} onFixNotification={repairNotification} notificationRevision={notificationRevision}/> : <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / {tab === 'analysis' ? '02' : '01'}</p><div className="industry-heading"><div><h1>{pageName}</h1><p>{pageIntro}</p></div><button className="primary" disabled={primaryDisabled} title={primaryDisabled && tab === 'analysis' ? '至少需要 2 家已有全量信息报告的公司' : undefined} onClick={tab === 'analysis' ? beginAnalysis : begin}>{tab === 'analysis' ? <GitCompare size={17}/> : <Plus size={17}/>} {primaryLabel}</button></div>
     {tab === 'library' && <BriefingReportCards config={briefingConfig} onHistory={navigate} onSchedule={schedule} onRetry={retry}/>}
     {['library','history'].includes(tab) && <div role="tablist" aria-label="全量信息视图" className="industry-library-tabs" onKeyDown={event => {
       const keys = ['ArrowLeft','ArrowRight','Home','End']; if (!keys.includes(event.key)) return;
@@ -283,6 +317,63 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
     <footer className="industry-foot">每一条信息，都有来源。<span>INDUSTRY RESEARCH WORKSPACE</span></footer></div></section>}
     </main>{deletingAnalysis&&<DocumentDeleteModal kind="analysis" target={deletingAnalysis.url??deletingAnalysis.taskId} title={deletingAnalysis.title} scope={config?.documentScope} onClose={()=>setDeletingAnalysis(null)} onRebind={()=>{setDeletingAnalysis(null);setModal('binding-rebind');}} onDeleted={()=>{reportRevision.current++;setReports(items=>items.filter(r=>r.url!==deletingAnalysis.url||!deletingAnalysis.url&&r.taskId!==deletingAnalysis.taskId));setAnalysisTasks(items=>items.filter(t=>t.taskId!==deletingAnalysis.taskId));setDeletingAnalysis(null);}}/>}{deletingCompany&&<DocumentDeleteModal kind="company" target={deletingCompany.url} title={deletingCompany.name} scope={config?.documentScope} onClose={()=>setDeletingCompany(null)} onRebind={()=>{setDeletingCompany(null);setModal('binding-rebind');}} onDeleted={()=>{const url=deletingCompany.url;libraryRevision.current++;hasLibraryResult.current=true;setCompanies(items=>items.filter(c=>c.url!==url));setDeletingCompany(null);}}/>}{modal === 'cli-setup' && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="飞书环境检查"><div className="modal-heading"><h2>飞书环境检查</h2><button aria-label="关闭飞书环境检查" onClick={() => setModal('')}><X size={20}/></button></div><LarkCliSetup onReady={retryFailedReads}/></section></div>}{['binding','binding-bind','binding-replace','binding-rebind','binding-repair'].includes(modal) && <BindingModal onLocateTask={item=>navigateBlockingTask(item)} onOpenTask={item=>navigateBlockingTask(item,true)} onRepaired={notificationTarget ? notificationRepaired : undefined} repair={modal==='binding-repair'} initialAction={modal==='binding-bind' ? 'initial' : modal==='binding-replace' ? 'replace' : modal==='binding-rebind' ? 'rebind' : undefined} onClose={() => { setNotificationTarget(null); setResumeModal(''); setModal(''); }} onStatus={setBinding} onBound={s => { const next = resumeModal; setBinding(s); setResumeModal(''); setModal(next); setConfig(current => current && { ...current, publicationScopePending: true }); void loadConfig(); }}/>} {modal === 'root' && <RootModal current={config?.feishuRoot} onClose={() => setModal('')} onSaved={result => { libraryRevision.current++; reportRevision.current++; setModal(''); if (result.settings) setConfig(current => current ? { ...current, publicationScopePending: true, feishuRoot: result.settings, feishuTarget: result.settings.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${result.settings.rootName}` } : current); if (result.library) { hasLibraryResult.current = true; setCompanies(result.library.companies ?? []); setSyncedAt(result.library.syncedAt ?? null); } if (result.import?.status === 'failed') { setSyncNotice(''); setSyncError(result.import.message); if (result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED') refreshBinding(); } else { setError(''); setSyncError(''); setSyncNotice(result.import?.message ?? '设置已保存'); } load(); }}/>} {['schedule','research'].includes(modal) && <ResearchModal key={modal === 'schedule' ? scheduleKind : 'research'} kind={modal === 'schedule' ? scheduleKind : null} companyCatalog={companyCatalog} onLoadCompanyCatalog={loadCompanyCatalog} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={companyTracked}/>} {modal === 'internal-research' && <InternalMaterialModal directoryName={config?.internalDirectoryName} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); }}/>} {modal === 'analysis' && <AnalysisModal companies={sourceCompanies} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); refreshReports(); }}/>}</div>;
 }
+function verifiedFeishuUrl(publication) {
+  if (publication?.target !== 'feishu' || publication.status !== 'published' || typeof publication.url !== 'string' || !/^https:\/\/[^\s\\]+$/i.test(publication.url)) return null;
+  try {
+    const url = new URL(publication.url);
+    if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return url.href;
+  } catch {}
+  return null;
+}
+
+function LegacyReport({ task, onSaved }) {
+  const { report, legacyFeishuSave } = task;
+  const title = report.title || '历史调研报告';
+  const url = verifiedFeishuUrl(task.publication);
+  const canSave = legacyFeishuSave.available === true && !url;
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const inFlight = useRef(false);
+
+  async function save() {
+    if (!canSave || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true); setError('');
+    try {
+      const saved = await api(`/tasks/${task.id}/publish`, { method: 'POST', body: '{}' });
+      if (saved?.id !== task.id || !verifiedFeishuUrl(saved.publication)) throw new Error('未收到已验证的飞书文档链接，本地报告已保留。');
+      onSaved(saved);
+    } catch (e) { setError(e.message); }
+    finally { inFlight.current = false; setBusy(false); }
+  }
+
+  function download() {
+    const objectUrl = URL.createObjectURL(new Blob([report.markdown], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `历史报告-${task.id}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  return <section className="settings-card" aria-labelledby="legacy-report-title">
+    <header className="settings-card-heading" style={{ flexWrap: 'wrap' }}>
+      <div style={{ minWidth: 0 }}><p className="industry-eyebrow">本地历史报告</p><h2 id="legacy-report-title" style={{ overflowWrap: 'anywhere' }}>{title}</h2></div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" className="secondary" onClick={download}><Download size={16} aria-hidden="true"/>下载 Markdown</button>
+        {url ? <a className="rw-secondary" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', textDecoration: 'none' }} href={url} target="_blank" rel="noopener noreferrer">在飞书中打开<ArrowUpRight size={16} aria-hidden="true"/></a>
+          : (canSave || busy) && <button type="button" className="primary" onClick={save} disabled={busy} aria-busy={busy}>{busy ? <><LoaderCircle size={16} className="spin" aria-hidden="true"/>正在保存…</> : '保存到飞书'}</button>}
+      </div>
+    </header>
+    {report.summary && <p>{report.summary}</p>}
+    {url ? <p role="status">已保存到飞书，本地报告仍保留。</p>
+      : legacyFeishuSave.reason ? <p role="status">{legacyFeishuSave.reason}</p>
+      : canSave ? <p>仅在你点击「保存到飞书」后尝试保存，不会重新调研。</p> : null}
+    {error && <div className="industry-error" role="alert">{error}</div>}
+    {/* Keep Markdown, including any embedded HTML, as text. */}
+    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.8, margin: '20px 0 0', padding: '18px 20px', border: '1px solid #dce7de', borderRadius: 8, background: '#f7f9f6' }}>{report.markdown}</pre>
+  </section>;
+}
+
 const preferenceOption = (field, name, method) => api('/industry/preference-options/' + field, { method, body: JSON.stringify({ name }) });
 function useOptionMutation(lock, setError) {
   const [saving, setSaving] = useState(false);
@@ -360,9 +451,15 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
   const [dimensions,setDimensions] = useState([]), [sources,setSources] = useState([]);
   const [requirements,setRequirements] = useState(''), [prompt,setPrompt] = useState(null), [error,setError] = useState(''), [busy,setBusy] = useState(false);
   const [savedPlan,setSavedPlan] = useState(null), [timingChanged,setTimingChanged] = useState(false);
+  const [ownershipPreview, setOwnershipPreview] = useState(null), [ownershipAcknowledged, setOwnershipAcknowledged] = useState(false);
+  const [ownershipAction, setOwnershipAction] = useState(''), [ownershipError, setOwnershipError] = useState(''), [ownershipConfirmed, setOwnershipConfirmed] = useState(false);
+  const ownershipRequired = scheduled && savedPlan?.ownershipConfirmationRequired === true;
   const [time,setTime]=useState('10:00'), [weekday,setWeekday]=useState(5), [available,setAvailable]=useState(true);
-  const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
+  const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null), ownershipFocus = useRef(null);
   const [saving, mutate] = useOptionMutation(lock, setError);
+  useEffect(() => {
+    if (!ownershipAction && (ownershipPreview || ownershipError || ownershipConfirmed)) ownershipFocus.current?.focus();
+  }, [ownershipAction, ownershipPreview, ownershipError, ownershipConfirmed]);
   useEffect(() => {
     let live = true;
     const schedule = scheduled ? api('/briefings/schedule?kind='+kind) : null;
@@ -376,11 +473,12 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
       setSources(research?.sources ?? (v.sources.includes(DEFAULT_RESEARCH_SOURCE) ? [DEFAULT_RESEARCH_SOURCE] : []));
       if (plan) {
         setAvailable(plan.available);
+        setSavedPlan(plan);
         if (research) {
           setCompanies(research.companies);
           setRequirements(research.requirements);
           setPrompt(research.prompt ?? null);
-          setTime(plan.time); setWeekday(plan.weekday); setSavedPlan(plan);
+          setTime(plan.time); setWeekday(plan.weekday);
         }
       }
     }).catch(e => { if (live) setError(e.message); });
@@ -389,7 +487,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     const listener = e => {
       if (e.key === 'Escape' && !lock.current) onClose();
       if (e.key !== 'Tab') return;
-      const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')];
+      const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')];
       const first = els[0], last = els.at(-1);
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
@@ -421,8 +519,43 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     if (method === 'POST') change(setter)(old => [...new Set([...old, value])]);
     else if (!initialResearch?.[field].includes(value) && selected.includes(value)) change(setter)(old => old.filter(item => item !== value));
   });
-  const editingDisabled = busy || saving;
-  const canSubmit = !editingDisabled && prefs && companyCatalog && (!scheduled || available) &&
+  async function previewOwnership() {
+    if (lock.current || !ownershipRequired) return;
+    lock.current = true;
+    setOwnershipAction('preview'); setOwnershipError('');
+    setOwnershipPreview(null); setOwnershipAcknowledged(false);
+    try {
+      const preview = await api(`/briefings/schedule/ownership?kind=${kind}`, { cache: 'no-store' });
+      if (preview?.kind !== kind || !preview.confirmation || !preview.appId || !preview.ownerOpenId || !preview.rootName) {
+        throw new Error('未取得完整的待确认归属信息。');
+      }
+      setOwnershipPreview(preview);
+    } catch (e) {
+      setOwnershipError(`无法预览归属：${e.message} 请重新获取。`);
+    } finally { lock.current = false; setOwnershipAction(''); }
+  }
+  async function confirmOwnership() {
+    if (lock.current || !ownershipRequired || !ownershipAcknowledged || !ownershipPreview) return;
+    lock.current = true;
+    setOwnershipAction('confirm'); setOwnershipError('');
+    try {
+      const plan = await api('/briefings/schedule/ownership', {
+        method: 'POST', body: JSON.stringify({ kind, confirmation: ownershipPreview.confirmation, confirmed: true }),
+      });
+      if (plan?.kind !== kind || plan.ownershipConfirmationRequired === true) throw new Error('未收到已确认的计划。');
+      // Do not repopulate the editable draft or touch the report history.
+      setSavedPlan(plan);
+      setAvailable(plan.available);
+      setOwnershipConfirmed(true);
+    } catch (e) {
+      setOwnershipError(`确认归属未完成：${e.message} 请重新获取预览并核对后再确认。`);
+    } finally {
+      setOwnershipPreview(null); setOwnershipAcknowledged(false);
+      lock.current = false; setOwnershipAction('');
+    }
+  }
+  const editingDisabled = busy || saving || Boolean(ownershipAction);
+  const canSubmit = !editingDisabled && prefs && companyCatalog && (!scheduled || (available && !ownershipRequired)) &&
     [companies, dimensions, sources].every(values => values.length > 0 && values.length <= 60);
   async function submit(e) {
     e.preventDefault();
@@ -445,14 +578,32 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
       <h2 id="research-modal-title">{scheduled ? briefingActionLabel(kind) : START_COMPANY_TRACKING}</h2>
       <p>选择研究范围，已有资料将自动去重合并。单次调研超过 30 分钟未完成时标记失败，已完成文档保留。</p>
       {!scheduled && <p>在 DSH 提交本次调研时，尚未设置的公司日报和周报将自动启用（北京时间每天 10:00、每周五 10:00）。已有计划不变。</p>}
+      {ownershipRequired && <section aria-labelledby="schedule-ownership-title" aria-busy={Boolean(ownershipAction)} style={{padding:'14px 16px',border:'1px solid #e7d8b4',borderRadius:8,background:'#fffbf2',marginBottom:16}}>
+        <h3 id="schedule-ownership-title" style={{margin:'0 0 6px',fontSize:14}}>定时计划待确认归属</h3>
+        <p style={{margin:'0 0 10px',lineHeight:1.65}}>此旧计划尚未绑定飞书归属。计划和历史报告会保留，确认前不执行。核对并确认原飞书应用、账号和目录后，只恢复未来的定时追踪，不会自动补跑确认前错过的任务。普通保存不能确认归属。</p>
+        {ownershipPreview ? <>
+          <dl style={{display:'grid',gridTemplateColumns:'max-content minmax(0, 1fr)',gap:'4px 12px',margin:'0 0 12px',overflowWrap:'anywhere'}}>
+            <dt>飞书应用 ID</dt><dd style={{margin:0}}>{ownershipPreview.appId}</dd>
+            <dt>飞书账号 Open ID</dt><dd style={{margin:0}}>{ownershipPreview.ownerOpenId}</dd>
+            <dt>飞书根目录</dt><dd style={{margin:0}}>{ownershipPreview.rootName}</dd>
+            {ownershipPreview.folderUrl ? <><dt>文件夹链接</dt><dd style={{margin:0}}>{/^https?:\/\//i.test(ownershipPreview.folderUrl)
+              ? <a style={{color:'#286749',textDecoration:'underline'}} href={ownershipPreview.folderUrl} target="_blank" rel="noreferrer">{ownershipPreview.folderUrl}</a> : ownershipPreview.folderUrl}</dd></>
+              : ownershipPreview.folderToken && <><dt>文件夹 ID</dt><dd style={{margin:0}}>{ownershipPreview.folderToken}</dd></>}
+          </dl>
+          <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}><input ref={ownershipFocus} type="checkbox" checked={ownershipAcknowledged} disabled={editingDisabled} onChange={e=>setOwnershipAcknowledged(e.target.checked)}/>我已核对以上信息，确认这是此计划原来的飞书归属。</label>
+          <button type="button" className="primary" disabled={editingDisabled || !ownershipAcknowledged} onClick={confirmOwnership}>{ownershipAction==='confirm' ? '正在确认…' : '确认归属'}</button>
+        </> : <button ref={ownershipFocus} type="button" className="secondary" disabled={editingDisabled} onClick={previewOwnership}>{ownershipAction==='preview' ? '正在读取归属…' : ownershipError ? '重新获取归属预览' : '查看待确认的归属'}</button>}
+        {ownershipError && <p className="industry-error" role="alert">{ownershipError}</p>}
+      </section>}
+      {ownershipConfirmed && <p ref={ownershipFocus} tabIndex={-1} role="status">已确认归属。历史报告保留，确认前错过的任务不会补跑；如修改了设置，仍需另行保存。</p>}
       <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs || !companyCatalog} className="industry-form-fields">
         {scheduled&&<>
           <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>changeTiming(setTime)(e.target.value)}/></label>
           {kind==='weekly'&&<label className="industry-field">每周<select value={weekday} onChange={e=>changeTiming(setWeekday)(Number(e.target.value))}>{['一','二','三','四','五','六','日'].map((v,i)=><option key={v} value={i+1}>周{v}</option>)}</select></label>}
-          <p>保存后按设置的时间自动追踪。Prompt 中的 {'{{时间范围}}'} 会在每次执行时替换为当期范围。</p>
+          <p>{!ownershipRequired && '保存后按设置的时间自动追踪。'}Prompt 中的 {'{{时间范围}}'} 会在每次执行时替换为当期范围。</p>
           {savedPlan?.enabled&&<div><button type="button" className="secondary" onClick={stopSchedule}>{kind==='daily' ? '关闭每日追踪' : '关闭每周追踪'}</button></div>}
-          {!timingChanged&&savedPlan?.nextRunAt&&<p role="status">下次执行：{new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(savedPlan.nextRunAt))}（北京时间）</p>}
-          {!timingChanged&&savedPlan?.todayTimePassed&&<p role="status">今天的发送时间已过。若服务在发送时间正常运行，本日不会补跑；若 DSH 在发送时间关闭，重启后会自动补发。</p>}
+          {!ownershipRequired&&!timingChanged&&savedPlan?.nextRunAt&&<p role="status">下次执行：{new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(savedPlan.nextRunAt))}（北京时间）</p>}
+          {!ownershipRequired&&!timingChanged&&savedPlan?.todayTimePassed&&<p role="status">今天的发送时间已过。{!ownershipConfirmed&&!savedPlan.ownershipConfirmedAt&&'若服务在发送时间正常运行，本日不会补跑；若 DSH 在发送时间关闭，重启后会自动补发。'}</p>}
           {!available&&<p role="alert">当前宿主未启用官方 Schedule 服务。</p>}
         </>}
         <ChoiceGroup title="调研公司" values={companyCatalog ?? []} legacy={initialResearch?.companies} selected={companies} onChange={change(setCompanies)} onAdd={v=>changeCompany(v,'POST')} onRemove={v=>changeCompany(v,'DELETE')}/>

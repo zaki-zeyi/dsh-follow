@@ -1,6 +1,6 @@
 import { internalNotificationText } from './internal-materials.mjs';
 import { notificationFailure } from './notification-errors.mjs';
-import { notificationContext, notificationSent } from './notification-context.mjs';
+import { notificationContext, notificationSent, sendBotNotification } from './notification-context.mjs';
 import { recordTrace } from './connection-trace.mjs';
 
 export class InternalMaterialNotifications {
@@ -26,12 +26,7 @@ export class InternalMaterialNotifications {
       attemptedAppId=application.appId;
       task.notification = { status: 'sending', recipient, appId:application.appId, idempotencyKey, attemptedAt: new Date().toISOString() };
       service.save(task);
-      const response = await service.binding.json([
-        'im', '+messages-send', '--as', 'bot', '--user-id', recipient,
-        '--text', internalNotificationText(task), '--idempotency-key', idempotencyKey,
-      ], application);
-      if (response.ok !== true) throw Object.assign(new Error('unconfirmed notification'), { stderr: JSON.stringify(response) });
-      const messageId = response.data?.message_id ?? response.message_id;
+      const messageId = await sendBotNotification(service.binding, application, recipient, internalNotificationText(task), idempotencyKey);
       const notice=notificationSent(task,context);
       task.notification = { ...task.notification, status: 'sent', sentAt: new Date().toISOString(), ...(notice?{notice}:{}), ...(messageId ? { messageId: String(messageId) } : {}) };
       service.save(task);

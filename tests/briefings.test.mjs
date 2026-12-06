@@ -70,6 +70,54 @@ test('FR02 官方 Schedule 默认时间、修改与停用、重复触发幂等',
  }finally{await f.close();}
 });
 
+for (const kind of ['daily', 'weekly']) test(`${kind} 定时触发时授权不可用：保留计划和原周期；恢复原身份后重试同一任务`, async () => {
+  const f = await setup();
+  try {
+    const schedules = f.service.briefingSchedules;
+    const original = { mode: 'custom', appId: 'cli_fixture', profile: 'test-original', ownerOpenId: 'ou_fixture' };
+    let application = original, granted = true;
+    f.service.binding.applicationSnapshot = () => application;
+    f.service.binding.requireBound = async () => {
+      if (!granted) throw Object.assign(new Error('private error must not be saved'), { status: 428 });
+      return { appId: application.appId, openId: application.ownerOpenId };
+    };
+    const { kind: _inputKind, ...research } = input;
+    await schedules.save({ kind, time: '09:30', enabled: true, research });
+    const record = schedules.get().records[kind];
+    granted = false;
+    const due = new Date('2026-12-04T01:30:00.000Z');
+    application = { mode: 'default' };
+    await assert.rejects(schedules.trigger(kind, { scheduledFor: due }), error => error.status === 428);
+    assert.equal(f.service.store.list().length, 0);
+    application = original;
+    const [a, b] = await Promise.all([schedules.trigger(kind, { scheduledFor: due }), schedules.trigger(kind, { scheduledFor: due })]);
+    assert.equal(a.id, b.id);
+    assert.equal(a.status, 'failed');
+    assert.match(a.error, /恢复原应用和账号/);
+    assert.equal(a.runs.length, 0);
+    assert.equal(a.scheduled.scheduledFor, due.toISOString());
+    assert.equal(a.briefing.window.end, reportWindow(kind, due).end);
+    assert.equal(schedules.get(kind).enabled, true);
+    assert.deepEqual(schedules.get().records[kind], record);
+    assert.equal(f.host.created, 1); // One schedule session; no research session yet.
+    assert.equal(f.messages.length, 0);
+    assert.equal((await (await fetch(f.url + '/api/briefings?kind=' + kind)).json()).items[0].id, a.id);
+    assert.equal((await fetch(f.url + '/api/briefings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })).status, 428);
+    const retry = () => fetch(`${f.url}/api/tasks/${a.id}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: 'research' }) });
+    assert.equal((await retry()).status, 428);
+    granted = true;
+    application = { ...original, ownerOpenId: 'ou_other' };
+    assert.equal((await retry()).status, 409);
+    assert.equal(f.service.require(a.id).runs.length, 0);
+    application = original;
+    assert.equal((await retry()).status, 202);
+    await until(() => f.service.require(a.id).status === 'ready');
+    assert.equal(f.service.require(a.id).runs.length, 1);
+    assert.equal(f.service.require(a.id).briefing.window.end, a.briefing.window.end);
+    assert.equal((await schedules.trigger(kind, { scheduledFor: due })).id, a.id);
+  } finally { await f.close(); }
+});
+
 test('PRD7974 启动公司追踪自动启用默认日报和周报，API 老调用和幂等重放不重复注册',async()=>{
   const f=await setup();try{
     const {kind,...research}=input;

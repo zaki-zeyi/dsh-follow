@@ -1,5 +1,5 @@
 import { notificationFailure } from './notification-errors.mjs';
-import { notificationContext, notificationSent } from './notification-context.mjs';
+import { notificationContext, notificationSent, sendBotNotification } from './notification-context.mjs';
 import { recordTrace } from './connection-trace.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 
@@ -21,9 +21,7 @@ export class BriefingNotifications {
       const b=t.briefing??{kind:'daily',window:t.topic.window};
       const name=t.topic?'专题日报 · '+t.topic.question:b.kind==='daily'?'日报':'周报';
       const text=t.publication.noUpdates?`${t.topic?'专题日报 · '+t.topic.question+'\n':''}本${b.kind==='daily'?'日':'周'}无更新\n${b.window.display}`:`${name}已完成${t.publication.partial?'（部分资料缺失，详见报告）':''}\n${b.window.display}\n${t.publication.url}`;
-      const response=await s.binding.json(['im','+messages-send','--as','bot','--user-id',recipient,'--text',text,'--idempotency-key',idempotencyKey],application);
-      if(response.ok!==true)throw Object.assign(new Error('unconfirmed notification'), { stderr: JSON.stringify(response) });
-      const messageId=response.data?.message_id??response.message_id;
+      const messageId=await sendBotNotification(s.binding,application,recipient,text,idempotencyKey);
       const notice=notificationSent(t,context);
       t.notification={...t.notification,status:'sent',sentAt:new Date().toISOString(),...(notice?{notice}:{}),...(messageId?{messageId:String(messageId)}:{})};s.save(t);
       if(context.changed)recordTrace(s.store,'feishu.notification.redirected',{taskId:t.id,previousAppId:context.previousAppId,appId:application.appId,status:'completed',phase:'bot_message'});

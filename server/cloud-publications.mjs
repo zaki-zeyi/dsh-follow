@@ -27,16 +27,23 @@ export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MAT
 
 // Read only metadata, on tab entry/manual refresh. Polling serves the cache.
 // Never re-create tasks or send notifications for a document found in Drive.
-export async function cloudPublications(service, kind, { refresh = false, run } = {}) {
+export async function cloudPublications(service, kind, { refresh = false, run, storage } = {}) {
   const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
   const directoryName = configuredMaterialDirectory(service.store);
   const key = publicationCacheKey(root, app, kind, directoryName);
   const legacyCache = kind === 'internal' && directoryName === DEFAULT_MATERIAL_DIRECTORY
     ? publicationCacheKey(root, app, kind, LEGACY_MATERIAL_DIRECTORY) : null;
   const cached = service.store.setting(key) ?? (legacyCache && service.store.setting(legacyCache)) ?? { items: [] };
-  if (!refresh || !service.cloudOnly || !root.folderToken) return {...cached,items:cached.items.filter(t=>!documentRemoved(service.store,root,app,t.publication?.url))};
+  if (!refresh || !service.cloudOnly || (!root.folderToken && storage === undefined)) return {...cached,items:cached.items.filter(t=>!documentRemoved(service.store,root,app,t.publication?.url))};
+  if (storage !== undefined) {
+    if (!Object.hasOwn(labels, kind) && kind !== 'internal') throw new LibraryRefreshError('PUBLICATION_KIND_UNSUPPORTED', '不支持同步该类型的飞书历史报告', 400);
+    if (!root.folderToken) throw new LibraryRefreshError('FOLDER_ROOT_REQUIRED', '未配置飞书存储目录；本地记录保留', 409);
+    if (typeof storage?.files !== 'function' || typeof storage.drive?.metadata !== 'function') {
+      throw new LibraryRefreshError('FOLDER_STORAGE_REQUIRED', '未配置同账号的飞书目录和元数据读取，未使用其他授权', 503);
+    }
+  }
   const list = async token => {
-    const result = await listDriveFolder(run, app, token, { command: service.binding?.command });
+    const result = await listDriveFolder(run, app, token, { command: service.binding?.command, storage });
     if (result.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '飞书目录过大，本地记录已保留；请缩小目录后刷新');
     return result.files;
   };

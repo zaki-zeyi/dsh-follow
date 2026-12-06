@@ -1,6 +1,7 @@
 import { DocumentDeletions } from './document-deletions.mjs';
 import { InternalReconciliation } from './internal-reconciliation.mjs';
 import { TopicDeletions } from './topic-deletions.mjs';
+import { LegacyFeishuPublish } from './legacy-feishu-publish.mjs';
 import { TopicSchedules } from './topic-schedules.mjs';
 import { TopicDigest } from './topic-digest.mjs';
 import {BriefingNotifications} from './briefing-notifications.mjs';
@@ -8,6 +9,9 @@ import { InternalMaterialNotifications } from './internal-notifications.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
+import { FeishuOpenApiBinding } from './feishu-openapi-binding.mjs';
+import { FeishuOpenApiStorage } from './feishu-openapi-storage.mjs';
+import { createFeishuOsCredentials } from './feishu-os-credentials.mjs';
 import { FeishuDirectories } from './feishu-directories.mjs';
 import { QueuedSaves } from './queued-saves.mjs';
 import { QueuedSaveDocuments } from './queued-save-documents.mjs';
@@ -29,7 +33,7 @@ import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection
 import { fileURLToPath } from 'node:url';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
-export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments } = {}) {
+export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, openApiStorage, openApiFeishu } = {}) {
   dataDir = resolve(dataDir);
   mkdirSync(dataDir, { recursive: true });
   const lock = resolve(dataDir, '.runtime.lock');
@@ -56,17 +60,32 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const researcher = mode === 'native' ? new NativeResearcher(nativeSessions, { legacy: new CodexTerminalResearcher(terminals) }) : mode === 'codex' ? new CodexTerminalResearcher(terminals, { timeoutMs: Number(env.CODEX_TIMEOUT_MS ?? 600000) }) : mode === 'demo' ? new DemoResearcher() : new HarnessResearcher({ command: env.HARNESS_COMMAND, args: env.HARNESS_ARGS ? JSON.parse(env.HARNESS_ARGS) : undefined, home: env.HARNESS_HOME, provider: env.HARNESS_PROVIDER, model: env.HARNESS_MODEL, timeoutMs: Number(env.HARNESS_TIMEOUT_MS ?? 600000) });
     const publisher = mode === 'demo' ? new DemoPublisher(store) : new AgentPublisher(store, terminals);
     service = new ResearchService(store, researcher, publisher, { mode });
-    service.cloudOnly = mode === 'native'; service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store });
+    service.cloudOnly = mode === 'native';
+    if (openApiFeishu) {
+      if (binding || openApiStorage || directories || queuedDocuments || !nativeSessions) throw new Error('飞书 OpenAPI 测试运行模式需要独立的原生工作台');
+      const { credentials = createFeishuOsCredentials(dataIdentity(dataDir)), storageOptions, ...bindingOptions } = openApiFeishu;
+      binding = new FeishuOpenApiBinding({ ...bindingOptions, store, credentials, recycleAvailable: true });
+      openApiStorage = new FeishuOpenApiStorage(app => binding.getUserAccessToken(app), storageOptions);
+    }
+    service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store });
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
-    // Injected bindings belong to offline hosts/tests. Production native runs
-    // always resolve directories on the server before authorizing cloud writes.
-    service.directories = directories ?? (service.cloudOnly && !binding ? new FeishuDirectories(store, { command: service.binding.command }) : undefined);
-    if (nativeSessions && service.directories && (queuedDocuments || !binding)) {
-      const documents = queuedDocuments ?? new QueuedSaveDocuments(service.binding.command);
-      service.queuedSaves = new QueuedSaves(service, documents);
+    // The injected OpenAPI path requires the matching binding and owns both
+    // directory and document transport; never mix it with a CLI write adapter.
+    if ((service.binding.transport === 'openapi' && !openApiStorage) ||
+        (openApiStorage && (!binding || !nativeSessions || !openApiStorage.drive || directories || queuedDocuments))) {
+      throw new Error('飞书 OpenAPI 需要同时配置匹配的账号绑定与统一的云盘写入服务');
+    }
+    service.directories = directories ?? (service.cloudOnly && (!binding || openApiStorage)
+      ? new FeishuDirectories(store, { command: service.binding.command, storage: openApiStorage }) : undefined);
+    if (nativeSessions && service.directories && (openApiStorage || queuedDocuments || !binding)) {
+      const documents = openApiStorage ?? queuedDocuments ?? new QueuedSaveDocuments(service.binding.command);
+      service.queuedSaves = new QueuedSaves(service, documents, { scopedIndexWrites: Boolean(openApiStorage) });
       service.topicDigest = new TopicDigest(service, documents);
       nativeSessions.queuedSaving = true;
+      service.openApiStorage = openApiStorage;
+      nativeSessions.openApiReads = Boolean(openApiStorage && service.binding.transport === 'openapi');
+      if (nativeSessions.openApiReads) service.legacyFeishuPublish = new LegacyFeishuPublish(service);
     }
     terminals.onDelivery = (id, terminalId, receipt) => service.recordAgentDelivery(id, terminalId, receipt);
     terminals.onSessionExit = (id, terminalId) => service.agentTerminalExited(id, terminalId);
@@ -92,14 +111,14 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     void service.briefingSchedules.catchUpMissed().catch(() => {});
     recordTrace(store,'runtime.started',{status:'ready',phase:service.mode});
 
-    server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
+    server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json', ...(service.binding.transport === 'openapi' ? { feishuTransport: 'openapi' } : {}) } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
   } catch (error) {
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
-    server.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
+    server.close(); await service?.close(); await service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }
   let closing;
   return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
-    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopped; await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopped; await service.close(); await service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

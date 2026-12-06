@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { analysisReportSchema } from './agent-delivery.mjs';
 import { ANALYSIS_FOLDER_NAME, analysisDefaultPrompt, cleanAnalysisTitle } from './analysis-defaults.mjs';
-import { library, listDriveFolder } from './industry.mjs';
+import { listDriveFolder } from './industry.mjs';
 import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
 import { matchingFolders } from './folder-identity.mjs';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
@@ -172,10 +172,16 @@ function analysisReadError(error) {
   return mapped;
 }
 
-async function discoverAnalysisIndex(root, app, run, command, knownToken) {
-  if (!root.folderToken) return {};
+async function discoverAnalysisIndex(root, app, run, { command, storage }, knownToken) {
+  if (!root.folderToken) {
+    if (storage !== undefined) throw new LibraryRefreshError('FOLDER_ROOT_REQUIRED', '未配置飞书存储目录，无法发现友商分析报告索引；本地记录保留', 409);
+    return {};
+  }
+  if (storage !== undefined && (typeof storage?.files !== 'function' || typeof storage.drive?.metadata !== 'function')) {
+    throw new LibraryRefreshError('FOLDER_STORAGE_REQUIRED', '未配置同账号的飞书目录和元数据读取，未使用其他授权', 503);
+  }
   const list = async token => {
-    const listing = await listDriveFolder(run, app, token, { command });
+    const listing = await listDriveFolder(run, app, token, { command, storage });
     if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '飞书目录未读取完整，友商分析本地记录保留');
     return listing.files;
   };
@@ -193,11 +199,28 @@ async function discoverAnalysisIndex(root, app, run, command, knownToken) {
   return { folderToken, manifestUrl };
 }
 
-export async function refreshAnalysisLibrary(store, root, app, run = defaultExec, { command } = {}) {
-  const key = analysisKey(root, app), current = analysisLibrary(store, root, app);
-  const found = current.manifestUrl ? current : await discoverAnalysisIndex(root, app, run, command, current.rootFolderToken === root.folderToken ? current.folderToken : undefined);
-  if (!found.manifestUrl) return current;
-  const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', found.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
+function openApiAnalysisReadError(error) {
+  if (error instanceof LibraryRefreshError) return error;
+  // Translate only known statuses; remote errors can contain credentials or document content.
+  switch (error?.status) {
+    case 400: return new LibraryRefreshError('ANALYSIS_INDEX_UNSUPPORTED', '友商分析报告索引链接无效或不受支持；本地记录保留', 400);
+    case 401:
+    case 428: return new LibraryRefreshError('FEISHU_AUTH_REQUIRED', '请恢复原飞书应用和账号的授权后重试；本地记录保留', 428);
+    case 403: return new LibraryRefreshError('FEISHU_DOCUMENT_DENIED', '当前飞书账号无权读取友商分析报告索引；本地记录保留', 403);
+    case 404: return new LibraryRefreshError('ANALYSIS_INDEX_NOT_FOUND', '未找到友商分析报告索引；本地记录保留', 404);
+    default: return new LibraryRefreshError('LIBRARY_READ_FAILED', '未能确认友商分析报告索引读取结果，请稍后重试；本地记录保留');
+  }
+}
+
+async function readAnalysisIndex(run, app, url, { command, storage }) {
+  if (storage !== undefined) {
+    let result;
+    try { result = await storage.read(app, url, 'markdown'); }
+    catch (error) { throw openApiAnalysisReadError(error); }
+    if (typeof result?.content !== 'string') throw new LibraryRefreshError('LIBRARY_INVALID_RESPONSE', '友商分析报告索引缺少文档内容；本地已同步记录保留');
+    return result.content;
+  }
+  const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', url, '--doc-format', 'markdown', '--as', 'user'];
   const local = resolve(homedir(), '.local/bin/lark-cli');
   const executable = command ?? (existsSync(local) ? local : 'lark-cli');
   let stdout;
@@ -209,7 +232,21 @@ export async function refreshAnalysisLibrary(store, root, app, run = defaultExec
   let response;
   try { response = JSON.parse(stdout); } catch { throw new LibraryRefreshError('LIBRARY_INVALID_RESPONSE', 'Lark CLI 返回格式异常，请检查 CLI 后重试；本地已同步记录保留'); }
   if (!response.ok) throw analysisReadError({ stdout });
-  const remote = parseAnalysisManifest(response.data?.document?.content);
+  return response.data?.document?.content;
+}
+
+export async function refreshAnalysisLibrary(store, root, app, run = defaultExec, { command, storage } = {}) {
+  const key = analysisKey(root, app), current = analysisLibrary(store, root, app);
+  if (storage !== undefined && typeof storage?.read !== 'function') {
+    throw new LibraryRefreshError('FOLDER_STORAGE_REQUIRED', '未配置同账号的飞书索引读取，未使用其他授权', 503);
+  }
+  // A known index needs only document access; never rediscover it after a read failure.
+  const found = current.manifestUrl ? current : await discoverAnalysisIndex(root, app, run, { command, storage }, current.rootFolderToken === root.folderToken ? current.folderToken : undefined);
+  if (!found.manifestUrl) {
+    if (storage !== undefined) throw new LibraryRefreshError('ANALYSIS_INDEX_NOT_FOUND', '未找到可读取的友商分析报告索引；本地记录保留', 404);
+    return current;
+  }
+  const remote = parseAnalysisManifest(await readAnalysisIndex(run, app, found.manifestUrl, { command, storage }));
   const latest = analysisLibrary(store, root, app);
   if (latest.manifestUrl !== current.manifestUrl || latest.folderToken !== current.folderToken) throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间友商分析报告索引已改变，请刷新重试；本地记录保留', 409);
 

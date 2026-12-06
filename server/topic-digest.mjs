@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { notificationContext } from './notification-context.mjs';
+import { notificationContext, sendBotNotification } from './notification-context.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
 import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDate, mergeDigestHistory, ownsLegacyDigestTopic, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
@@ -780,8 +780,6 @@ export class TopicDigest {
       id, notificationRecipient: recipient, notificationApp: task.notificationApp ?? task.feishuApp,
     });
     this.assertCurrent(scope);
-    const response = await this.service.binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', recipient,
-      '--text', `${titleFor(date)}已完成\n${url}`, '--idempotency-key', id], application);
-    if (response?.ok !== true) throw new Error('汇总日报通知尚未确认');
+    await sendBotNotification(this.service.binding, application, recipient, `${titleFor(date)}已完成\n${url}`, id);
   }
 }

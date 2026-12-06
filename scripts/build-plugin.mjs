@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { npmCommand } from './npm-command.mjs';
 import { createDesktopZip } from './desktop-archive.mjs';
 import { installationManifest } from './plugin-manifest.mjs';
+import { keyringBinaryPath, keyringTargets, stageFeishuKeyring } from './stage-feishu-keyring.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 function run(args) {
   const invocation = npmCommand(args);
@@ -46,6 +47,7 @@ try {
     for (const child of Object.keys(info.dependencies ?? {})) copyDependency(child, packageRoot, target);
   }
   for (const name of manifest.bundledDependencies) copyDependency(name, root);
+  stageFeishuKeyring(root, stage, run);
   const result = JSON.parse(run(['pack', stage, '--json', '--pack-destination', resolve(root, 'artifacts')]));
   const packed = result[0];
   const archive = resolve(root, 'artifacts', packed.filename);
@@ -54,6 +56,9 @@ try {
   for (const platform of ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64']) {
     const native = platform.startsWith('win32') ? 'conpty.node' : 'pty.node';
     if (!files.includes(`node_modules/node-pty/prebuilds/${platform}/${native}`)) throw new Error(`缺少 ${platform} 原生终端文件`);
+  }
+  for (const target of keyringTargets) {
+    if (!files.includes(keyringBinaryPath(target))) throw new Error(`安装包缺少 ${target} 系统凭据驱动`);
   }
   if (files.some(path => path.length > 180)) throw new Error('依赖路径过深，可能超出 Windows 解压限制');
   if (files.some(path => /(^|\/)(\.env|research\.sqlite|\.runtime\.lock|ai-settings\.private\.json|\.ai-settings\.key)(\/|$)/.test(path) || path.startsWith('data/'))) throw new Error('安装包包含本机配置或业务数据');

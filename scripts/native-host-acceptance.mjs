@@ -128,7 +128,7 @@ const model = createServer(async (req, res) => {
 const probe = createServer(); await new Promise(r => probe.listen(0, '127.0.0.1', r)); const port = probe.address().port; await new Promise(r => probe.close(r));
 writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
   { insert: [{ id: 'schedule', name: '@deepseek-ai/dsh-schedule' }] },
-  { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench') } },
+  { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench'), feishuTransport: 'cli' } },
   { id: 'agent-preset-registry', config: { default: 'cordis' } },
   { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-flash' } },
   { id: 'llm-deepseek-account', disabled: true },

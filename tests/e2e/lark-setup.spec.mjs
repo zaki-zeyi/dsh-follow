@@ -20,6 +20,24 @@ test('全局飞书环境：未安装时展示官方指引，安装后检测恢�
   expect(writes).toEqual([]);
 });
 
+test('飞书 API 直连不需要 CLI，连接监测仍可用', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/api/feishu-cli', route => route.fulfill({ json: { status: 'not_required', message: '当前飞书连接不需要安装 CLI' } }));
+  await page.route('**/api/feishu-monitor/logs?*', route => route.fulfill({ json: { items: [] } }));
+  await page.goto('/?view=settings');
+  await page.getByRole('tab', { name: '平台日志', exact: true }).click();
+  await page.getByRole('tab', { name: '飞书连接监测', exact: true }).click();
+  const monitor = page.getByRole('region', { name: '飞书连接监测', exact: true });
+  const direct = monitor.getByRole('region', { name: '飞书 API 直连', exact: true });
+  await expect(direct.getByRole('status')).toHaveText('当前飞书连接不需要安装 CLI');
+  await expect(monitor.getByRole('button', { name: '立即检测连接', exact: true })).toBeEnabled();
+  await expect(monitor.getByLabel('官方安装命令', { exact: true })).toHaveCount(0);
+  await expect(monitor.getByRole('button', { name: '重新检测 CLI', exact: true })).toHaveCount(0);
+  await expect(direct.getByRole('link')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('绑定前CLI缺失时显示安装帮助，不误导用户重复扫码', async ({ page }) => {
   await page.route('**/api/feishu-cli', route => route.fulfill({ json: { install, platform: 'win32', status: 'missing', message: '未找到飞书 CLI' } }));
   await page.route('**/api/feishu-binding', route => route.fulfill({ json: { bound: false, available: false, code: 'LARK_CLI_NOT_FOUND', error: '未找到飞书 CLI' } }));

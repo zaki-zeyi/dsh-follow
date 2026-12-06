@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../server/app.mjs';
 import {topicTask, topicScope, topicDeletionKey} from '../server/topics.mjs';
+import {TopicSchedules} from '../server/topic-schedules.mjs';
 import {fixture} from './helpers.mjs';
 
 test('一键重试只向现有队列提交当前范围的失败专题日报，并返回未提交原因', async () => {
@@ -51,6 +52,48 @@ test('一键重试只向现有队列提交当前范围的失败专题日报，�
     for (const task of [total,otherRoot,otherUser,done,interrupted,deleting]) {
       assert.equal(service.require(task.id).status,task.status);
     }
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    await f.close();
+  }
+});
+
+test('专题定时授权失败记录可在恢复原授权后走已有一键重试', async () => {
+  const f = fixture(), {service, store} = f;
+  const app = {mode:'custom', appId:'cli_fixture', profile:'test-profile', ownerOpenId:'ou_fixture'};
+  let authorized = false;
+  service.cloudOnly = true;
+  service.binding = { applicationSnapshot: () => app, async requireBound() {
+    if (!authorized) throw Object.assign(new Error('未授权'), {status:428});
+    return {openId:app.ownerOpenId, appId:app.appId};
+  } };
+  service.drain = () => {};
+  service.topicSchedules = new TopicSchedules(service, {});
+  const id = randomUUID(), scope = service.topicSchedules.scope();
+  const plan = {topicId:id,scope,enabled:true,time:'10:00',research:{question:'离线合成专题',sources:['公司官网']}};
+  store.saveSetting('topic-schedules', {[`${scope}:${id}`]:plan});
+  const server = createApp(service).listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening',resolve));
+  const retry = () => fetch(`http://127.0.0.1:${server.address().port}/api/topics/retry-failed-dailies`, {
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope}),
+  });
+  try {
+    const slot = Date.parse('2026-12-06T02:00:00Z');
+    const task = await service.topicSchedules.trigger(id,{scope,scheduledFor:slot});
+    assert.equal(task.status,'failed');
+    assert.equal(service.topicSchedules.get(id).enabled,true);
+    assert.equal(service.queue.length,0);
+    assert.equal((await retry()).status,428);
+    authorized = true;
+    const retried = await retry();
+    assert.equal(retried.status,202);
+    assert.equal((await retried.json()).accepted,1);
+    assert.deepEqual(service.queue,[{id:task.id,stage:'research'}]);
+    assert.deepEqual(service.require(task.id).topic.window,task.topic.window);
+    assert.equal((await service.topicSchedules.trigger(id,{scope,scheduledFor:slot})).id,task.id);
+    assert.equal((await (await retry()).json()).accepted,0);
+    assert.deepEqual(store.setting('topic-schedules')[`${scope}:${id}`],plan);
   } finally {
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));

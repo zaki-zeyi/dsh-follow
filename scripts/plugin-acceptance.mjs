@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -23,6 +24,28 @@ if (withoutLegacyPty) {
 }
 for (const hook of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack', 'prepublish', 'publish']) assert.ok(!manifest.scripts?.[hook], `插件不应执行安装生命周期脚本：${hook}`);
 assert.ok(manifest.dsh?.bundle?.patch); assert.ok(manifest.dsh?.client);
+if (manifest.dependencies?.['@napi-rs/keyring']) {
+  assert.equal(typeof requireInstalled('@napi-rs/keyring').AsyncEntry, 'function', '安装包缺少本平台系统凭据驱动');
+  // Only hosted, disposable Windows/macOS runners touch a desktop key store.
+  // A fresh entry/provider and synthetic data exercise the installed binding.
+  if (process.env.GITHUB_ACTIONS === 'true' && ['darwin', 'win32'].includes(process.platform)) {
+    const { createFeishuOsCredentials } = await import(pathToFileURL(resolve(packageRoot, 'server/feishu-os-credentials.mjs')));
+    const namespace = randomBytes(32).toString('hex');
+    const first = createFeishuOsCredentials(namespace), second = createFeishuOsCredentials(namespace);
+    const key = 'synthetic-hosted-feishu-keyring-probe';
+    const synthetic = { kind: key, testPayload: 'synthetic-data.'.repeat(38) };
+    try {
+      await first.modify(key, previous => { assert.equal(previous, undefined); return synthetic; });
+      await second.modify(key, previous => { assert.deepEqual(previous, synthetic); });
+    } finally { await first.modify(key, previous => previous ? null : undefined); }
+    await second.modify(key, previous => { assert.equal(previous, undefined); });
+    console.log('PASS：已安装的系统凭据提供者写入、重开读回和删除合成验收记录');
+  }
+}
+if (manifest.dependencies?.qrcode) {
+  const image = await requireInstalled('qrcode').toBuffer('https://open.feishu.cn/');
+  assert.deepEqual(image.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), '安装包无法在本地生成二维码');
+}
 const { connectRuntime } = await import(pathToFileURL(resolve(packageRoot, 'plugin/index.mjs')));
 const dataDir = mkdtempSync(resolve(tmpdir(), 'installed-dsh-research-'));
 let runtime;

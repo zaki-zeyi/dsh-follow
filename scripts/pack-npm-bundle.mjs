@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { npmCommand } from './npm-command.mjs';
 import { verifyRelease } from './release-validation.mjs';
+import { keyringBinaryPath, keyringTargets } from './stage-feishu-keyring.mjs';
 
 const name = process.env.DSH_NPM_PACKAGE_NAME;
 assert.match(name ?? '', /^@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*$/);
@@ -71,6 +72,9 @@ try {
   for (const file of ['README.md', 'locale/en.json', 'locale/zh.json', 'plugin/cordis.patch.yml',
     'plugin/client.js', 'dist/index.html', 'node_modules/node-pty/lib/index.js']) {
     assert.ok(files.has(file), `Missing ${file} in npm package`);
+  }
+  if (manifest.dependencies?.['@napi-rs/keyring']) {
+    for (const target of keyringTargets) assert.ok(files.has(keyringBinaryPath(target)), `Missing ${target} keyring binary in npm package`);
   }
   const published = { name, version, tag, file: pack.filename, integrity: pack.integrity,
     sourceVersion: source.version, sourceCommit: source.sourceCommit };

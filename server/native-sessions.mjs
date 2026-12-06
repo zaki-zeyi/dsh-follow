@@ -97,10 +97,14 @@ export class NativeSessions {
       meta.queuedSavePath = resolve(cwd, 'queued-save-client.mjs');
       meta.queuedSaveConfig = resolve(cwd, `queued-save-${id}.json`);
       copyFileSync(new URL('./queued-save-client.mjs', import.meta.url), meta.queuedSavePath);
+      if (this.openApiReads) {
+        meta.feishuReadPath = resolve(cwd, 'feishu-task-read-client.mjs');
+        copyFileSync(new URL('./feishu-task-read-client.mjs', import.meta.url), meta.feishuReadPath);
+      }
       writeFileSync(meta.queuedSaveConfig, JSON.stringify({ taskId: task.id, terminalId: id,
         requestId: meta.deliveryRequestId, endpointFile: resolve(this.workRoot, 'briefing-endpoint.json') }));
     } else if(task.cloudOnly){meta.writeClientPath=resolve(cwd,'cloud-write-client.mjs');meta.writeConfigPath=resolve(cwd,`cloud-write-config-${id}.json`);meta.writeGuard={taskId:task.id,terminalId:id,requestId:meta.deliveryRequestId,endpointFile:resolve(this.workRoot,'briefing-endpoint.json'),leasePath:resolve(cwd,`write-lease-${id}.json`),operationDirectory:resolve(cwd,`write-operations-${id}`)};mkdirSync(meta.writeGuard.operationDirectory,{recursive:true});copyFileSync(new URL('./cloud-write-client.mjs',import.meta.url),meta.writeClientPath);writeFileSync(meta.writeConfigPath,JSON.stringify(meta.writeGuard));}
-    prepareLarkAgent(meta, this.larkCommand);
+    if (!this.openApiReads) prepareLarkAgent(meta, this.larkCommand);
     writeFileSync(meta.promptPath, task.cloudOnly ? cloudPrompt(task, meta) : `${executionPrompt(task)}\n\n请将完整报告 JSON 保存到 ${meta.reportPath}。本轮只生成报告，完成后立即结束当前轮次并等待用户新要求，不重复调研。平台会在本轮结束后自动发送保存指令；收到该独立指令后再执行保存或授权。`);
     this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
   }
@@ -156,7 +160,7 @@ export class NativeSessions {
   }
   queueUpload(task, requestId) {
     const meta = this.get(task.terminalId);
-    prepareLarkAgent(meta, this.larkCommand);
+    if (!this.openApiReads) prepareLarkAgent(meta, this.larkCommand);
     if (meta.activity !== 'waiting_input') throw new ServiceError(409, '宿主会话正在处理其他要求，请等待本轮结束后上传');
     const markdownName = `upload-report-${requestId}.md`;
     writeFileSync(resolve(meta.cwd, markdownName), `# ${task.report.title}\n\n${task.report.summary}\n\n${task.report.markdown}\n\n## 数据来源\n${task.report.sources.map(s => `${s.id} · ${s.title}\n${s.url}\n${s.excerpt}`).join('\n\n')}`);

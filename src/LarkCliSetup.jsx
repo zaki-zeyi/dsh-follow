@@ -24,6 +24,12 @@ export function LarkCliSetup({ onReady }) {
     finally { locked.current = false; if (live.current) setChecking(false); }
   }
   useEffect(() => { live.current = true; void check(); return () => { live.current = false; }; }, []);
+  if (result?.status === 'not_required') {
+    return <section className="lark-cli-setup" aria-label="飞书 API 直连">
+      <strong>飞书 API 直连</strong>
+      <p role="status">{result.message ?? '当前飞书连接不需要安装 CLI'}</p>
+    </section>;
+  }
   const command = result?.platform === 'win32' ? result.install.windowsCommand : result?.install.unixCommand;
   return <section className="lark-cli-setup" aria-label="飞书 CLI 环境">
     <div className="lark-cli-setup-heading"><strong>飞书 CLI 环境</strong><button className="secondary" disabled={checking || recovering} onClick={check}>{checking ? '检测中…' : '重新检测 CLI'}</button></div>

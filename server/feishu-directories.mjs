@@ -31,8 +31,9 @@ export function uniqueFolder(files, name, knownToken) {
 }
 
 export class FeishuDirectories {
-  constructor(store, { command = 'lark-cli', run } = {}) {
-    this.store = store; this.command = command; this.run = run; this.pending = new Map();
+  constructor(store, { command = 'lark-cli', run, drive, storage } = {}) {
+    this.store = store; this.command = command; this.run = run;
+    this.storage = storage; this.drive = storage?.drive ?? drive; this.pending = new Map();
   }
   async json(app, args) {
     const selected = [...(app?.profile ? ['--profile', app.profile] : []), ...args];
@@ -49,7 +50,14 @@ export class FeishuDirectories {
     if (response.ok === false || response.code && Number(response.code) !== 0) throw Object.assign(failure('FOLDER_REQUEST_FAILED', '飞书目录操作被拒绝，请检查权限后重试'), { rejected: true });
     return response.data ?? response;
   }
-  async list(app, parent) {
+  async list(app, parent, signal) {
+    if (this.drive) {
+      const files = await this.drive.list(app, parent ?? '', signal);
+      if (files.some(file => file.type === 'shortcut' && !file.shortcut_info)) {
+        throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录中有尚未核对的快捷方式，未创建文件夹');
+      }
+      return files;
+    }
     const listing = await listDriveFolder(this.run, app, parent, { command: this.command });
     if (listing.truncated) throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录未读取完整，无法确认同名目录是否存在；未创建文件夹');
     return listing.files;
@@ -91,7 +99,7 @@ export class FeishuDirectories {
     if (selectExisting && new Set(confirmed.map(candidate => candidate.cached.token)).size > 1) throw ambiguousLibraryFolder();
     if (confirmed.length && !verifyCached) return confirmed[0].cached.token;
     if (provenToken) { this.store.saveSetting(key, { token: provenToken }); return provenToken; }
-    const files = await this.list(app, parent);
+    const files = await this.list(app, parent, signal);
     signal?.throwIfAborted();
     let existing, existingName;
     if (selectExisting) {
@@ -113,11 +121,14 @@ export class FeishuDirectories {
     // must not turn the next retry into another create request.
     this.store.saveSetting(key, { pending: true });
     let created;
-    try { created = await this.json(app, ['drive', '+create-folder', ...(parent ? ['--folder-token', parent] : []), '--name', name, '--as', 'user', '--json']); }
-    catch (error) {
+    try {
+      created = this.drive
+        ? { folder_token: await this.drive.createFolder(app, parent ?? '', name, signal) }
+        : await this.json(app, ['drive', '+create-folder', ...(parent ? ['--folder-token', parent] : []), '--name', name, '--as', 'user', '--json']);
+    } catch (error) {
       // A spawn failure or explicit API rejection proves no create completed.
       // Network timeouts, malformed output and process crashes do not.
-      if (error.notStarted || error.rejected) this.store.saveSetting(key, null);
+      if (error.notStarted || error.rejected || error.definitelyRejected) this.store.saveSetting(key, null);
       throw error;
     }
     const token = created.folder_token ?? created.token;
@@ -215,7 +226,8 @@ export class FeishuDirectories {
       const token = await this.companyFolder(app, root.folderToken, LIBRARY_DIRECTORY, signal,
         current.folderToken, LIBRARY_DIRECTORY_NAMES);
       if (current.folderToken !== token || !current.manifestUrl) {
-        await importLibrary(store, root, app, this.run, { command: this.command, rediscover: true, libraryFolderToken: token });
+        if (this.drive && !this.storage) throw failure('FOLDER_STORAGE_REQUIRED', '未配置同账号的飞书索引读取，未使用其他授权');
+        await importLibrary(store, root, app, this.run, { command: this.command, storage: this.storage, rediscover: true, libraryFolderToken: token });
       }
       task.industryLibrary = library(store, root, app);
     }
