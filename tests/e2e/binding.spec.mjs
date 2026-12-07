@@ -89,6 +89,24 @@ test('启动专题追踪才弹出二维码，应用登记完成仍须个人授�
   expect(flow.writes).toEqual([['registration', { refresh: false }], ['personal', {}], ['complete', { flowId: personal.flowId }]]);
 });
 
+test('取消重新绑定且身份未变时，保留原公司页和查询条件', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = {...bound, openId:'ou_unchanged'};
+  await page.goto('/?view=library');
+  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+  const query = page.getByRole('textbox',{name:'搜索',exact:true});
+  await query.fill('保留查询');
+  await page.getByRole('button',{name:'重新绑定',exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('img',{name:'飞书账号登录与应用绑定二维码'})).toBeVisible();
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await dialog.getByRole('button',{name:'关闭飞书绑定',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(query).toHaveValue('保留查询');
+  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+});
+
 test('应用登记轮询短暂失败后，新状态到达会清除旧错误提示', async ({ page }) => {
   let polls = 0;
   const awaiting = {
