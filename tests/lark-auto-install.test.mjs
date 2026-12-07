@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
@@ -59,13 +59,17 @@ test('平台系统 tar 仅发布指定程序，路径可含中文及空格，不
   const src = await temp(t), bin = await temp(t), stage = await temp(t);
   const windows = process.platform === 'win32', name = windows ? 'lark-cli.exe' : 'lark-cli';
   const tar = windows ? join(process.env.SystemRoot,'System32','tar.exe') : '/usr/bin/tar';
-  const file = join(src, windows ? 'fixture.zip' : 'fixture.tar.gz');
+  const archive = windows ? 'fixture.zip' : 'fixture.tar.gz';
   await writeFile(join(src,name),'fixture binary'); await writeFile(join(src,'other.txt'),'not installed');
-  await promisify(execFile)(tar,[windows ? '-acf' : '-czf',file,name,'other.txt'],{cwd:src,windowsHide:true});
-  await publishVerifiedLarkArchive(file,stage,bin,process.platform);
-  assert.deepEqual(await readdir(stage),[name]); assert.deepEqual(await readdir(bin),[name]); assert.equal(await readFile(join(bin,name),'utf8'),'fixture binary');
+  await promisify(execFile)(tar,[windows ? '-acf' : '-czf',archive,name,'other.txt'],{cwd:src,windowsHide:true});
+  const publish = async dir => {
+    await copyFile(join(src,archive),join(dir,'release.archive'));
+    await publishVerifiedLarkArchive(dir,bin,process.platform);
+  };
+  await publish(stage);
+  assert.deepEqual((await readdir(stage)).sort(),[name,'release.archive'].sort()); assert.deepEqual(await readdir(bin),[name]); assert.equal(await readFile(join(bin,name),'utf8'),'fixture binary');
   if (!windows) assert.equal((await stat(join(bin,name))).mode & 0o777,0o700);
-  const stage2=await temp(t); await writeFile(join(bin,name),'pre-existing file'); await publishVerifiedLarkArchive(file,stage2,bin,process.platform);
+  const stage2=await temp(t); await writeFile(join(bin,name),'pre-existing file'); await publish(stage2);
   assert.equal(await readFile(join(bin,name),'utf8'),'pre-existing file');
 });
 

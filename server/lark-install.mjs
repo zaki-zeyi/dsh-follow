@@ -56,13 +56,15 @@ async function download(asset, file, fetchImpl) {
 const exec = promisify(execFile);
 // Both paths are backend-owned. Called only after verifying the entire archive;
 // even then extract exactly the fixed member into the private staging directory.
-export async function publishVerifiedLarkArchive(file, cwd, bin, platform) {
+export async function publishVerifiedLarkArchive(cwd, bin, platform) {
   const name = platform === 'win32' ? 'lark-cli.exe' : 'lark-cli';
   // Windows 10/11 supplies bsdtar, which reads ZIP natively. No PowerShell,
   // shell/shim, npm lifecycle scripts, arbitrary PATH or archive member paths.
   const windows = platform === 'win32';
   const env = windows ? { SystemRoot: process.env.SystemRoot, PATH: join(process.env.SystemRoot, 'System32') } : { PATH: '/usr/bin:/bin' };
-  const unpack = tar => exec(tar, [windows ? '-xf' : '-xzf', file, name], { cwd, env, timeout: 30000, windowsHide: true, maxBuffer: 16384 });
+  // Windows bsdtar can lose Unicode in argv. Node sets the working directory
+  // with the wide-character API; pass only fixed ASCII member/archive names.
+  const unpack = tar => exec(tar, [windows ? '-xf' : '-xzf', 'release.archive', name], { cwd, env, timeout: 30000, windowsHide: true, maxBuffer: 16384 });
   if (windows) await unpack(join(process.env.SystemRoot, 'System32', 'tar.exe'));
   else try { await unpack('/usr/bin/tar'); } catch (e) { if (e.code !== 'ENOENT') throw e; await unpack('/bin/tar'); }
   const binary = join(cwd, name), entry = await lstat(binary);
@@ -92,7 +94,7 @@ export function installLarkCli({ home = homedir(), platform = process.platform, 
     const stage = await mkdtemp(join(bin, '.lark-install-'));
     try {
       const file = join(stage, 'release.archive'); await download(asset, file, fetchImpl);
-      await publishVerifiedLarkArchive(file, stage, bin, platform);
+      await publishVerifiedLarkArchive(stage, bin, platform);
     } finally { await rm(stage, { recursive: true, force: true }); }
   })().finally(() => pending.delete(key)));
   return pending.get(key);
