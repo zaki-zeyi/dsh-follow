@@ -61,9 +61,10 @@ export async function publishVerifiedLarkArchive(file, cwd, bin, platform) {
   // Windows 10/11 supplies bsdtar, which reads ZIP natively. No PowerShell,
   // shell/shim, npm lifecycle scripts, arbitrary PATH or archive member paths.
   const windows = platform === 'win32';
-  const tar = windows ? join(process.env.SystemRoot, 'System32', 'tar.exe') : '/usr/bin/tar';
   const env = windows ? { SystemRoot: process.env.SystemRoot, PATH: join(process.env.SystemRoot, 'System32') } : { PATH: '/usr/bin:/bin' };
-  await exec(tar, [windows ? '-xf' : '-xzf', file, name], { cwd, env, timeout: 30000, windowsHide: true, maxBuffer: 16384 });
+  const unpack = tar => exec(tar, [windows ? '-xf' : '-xzf', file, name], { cwd, env, timeout: 30000, windowsHide: true, maxBuffer: 16384 });
+  if (windows) await unpack(join(process.env.SystemRoot, 'System32', 'tar.exe'));
+  else try { await unpack('/usr/bin/tar'); } catch (e) { if (e.code !== 'ENOENT') throw e; await unpack('/bin/tar'); }
   const binary = join(cwd, name), entry = await lstat(binary);
   if (!entry.isFile() || !entry.size) throw Error('invalid release binary');
   await chmod(binary, 0o700);

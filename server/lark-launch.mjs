@@ -9,8 +9,12 @@ function defaultPrefixes(platform, env, home, resolvePath) {
 // ENOENT can also mean a missing interpreter or a broken symlink. A leftover
 // Windows shim without its native exe is a repair case, not a fresh install.
 export function defaultLarkAbsent({platform=process.platform,env=process.env,home=homedir(),resolvePath=resolve}={}) {
- const names=platform==='win32'?['lark-cli.exe','node_modules/@larksuite/cli/bin/lark-cli.exe','lark-cli.cmd','lark-cli.ps1','lark-cli.bat']:['lark-cli'];
- return defaultPrefixes(platform,env,home,resolvePath).every(dir=>names.every(name=>{
+ const names=platform==='win32'?['lark-cli.exe','node_modules/@larksuite/cli/bin/lark-cli.exe','lark-cli.cmd','lark-cli.ps1','lark-cli.bat','lark-cli']:['lark-cli'];
+ const prefixes=defaultPrefixes(platform,env,home,resolvePath);
+ // POSIX execvp also searches cwd for explicit empty PATH components. Do not
+ // install over a broken entry there, but do not prioritize it at launch.
+ if(platform!=='win32' && env.PATH?.split(':').includes(''))prefixes.push('.');
+ return prefixes.every(dir=>names.every(name=>{
   try {lstatSync(resolvePath(dir,name));return false;} catch(e){return e.code==='ENOENT'||e.code==='ENOTDIR';}
  }));
 }
