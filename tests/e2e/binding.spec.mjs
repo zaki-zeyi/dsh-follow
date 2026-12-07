@@ -68,23 +68,43 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
   await page.screenshot({ path: 'artifacts/feishu-app-replace.png', fullPage: true });
 });
 
-test('未绑定时首屏直接显示应用二维码，完成个人授权后才开放工作台', async ({ page }) => {
+test('启动专题追踪才弹出二维码，应用登记完成仍须个人授权，成功后打开原配置', async ({ page }) => {
   const flow = await firstRunFixture(page);
   await page.goto('/');
-  const gate = page.getByRole('main', { name: '飞书绑定' });
-  const nav = page.getByRole('navigation', { name: '研究空间', includeHidden: true });
-  await expect(gate.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(nav).toHaveCount(0);
+  const composer = page.getByRole('dialog', { name: '启动专题追踪', exact: true });
+  const dialog = page.getByRole('dialog');
+  await expect(page.getByRole('navigation', { name: '研究空间' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(flow.writes).toEqual([]);
+  await page.getByRole('button', {name:'启动专题追踪',exact:true}).click();
+  await expect(dialog.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
   expect(flow.writes).toEqual([['registration', { refresh: false }]]);
   flow.registration = { ...flow.registration, status: 'completed', appId: bound.appId };
   flow.identity = { ...flow.identity, appId: bound.appId };
-  await expect(gate.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
-  await expect(nav).toHaveCount(0);
-  await gate.getByRole('button', { name: '我已授权', exact: true }).click();
-  await expect(nav).toBeVisible();
-  await expect(gate).toHaveCount(0);
+  await expect(dialog.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
+  await expect(composer).toHaveCount(0);
+  await dialog.getByRole('button', { name: '我已授权', exact: true }).click();
+  await expect(composer.getByLabel('调研方向', {exact:true})).toBeEditable();
+  await expect(dialog).toHaveCount(1);
   expect(flow.writes).toEqual([['registration', { refresh: false }], ['personal', {}], ['complete', { flowId: personal.flowId }]]);
+});
+
+test('取消重新绑定且身份未变时，保留原公司页和查询条件', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = {...bound, openId:'ou_unchanged'};
+  await page.goto('/?view=library');
+  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+  const query = page.getByRole('textbox',{name:'搜索',exact:true});
+  await query.fill('保留查询');
+  await page.getByRole('button',{name:'重新绑定',exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('img',{name:'飞书账号登录与应用绑定二维码'})).toBeVisible();
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await dialog.getByRole('button',{name:'关闭飞书绑定',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(query).toHaveValue('保留查询');
+  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
 });
 
 test('应用登记轮询短暂失败后，新状态到达会清除旧错误提示', async ({ page }) => {
@@ -188,12 +208,14 @@ test('已有应用直接恢复个人授权，不强制换绑或自动交换 devi
   // status() reports the app; start({}) reuses the server's pending personal flow.
   flow.identity = { ...flow.identity, appId: personal.appId };
   await page.goto('/');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', {name:'绑定飞书',exact:true}).click();
   await expect(page.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
   await expect(page.getByRole('button', { name: '我已授权', exact: true })).toBeEnabled();
   expect(flow.writes).toEqual([['personal', {}]]);
 });
 
-test('个人授权二维码生成失败后可重试，失败时不进入工作台', async ({ page }) => {
+test('个人授权二维码生成失败后可重试，失败时不执行所选操作', async ({ page }) => {
   const flow = await firstRunFixture(page);
   flow.identity = { ...flow.identity, appId: personal.appId };
   const starts = [];
@@ -205,9 +227,10 @@ test('个人授权二维码生成失败后可重试，失败时不进入工作�
       : route.fulfill({ json: personal });
   });
   await page.goto('/');
-  await expect(page.getByRole('alert')).toContainText('无法发起飞书绑定');
-  await expect(page.getByRole('navigation', { name: '研究空间' })).toHaveCount(0);
-  await page.getByRole('button', { name: /重试|重新获取个人授权二维码/ }).click();
+  await page.getByRole('button', {name:'启动专题追踪',exact:true}).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('无法发起飞书绑定');
+  await expect(page.getByRole('dialog',{name:'启动专题追踪'})).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: '重新获取个人授权二维码', exact:true }).click();
   await expect(page.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(starts).toHaveLength(2);

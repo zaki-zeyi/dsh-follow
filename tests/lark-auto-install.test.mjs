@@ -23,8 +23,10 @@ async function temp(t) {
 test('自动安装只信任固定版本与官方平台 SHA256 资产', () => {
   const digests = new Set();
   for (const platform of ['win32','darwin','linux']) for (const arch of ['x64','arm64',...(platform === 'linux' ? ['riscv64'] : [])]) {
-    const a = larkRelease(platform, arch); assert.match(a.url, /^https:\/\/github\.com\/larksuite\/cli\/releases\/download\/v1\.0\.100\/lark-cli-1\.0\.100-/);
-    assert.ok(a.url.endsWith(platform === 'win32' ? '.zip' : '.tar.gz')); assert.equal(a.binary, platform === 'win32' ? 'lark-cli.exe' : 'lark-cli');
+    const a = larkRelease(platform, arch);
+    const name = `lark-cli-1.0.100-${platform === 'win32' ? 'windows' : platform}-${arch === 'x64' ? 'amd64' : arch}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
+    assert.equal(a.url, `https://registry.npmmirror.com/-/binary/lark-cli/v1.0.100/${name}`);
+    assert.equal(a.binary, platform === 'win32' ? 'lark-cli.exe' : 'lark-cli');
     assert.match(a.sha256,/^[0-9a-f]{64}$/); digests.add(a.sha256);
   }
   assert.equal(digests.size,7); assert.equal(larkRelease('freebsd','x64'),null); assert.equal(larkRelease('win32','ia32'),null);
@@ -73,16 +75,34 @@ test('平台系统 tar 仅发布指定程序，路径可含中文及空格，不
   assert.equal(await readFile(join(bin,name),'utf8'),'pre-existing file');
 });
 
-test('下载拒绝非官方跳转；校验失败不会发布程序、执行内容或遗留临时文件，并发只下载一次', async t => {
-  const home = await temp(t); let requests = 0;
-  const fetchImpl = async url => { requests++; assert.equal(String(url),larkRelease('linux','x64').url); return new Response('not a trusted archive'); };
+test('并发安装共享镜像下载；CDN 内容仍须校验，失败清理且不覆盖现有程序', async t => {
+  const home = await temp(t), requests = [];
+  const registry = larkRelease('linux','x64').url;
+  const cdn = 'https://cdn.npmmirror.com/binaries/lark-cli/v1.0.100/lark-cli-1.0.100-linux-amd64.tar.gz';
+  const fetchImpl = async (url, options) => {
+    requests.push(url.href);
+    assert.equal(options.redirect, 'manual'); assert.equal(options.credentials, 'omit');
+    return url.href === registry ? Response.redirect(cdn) : new Response('not a trusted archive');
+  };
   const install = () => installLarkCli({ home, platform:'linux', arch:'x64', fetchImpl });
-  const a = install(), b = install(); assert.equal(a,b); await assert.rejects(a,/integrity/); assert.equal(requests,1);
+  const a = install(), b = install(); assert.equal(a,b); await assert.rejects(a,/integrity/);
+  assert.deepEqual(requests, [registry, cdn]);
   const bin = join(home,'.local','bin'); assert.deepEqual(await readdir(bin),[]);
-  requests = 0;
-  await assert.rejects(installLarkCli({ home, platform:'linux', arch:'x64', fetchImpl: async () => { requests++; return Response.redirect('https://untrusted.example/secret'); } }), /untrusted/);
-  assert.equal(requests,1); assert.deepEqual(await readdir(bin),[]);
-  await writeFile(join(bin,'lark-cli'),'pre-existing user file'); await install(); assert.equal(requests,1);
+  await writeFile(join(bin,'lark-cli'),'pre-existing user file'); await install();
+  assert.deepEqual(requests, [registry, cdn]); assert.equal(await readFile(join(bin,'lark-cli'), 'utf8'), 'pre-existing user file');
+});
+
+test('拒绝未授权跳转且镜像不可用时不改用其他来源', async t => {
+  const home = await temp(t), registry = larkRelease('linux','x64').url;
+  for (const target of ['https://untrusted.example', 'https://github.com', 'https://release-assets.githubusercontent.com',
+    'https://objects.githubusercontent.com', 'https://cdn.npmmirror.com.evil.example', 'https://cdn.npmmirror.com:8443',
+    'https://user:secret@cdn.npmmirror.com', 'http://cdn.npmmirror.com', null]) {
+    const requests = [];
+    const fetchImpl = async url => { requests.push(url.href); return target ? Response.redirect(target) : new Response('SECRET', { status: 503 }); };
+    await assert.rejects(installLarkCli({home, platform:'linux', arch:'x64', fetchImpl}),
+      { message: target ? 'untrusted release redirect' : 'release unavailable' });
+    assert.deepEqual(requests, [registry]); assert.deepEqual(await readdir(join(home,'.local','bin')), []);
+  }
 });
 
 test('自动安装不能跟随用户 bin 软链在 HOME 外写入文件', { skip: process.platform === 'win32' }, async t => {

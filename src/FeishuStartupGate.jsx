@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Library } from 'lucide-react';
-import { StartupBinding } from './ReleaseFeishuBinding.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { BindingDialog, OnDemandBinding } from './ReleaseFeishuBinding.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 
 async function request(path, options = {}) {
@@ -9,60 +8,157 @@ async function request(path, options = {}) {
   if (!response.ok) throw new Error(value.error ?? '无法检查飞书绑定');
   return value;
 }
+async function readConfig() {
+  const config = await request('config');
+  if (typeof config?.cloudOnly !== 'boolean') throw new Error('无法确认工作台运行模式');
+  return config;
+}
+async function readIdentity() {
+  const binding = await request('feishu-binding');
+  if (typeof binding?.bound !== 'boolean' || (binding.bound && (binding.available === false || binding.authenticated === false))) throw new Error('无法确认飞书绑定状态');
+  return binding;
+}
 
-// Own the mount boundary: even deep links, background polling and tab caches
-// must wait until the service has confirmed access to this workspace.
+// The frame and navigation are public; the data-bearing workspace is not.
+// Never pass cached configuration, account names, task IDs or store keys to a
+// guest. A scope transition remounts the page with only a data-free intent.
+const identityFields = ['appId', 'openId'];
+const scopeFields = ['cloudOnly', 'documentScope', 'publicationScope', 'topicScope', 'internalDirectoryName'];
+const differs = (fields, a, b) => fields.some(key => a?.[key] !== b?.[key]);
+const guest = { ready: false, config: { cloudOnly: true } };
 export function FeishuStartupGate({ workspace }) {
-  const [attempt, setAttempt] = useState(0);
-  const [gate, setGate] = useState({ phase: 'checking' });
-  function retry() { setGate({ phase: 'checking' }); setAttempt(n => n + 1); }
-  useEffect(() => {
-    let live = true;
-    async function inspect() {
-      const config = await request('config');
-      if (typeof config?.cloudOnly !== 'boolean') throw new Error('无法确认工作台运行模式');
-      if (!config.cloudOnly) return { phase: 'ready', config };
-      let binding = await request('feishu-binding');
-      if (live && binding?.bound === false && binding.code === 'LARK_CLI_NOT_FOUND') {
-        try {
-          const cli = await request('feishu-cli');
-          if (live && cli.autoInstallEligible === true) {
-            setGate({ phase: 'installing' });
-            await request('feishu-cli', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(180000) });
-          }
-          // A newly usable CLI may already hold a valid account. Never infer
-          // authorization from successful installation or start registration here.
-          if (live && (cli.autoInstallEligible === true || cli.status === 'ready')) binding = await request('feishu-binding');
-        } catch (error) { return { phase: 'error', error: error.message, cli: true }; }
-      }
-      if (typeof binding?.bound !== 'boolean') throw new Error('无法确认飞书绑定状态');
-      if (binding.bound) return { phase: 'ready', config, binding };
-      if (binding.code === 'APP_MISMATCH_OR_MISSING') return { phase: 'binding', binding };
-      if (binding.available === false) return { phase: 'error', error: binding.error ?? '无法检查飞书授权', cli: true };
-      if (!live) return;
-      if (binding.flowId && binding.authorizationUrl) return { phase: 'binding', binding };
-      const registration = await request('feishu-registration');
-      if (!['idle', 'initializing', 'awaiting_scan', 'saving', 'completed', 'expired', 'failed'].includes(registration?.status)) throw new Error('无法确认应用绑定进度');
-      return { phase: 'binding', binding, registration };
-    }
-    inspect().then(next => { if (live) setGate(next); }).catch(error => {
-      if (live) setGate({ phase: 'error', error: error.message });
-    });
-    return () => { live = false; };
-  }, [attempt]);
-
-  async function finish(binding) {
-    // Application registration may have changed all publication scope keys.
-    setGate({ phase: 'checking' });
-    try { setGate({ phase: 'ready', config: await request('config'), binding }); }
-    catch (error) { setGate({ phase: 'error', error: error.message }); }
+  const [access, setAccess] = useState(guest), [dialog, setDialog] = useState(null);
+  const [startupError, setStartupError] = useState('');
+  const [notice, setNotice] = useState('');
+  const tab = useRef(null), generation = useRef(0), pending = useRef(null);
+  const current = id => generation.current === id;
+  async function inspect({ retain = false } = {}) {
+    const id = ++generation.current;
+    setStartupError('');
+    // A manual rebind/replace may have just changed accounts, or failed.
+    // Detach the old scope even if the following checks fail or time out.
+    if (access.ready && !retain) setAccess(guest);
+    try {
+      const mode = await readConfig();
+      if (!current(id)) return;
+      const binding = mode.cloudOnly ? await readIdentity() : null;
+      if (!current(id)) return;
+      if (mode.cloudOnly && !binding.bound) { setAccess(guest); return; }
+      const config = mode.cloudOnly ? await readConfig() : mode;
+      if (!current(id)) return;
+      if (differs(scopeFields, mode, config)) throw new Error('工作台配置在验证期间已更改，请重新检查绑定');
+      const changed = differs(identityFields, access.binding, binding) || differs(scopeFields, access.config, config);
+      if (access.ready && !changed && retain) return true;
+      if (access.ready && changed) location.hash = '';
+      setAccess({ ready:true, epoch:id, config, binding });
+    } catch (error) { if (current(id)) { setAccess(guest); setStartupError(error.message); } }
   }
-  if (gate.phase === 'ready') return workspace(gate.config, gate.binding);
-  return <main className="binding-gate" aria-label="飞书绑定">
-    <header className="binding-gate-brand"><span aria-hidden="true">研</span>信息追踪平台</header>
-    {gate.phase === 'binding' ? <StartupBinding binding={gate.binding} registration={gate.registration} onBound={finish} onRetry={retry}/> :
-      <section className="binding-gate-card modal"><Library aria-hidden="true"/><h1>{gate.phase === 'error' ? '无法确认飞书绑定' : '正在检查飞书绑定'}</h1>
-        {gate.phase === 'error' ? <><p role="alert">{gate.error}</p>{gate.cli && <LarkCliSetup/>}<button className="primary" onClick={retry}>重新检查绑定</button></> : <p role="status">{gate.phase === 'installing' ? '正在准备飞书 CLI，完成后将重新检查当前账号…' : '确认账号状态后进入工作台…'}</p>}
-      </section>}
-  </main>;
+  useEffect(() => { void inspect(); return () => { generation.current++; pending.current = null; }; }, []);
+
+  function cancel() {
+    const trigger = pending.current?.trigger;
+    generation.current++; pending.current = null; setDialog(null);
+    requestAnimationFrame(() => { if (trigger?.isConnected && !pending.current) trigger.focus(); });
+  }
+  useEffect(() => {
+    const changed = () => {
+      if (pending.current?.intent === 'task-link' && pending.current.hash !== location.hash) cancel();
+    };
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  async function finish(id, binding, config, confirmedIdentity) {
+    // Read fresh publication/document scopes after registration. A successful
+    // installation, app selection or QR acknowledgement alone is not access.
+    const previous = config;
+    if (binding || !config) config = await readConfig();
+    if (!current(id) || !pending.current) return;
+    const { intent, proceed, expected } = pending.current;
+    const changed = (previous && differs(scopeFields, previous, config)) ||
+      (confirmedIdentity && identityFields.some(key => confirmedIdentity[key] != null && confirmedIdentity[key] !== binding?.[key])) ||
+      (expected && (differs(identityFields, expected.binding, binding) || differs(scopeFields, expected.config, config)));
+    if (intent === 'task-link' && pending.current.hash !== location.hash) { cancel(); return; }
+    pending.current = null; setDialog(null); setStartupError('');
+    if (changed) {
+      // Never replay an operation selected for another account or directory.
+      setNotice('飞书账号、应用或目录已更改。已刷新工作台，请重新选择操作。');
+      location.hash = '';
+      setAccess({ ready:true, epoch:id, config, binding });
+    } else if (proceed) proceed();
+    else {
+      if (intent !== 'task-link' && intent !== 'bind') location.hash = '';
+      setAccess({ ready:true, epoch:id, config, binding, intent });
+    }
+  }
+  function fail(id, error, cli = false) {
+    if (!current(id) || !pending.current) return;
+    pending.current.proceed = null;
+    setAccess(guest); setDialog({ phase:'error', error:error.message, cli });
+  }
+  async function preflight() {
+    const id = ++generation.current;
+    let cliHelp = false;
+    try {
+      setStartupError('');
+      if (!pending.current.proceed) setDialog({phase:'checking'});
+      const config = await readConfig();
+      if (!current(id)) return;
+      if (!config.cloudOnly) { await finish(id, null, config); return; }
+      let binding = await readIdentity();
+      if (!current(id)) return;
+      if (binding.bound) { await finish(id, binding, config); return; }
+      pending.current.proceed = null; setAccess(guest); setDialog({phase:'checking'});
+      if (binding.code === 'LARK_CLI_NOT_FOUND') {
+        cliHelp = true;
+        const cli = await request('feishu-cli');
+        if (!current(id)) return;
+        if (cli.autoInstallEligible === true) {
+          setDialog({phase:'installing'});
+          await request('feishu-cli', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', signal:AbortSignal.timeout(180000)});
+        }
+        if (!current(id)) return;
+        if (cli.autoInstallEligible === true || cli.status === 'ready') binding = await readIdentity();
+        if (!current(id)) return;
+        if (binding.bound) { await finish(id, binding); return; }
+      }
+      if (binding.available === false && binding.code !== 'APP_MISMATCH_OR_MISSING') {
+        throw new Error(binding.error ?? '无法检查飞书授权');
+      }
+      let registration;
+      if (binding.code !== 'APP_MISMATCH_OR_MISSING' && !(binding.flowId && binding.authorizationUrl)) {
+        registration = await request('feishu-registration');
+        if (!['idle','initializing','awaiting_scan','saving','completed','expired','failed'].includes(registration?.status)) throw new Error('无法确认应用绑定进度');
+      }
+      if (current(id)) setDialog({phase:'binding', id, binding, registration});
+    } catch (error) { fail(id, error, cliHelp); }
+  }
+  function requireFeishu(intent, proceed, expected) {
+    if (pending.current) return;
+    if (access.ready && !access.config.cloudOnly) { proceed?.(); return; }
+    setNotice('');
+    pending.current = { intent, hash:intent === 'task-link' ? location.hash : null, trigger:document.activeElement, expected:access.ready ? expected : null, proceed:access.ready ? proceed : null };
+    void preflight();
+  }
+  async function confirmed(flowId, confirmedIdentity) {
+    if (!current(flowId) || !pending.current) return;
+    const id = ++generation.current;
+    setDialog({phase:'checking'});
+    try {
+      const binding = await readIdentity();
+      if (!binding.bound) throw new Error(binding.error ?? '个人授权尚未确认，请重新检查绑定');
+      await finish(id, binding, undefined, confirmedIdentity);
+    } catch (error) { fail(id, error); }
+  }
+  return <>
+    <div inert={dialog ? true : undefined}>{workspace({
+      key:access.ready ? access.epoch : 'guest', restricted:!access.ready, cacheSession:access.epoch,
+      initialConfig:access.config, initialBinding:access.binding, initialIntent:access.intent,
+      initialTab:tab.current, onTabChange:next => { if (pending.current && !dialog) cancel(); tab.current = next; },
+      requireFeishu, startupError, onCheck:inspect, notice,
+    })}</div>
+    {dialog?.phase === 'binding' ? <OnDemandBinding key={dialog.id} binding={dialog.binding} registration={dialog.registration} onClose={cancel} onRetry={preflight} onBound={identity => confirmed(dialog.id, identity)}/> : dialog &&
+      <BindingDialog key={dialog.phase} title={dialog.phase === 'error' ? '无法确认飞书绑定' : '正在检查飞书绑定'} onClose={cancel}>
+        {dialog.phase === 'error' ? <><p role="alert">{dialog.error}</p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button></> : <p role="status">{dialog.phase === 'installing' ? '正在准备飞书 CLI，完成后将重新检查当前账号…' : '正在确认当前飞书账号…'}</p>}
+      </BindingDialog>}
+  </>;
 }
