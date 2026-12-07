@@ -31,13 +31,13 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
       const value = await api(complete ? '/feishu-binding/complete' : '/feishu-binding', complete ? { flowId: state.flowId } : { rebind: true });
       connectionEvent(trace.current,'response','binding',{...value,status:value.bound?'bound':'waiting'});
       setState(value); onStatus?.(value);
-      if (value.bound && onRepaired) await onRepaired();
+      if (value.bound && onRepaired) await onRepaired(value);
     } catch (e) { setError(e); }
     finally { lock.current = false; setBusy(false); }
   }
   if (registering) return <Registration onLocateTask={onLocateTask} onOpenTask={onOpenTask} trace={trace.current} repairBot={Boolean(repair)} onClose={() => setRegistering(false)} onSaved={async () => {
     setRegistering(false);
-    if(repair){const value=await api('/feishu-binding');setState(value);onStatus?.(value);if(value.bound&&onRepaired)await onRepaired();}
+    if(repair){const value=await api('/feishu-binding');setState(value);onStatus?.(value);if(value.bound&&onRepaired)await onRepaired(value);}
     else await authorize();
   }}/>;
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
@@ -50,9 +50,9 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
   </Dialog>;
 }
 
-// Startup shares the registration UI and manual device-code confirmation with
+// On-demand authorization shares the registration UI and manual device-code confirmation with
 // the explicit rebind dialog, but never requests a forced rebind on entry.
-export function StartupBinding({ binding, registration, onBound, onRetry }) {
+export function OnDemandBinding({ binding, registration, onBound, onRetry, onClose }) {
   const resumeRegistration = registration && registration.status !== 'completed' &&
     (registration.status !== 'idle' || !binding.appId);
   const [step, setStep] = useState(binding.code === 'APP_MISMATCH_OR_MISSING' ? 'mismatch' : resumeRegistration ? 'registration' : 'personal');
@@ -96,16 +96,16 @@ export function StartupBinding({ binding, registration, onBound, onRetry }) {
     } catch (e) { if (live.current) setError(e); }
     finally { lock.current = false; if (live.current) setBusy(false); }
   }
-  if (step === 'registration') return <Registration trace={trace} initialState={registrationState} onSaved={application => {
+  if (step === 'registration') return <Registration trace={trace} onClose={onClose} initialState={registrationState} onSaved={application => {
     setState({ appId: application.appId }); setStep('personal');
   }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowMismatchedApp: true })}/>;
-  if (step === 'mismatch') return <Dialog title="需要确认飞书应用">
+  if (step === 'mismatch') return <Dialog title="需要确认飞书应用" onClose={onClose}>
     <p role="alert">{error?.message || binding.error || '当前应用配置与绑定记录不一致。'}</p>
     <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>
     <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>更换应用</button></div>
   </Dialog>;
-  return <Dialog title="完成个人文档授权" step={2}>
-    <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后即可进入工作台。</p>
+  return <Dialog title="完成个人文档授权" onClose={onClose}>
+    <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。</p>
     <section className="binding-application"><div><strong>当前应用</strong><p>{state.appName || state.appId || '已选择的飞书应用'}</p></div><button className="secondary" disabled={busy} onClick={replaceApplication}>更换应用</button></section>
     {state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">正在生成个人授权二维码…</p>}
     {error && <BindingError error={error}/>}
@@ -153,7 +153,7 @@ function Registration({ onClose, onSaved, trace, repairBot = false, onLocateTask
   }
   async function close() {
     if (lock.current) return;
-    lock.current = true; setBusy(true);
+    lock.current = true; revision.current++; setBusy(true);
     try { await api('/feishu-registration', {}, 'DELETE'); connectionEvent(trace,'response','registration',{status:'cancelled'}); onClose(); }
     catch (e) { setError(e); }
     finally { lock.current = false; setBusy(false); }
@@ -172,19 +172,19 @@ function Registration({ onClose, onSaved, trace, repairBot = false, onLocateTask
     }, 1000);
     return () => { live.current = false; clearInterval(timer); };
   }, []);
-  return <Dialog title={repairBot ? '确认应用权限更新' : '扫码登录并绑定应用'} onClose={onClose && close} busy={busy || state?.status === 'saving'}>
+  return <Dialog title={repairBot ? '确认应用权限更新' : '扫码登录并绑定应用'} onClose={close} busy={busy || state?.status === 'saving'}>
     {repairBot && <p className="modal-intro">在飞书确认当前应用的机器人发送消息权限并发布。此操作不更换应用或个人账号。</p>}
     {!repairBot && <p className="modal-intro">1. 扫码登录要使用的飞书账号。<br/>2. 在飞书页面选择已有应用或创建新应用并确认。<br/>3. 返回工作台，继续个人文档授权。</p>}
     {state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">打开飞书应用绑定页</a><QrImage phase="registration" state={state} trace={trace} alt="飞书账号登录与应用绑定二维码"/></div>}
     {!error && (!state || state.status === 'initializing') && <p role="status">正在生成应用绑定二维码…</p>}{state?.status === 'saving' && <p role="status">正在保存应用配置…</p>}
     {(error || state?.error) && <BindingError error={error || state.error} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
-    <div className="modal-footer">{onClose ? <button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>取消</button> : <button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>重新获取应用绑定二维码</button></div>
+    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>取消</button>{onRetry && <button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>重新获取应用绑定二维码</button></div>
   </Dialog>;
 }
 
 function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   const reasons={queued:'排队中',researching:'调研中',waiting_save:'等待保存',uploading:'上传中',upload_pending:'上传待确认',finishing:'正在收尾'};
-  const blockers=error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
+  const blockers=(onLocateTask || onOpenTask) && error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
   return <div className="form-error binding-task-error" role="alert"><p>{typeof error==='string'?error:error.message}</p>
     {cliHelp && (error?.code === 'LARK_CLI_NOT_FOUND' || /(?:Lark|lark|飞书)\s*CLI/.test(error?.message ?? error ?? '')) && <LarkCliSetup/>}
     {blockers.length>0 && <ul aria-label="阻塞绑定的任务">{blockers.map(item=><li key={item.id}><div><strong>{item.title}</strong><span>{reasons[item.reason]??'执行中'}</span></div><div className="binding-task-actions">
@@ -194,16 +194,23 @@ function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   </div>;
 }
 
-function Dialog({ title, children, onClose, busy, step = 1 }) {
+function Dialog({ title, children, onClose, busy }) {
   const container = useRef(null), first = useRef(null);
-  useEffect(() => { first.current?.focus(); }, []);
-  function keyDown(e) {
-    if (e.key === 'Escape' && !busy) onClose();
-    if (e.key !== 'Tab') return;
-    const els = [...container.current.querySelectorAll('button:not(:disabled), a')];
-    if (e.shiftKey && document.activeElement === els[0]) { e.preventDefault(); els.at(-1)?.focus(); }
-    else if (!e.shiftKey && document.activeElement === els.at(-1)) { e.preventDefault(); els[0]?.focus(); }
-  }
-  if (!onClose) return <section className="binding-gate-card modal"><div className="binding-gate-step"><Library size={18} aria-hidden="true"/><span>飞书绑定 · {step} / 2</span></div><h1 ref={first} tabIndex={-1}>{title}</h1>{children}</section>;
-  return <div className="modal-backdrop"><section ref={container} className="modal" role="dialog" aria-modal="true" aria-label={title} onKeyDown={keyDown}><div className="modal-heading"><Library size={24}/><button ref={first} className="icon-button" aria-label="关闭飞书绑定" disabled={busy} onClick={onClose}><X size={20}/></button></div><h2>{title}</h2>{children}</section></div>;
+  useEffect(() => { const previous = document.activeElement; first.current?.focus(); return () => previous?.focus(); }, []);
+  useEffect(() => {
+    function keyDown(e) {
+      if (e.key === 'Escape') { e.preventDefault(); if (!busy) onClose(); return; }
+      if (e.key !== 'Tab') return;
+      const els = [...container.current.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled)')];
+      if (!container.current.contains(document.activeElement) ||
+          (e.shiftKey ? document.activeElement === els[0] : document.activeElement === els.at(-1))) {
+        e.preventDefault(); (e.shiftKey ? els.at(-1) : els[0])?.focus();
+      }
+    }
+    document.addEventListener('keydown', keyDown);
+    return () => document.removeEventListener('keydown', keyDown);
+  }, [onClose, busy]);
+  return <div className="modal-backdrop"><section ref={container} className="modal binding-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><Library size={24}/><button ref={first} className="icon-button" aria-label="关闭飞书绑定" disabled={busy} onClick={onClose}><X size={20}/></button></div><h2>{title}</h2>{children}</section></div>;
 }
+
+export { Dialog as BindingDialog };

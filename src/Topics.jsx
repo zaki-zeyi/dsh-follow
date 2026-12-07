@@ -23,13 +23,14 @@ async function api(path,options={}){const r=await fetch('/api'+path,{...options,
 const selectedTopics=new Map();
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
-export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
- const key='topics:'+(config?.topicScope??config?.publicationScope);
- const selectionKey=config?.topicSelectionScope??key;
- const [query,setQuery]=useState(''),[modal,setModal]=useState(null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>selectedTopics.get(selectionKey)??null);
+export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
+ const key=restricted ? null : JSON.stringify(['topics',config.cacheSession,config?.topicScope??config?.publicationScope]);
+ const selectionKey=restricted ? null : JSON.stringify([config.cacheSession,config?.topicSelectionScope??key]);
+ const firstAction = useRef(initialIntent);
+ const [query,setQuery]=useState(''),[modal,setModal]=useState(() => initialIntent === 'topic-create' ? {key} : null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>firstAction.current || restricted ? null : selectedTopics.get(selectionKey)??null);
  const [batchRetry, setBatchRetry] = useState(null);
  const [autoDailyNotice, setAutoDailyNotice] = useState(null);
- const [historyKey, setHistoryKey] = useState(null);
+ const [historyKey, setHistoryKey] = useState(initialIntent === 'digest-history' ? key : null);
  const historyOpen = historyKey === key && Boolean(config?.topicScope);
  const historyButton = useRef(null), restoreHistoryFocus = useRef(false);
  const batchInFlight = useRef(false), currentKey = useRef(key);
@@ -38,7 +39,7 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
    setModal(current=>current?.key===key?current:null);
    return () => { currentKey.current = null; };
  }, [key]);
- useEffect(()=>{setSelected(selectedTopics.get(selectionKey)??null);setQuery('');},[selectionKey]);
+ useEffect(()=>{setSelected(firstAction.current || restricted ? null : selectedTopics.get(selectionKey)??null); firstAction.current = null;setQuery('');},[selectionKey]);
  useEffect(() => { setHistoryKey(current => current === key ? current : null); }, [key]);
  useEffect(() => {
    if (!historyOpen && restoreHistoryFocus.current) {
@@ -53,8 +54,8 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
  useTabPolling(store,key,loaders,active || digestIsActive(generation) ? 4000 : 30000);
  const topic=items.find(t=>t.topic.topicId===selected);
  const select=id=>{selectedTopics.set(selectionKey,id);setSelected(id);setQuery('');};
- async function begin(){try{if(config?.cloudOnly){const b=await api('/feishu-binding');if(!b.bound)throw new Error('请先通过上方“绑定飞书”完成授权');}if(currentKey.current===key)setModal({key});}catch(e){if(currentKey.current===key)setError(e.message);}}
- const refresh=()=>store.refresh(key,loaders);
+ const begin=()=>requireFeishu('topic-create', () => { if(currentKey.current===key)setModal({key}); });
+ const refresh=()=>restricted ? requireFeishu('read') : store.refresh(key,loaders);
  const total=topic?.totalReport;
  const hasFailedDaily = items.some(group => !group.deletion && group.dailyReports?.some(isFailedTopicDaily));
  const digestRetryable = state.extra?.digestRetryable;
@@ -79,27 +80,34 @@ export function Topics({config,onOpen,onRetry,onFixNotification,onRebind}){
      batchInFlight.current = false;
    }
  }
+ const resumeBatch = useRef(initialIntent === 'topic-retry');
+ useEffect(() => {
+   if (!resumeBatch.current || state.status !== 'ready') return;
+   resumeBatch.current = false;
+   if (canRetry) void retryFailedDailies();
+   else setError(state.error || '当前没有可重试的日报或汇总。');
+ }, [state.status, canRetry]);
  if (historyOpen) return <TopicDigestHistory key={key} scope={config.topicScope} onBack={() => {
    restoreHistoryFocus.current = true;
    setHistoryKey(null);
  }}/>;
  return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'定制专题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
-   <button type="button" className="secondary" disabled={Boolean(batch?.pending)||!canRetry} onClick={retryFailedDailies}>
+   <button type="button" className="secondary" disabled={Boolean(batch?.pending)||(!restricted&&!canRetry)} onClick={() => requireFeishu('topic-retry', retryFailedDailies)}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>
    <button className="primary" onClick={begin}>启动专题追踪</button>
- </div>}</div>{!selected && <TopicDigestCard key={key} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
+ </div>}</div>{!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
     generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
-    historyButton={historyButton} onHistory={() => setHistoryKey(key)} onOpen={onOpen} onChanged={() => {
+    historyButton={historyButton} onHistory={() => requireFeishu('digest-history', () => setHistoryKey(key))} onOpen={onOpen} onChanged={() => {
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
     }}/> }
-  <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>
+  {!restricted && <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
   {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用专题日报，可在「设置日报」中手动开启。</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索专题" placeholder="搜索专题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {!selected&&batch?.error&&<p role="alert" className="industry-error">{batch.error}</p>}
  {!selected&&batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}
- {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{state.status!=='ready'||state.syncing?'正在读取专题追踪…':'暂无追踪专题'}</h2><p>启动专题追踪后，可在这里查看每个专题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">专题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无专题总报</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>生成专题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">专题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">专题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&<div className="industry-empty"><h3>暂无专题日报</h3><p>设置专题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此专题，请返回专题列表。':'正在读取专题…'}</div>}
+ {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{restricted ? '绑定飞书后可查看已追踪的专题' : state.status!=='ready'||state.syncing?'正在读取专题追踪…':'暂无追踪专题'}</h2><p>启动专题追踪后，可在这里查看每个专题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">专题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无专题总报</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>生成专题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">专题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">专题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&<div className="industry-empty"><h3>暂无专题日报</h3><p>设置专题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此专题，请返回专题列表。':'正在读取专题…'}</div>}
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
  {modal?.key===key&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
@@ -217,7 +225,7 @@ function TopicDigestHistory({scope, onBack}) {
   </section>;
 }
 
-function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digestPrompt, digestRetryable, digestCanCreate, scope,
+function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, loadError, digest, digestDate, generation, archivedTaskId, digestPrompt, digestRetryable, digestCanCreate, scope,
   historyButton, onHistory, onOpen, onChanged}) {
   const [initialPrompt, setInitialPrompt] = useState(null);
   const [currentPrompt, setCurrentPrompt] = useState(digestPrompt);
@@ -264,6 +272,20 @@ function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digest
     }
   }
 
+  // Restore an action only with metadata from the newly verified workspace.
+  const resume = useRef(initialIntent);
+  useEffect(() => {
+    if (!loaded || !resume.current) return;
+    const action = resume.current; resume.current = null;
+    if (action === 'digest-start') {
+      if (canCreate) void startDigest();
+      else setStartError(loadError || '当前无法生成新的汇总，请查看本期任务状态。');
+    } else if (action === 'digest-prompt') {
+      if (scope && digestPrompt != null) setInitialPrompt(digestPrompt);
+      else setStartError(loadError || '未能读取当前汇总 Prompt，请刷新后重试。');
+    }
+  }, [loaded, canCreate, digestPrompt, scope, loadError]);
+
   async function openConversation() {
     if (!taskId || opening.current) return;
     opening.current = true;
@@ -290,16 +312,16 @@ function TopicDigestCard({digest, digestDate, generation, archivedTaskId, digest
     {digest?.url ? <a href={digest.url} target="_blank" rel="noreferrer" className="topic-digest-main" aria-label="打开最新日报汇总">{content}</a>
       : <div className="topic-digest-main">{content}</div>}
     <div className="topic-digest-actions">
-      <button type="button" className="secondary" ref={historyButton} disabled={!scope || startPending || request?.pending} onClick={onHistory}>
+      <button type="button" className="secondary" ref={historyButton} disabled={(!scope && !restricted) || startPending || request?.pending} onClick={onHistory}>
         历史汇总日报
       </button>
-      <button type="button" className="secondary topic-digest-settings" disabled={!scope || currentPrompt == null} onClick={()=>{setSaved(false);setInitialPrompt(currentPrompt);}}>
+      <button type="button" className="secondary topic-digest-settings" disabled={!restricted && (!scope || currentPrompt == null)} onClick={()=>requireFeishu('digest-prompt', () => {setSaved(false);setInitialPrompt(currentPrompt);})}>
         <Settings2 size={16} aria-hidden="true"/>设置汇总 Prompt
       </button>
       {taskId && <button type="button" className="secondary" title={archiveConversation} disabled={request?.pending} onClick={openConversation}>
         {request?.pending ? '正在打开会话…' : 'AI 会话详情'}
       </button>}
-      {(canCreate || startPending) && <button type="button" className="primary" disabled={startPending} onClick={startDigest}>
+      {(restricted || canCreate || startPending) && <button type="button" className="primary" disabled={startPending} onClick={() => requireFeishu('digest-start', startDigest)}>
         {startPending ? '正在提交…' : '生成汇总'}
       </button>}
     </div>

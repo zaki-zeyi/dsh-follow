@@ -8,9 +8,11 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 
-// Release asset digests from https://api.github.com/repos/larksuite/cli/releases/tags/v1.0.100
-// Pin in source: never trust a checksum, version or executable URL supplied by a request.
+// Pin the upstream release digests in source, independent of the binary mirror.
+// Never trust a checksum, version or executable URL supplied by a request.
 export const LARK_VERSION = '1.0.100';
+const registryHost = 'registry.npmmirror.com';
+const assetHosts = new Set([registryHost, 'cdn.npmmirror.com']);
 const hashes = Object.freeze({
   'darwin-amd64': '7f5d442e5da3ae62b03a5b552880b651637b16b2eed91b588afaca6d72a6643a',
   'darwin-arm64': 'd068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30',
@@ -26,10 +28,9 @@ export function larkRelease(platform = process.platform, arch = process.arch) {
   const key = `${os}-${arch === 'x64' ? 'amd64' : arch}`;
   if (!Object.hasOwn(hashes, key)) return null;
   const name = `lark-cli-${LARK_VERSION}-${key}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
-  return { url: `https://github.com/larksuite/cli/releases/download/v${LARK_VERSION}/${name}`, sha256: hashes[key], binary: platform === 'win32' ? 'lark-cli.exe' : 'lark-cli' };
+  return { url: `https://${registryHost}/-/binary/lark-cli/v${LARK_VERSION}/${name}`, sha256: hashes[key], binary: platform === 'win32' ? 'lark-cli.exe' : 'lark-cli' };
 }
 
-const assetHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 async function download(asset, file, fetchImpl) {
   let url = new URL(asset.url);
   const signal = AbortSignal.timeout(90000);

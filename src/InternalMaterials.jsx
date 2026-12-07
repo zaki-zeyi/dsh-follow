@@ -39,26 +39,26 @@ function sourceHost(task) {
 
 // One shared store keyed by application, account, root and materials folder.
 export const internalMaterialsStore = createTabStore();
-const scopeKey = config => 'internal:' + (config?.publicationScope ?? '') + ':' + (config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY);
+const scopeKey = config => JSON.stringify(['internal',config?.cacheSession,config?.publicationScope,config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY]);
 const loaders = {
   cached: () => api(''),
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
 };
 
-export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, onRebind, onRetry, onFixNotification, notificationRevision, focusRequest }) {
+export function InternalMaterials({ restricted, requireFeishu, initialIntent, config, onConfigChanged, onCreate, onOpen, onRebind, onRetry, onFixNotification, notificationRevision, focusRequest }) {
   const [query, setQuery] = useState('');
-  const [editingDirectory, setEditingDirectory] = useState(false);
-  const [directoryName, setDirectoryName] = useState('');
+  const [editingDirectory, setEditingDirectory] = useState(initialIntent === 'internal-directory');
+  const [directoryName, setDirectoryName] = useState(config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY);
   const [savingDirectory, setSavingDirectory] = useState(false);
   const [error, setError] = useState('');
   const configuredDirectory = config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY;
   const [reconciling,setReconciling]=useState(null),[deleting,setDeleting]=useState(null);
-  const key = scopeKey(config);
+  const key = restricted ? null : scopeKey(config);
   const state = useTabEntry(internalMaterialsStore, key, loaders);
   const items = state.items.filter(task => task.internal);
   const active = items.some(task => ['running', 'queued'].includes(task.status));
   useTabPolling(internalMaterialsStore, key, loaders, active ? 4000 : 30000);
-  useEffect(() => { if (notificationRevision) internalMaterialsStore.reload(key, loaders); }, [notificationRevision]);
+  useEffect(() => { if (!restricted && notificationRevision) internalMaterialsStore.reload(key, loaders); }, [notificationRevision]);
   useEffect(() => { if (focusRequest) setQuery(''); }, [focusRequest]);
 
   async function saveDirectory(event) {
@@ -76,7 +76,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
     try{const value=await api('/'+task.id+'/reconcile',{method:'POST'});internalMaterialsStore.replaceItem(key,value.id,value);}catch(error){setError(error.message);}finally{setReconciling(null);}
   }
   const banner = error || state.syncError || state.error;
-  const refresh = () => { setError(''); return internalMaterialsStore.refresh(key, loaders); };
+  const refresh = () => { if (restricted) return requireFeishu('read'); setError(''); return internalMaterialsStore.refresh(key, loaders); };
   // No cache yet but a remote refresh is running: keep the placeholder so the
   // empty state never claims "nothing here" while the directory scan is in flight.
   const pending = !items.length && (state.status !== 'ready' || Boolean(state.syncing));
@@ -91,7 +91,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
       <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
-    <StorageOverview pathLabel={isDefaultMaterialDirectory(configuredDirectory)?'默认存储位置':'存储位置'} path={'飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={()=>{setDirectoryName(configuredDirectory);setEditingDirectory(true);}}>设置目录</button>}>
+    <StorageOverview pathLabel={isDefaultMaterialDirectory(configuredDirectory)?'默认存储位置':'存储位置'} path={restricted ? '绑定飞书后可查看' : '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={() => requireFeishu('internal-directory', () => {setDirectoryName(configuredDirectory);setEditingDirectory(true);})}>设置目录</button>}>
       {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>
         <label>其他资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
         <small>只更新工作台的存储设置，不改名或移动已有飞书目录和文件。</small>
@@ -126,7 +126,7 @@ export function InternalMaterials({ config, onConfigChanged, onCreate, onOpen, o
       </footer>
     </article>)}</div>}
     {!pending && items.length === 0 && <div className="industry-empty">
-      <FileText size={32}/><h2>{query ? '没有匹配的其他资料' : '从第一份录音或内部文档开始'}</h2>
+      <FileText size={32}/><h2>{restricted ? '绑定飞书后可查看其他资料' : query ? '没有匹配的其他资料' : '从第一份录音或内部文档开始'}</h2>
       <p>支持本地文件路径或网络链接；解析完成后保存飞书逐字稿及会议纪要。</p>
     </div>}
     {deleting&&<DocumentDeleteModal kind="internal" target={deleting.id} title={sourceDisplay(deleting)} scope={config?.documentScope} onClose={()=>setDeleting(null)} onRebind={()=>{setDeleting(null);onRebind?.();}} onDeleted={async()=>{const id=deleting.id;setDeleting(null);internalMaterialsStore.removeItem(key,id);await internalMaterialsStore.reload(key,loaders);}}/>}

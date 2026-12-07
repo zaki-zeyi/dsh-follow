@@ -21,7 +21,7 @@ async function api(path, options) {
   return body;
 }
 function App() {
-  return <FeishuStartupGate workspace={(config, binding) => <IndustryApp initialConfig={config} initialBinding={binding} BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>}/>;
+  return <FeishuStartupGate workspace={({ key, ...access }) => <IndustryApp key={key} {...access} BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>}/>;
 }
 
 function NativeConversation({ task }) {

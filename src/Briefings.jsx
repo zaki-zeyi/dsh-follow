@@ -32,7 +32,7 @@ const isRetryable = task => task?.status === 'failed' || task?.status === 'inter
 // runtime records: opening it should not start a Feishu directory scan.
 export const briefingsStore = createTabStore();
 const overviewStore = { ...briefingsStore, open: briefingsStore.reload };
-const scopeKey = (kind, config) => 'briefings:' + JSON.stringify([kind, config?.publicationScope, config?.documentScope]);
+const scopeKey = (kind, config) => 'briefings:' + JSON.stringify([kind, config?.cacheSession, config?.publicationScope, config?.documentScope]);
 const loadersFor = Object.fromEntries(Object.keys(reportInfo).map(kind => [kind, {
   cached: () => api('?kind=' + kind),
   sync: ({ force }) => api('?kind=' + kind + '&refresh=true' + (force ? '&force=true' : '')),
@@ -56,12 +56,12 @@ function useReportClock() {
   return now;
 }
 
-export function BriefingReportCards({ config, onHistory, onSchedule, onRetry }) {
+export function BriefingReportCards({ restricted, config, onHistory, onSchedule, onRetry }) {
   const now = useReportClock();
   return <section className="briefing-report-cards" aria-label="日报与周报">
     {Object.keys(reportInfo).map(kind => config
       ? <CurrentBriefing key={scopeKey(kind, config)} {...{ kind, config, now, onHistory, onSchedule, onRetry }}/>
-      : <CurrentBriefingCard key={kind} {...{ kind, onHistory }} loading/>)}
+      : <CurrentBriefingCard key={kind} {...{ kind, onHistory }} onSchedule={restricted ? onSchedule : null} loading={!restricted} restricted={restricted}/>)}
   </section>;
 }
 
@@ -73,10 +73,10 @@ function CurrentBriefing({ kind, config, now, ...actions }) {
   return <CurrentBriefingCard kind={kind} task={task} loading={state.status !== 'ready'} error={state.error} {...actions}/>;
 }
 
-function CurrentBriefingCard({ kind, task, loading, error, onHistory, onSchedule, onRetry }) {
+function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory, onSchedule, onRetry }) {
   const { name, current, icon: Icon } = reportInfo[kind];
   const url = currentBriefingLink(task);
-  const label = task ? statusLabel(task) : loading ? '正在读取…' : error ? '读取失败' : '暂无任务';
+  const label = task ? statusLabel(task) : loading ? '正在读取…' : error ? '读取失败' : restricted ? '未读取' : '暂无任务';
   return <article className="industry-company briefing-report-card" aria-labelledby={'briefing-report-' + kind}>
     <div className="company-top">
       <div className="briefing-report-title">
@@ -87,7 +87,7 @@ function CurrentBriefingCard({ kind, task, loading, error, onHistory, onSchedule
     </div>
     <div className="briefing-report-current">
       {url ? <a href={url} target="_blank" rel="noreferrer">{current}<ArrowUpRight size={16} aria-hidden="true"/></a>
-        : <span>{loading && !task ? `正在读取${current}…` : error && !task ? `无法读取${current}` : `${current}尚未发布`}</span>}
+        : <span>{loading && !task ? `正在读取${current}…` : error && !task ? `无法读取${current}` : restricted ? `绑定后可查看${current}` : `${current}尚未发布`}</span>}
       {task?.briefing.window.display && <p>{task.briefing.window.display}</p>}
     </div>
     <div className="briefing-report-actions">
@@ -98,14 +98,14 @@ function CurrentBriefingCard({ kind, task, loading, error, onHistory, onSchedule
   </article>;
 }
 
-export function Briefings({ kind, config, onBack, ...props }) {
+export function Briefings({ kind, config, onBack, restricted, onRead, ...props }) {
   const name = reportInfo[kind].name;
   return <section className="industry-content briefing-history">
     <p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 02</p>
     {onBack && <button type="button" className="secondary briefing-history-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>返回全量信息</button>}
     <div className="industry-heading"><div><h1>历史{name}</h1><p>查看已归档的报告，随时回到对应的原生会话继续研究。</p></div></div>
     {config ? <BriefingHistory key={scopeKey(kind, config)} {...{ kind, config, ...props }}/>
-      : <div className="industry-empty" role="status"><LoaderCircle className="spin" aria-hidden="true"/>正在读取{name}…</div>}
+      : restricted ? <div className="industry-empty"><p>绑定飞书后可查看历史{name}。</p><button className="secondary" onClick={onRead}>查看历史{name}</button></div> : <div className="industry-empty" role="status"><LoaderCircle className="spin" aria-hidden="true"/>正在读取{name}…</div>}
   </section>;
 }
 
