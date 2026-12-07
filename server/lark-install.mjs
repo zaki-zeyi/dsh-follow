@@ -1,0 +1,98 @@
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createWriteStream } from 'node:fs';
+import { chmod, link, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
+
+// Release asset digests from https://api.github.com/repos/larksuite/cli/releases/tags/v1.0.100
+// Pin in source: never trust a checksum, version or executable URL supplied by a request.
+export const LARK_VERSION = '1.0.100';
+const hashes = Object.freeze({
+  'darwin-amd64': '7f5d442e5da3ae62b03a5b552880b651637b16b2eed91b588afaca6d72a6643a',
+  'darwin-arm64': 'd068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30',
+  'linux-amd64': 'cd7363f731c9e5dd2becd909837922cffea8aad229d581a84eb13c6aa0ce6808',
+  'linux-arm64': '166e95ffaec34f82123f50316480250329884c09e71a6f92313047e2c5c3fa5d',
+  'linux-riscv64': '44ac87c24dab31c840abf0c7fe7cd7ad5b88b5b72b876c5fac866527b0d48022',
+  'windows-amd64': '93118ca1992b4e5f1a40c14301f6fbde703d5e9160a9113099e409b4bd1c1d8d',
+  'windows-arm64': '69bdaad4925567165086109b2ee02352dc81dc6b90e994095b14638e5cb8709e',
+});
+export function larkRelease(platform = process.platform, arch = process.arch) {
+  if (!['darwin', 'linux', 'win32'].includes(platform)) return null;
+  const os = platform === 'win32' ? 'windows' : platform;
+  const key = `${os}-${arch === 'x64' ? 'amd64' : arch}`;
+  if (!Object.hasOwn(hashes, key)) return null;
+  const name = `lark-cli-${LARK_VERSION}-${key}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
+  return { url: `https://github.com/larksuite/cli/releases/download/v${LARK_VERSION}/${name}`, sha256: hashes[key], binary: platform === 'win32' ? 'lark-cli.exe' : 'lark-cli' };
+}
+
+const assetHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
+async function download(asset, file, fetchImpl) {
+  let url = new URL(asset.url);
+  const signal = AbortSignal.timeout(90000);
+  for (let hop = 0; hop <= 3; hop++) {
+    if (url.protocol !== 'https:' || !assetHosts.has(url.hostname) || url.username || url.password || url.port) throw Error('untrusted release redirect');
+    const response = await fetchImpl(url, { signal, redirect: 'manual', credentials: 'omit' });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      const location = response.headers.get('location'); if (!location) throw Error('invalid release redirect');
+      url = new URL(location, url); continue;
+    }
+    if (response.status !== 200 || !response.body) { await response.body?.cancel(); throw Error('release unavailable'); }
+    const hash = createHash('sha256'); let size = 0;
+    const verify = new Transform({ transform(chunk, _encoding, done) {
+      size += chunk.length; if (size > 32 * 1024 * 1024) return done(Error('release archive too large'));
+      hash.update(chunk); done(null, chunk);
+    } });
+    await pipeline(response.body, verify, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal });
+    if (hash.digest('hex') !== asset.sha256) throw Error('release integrity mismatch');
+    return;
+  }
+  throw Error('too many release redirects');
+}
+const exec = promisify(execFile);
+// Both paths are backend-owned. Called only after verifying the entire archive;
+// even then extract exactly the fixed member into the private staging directory.
+export async function publishVerifiedLarkArchive(file, cwd, bin, platform) {
+  const name = platform === 'win32' ? 'lark-cli.exe' : 'lark-cli';
+  // Windows 10/11 supplies bsdtar, which reads ZIP natively. No PowerShell,
+  // shell/shim, npm lifecycle scripts, arbitrary PATH or archive member paths.
+  const windows = platform === 'win32';
+  const tar = windows ? join(process.env.SystemRoot, 'System32', 'tar.exe') : '/usr/bin/tar';
+  const env = windows ? { SystemRoot: process.env.SystemRoot, PATH: join(process.env.SystemRoot, 'System32') } : { PATH: '/usr/bin:/bin' };
+  await exec(tar, [windows ? '-xf' : '-xzf', file, name], { cwd, env, timeout: 30000, windowsHide: true, maxBuffer: 16384 });
+  const binary = join(cwd, name), entry = await lstat(binary);
+  if (!entry.isFile() || !entry.size) throw Error('invalid release binary');
+  await chmod(binary, 0o700);
+  // Atomic no-replace publication; another process or user install wins.
+  try { await link(binary, join(bin, name)); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+}
+async function userBin(home) {
+  const root = await realpath(home); let dir = root;
+  for (const part of ['.local', 'bin']) {
+    dir = join(dir, part);
+    try { await mkdir(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    dir = await realpath(dir);
+    const rel = relative(root, dir);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw Error('user bin outside home');
+  }
+  return dir;
+}
+const pending = new Map();
+export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
+  const asset = larkRelease(platform, arch); if (!asset) throw Error('unsupported platform');
+  const key = join(home, '.local', 'bin', asset.binary);
+  if (!pending.has(key)) pending.set(key, (async () => {
+    const bin = await userBin(home), target = join(bin, asset.binary);
+    try { await lstat(target); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const stage = await mkdtemp(join(bin, '.lark-install-'));
+    try {
+      const file = join(stage, 'release.archive'); await download(asset, file, fetchImpl);
+      await publishVerifiedLarkArchive(file, stage, bin, platform);
+    } finally { await rm(stage, { recursive: true, force: true }); }
+  })().finally(() => pending.delete(key)));
+  return pending.get(key);
+}

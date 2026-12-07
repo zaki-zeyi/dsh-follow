@@ -40,8 +40,9 @@ test('重复App ID更新后CLI返回错误应用时拒绝绑定和调研，不�
 
 test('扫码应用登记与个人授权分阶段，凭据仅stdin，不修改默认应用',async()=>{
  const f=setup();try{
-  const flow=f.reg.start();assert.equal(flow.status,'awaiting_scan');assert.deepEqual(f.reg.start(),flow);assert.equal(f.sdk.pending.length,1);
-  await until(()=>{try{return f.reg.qr(flow.flowId).length>0;}catch{return false;}});
+  const flow=f.reg.start();assert.equal(flow.status,'initializing');assert.deepEqual(f.reg.start(),flow);assert.equal(f.sdk.pending.length,1);
+  await until(()=>f.reg.snapshot().status==='awaiting_scan');
+  assert.ok(f.reg.qr(flow.flowId).length>0,'二维码可读取后才能显示扫码步骤');
   const opts=f.sdk.pending[0].options;
   assert.equal(opts.appId,undefined);assert.equal(opts.addons.preset,false);
   for(const scope of ['space:document:retrieve','docs:document.media:upload','docs:document.media:download','drive:file:upload','drive:file:download'])assert.ok(opts.addons.scopes.user.includes(scope));

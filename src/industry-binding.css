@@ -34,6 +34,21 @@
     padding-left: 0;
   }
 }
+.binding-gate {
+  min-height: 100vh; display: grid; grid-template-rows: auto 1fr;
+  background: #f5f7f3; color: #25362a;
+}
+.binding-gate-brand { display: flex; align-items: center; gap: 10px; padding: 20px clamp(18px, 4vw, 56px); border-bottom: 1px solid #dfe6dd; font-weight: 650; background: #fff; }
+.binding-gate-brand span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #315f46; color: #fff; }
+.binding-gate .binding-gate-card { align-self: center; justify-self: center; width: min(540px, calc(100% - 32px)); max-height: none; margin: 32px 0; padding: clamp(20px, 4vw, 36px); border: 1px solid #dce4d9; border-radius: 16px; background: #fff; box-shadow: 0 12px 48px #243c2710; }
+.binding-gate-step { display: flex; align-items: center; gap: 8px; color: #4d7156; font-size: 12px; font-weight: 600; }
+.binding-gate-card h1 { margin: 16px 0 8px; font-size: clamp(21px, 4vw, 27px); }
+.binding-gate-card h1[tabindex="-1"]:focus { outline: none; }
+.binding-gate-card p { line-height: 1.7; font-size: 14px; overflow-wrap: anywhere; }
+.binding-gate-card .binding-qr { margin: 20px 0; padding: 18px 12px; background: #f7f9f6; border-radius: 10px; text-align: center; }
+.binding-gate-card .binding-qr img { order: -1; background: #fff; border: 1px solid #dbe4d9; border-radius: 8px; }
+.binding-gate-card .binding-qr p { margin: 0; color: #627265; font-size: 12px; }
+.binding-gate-card .modal-footer { flex-wrap: wrap; gap: 8px; }
 .binding-task-error > p { margin: 0; }
 .binding-task-error ul { list-style: none; padding: 0; margin: 12px 0 0; max-height: 35vh; overflow: auto; }
 .binding-task-error li { padding: 12px 0; border-top: 1px solid #eadbd2; }

@@ -1,5 +1,6 @@
 import { ReleaseFeishuBinding } from './ReleaseFeishuBinding.jsx';
 import { IndustryApp } from './IndustryApp.jsx';
+import { FeishuStartupGate } from './FeishuStartupGate.jsx';
 import React, { useState, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowUpRight, ArrowLeft, ArrowRight, Plus, Search, Globe2, Library, FlaskConical, Check, ChevronDown, Clock3, FileText, X, LoaderCircle, RefreshCw, Square, ExternalLink, Sparkles, Command, BookOpen, Activity, AlertCircle } from 'lucide-react';
@@ -19,7 +20,9 @@ async function api(path, options) {
   }
   return body;
 }
-function App() { return <IndustryApp BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>; }
+function App() {
+  return <FeishuStartupGate workspace={(config, binding) => <IndustryApp initialConfig={config} initialBinding={binding} BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>}/>;
+}
 
 function NativeConversation({ task }) {
   const [status, setStatus] = useState(''), sent = useRef(null);

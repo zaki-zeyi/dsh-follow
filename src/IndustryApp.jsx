@@ -44,8 +44,8 @@ function initialView() {
   // Old hash-only task links still return to the library when closed.
   return taskIdPattern.test(taskIdFromHash()) ? 'library' : 'topic';
 }
-export function IndustryApp({ BindingModal, RootModal, Conversation }) {
-  const [config, setConfig] = useState(null), [binding, setBinding] = useState(null), [tab, setTab] = useState(initialView);
+export function IndustryApp({ initialConfig, initialBinding, BindingModal, RootModal, Conversation }) {
+  const [config, setConfig] = useState(initialConfig), [binding, setBinding] = useState(initialBinding), [tab, setTab] = useState(initialView);
   const configRevision = useRef(0);
   const [companyCatalog, setCompanyCatalog] = useState(null);
   const catalogRevision = useRef(0);
@@ -138,8 +138,8 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
       if (revision === catalogRevision.current) setError(e.message);
     }
   }
-  async function load() {
-    try { await Promise.all([loadConfig(), loadIndex(), loadTasks(), loadCompanyCatalog()]); } finally { setLoading(false); }
+  async function load({ refreshConfig = true } = {}) {
+    try { await Promise.all([refreshConfig && loadConfig(), loadIndex(), loadTasks(), loadCompanyCatalog()]); } finally { setLoading(false); }
   }
   async function refreshCompanies() {
     if (syncLock.current) return '索引正在读取，请稍后重试';
@@ -168,7 +168,7 @@ export function IndustryApp({ BindingModal, RootModal, Conversation }) {
   function enterLibrary() { if (!freshWithin(syncedAt)) refreshCompanies(); }
   function enterAnalysis() { if (!freshWithin(reportsSyncedAt)) refreshReports(); }
   async function refreshBinding() { try { const b = await api('/feishu-binding'); setBinding(b); return b; } catch (e) { setError(e.message); return null; } }
-  useEffect(() => { load(); refreshCompanies(); refreshReports(); refreshBinding(); }, []);
+  useEffect(() => { load({ refreshConfig: !initialConfig }); refreshCompanies(); refreshReports(); if (!initialBinding) refreshBinding(); }, []);
   const tasksRef = useRef(tasks); tasksRef.current = tasks;
   useEffect(() => {
     let live = true, timer = null;

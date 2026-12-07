@@ -36,7 +36,7 @@ test('专题追踪默认显示，公司追踪子导航按顺序排列', async ({
   }
 
   const header = page.locator('.industry-top');
-  await expect(header.getByRole('button', { name: /^(绑定飞书|重新绑定)$/ })).toBeVisible();
+  await expect(header.getByRole('button', { name: '重新绑定', exact: true })).toBeVisible();
   await expect(header.getByRole('button', { name: '设置飞书根目录', exact: true })).toBeVisible();
   await header.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
@@ -46,7 +46,10 @@ test('专题追踪默认显示，公司追踪子导航按顺序排列', async ({
 
 test('全量信息空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
   let feishuRoot = null;
-  await page.route('**/api/config', route => route.fulfill({ json: { feishuRoot } }));
+  await page.route('**/api/config', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), feishuRoot } });
+  });
   await page.route('**/api/industry/library*', route => route.fulfill({ json: { companies: [] } }));
   await page.goto('/?view=library');
   await expect(page.getByText('飞书云盘 / 信息追踪平台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
