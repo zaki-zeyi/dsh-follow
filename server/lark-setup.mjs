@@ -41,7 +41,7 @@ export function createBindingCliPreflight(command, inspect, install = installLar
       throw Object.assign(new ServiceError(503, state.message), { code: state.code });
     }
     try { await install(); } catch {
-      throw Object.assign(new ServiceError(503, '飞书 CLI 自动安装失败，请检查网络和用户目录权限后重试，或按官方指引安装'), { code: 'LARK_CLI_INSTALL_FAILED' });
+      throw Object.assign(new ServiceError(503, '飞书 CLI 自动安装失败。请确认运行 DSH 的机器能访问国内镜像 registry.npmmirror.com 和 cdn.npmmirror.com，并检查用户目录的写入权限后重试。'), { code: 'LARK_CLI_INSTALL_FAILED' });
     }
     const checked = await inspect();
     if (checked.status !== 'ready') throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });

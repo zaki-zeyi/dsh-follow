@@ -1,12 +1,17 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
+// A null key is a public preview, never a business cache namespace.
+const preview = Object.freeze({ items:[], status:'ready' });
+const noopSubscribe = () => () => {};
+
 // Subscribe a component to one tab scope and prime it on mount (cache first,
 // then a remote sync only when that scope's cache is stale).
 export function useTabEntry(store, key, loaders) {
   const latest = useRef(loaders);
   latest.current = loaders;
-  const state = useSyncExternalStore(store.subscribe, () => store.get(key), () => store.get(key));
-  useEffect(() => { store.open(key, latest.current); }, [store, key]);
+  const snapshot = () => key == null ? preview : store.get(key);
+  const state = useSyncExternalStore(key == null ? noopSubscribe : store.subscribe, snapshot, snapshot);
+  useEffect(() => { if (key != null) store.open(key, latest.current); }, [store, key]);
   return state;
 }
 
@@ -16,6 +21,7 @@ export function useTabPolling(store, key, loaders, delay) {
   const latest = useRef(loaders);
   latest.current = loaders;
   useEffect(() => {
+    if (key == null) return;
     let timer = null;
     let live = true;
     const tick = () => {

@@ -1,176 +1,286 @@
 import { test, expect } from '@playwright/test';
-import { firstRunFixture, bound, registration } from '../fixtures/first-run-browser.mjs';
+import { firstRunFixture, bound, registration, personal } from '../fixtures/first-run-browser.mjs';
 
-const nav = page => page.getByRole('navigation', { name: '研究空间', includeHidden: true });
-const businessPaths = /^\/api\/(?:industry|topics|tasks|briefings|analysis|internal-materials)(?:\/|$)/;
-
-// Record even transient mounts: a workbench briefly covered by a loading overlay is a leak.
-async function watchBusiness(page) {
-  const requests = [];
-  page.on('request', req => { const path = new URL(req.url()).pathname; if (businessPaths.test(path)) requests.push(path); });
-  await page.addInitScript(() => {
-    window.businessMounts = [];
-    const selector = 'nav[aria-label="研究空间"], .industry-top, .industry-main';
-    new MutationObserver(records => {
-      for (const record of records) for (const node of record.addedNodes) {
-        if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) window.businessMounts.push(node.nodeName);
-      }
-    }).observe(document, { childList: true, subtree: true });
+const nav = page => page.getByRole('navigation', { name: '研究空间' });
+const button = (target,name) => target.getByRole('button',{name,exact:true});
+const composer = page => page.getByRole('dialog',{name:'启动专题追踪',exact:true});
+const qr = page => page.getByRole('dialog').getByRole('img', { name: '飞书账号登录与应用绑定二维码' });
+const start = page => button(page,'启动专题追踪').click();
+function observeRequests(page) {
+  const business = [], setupWrites = [];
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (/^\/api\/(?:industry|topics|tasks|briefings|analysis|internal-materials)(?:\/|$)/.test(path)) business.push([req.method(),path]);
+    if (req.method() !== 'GET' && /^\/api\/feishu-(?:cli|binding|registration|application)(?:\/|$)/.test(path)) setupWrites.push([req.method(),path]);
   });
-  return async () => {
-    await expect(nav(page)).toHaveCount(0);
-    expect(await page.evaluate(() => window.businessMounts)).toEqual([]);
-    expect(requests).toEqual([]);
-  };
+  return {business,setupWrites};
 }
 
-// Hold each inbound response until the browser has displayed the waiting state.
-async function hold(page, path) {
+test('云端未绑定仍能浏览工作台；深链、切换标签和后台轮询不触碰业务或启动绑定', async ({page}) => {
+  await page.clock.install();
+  const flow = await firstRunFixture(page);
+  const requests = observeRequests(page);
+  await page.goto('/?view=library#11111111-2222-4222-8222-333333333333');
+  await expect(nav(page)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'全量信息',exact:true,level:1})).toBeVisible();
+  await nav(page).getByRole('button',{name:/^友商分析/}).click();
+  await expect(page.getByRole('heading',{name:'友商分析',level:1})).toBeVisible();
+  await button(nav(page),'其他资料').click();
+  await expect(page.getByRole('heading',{name:'其他资料',level:1})).toBeVisible();
+  await button(page,'设置').click();
+  await expect(page.getByRole('tab',{name:'平台日志'})).toBeVisible();
+  await button(nav(page),'专题追踪').click();
+  await expect(button(page,'启动专题追踪')).toBeEnabled();
+  await expect(page.getByRole('heading',{name:/绑定飞书后.*专题/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'暂无追踪专题'})).toHaveCount(0);
+  await page.clock.fastForward(65000);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(requests).toEqual({business:[],setupWrites:[]});
+  expect(flow.writes).toEqual([]);
+});
+
+test('延迟的身份读取不阻挡浏览，确认已绑定后自动读取所选标签，不弹出绑定', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = bound;
+  const requests = observeRequests(page);
   const arrived = Promise.withResolvers(), release = Promise.withResolvers();
-  await page.route(`**/api/${path}`, async route => {
-    arrived.resolve();
-    await release.promise;
-    return route.fallback();
+  await page.route('**/api/feishu-binding',async route => {
+    arrived.resolve(); await release.promise; return route.fallback();
   });
-  return { arrived: arrived.promise, release: release.resolve };
-}
-
-test('深链等待配置和绑定状态时没有工作台闪现或后台读取，已绑定直接进入', async ({ page }) => {
-  const flow = await firstRunFixture(page);
-  flow.identity = bound;
-  const clean = await watchBusiness(page);
-  const config = await hold(page, 'config'), binding = await hold(page, 'feishu-binding');
-  await page.goto('/?view=library');
-  await config.arrived;
-  await clean();
-  config.release();
-  await binding.arrived;
-  await clean();
-  binding.release();
-  await expect(nav(page)).toBeVisible();
-  await expect(page.getByRole('heading', { name: '全量信息', exact: true, level: 1 })).toBeVisible();
+  await page.goto('/'); await arrived.promise;
+  try {
+    await expect(nav(page)).toBeVisible(); await button(nav(page),'公司追踪').click();
+    await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(requests.business).toEqual([]);
+  } finally {release.resolve();}
+  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect.poll(() => requests.business.some(([,path]) => path === '/api/industry/library')).toBe(true);
   expect(flow.writes).toEqual([]);
 });
 
-for (const [phase, path, payload, status] of [
-  ['配置读取失败', 'config', { error: '配置读取失败' }, 503],
-  ['配置缺少模式', 'config', {}, 200],
-  ['绑定读取失败', 'feishu-binding', { error: '绑定读取失败' }, 503],
-  ['绑定返回不可用', 'feishu-binding', { bound: false, available: false, code: 'LARK_NETWORK_UNAVAILABLE', error: '暂时无法验证飞书授权' }, 200],
-]) test(`${phase}时保持门禁，可安全重试`, async ({ page }) => {
-  const clean = await watchBusiness(page);
+for (const [description,path,payload,status,error] of [
+  ['配置读取失败','config',{error:'配置读取失败'},503,'配置读取失败'],
+  ['配置缺少模式','config',{},200,'无法确认工作台运行模式'],
+  ['身份读取失败','feishu-binding',{ error:'绑定读取失败' },503,'绑定读取失败'],
+  ['身份不可用','feishu-binding',{ bound:false, available:false, code:'LARK_NETWORK_UNAVAILABLE', error:'暂时无法验证飞书授权' },200,'暂时无法验证飞书授权'],
+]) test(`${description}不阻断浏览，弹窗内安全重试后继续原操作`, async ({page}) => {
   const flow = await firstRunFixture(page);
-  flow.identity = bound;
-  const cliCalls = [];
-  page.on('request', r => { if (new URL(r.url()).pathname === '/api/feishu-cli' && r.method() === 'POST') cliCalls.push(r.method()); });
+  const requests = observeRequests(page);
   let failed = true;
-  await page.route(`**/api/${path}`, route => failed ? route.fulfill({ status, json: payload }) : route.fallback());
+  flow.identity = bound;
+  await page.route('**/api/'+path,route => failed ? route.fulfill({status,json:payload}) : route.fallback());
   await page.goto('/');
-  await expect(page.getByRole('alert')).toBeVisible();
-  await clean();
-  expect(cliCalls).toEqual([]);
-  expect(flow.writes).toEqual([]);
-  failed = false;
-  await page.getByRole('button', { name: '重新检查绑定', exact: true }).click();
   await expect(nav(page)).toBeVisible();
+  await start(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText(error);
+  await expect(composer(page)).toHaveCount(0);
+  expect(requests.business).toEqual([]);
+  expect(requests.setupWrites).toEqual([]);
+  failed = false;
+  await button(dialog,'重新检查绑定').click();
+  await expect(composer(page)).toBeVisible();
   expect(flow.writes).toEqual([]);
 });
 
-test('已有应用不匹配时必须用户明确选择更换应用，不自动重新登记', async ({ page }) => {
+test('已有应用不匹配时必须明确选择更换应用，不自动重新登记', async ({page}) => {
   const flow = await firstRunFixture(page);
-  flow.identity = { bound: false, available: false, code: 'APP_MISMATCH_OR_MISSING', error: '返回的应用与所选应用不一致' };
-  const clean = await watchBusiness(page);
+  flow.identity = { bound:false, available:false, code:'APP_MISMATCH_OR_MISSING', error:'返回的应用与所选应用不一致' };
   await page.goto('/');
-  await expect(page.getByRole('alert')).toContainText('与所选应用不一致');
-  await clean();
+  await start(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('与所选应用不一致');
   expect(flow.writes).toEqual([]);
-  await page.getByRole('button', { name: '更换应用', exact: true }).click();
-  await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
-  expect(flow.writes).toEqual([['registration', { refresh: false }]]);
-  await clean();
+  await button(dialog,'更换应用').click();
+  await expect(qr(page)).toBeVisible();
+  expect(flow.writes).toEqual([['registration',{refresh:false}]]);
 });
 
-test('刷新页面恢复待扫的应用二维码，不重新生成', async ({ page }) => {
+test('刷新页面不自动弹窗，再次选择功能复用原二维码', async ({page}) => {
   const flow = await firstRunFixture(page);
   flow.registration = registration;
-  const clean = await watchBusiness(page);
   await page.goto('/');
-  const qr = page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' });
-  await expect(qr).toHaveAttribute('src', `/api/feishu-registration/qr/${registration.flowId}`);
-  await page.reload();
-  await expect(qr).toHaveAttribute('src', `/api/feishu-registration/qr/${registration.flowId}`);
-  await clean();
+  for (let i=0;i<2;i++) {
+    if (i) await page.reload();
+    await expect(nav(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await start(page);
+    await expect(qr(page)).toHaveAttribute('src', `/api/feishu-registration/qr/${registration.flowId}`);
+  }
   expect(flow.writes).toEqual([]);
 });
 
-test('应用绑定启动失败后保留错误直到手动重试，空闲轮询不会抹除原因', async ({ page }) => {
+test('启动绑定失败后保留原因，只有手动重试才生成二维码', async ({page}) => {
   const flow = await firstRunFixture(page);
-  const clean = await watchBusiness(page);
   const posts = [];
   await page.clock.install();
   await page.route('**/api/feishu-registration', route => {
     if (route.request().method() === 'POST') {
       posts.push(route.request().postDataJSON());
-      if (posts.length === 1) return route.fulfill({ status: 503, json: { error: '无法创建应用绑定流程' } });
+      if (posts.length === 1) return route.fulfill({ status:503, json:{error:'无法创建应用绑定流程'} });
     }
     return route.fallback();
   });
-  await page.goto('/');
-  const alert = page.getByRole('alert');
+  await page.goto('/'); await start(page);
+  const alert = page.getByRole('dialog').getByRole('alert');
   await expect(alert).toContainText('无法创建应用绑定流程');
-  // Deterministically cross several polling intervals without sleeping in real time.
   await page.clock.runFor(3500);
   await expect(alert).toContainText('无法创建应用绑定流程');
-  expect(posts).toEqual([{ refresh: false }]);
-  await page.getByRole('button', { name: '重新获取应用绑定二维码' }).click();
-  await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
+  expect(posts).toEqual([{refresh:false}]);
+  await button(page,'重新获取应用绑定二维码').click();
+  await expect(qr(page)).toBeVisible();
   await expect(alert).toHaveCount(0);
-  await clean();
-  expect(posts).toEqual([{ refresh: false }, { refresh: true }]);
-  expect(flow.writes).toEqual([['registration', { refresh: true }]]);
+  await expect(composer(page)).toHaveCount(0);
+  expect(posts).toEqual([{refresh:false},{refresh:true}]);
+  expect(flow.writes).toEqual([['registration',{refresh:true}]]);
 });
 
-test('应用二维码图片读取失败时只重载同一个二维码，不生成新流程', async ({ page }) => {
+test('应用二维码图片读取失败时只重载同一个二维码，不生成新流程', async ({page}) => {
   const flow = await firstRunFixture(page);
-  const clean = await watchBusiness(page);
   const urls = [];
   await page.route('**/api/feishu-registration/qr/**', route => {
     urls.push(new URL(route.request().url()));
-    return urls.length === 1 ? route.fulfill({ status: 503, body: '' }) : route.fallback();
+    return urls.length === 1 ? route.fulfill({ status:503,body:'' }) : route.fallback();
   });
-  await page.goto('/');
-  await expect(page.getByRole('alert')).toContainText('二维码未能加载');
-  await page.getByRole('button', { name: '重试加载二维码', exact: true }).click();
-  const qr = page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' });
-  await expect.poll(() => qr.evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.goto('/'); await start(page);
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('二维码未能加载');
+  await button(page,'重试加载二维码').click();
+  await expect.poll(() => qr(page).evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(urls.map(u => u.pathname)).toEqual(Array(2).fill(`/api/feishu-registration/qr/${registration.flowId}`));
-  expect(flow.writes).toEqual([['registration', { refresh: false }]]);
-  await clean();
+  expect(flow.writes).toEqual([['registration',{refresh:false}]]);
 });
 
-test('自动补装缺失 CLI 后必须重新检查已绑定身份，不发起任何扫码流程', async ({ page }) => {
+test('CLI 缺失不在首页自动安装；选中操作并补装后重新核验身份', async ({page}) => {
   const flow = await firstRunFixture(page);
-  const clean = await watchBusiness(page);
-  let identityReads = 0;
-  const cli = [], arrived = Promise.withResolvers(), finish = Promise.withResolvers();
-  const missing = { status: 'missing', code: 'LARK_CLI_NOT_FOUND', autoInstallEligible: true };
-  await page.route('**/api/feishu-binding', route => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    return route.fulfill({ json: ++identityReads === 1 ? { bound: false, available: false, code: missing.code, error: '未找到飞书 CLI' } : bound });
+  const cli = [];
+  let ready = false;
+  const missing = {status:'missing',code:'LARK_CLI_NOT_FOUND',autoInstallEligible:true};
+  await page.route('**/api/feishu-binding',route => route.fulfill({json:ready ? bound : {bound:false,available:false,code:missing.code,error:'未找到飞书 CLI'}}));
+  await page.route('**/api/feishu-cli',route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:missing});
+    cli.push(route.request().postDataJSON()); ready = true;
+    return route.fulfill({json:{status:'ready',version:'1.2.3'}});
   });
-  await page.route('**/api/feishu-cli', async route => {
-    if (route.request().method() === 'GET') { cli.push('GET'); return route.fulfill({ json: missing }); }
-    cli.push(route.request().postDataJSON());
-    arrived.resolve(); await finish.promise;
-    return route.fulfill({ json: { status: 'ready', version: '1.2.3' } });
+  const inspected = page.waitForResponse(r => new URL(r.url()).pathname === '/api/feishu-binding');
+  await page.goto('/'); await inspected;
+  await expect(nav(page)).toBeVisible();
+  // A passive status check must settle without a deferred install.
+  await page.waitForLoadState('networkidle');
+  expect(cli).toEqual([]);
+  await start(page);
+  await expect(composer(page)).toBeVisible();
+  expect(cli).toEqual([{}]); expect(flow.writes).toEqual([]);
+});
+
+test('取消专题操作后，迟到的登记成功响应不串入每周追踪；成功恢复周报而非日报', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  const requests = observeRequests(page);
+  const held = Promise.withResolvers(), release = Promise.withResolvers(), sent = Promise.withResolvers();
+  let delayOldPoll = false;
+  await page.route('**/api/feishu-registration', async route => {
+    if (route.request().method() === 'GET' && delayOldPoll) {
+      delayOldPoll = false; held.resolve(); await release.promise;
+      await route.fulfill({json:{...registration,status:'completed',appId:'cli_cancelled'}}); sent.resolve(); return;
+    }
+    if (route.request().method() === 'DELETE') {
+      flow.registration = {status:'idle'};
+      return route.fulfill({json:flow.registration});
+    }
+    return route.fallback();
+  });
+  await page.goto('/'); await start(page);
+  await expect(qr(page)).toBeVisible();
+  delayOldPoll = true; await held.promise;
+  try {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(button(page,'启动专题追踪')).toBeFocused();
+    await button(nav(page),'公司追踪').click();
+    await button(page,'设置每周追踪').click();
+    await expect(qr(page)).toBeVisible();
+  } finally { release.resolve(); }
+  await sent.promise;
+  await expect(qr(page)).toBeVisible();
+  expect(requests.business).toEqual([]);
+  expect(flow.writes.every(([type]) => type === 'registration')).toBe(true);
+  flow.identity = {...flow.identity,appId:bound.appId};
+  flow.registration = {...flow.registration,status:'completed',appId:bound.appId};
+  await button(page.getByRole('dialog'),'我已授权').click();
+  const weekly = page.getByRole('dialog',{name:'设置每周追踪',exact:true});
+  await expect(weekly.getByRole('combobox',{name:'每周',exact:true})).toBeVisible();
+  await expect(composer(page)).toHaveCount(0);
+  expect(flow.writes.filter(([type]) => type !== 'registration')).toEqual([['personal',{}],['complete',{flowId:personal.flowId}]]);
+  expect(requests.business.filter(([method]) => method !== 'GET')).toEqual([]);
+});
+
+test('确认接口先报成功，身份复核仍未通过时不恢复操作；取消后不能迟到恢复', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = {...flow.identity,...personal};
+  const requests = observeRequests(page);
+  const held = Promise.withResolvers(), release = Promise.withResolvers(), sent = Promise.withResolvers();
+  let retrying = false;
+  await page.route('**/api/feishu-binding/complete',route => route.fulfill({json:bound}));
+  await page.route('**/api/feishu-binding',async route => {
+    if (!retrying) return route.fallback();
+    held.resolve(); await release.promise; await route.fulfill({json:bound}); sent.resolve();
+  });
+  await page.goto('/'); await start(page);
+  await button(page.getByRole('dialog'),'我已授权').click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  await expect(composer(page)).toHaveCount(0);
+  expect(requests.business).toEqual([]);
+  retrying = true;
+  await button(page.getByRole('dialog'),'重新检查绑定').click();
+  await held.promise;
+  try {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  } finally { release.resolve(); }
+  await sent.promise;
+  await button(nav(page),'公司追踪').click();
+  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(requests.business).toEqual([]);
+});
+
+test('从一键重试发起授权；确认期间不会写入，成功重新核对范围后只提交一次', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = {...flow.identity,...personal};
+  const calls = [], received = Promise.withResolvers(), release = Promise.withResolvers();
+  const scope = (await (await page.request.get('/api/config')).json()).topicScope;
+  await page.route(/\/api\/topics(?:\?.*)?$/,route => route.fulfill({json:{items:[],digestRetryable:calls.length === 0}}));
+  await page.route('**/api/topics/retry-failed-dailies',route => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({status:202,json:{accepted:0,rejected:[],digestRetry:'submitted'}});
+  });
+  await page.route('**/api/feishu-binding/complete',async route => {
+    received.resolve(); await release.promise; return route.fallback();
   });
   await page.goto('/');
-  await arrived.promise;
-  await clean();
-  finish.resolve();
-  await expect(nav(page)).toBeVisible();
-  expect(identityReads).toBeGreaterThanOrEqual(2);
-  expect(cli).toEqual(['GET', {}]);
-  expect(flow.writes).toEqual([]);
+  await button(page,'日报一键重试').click();
+  const confirm = button(page.getByRole('dialog'),'我已授权');
+  await confirm.dblclick(); await received.promise;
+  try {
+    await expect(confirm).toBeDisabled(); expect(calls).toEqual([]);
+  } finally {release.resolve();}
+  await expect(page.getByRole('status').filter({hasText:'汇总重试已排队'})).toBeVisible();
+  expect(calls).toEqual([{scope}]);
+  expect(flow.writes).toEqual([['complete',{flowId:personal.flowId}]]);
+});
+
+test('本地模式未绑定也直接打开公司调研向导，不会发起飞书绑定', async ({page}) => {
+  const flow = await firstRunFixture(page);
+  await page.route('**/api/config',async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),cloudOnly:false,mode:'demo'}});
+  });
+  const requests = observeRequests(page);
+  await page.goto('/?view=library');
+  const name='启动公司追踪';
+  await button(page,name).first().click();
+  const dialog = page.getByRole('dialog',{name,exact:true});
+  await expect(dialog.getByRole('checkbox',{name:'全网',exact:true})).toBeVisible();
+  expect(flow.writes).toEqual([]); expect(requests.setupWrites).toEqual([]);
 });
