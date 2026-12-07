@@ -44,7 +44,22 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.use(traceMiddleware(service.store));
   app.get('/api/feishu-cli', async (_req, res, next) => { try {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(await inspectLarkCli(service.binding?.command, { run: cliRun }));
+    res.json(await (service.binding?.inspectCLI && !cliRun ? service.binding.inspectCLI() : inspectLarkCli(service.binding?.command, { run: cliRun })));
+  } catch (error) { next(error); } });
+  async function bindingCliPreflight() {
+    const cli = service.binding?.ensureCLI ? await service.binding.ensureCLI() : await service.binding?.inspectCLI?.();
+    if (cli && cli.status !== 'ready') throw Object.assign(new ServiceError(503, cli.message), { code: cli.code });
+    return cli;
+  }
+  // Explicit binding setup only: never install from a health/status poll. The
+  // caller can now read the existing identity before choosing a QR flow.
+  app.post('/api/feishu-cli', async (req, res, next) => { try {
+    if (!req.is('application/json')) throw new ServiceError(415, '请使用 JSON 发起飞书绑定环境准备');
+    z.object({}).strict().parse(req.body);
+    requireIdleBinding(service);
+    const cli = await bindingCliPreflight();
+    if (!cli) throw new ServiceError(503, '当前连接服务不支持准备飞书 CLI');
+    requireIdleBinding(service); res.setHeader('Cache-Control', 'no-store'); res.json(cli);
   } catch (error) { next(error); } });
   const telemetryBudget = new Map();
   app.post('/api/feishu-monitor/events', (req, res, next) => { try {
@@ -343,8 +358,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.put('/api/feishu-application', async (req, res, next) => { try { requireIdleBinding(service,'切换飞书应用'); res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.configureApplication(req.body)); } catch(e) { next(e); } });
   app.get('/api/feishu-registration', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(service.binding.registration.snapshot()); });
   app.post('/api/feishu-registration', async (req, res, next) => { try { const input = z.object({ refresh: z.boolean().optional(), repairBot: z.boolean().optional() }).strict().parse(req.body ?? {}); requireIdleBinding(service);
-    const cli = await service.binding.inspectCLI?.();
-    if (cli && cli.status !== 'ready') throw Object.assign(new ServiceError(503, cli.message), { code: cli.code });
+    await bindingCliPreflight();
     // Recheck after the asynchronous probe, since another operation may have
     // begun while it was running. This cannot bypass the existing idle guard.
     requireIdleBinding(service); res.setHeader('Cache-Control', 'no-store'); res.json(service.binding.registration.start(input));

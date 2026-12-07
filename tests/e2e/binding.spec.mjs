@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { firstRunFixture, personal, bound } from '../fixtures/first-run-browser.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGQAAAABJRU5ErkJggg==', 'base64');
 const future = () => new Date(Date.now() + 600000).toISOString();
@@ -67,40 +68,23 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
   await page.screenshot({ path: 'artifacts/feishu-app-replace.png', fullPage: true });
 });
 
-test('未绑定时入口只提供绑定飞书，并生成初始绑定二维码', async ({ page }) => {
-  const registrationPosts = [];
-  await page.route('**/api/feishu-binding**', async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname.includes('/qr/')) return route.fulfill({ status: 200, contentType: 'image/png', body: png });
-    return route.fulfill({ json: { bound: false, available: true, appId: 'cli_unbound123', appName: '待绑定应用' } });
-  });
-  await page.route('**/api/feishu-registration**', async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname.includes('/qr/')) return route.fulfill({ status: 200, contentType: 'image/png', body: png });
-    if (route.request().method() === 'POST') {
-      registrationPosts.push(route.request().postDataJSON());
-      return route.fulfill({
-        json: {
-          flowId: '66666666-6666-4666-8666-666666666666',
-          status: 'awaiting_scan',
-          updatingApp: false,
-          authorizationUrl: 'https://open.feishu.cn/page/cli?user_code=unbound',
-          expiresAt: future(),
-        },
-      });
-    }
-    return route.fulfill({ json: { status: 'awaiting_scan' } });
-  });
-
+test('未绑定时首屏直接显示应用二维码，完成个人授权后才开放工作台', async ({ page }) => {
+  const flow = await firstRunFixture(page);
   await page.goto('/');
-  const entryActions = page.getByRole('main').locator('.industry-top');
-  await expect(entryActions.getByRole('button', { name: '绑定飞书', exact: true })).toBeVisible();
-  await expect(entryActions.getByRole('button', { name: '更换应用', exact: true })).toHaveCount(0);
-  await expect(entryActions.getByRole('button', { name: '重新绑定', exact: true })).toHaveCount(0);
-  await entryActions.getByRole('button', { name: '绑定飞书', exact: true }).click();
-  await expect.poll(() => registrationPosts.length).toBe(1);
-  expect(registrationPosts[0]).toEqual({ refresh: false });
-  await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
+  const gate = page.getByRole('main', { name: '飞书绑定' });
+  const nav = page.getByRole('navigation', { name: '研究空间', includeHidden: true });
+  await expect(gate.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nav).toHaveCount(0);
+  expect(flow.writes).toEqual([['registration', { refresh: false }]]);
+  flow.registration = { ...flow.registration, status: 'completed', appId: bound.appId };
+  flow.identity = { ...flow.identity, appId: bound.appId };
+  await expect(gate.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await gate.getByRole('button', { name: '我已授权', exact: true }).click();
+  await expect(nav).toBeVisible();
+  await expect(gate).toHaveCount(0);
+  expect(flow.writes).toEqual([['registration', { refresh: false }], ['personal', {}], ['complete', { flowId: personal.flowId }]]);
 });
 
 test('应用登记轮询短暂失败后，新状态到达会清除旧错误提示', async ({ page }) => {
@@ -115,7 +99,7 @@ test('应用登记轮询短暂失败后，新状态到达会清除旧错误提�
   await page.route('**/api/feishu-binding**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname.includes('/qr/')) return route.fulfill({ status: 200, contentType: 'image/png', body: png });
-    return route.fulfill({ json: { bound: false, available: true, appId: 'cli_pollretry123', appName: '重试测试应用' } });
+    return route.fulfill({ json: { ...bound, appId: 'cli_pollretry123', appName: '重试测试应用' } });
   });
   await page.route('**/api/feishu-registration**', async route => {
     const url = new URL(route.request().url());
@@ -127,7 +111,7 @@ test('应用登记轮询短暂失败后，新状态到达会清除旧错误提�
   });
 
   await page.goto('/');
-  await page.getByRole('main').locator('.industry-top').getByRole('button', { name: '绑定飞书', exact: true }).click();
+  await page.getByRole('main').locator('.industry-top').getByRole('button', { name: '更换应用', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('轮询暂时失败');
   await expect(page.getByRole('alert')).toHaveCount(0, { timeout: 5000 });
   await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
@@ -199,20 +183,35 @@ test('应用登记完成后生成个人授权二维码，手动确认后完成�
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('已有个人授权二维码可手动确认，打开弹窗不重复交换device code',async({page})=>{
- let posts=0;const active={bound:false,available:true,appId:'cli_active123',flowId:'44444444-4444-4444-8444-444444444444',authorizationUrl:'https://accounts.feishu.cn/device?code=active',expiresAt:future()};
- await page.route('**/api/feishu-binding**',route=>{if(route.request().url().includes('/qr/'))return route.fulfill({contentType:'image/png',body:png});if(route.request().method()==='POST')posts++;return route.fulfill({json:active});});
- await page.route('**/api/feishu-registration**',route=>route.fulfill({json:{status:'idle'}}));
- await page.goto('/');await page.getByRole('button',{name:'绑定飞书',exact:true}).click();await page.getByRole('button',{name:'取消',exact:true}).click();
- await expect(page.getByRole('img',{name:'绑定飞书授权二维码',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'我已授权',exact:true})).toBeVisible();expect(posts).toBe(0);
+test('已有应用直接恢复个人授权，不强制换绑或自动交换 device code', async ({ page }) => {
+  const flow = await firstRunFixture(page);
+  // status() reports the app; start({}) reuses the server's pending personal flow.
+  flow.identity = { ...flow.identity, appId: personal.appId };
+  await page.goto('/');
+  await expect(page.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '我已授权', exact: true })).toBeEnabled();
+  expect(flow.writes).toEqual([['personal', {}]]);
 });
 
-test('授权异常通过手动重新获取二维码恢复，不自动更改登录方式',async({page})=>{
- const posts=[];const active={bound:false,available:true,appId:'cli_manual123',flowId:'55555555-5555-4555-8555-555555555555',authorizationUrl:'https://accounts.feishu.cn/device?code=manual',expiresAt:future()};
- await page.route('**/api/feishu-binding**',route=>{if(route.request().url().includes('/qr/'))return route.fulfill({contentType:'image/png',body:png});if(route.request().method()==='POST'){posts.push(route.request().postDataJSON());return route.fulfill({json:active});}return route.fulfill({json:{bound:false,available:true,appId:'cli_manual123',error:'请重新授权'}});});
- await page.route('**/api/feishu-registration**',route=>route.fulfill({json:{status:'idle'}}));
- await page.goto('/');await page.getByRole('button',{name:'绑定飞书',exact:true}).click();await page.getByRole('button',{name:'取消',exact:true}).click();expect(posts).toEqual([]);
- await page.getByRole('button',{name:'重新获取个人授权二维码',exact:true}).click();await expect(page.getByRole('img',{name:'绑定飞书授权二维码',exact:true})).toBeVisible();expect(posts).toEqual([{rebind:true}]);await expect(page.getByRole('button',{name:'我已授权',exact:true})).toBeVisible();
+test('个人授权二维码生成失败后可重试，失败时不进入工作台', async ({ page }) => {
+  const flow = await firstRunFixture(page);
+  flow.identity = { ...flow.identity, appId: personal.appId };
+  const starts = [];
+  await page.route('**/api/feishu-binding', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    starts.push(route.request().postDataJSON());
+    return starts.length === 1
+      ? route.fulfill({ status: 503, json: { error: '无法发起飞书绑定，请检查网络后重试' } })
+      : route.fulfill({ json: personal });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('无法发起飞书绑定');
+  await expect(page.getByRole('navigation', { name: '研究空间' })).toHaveCount(0);
+  await page.getByRole('button', { name: /重试|重新获取个人授权二维码/ }).click();
+  await expect(page.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(starts).toHaveLength(2);
+  expect(flow.writes).toEqual([]);
 });
 
 test('保存失败保留错误，用户重新获取应用二维码后产生新流程',async({page})=>{

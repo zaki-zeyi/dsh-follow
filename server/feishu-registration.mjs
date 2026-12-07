@@ -43,9 +43,14 @@ export class FeishuRegistration {
         onQRCodeReady: info => {
           if (this.flow !== f || f.controller.signal.aborted) return;
           if (!registrationUrl(info.url) || !Number.isFinite(info.expireIn) || info.expireIn <= 0) throw new Error('invalid verification response');
-          f.url = info.url; f.expires = Date.now() + Math.min(info.expireIn, 600) * 1000; f.status = 'awaiting_scan';
-          recordTrace(this.binding.store,'feishu.registration.waiting',{phase:'app_registration',status:'waiting',flowId:f.id});
-          qrWork = this.binding.run(['auth', 'qrcode', f.url, '--output', './qrcode.png'], { cwd: f.directory });
+          f.url = info.url; f.expires = Date.now() + Math.min(info.expireIn, 600) * 1000;
+          // The first screen renders the image as soon as awaiting_scan is visible.
+          // Do not publish that state while the CLI is still writing the PNG.
+          qrWork = this.binding.run(['auth', 'qrcode', f.url, '--output', './qrcode.png'], { cwd: f.directory }).then(() => {
+            if (this.flow !== f || f.controller.signal.aborted || f.status !== 'initializing') return;
+            f.status = 'awaiting_scan';
+            recordTrace(this.binding.store,'feishu.registration.waiting',{phase:'app_registration',status:'waiting',flowId:f.id});
+          });
           // Observe immediately, even when registration continues polling for several minutes.
           qrWork.catch(() => { if (this.flow === f && active(f)) {
             f.status = 'failed'; f.failureCode = 'LARK_QRCODE_GENERATION_FAILED';
