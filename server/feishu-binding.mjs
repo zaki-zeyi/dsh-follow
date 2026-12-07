@@ -3,9 +3,9 @@ import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError } from './feishu-monitor.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
 import { runLark } from './lark-cli.mjs';
-import { inspectLarkCli } from './lark-setup.mjs';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
+import { inspectLarkCli, createBindingCliPreflight } from './lark-setup.mjs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
@@ -15,11 +15,11 @@ export const requiredScopes = ['auth:user.id:read', 'contact:user.basic_profile:
 export const optionalScopes = ['space:document:retrieve','space:document:delete'];
 export const requiredTenantScopes = ['im:message:send_as_bot'];
 export class FeishuBinding {
-  constructor({ command, run, store, registerApp } = {}) {
+  constructor({ command, run, store, registerApp, inspectCLI, installCLI } = {}) {
     this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes; this.registration = new FeishuRegistration(this, registerApp);
-    const local = resolve(homedir(), '.local/bin/lark-cli');
-    this.command = command ?? (existsSync(local) ? local : 'lark-cli');
-    if (!run) this.inspectCLI = () => inspectLarkCli(this.command);
+    this.command = command ?? 'lark-cli'; // Resolve the user bin at launch time, including after install.
+    this.inspectCLI = inspectCLI ?? (!run ? () => inspectLarkCli(this.command) : undefined);
+    if (this.inspectCLI) this.ensureCLI = createBindingCliPreflight(this.command, this.inspectCLI, installCLI);
     this.run = run ?? (async (args, options = {}) => (await runLark(this.command, args, { timeout: 15000, maxBuffer: 128 * 1024, ...options })).stdout);
     installFeishuMonitor(this);
   }
@@ -51,9 +51,18 @@ export class FeishuBinding {
   async status(application = this.applicationSnapshot()) {
     try {
       const result = await this.json(['auth', 'status', '--json', '--verify'], application);
-      if (application?.mode === 'custom' && result.appId !== application.appId) return { bound: false, available: true, error: 'Lark CLI 返回的应用与所选应用不一致，请重新配置，未使用默认应用代替' };
+      if (result?.ok === false || !result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) throw new Error('invalid auth status');
+      if (application?.mode === 'custom' && result.appId !== application.appId) {
+        if (!result.appId) throw new Error('invalid application identity');
+        return { bound: false, available: true, code: 'APP_MISMATCH_OR_MISSING', appId: application.appId, error: 'Lark CLI 返回的应用与所选应用不一致，请重新配置，未使用默认应用代替' };
+      }
       const metadata = { ...(result.appId ? { appId: result.appId } : {}), ...(result.identities?.bot?.appName ? { appName: String(result.identities.bot.appName).slice(0, 100) } : {}) };
       const user = result.identities?.user, scopes = new Set((user?.scope ?? '').split(/[ ,]+/));
+      // auth status exits 0 for a failed network verification or local token
+      // store read. Neither is evidence that this user needs a fresh QR.
+      if (['verify_failed', 'error'].includes(user?.status) || (result.identity === 'user' && !user?.status && result.verifyError)) {
+        return { ...metadata, bound: false, available: false, code: 'FEISHU_USER_CHECK_FAILED', error: '暂时无法核实飞书个人授权；请检查网络和本机凭据存储后重新检查，未更改绑定' };
+      }
       const authenticated = user?.available === true && user?.verified === true;
       const missingScopes = requiredScopes.filter(s => !optionalScopes.includes(s) && !scopes.has(s));
       const accountMismatch = authenticated && application.ownerOpenId && user.openId !== application.ownerOpenId;
@@ -61,6 +70,15 @@ export class FeishuBinding {
       const bound = authenticated && missingScopes.length === 0;
       return { ...metadata, bound, authenticated, importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
     } catch (error) {
+      // A pristine official CLI exits 3 with this structured config error. It
+      // needs application registration, not CLI repair or a profile fallback.
+      if (error.code === 3) {
+        let response; try { response = JSON.parse(error.stderr?.trim() || error.stdout); } catch {}
+        if (response?.ok === false && response.error?.type === 'config' && response.error?.subtype === 'not_configured') {
+          if (application?.mode === 'default' && !application.profile && !application.appId && !application.ownerOpenId) return { bound: false, available: true, error: '尚未配置飞书应用，请开始扫码绑定' };
+          if (application?.mode === 'custom' && application.appId) return { bound: false, available: true, code: 'APP_MISMATCH_OR_MISSING', appId: application.appId, error: '未找到所选应用的本机配置；原应用未更换，请确认后重新配置' };
+        }
+      }
       const code = error.code === 'ENOENT' ? 'LARK_CLI_NOT_FOUND' : classifyFeishuError(error);
       return { bound: false, available: false, code, error: code === 'LARK_CLI_NOT_FOUND' ? '未找到飞书 CLI，请先检查飞书环境并安装或修复 CLI' : '无法检查飞书授权，请查看连接日志后重试；不要将此错误直接当作未安装 CLI' };
     }
@@ -84,8 +102,11 @@ export class FeishuBinding {
     this.starting = this.startOnce(rebind).finally(() => { this.starting = null; }); return this.starting;
   }
   async startOnce(rebind = false) {
+    if (this.ensureCLI) await this.ensureCLI();
     const application = this.applicationSnapshot();
     const state = await this.status(application); if (state.bound && !rebind) return state;
+    if (!state.available) throw Object.assign(new ServiceError(503, state.error), { code: state.code });
+    if (state.code === 'APP_MISMATCH_OR_MISSING') throw new ServiceError(409, state.error);
     if (!rebind && this.flow && this.flow.expires > Date.now()) return this.publicFlow();
     this.clear();
     try {
