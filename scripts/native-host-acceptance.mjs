@@ -194,21 +194,21 @@ try {
     let blockStartup = true; await page.route('**/industry-research/status', route => blockStartup ? new Promise(() => {}) : route.continue());
     await page.goto(launchURL);
     const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true }); try { await preview.waitFor({ state: 'visible', timeout: 5000 }); await preview.click(); } catch {}
-    await page.getByRole('button', { name: '信息追踪平台', exact: true }).click({ timeout: 25000 });
-    await page.getByRole('alert').filter({ hasText: '连接宿主超时' }).waitFor({ timeout: 12000 }); blockStartup = false; await page.getByRole('button', { name: '重新连接信息追踪平台', exact: true }).click();
-    const workbench = page.frameLocator('iframe[title="信息追踪平台"]');
+    await page.getByRole('button', { name: '资讯追踪平台', exact: true }).click({ timeout: 25000 });
+    await page.getByRole('alert').filter({ hasText: '连接宿主超时' }).waitFor({ timeout: 12000 }); blockStartup = false; await page.getByRole('button', { name: '重新连接资讯追踪平台', exact: true }).click();
+    const workbench = page.frameLocator('iframe[title="资讯追踪平台"]');
     await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
     const card = workbench.locator('#task-card-' + task.id);
     await card.getByRole('button', { name: /继续会话/ }).click();
-    await page.getByRole('region', { name: '信息追踪平台原生对话', exact: true }).waitFor();
+    await page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true }).waitFor();
     await page.locator('[contenteditable="true"]').last().waitFor();
     assert.equal(await page.getByRole('button', { name: '调研报告', exact: true }).count(), 0);
     await page.getByRole('link', { name: '打开飞书报告', exact: true }).waitFor();
     await page.locator('[contenteditable="true"]').last().fill('针对这份报告补充解释，不重新调研。');
     await page.locator('[contenteditable="true"]').last().press('Enter'); await until(() => followUpObserved);
     mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({ path: resolve(root, 'artifacts/embedded-native-chat.png'), fullPage: true });
-    await page.getByRole('region', { name: '信息追踪平台原生对话', exact: true }).getByRole('button', { name: '返回', exact: true }).click();
+    await page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true }).getByRole('button', { name: '返回', exact: true }).click();
     await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click(); await card.waitFor(); await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click(); await workbench.getByRole('link', { name: '后摩智能' }).waitFor();
     const after = (await (await fetch(`${status.url}/api/tasks/${task.id}`)).json()).task;

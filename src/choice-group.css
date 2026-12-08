@@ -3,7 +3,7 @@
 .industry-removable-choice > button {
   position: absolute; inset-inline-end: 4px; inset-block-start: 50%; transform: translateY(-50%);
   display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent; color: #53665a; line-height: 1;
+  border: 0; border-radius: 4px; background: transparent; color: var(--tracking-muted); line-height: 1;
 }
-.industry-removable-choice > button:hover:not(:disabled) { background: #e5ebe5; color: #243b31; }
-.industry-choices-empty { color: #576b5f; font-size: 12px; }
+.industry-removable-choice > button:hover:not(:disabled) { background: var(--tracking-selected); color: var(--tracking-ink); }
+.industry-choices-empty { color: var(--tracking-muted); font-size: 12px; }

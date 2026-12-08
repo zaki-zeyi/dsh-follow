@@ -3,7 +3,7 @@ const client = {
   id: 'dsh-industry-research',
   factory: (require) => {
     const React = require('react'), h = React.createElement;
-    const productName = '信息追踪平台';
+    const productName = '资讯追踪平台';
     const updateSlot = 'industry-research.registry-update';
     let hostContext, lastTask = '';
 

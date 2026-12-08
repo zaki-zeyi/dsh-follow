@@ -35,14 +35,14 @@ test('嵌入宿主时只读工作台版本，不请求任何插件更新接口',
         if (event.data?.type?.includes('update')) window.updateMessages.push(event.data.type);
       });
     </script>
-    <iframe title="信息追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=settings"></iframe>`));
+    <iframe title="资讯追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}&amp;view=settings"></iframe>`));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const host = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
   page.on('request', request => { if (/\/(?:api\/plugin-update|industry-research\/(?:official-update|update))\b/.test(request.url())) calls.push(request.url()); });
   try {
     await page.goto(host);
-    const frame = page.frameLocator('iframe[title="信息追踪平台"]');
+    const frame = page.frameLocator('iframe[title="资讯追踪平台"]');
     await expectVersionOnly(frame, version);
     expect(calls).toEqual([]);
     expect(await page.evaluate(() => window.updateMessages)).toEqual([]);

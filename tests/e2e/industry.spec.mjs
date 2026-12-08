@@ -12,7 +12,7 @@ test('PRD 7940 工作台导航与页面副标题', async ({page}) => {
   for (const [pageName, subtitle] of [
     [/^友商分析(?: \d+)?$/, '定制比较方式，对比公司差距'],
     [/^其他资料$/, '导入现有报告、录音、会议纪要、智能聚合到【全量信息】'],
-    [/^专题追踪$/, '定制专题要求，每日追踪信息。'],
+    [/^主题追踪$/, '定制主题要求，每日追踪信息。'],
   ]) {
     await page.getByRole('navigation', {name:'研究空间'}).getByRole('button', {name:pageName}).click();
     await expect(heading).toContainText(subtitle);

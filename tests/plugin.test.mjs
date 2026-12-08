@@ -108,7 +108,7 @@ test('DSH 直接启动已安装版本，忽略旧更新槽位并保留数据库�
     finally { persisted.close(); }
   });
 });
-test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会话标识', () => {
+test('PRD6533 宿主侧栏显示资讯追踪平台，保留模块、面板和会话标识', () => {
   let loaded;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
   assert.equal(loaded.id, 'dsh-industry-research');
@@ -118,7 +118,7 @@ test('PRD6533 宿主侧栏显示信息追踪平台，保留模块、面板和会
   const sidebar = rows.find(r => r.options.name === 'sidebar.panellist').options;
   assert.equal(panel.key, 'dsh-industry-research');
   assert.equal(sidebar.id, panel.key);
-  assert.equal(sidebar.label, '信息追踪平台');
+  assert.equal(sidebar.label, '资讯追踪平台');
   assert.equal(panel.children['industry-research.session'].kind, 'single');
   assert.equal(panel.children['industry-research.session'].scope, 'session');
   assert.equal(panel.children['industry-research.registry-update'].kind, 'single');
@@ -151,8 +151,8 @@ test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更�
 test('DSH 用本地化展示名，不更换插件包名和标识', async () => {
   const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-industry-research/' + name)), 'utf8'));
   assert.equal(packageFile('package.json').name, 'dsh-industry-research');
-  assert.equal(packageFile('locale/zh.json').meta.title, '信息追踪平台');
-  assert.equal(packageFile('locale/en.json').meta.title, 'Information tracking platform');
+  assert.equal(packageFile('locale/zh.json').meta.title, '资讯追踪平台');
+  assert.equal(packageFile('locale/en.json').meta.title, 'News tracking platform');
 });
 
 test('无端口配置安装后自动启动，不依赖开发项目目录或固定端口', async t => {
@@ -192,10 +192,10 @@ test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释
   await f.send(data); assert.equal(f.retained.length, 1); assert.equal(f.retained[0].id, 'host-native-session');
   const tree = f.render(), iframe = workbenchFrame(tree), conversation = tree.children.find(child => child?.type === 'section');
   assert.equal(iframe.props.style.display, 'none');
-  assert.equal(iframe.props.title, '信息追踪平台');
-  assert.equal(conversation.props['aria-label'], '信息追踪平台原生对话');
+  assert.equal(iframe.props.title, '资讯追踪平台');
+  assert.equal(conversation.props['aria-label'], '资讯追踪平台原生对话');
   const breadcrumb = conversation.children[0].children[0];
-  assert.equal(breadcrumb.children.find(child => child?.type === 'strong')?.children[0], '信息追踪平台');
+  assert.equal(breadcrumb.children.find(child => child?.type === 'strong')?.children[0], '资讯追踪平台');
   const buttons = []; const visit = node => { if (!node || typeof node !== 'object') return; if (node.type === 'button') buttons.push(node); for (const child of node.children ?? []) visit(child); }; visit(tree);
   buttons.find(x => x.children[0] === '调研报告').props.onClick();
   assert.equal(f.released.length, 1); assert.equal(workbenchFrame(f.render()).props.style.display, 'block'); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report');

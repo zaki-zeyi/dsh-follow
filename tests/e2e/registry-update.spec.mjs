@@ -14,7 +14,7 @@ test('only the DSH parent can set the badge, and its click requests this version
         if (event.data?.type === 'industry-research:open-update-details') window.opens.push([event.data, navigator.userActivation.isActive]);
       });
     </script>
-    <iframe title="信息追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}"></iframe>`));
+    <iframe title="资讯追踪平台" style="width:100%;height:850px" src="${workbench}/?embed=dsh&amp;hostOrigin=${host}"></iframe>`));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const host = `http://127.0.0.1:${server.address().port}`;
   try {

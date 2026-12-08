@@ -28,9 +28,9 @@ function NativeConversation({ task }) {
   const [status, setStatus] = useState(''), sent = useRef(null);
   const embedded = new URLSearchParams(location.search).get('embed') === 'dsh' && window.parent !== window;
   const open = () => {
-    if (!embedded) { setStatus('请在 DeepSeek Harness 的“信息追踪平台”页签打开此原生会话。'); return; }
+    if (!embedded) { setStatus('请在 DeepSeek Harness 的“资讯追踪平台”页签打开此原生会话。'); return; }
     const requestId = crypto.randomUUID(); sent.current = requestId; setStatus('正在连接原生会话…');
-    const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (!origin) { setStatus('无法确认宿主来源，请从 DSH 重新打开信息追踪平台。'); return; }
+    const origin = hostOrigin(document.referrer, new URLSearchParams(location.search).get('hostOrigin')); if (!origin) { setStatus('无法确认宿主来源，请从 DSH 重新打开资讯追踪平台。'); return; }
     window.parent.postMessage({ type: 'industry-research:embed-session', taskId: task.id, requestId }, origin);
   };
   useEffect(() => {

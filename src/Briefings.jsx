@@ -93,7 +93,7 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
       <button className="secondary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
-      {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>重试任务</button>}
+      {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>重试</button>}
     </div>
   </article>;
 }
