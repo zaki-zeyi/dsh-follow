@@ -3,9 +3,11 @@
 # 全网资讯追踪平台 
 **一句话定义主题，每日追踪全网动态。微信飞书自动提醒，结构化聚合主题情报库和公司情报库。**
 
-<img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
+## 安装和更新
 
-扫码加入QQ群聊，反馈问题，交流建议和使用心得。
+- **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
+- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
+- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
 
 ## 最新版本 · v0.13.70
 
@@ -13,11 +15,10 @@
 
 [完整发布说明](docs/release-0.13.70.md)
 
-## 安装和更新
 
-- **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
-- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
-- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
+<img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
+
+扫码加入QQ群聊，反馈问题，交流建议和使用心得。
 
 ## 项目 PRD 链接
 
