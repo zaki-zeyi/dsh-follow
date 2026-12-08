@@ -4,11 +4,10 @@ import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 test('工作台侧栏标语与页面副标题', async ({page}) => {
   await page.goto('/?view=library');
-  const tagline = page.locator('.industry-side-tagline');
+  const tagline = page.locator('.industry-side-bottom .industry-side-tagline');
   await expect(tagline).toBeVisible();
   await expect(tagline).toHaveText('你关注的，才是重要的！');
   await expect(tagline).toHaveCSS('font-size', '14px');
-  await expect(page.locator('.industry-star-link + .industry-side-tagline')).toBeVisible();
   const heading = page.locator('.industry-heading');
   await expect(heading).toContainText('追踪公司最新信息，自动聚合总库，长期沉淀信息库。');
   for (const [pageName, subtitle] of [
@@ -26,7 +25,8 @@ test('侧栏 Star 链接只打开 GitHub 仓库并保留工作台', async ({page
   await context.route(repository, route => route.fulfill({contentType:'text/plain', body:'Repository fixture'}));
   await page.goto('/?view=library');
   const workbenchUrl = page.url();
-  const star = page.locator('.industry-side-bottom').getByRole('link', {name:'🌟点个Star支持一下'});
+  const star = page.getByRole('link', {name:'🌟点个Star支持一下'});
+  await expect(page.locator('.industry-brand + .industry-star-link')).toBeVisible();
   await expect(star).toHaveAttribute('href', repository);
   await expect(star).toHaveAttribute('rel', 'noopener noreferrer');
   await star.focus();

@@ -271,6 +271,9 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}><span>研</span>资讯追踪平台</a>
       <RegistryUpdateNotice/>
+      <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-follow" target="_blank" rel="noopener noreferrer" aria-label="🌟点个Star支持一下">
+        <span aria-hidden="true">🌟</span><span className="industry-star-label">点个Star支持一下</span>
+      </a>
       <div className="side-caption" id="industry-nav-label">研究空间</div>
       <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
         <ul role="list">
@@ -288,7 +291,6 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         </ul>
       </nav>
       <div className="industry-side-bottom">
-        <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-follow" target="_blank" rel="noopener noreferrer">🌟点个Star支持一下</a>
         <p className="industry-side-tagline">你关注的，才是重要的！</p>
         <small>DSH · News Tracking</small>
       </div>

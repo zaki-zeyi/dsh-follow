@@ -23,7 +23,9 @@ test('only the DSH parent can set the badge, and its click requests this version
     const badge = frame.getByRole('button', { name: '有新版本 v0.13.62，查看插件详情' });
     const brandThenBadge = frame.locator('.industry-sidebar > .industry-brand + .industry-registry-notice');
     await expect(brandThenBadge.getByText('有新版本 v0.13.62')).toBeVisible();
-    await expect(brandThenBadge.locator('.industry-registry-dot')).toBeVisible();
+    await expect(brandThenBadge.locator('button > .industry-registry-dot:first-child')).toBeVisible();
+    await expect(brandThenBadge.locator('button > .industry-registry-arrow:last-child')).toBeVisible();
+    await expect(frame.locator('.industry-registry-notice + .industry-star-link')).toBeVisible();
     await badge.focus();
     await badge.press('Enter');
     await expect.poll(() => page.evaluate(() => window.opens)).toEqual([[{ type: 'industry-research:open-update-details', version: '0.13.62' }, true]]);
