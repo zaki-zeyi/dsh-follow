@@ -89,7 +89,7 @@ test('启动主题追踪才弹出二维码，应用登记完成仍须个人授�
   expect(flow.writes).toEqual([['registration', { refresh: false }], ['personal', {}], ['complete', { flowId: personal.flowId }]]);
 });
 
-test('取消重新绑定且身份未变时，保留原公司页和查询条件', async ({page}) => {
+for (const changed of [false,true]) test(`取消重新绑定后可浏览工作台，${changed ? '更换账号丢弃' : '同一账号恢复'}查询条件`, async ({page}) => {
   const flow = await firstRunFixture(page);
   flow.identity = {...bound, openId:'ou_unchanged'};
   await page.goto('/?view=library');
@@ -100,11 +100,23 @@ test('取消重新绑定且身份未变时，保留原公司页和查询条件',
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('img',{name:'飞书账号登录与应用绑定二维码'})).toBeVisible();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/api/feishu-binding', async route => {
+    held.resolve(); await release.promise; await route.fallback();
+  });
   await dialog.getByRole('button',{name:'关闭飞书绑定',exact:true}).click();
-  await expect(dialog).toHaveCount(0);
+  await held.promise;
+  try {
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('navigation',{name:'研究空间'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'绑定飞书后可查看公司档案'})).toBeVisible();
+    await expect(query).toHaveValue('');
+    await expect(page.getByText('已绑定：测试账号',{exact:true})).toHaveCount(0);
+    if (changed) flow.identity = {...bound, openId:'ou_other', userName:'另一账号'};
+  } finally { release.resolve(); }
+  await expect(page.getByText(`已绑定：${flow.identity.userName}`,{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
-  await expect(query).toHaveValue('保留查询');
-  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+  await expect(query).toHaveValue(changed ? '' : '保留查询');
 });
 
 test('应用登记轮询短暂失败后，新状态到达会清除旧错误提示', async ({ page }) => {

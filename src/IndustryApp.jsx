@@ -44,7 +44,7 @@ function initialView() {
   // Old hash-only task links still return to the library when closed.
   return taskIdPattern.test(taskIdFromHash()) ? 'library' : 'topic';
 }
-export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabChange, initialIntent, restricted, cacheSession, requireFeishu:guard, startupError, notice, onCheck, BindingModal, RootModal, Conversation }) {
+export function IndustryApp({ initialConfig, initialBinding, initialTab, restoredView, onTabChange, initialIntent, restricted, cacheSession, requireFeishu:guard, startupError, notice, onCheck, BindingModal, RootModal, Conversation }) {
   const [config, setConfig] = useState(initialConfig), [binding, setBinding] = useState(initialBinding), [tab, selectTab] = useState(() => ['history-daily','history-weekly'].includes(initialIntent) ? initialIntent.slice(8) : initialTab ?? initialView());
   const [manualSuspended, setManualSuspended] = useState(false);
   const dataPaused = restricted || manualSuspended;
@@ -57,10 +57,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
   }
   function endManagement() {
     setNotificationTarget(null); setModal('');
-    if (config.cloudOnly) {
-      setManualSuspended(true);
-      void onCheck({ retain:!manualSuspended }).then(unchanged => { if (unchanged) setManualSuspended(false); });
-    }
+    if (config.cloudOnly) void onCheck({ previousView:manualSuspended ? null : { tab, query, filter } });
     else { void refreshBinding(); void load(); }
   }
   const setTab = next => { selectTab(next); onTabChange(next); };
@@ -83,7 +80,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
     }
     return companies;
   }
-  const [companies, setCompanies] = useState([]), [tasks, setTasks] = useState([]), [cursor, setCursor] = useState(null), [query, setQuery] = useState('');
+  const [companies, setCompanies] = useState([]), [tasks, setTasks] = useState([]), [cursor, setCursor] = useState(null), [query, setQuery] = useState(restoredView?.query ?? '');
   const [reports, setReports] = useState([]), [analysisTasks, setAnalysisTasks] = useState([]), [reportsSyncedAt, setReportsSyncedAt] = useState(null);
   const [loading, setLoading] = useState(!restricted), [error, setError] = useState(''), [modal, setModal] = useState(() => ['research','internal-research','root'].includes(initialIntent) ? initialIntent : ['daily','weekly'].includes(initialIntent) ? 'schedule' : ''), [selected, setSelected] = useState(null);
   const resumeAnalysis = useRef(initialIntent === 'analysis');
@@ -123,7 +120,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
     setNotificationRevision(v=>v+1); setNotificationTarget(null); setModal('');
     if (manualSuspended) void onCheck();
   }
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(restoredView?.filter ?? 'all');
   const [refreshing, setRefreshing] = useState(false), [syncError, setSyncError] = useState(''), [syncNotice, setSyncNotice] = useState(''), [reportSyncError, setReportSyncError] = useState(''), [syncedAt, setSyncedAt] = useState(null);
   const syncLock = useRef(false), libraryRevision = useRef(0), hasLibraryResult = useRef(false);
   const reportSyncLock = useRef(false), reportRevision = useRef(0), hasReportResult = useRef(false), taskLock = useRef(false);
@@ -270,7 +267,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
   const primaryLabel = tab === 'analysis' ? '新建友商分析' : START_COMPANY_TRACKING;
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
-    {manualSuspended ? <main className="industry-main"><p className="industry-preview-note" role="status">正在确认飞书账号，确认前暂不显示工作台资料。</p></main> : <><aside className="industry-sidebar">
+    {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}><span>研</span>资讯追踪平台</a>
       <RegistryUpdateNotice/>
       <div className="side-caption" id="industry-nav-label">研究空间</div>
