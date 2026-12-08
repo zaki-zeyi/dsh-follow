@@ -43,6 +43,26 @@ test('source changes without a new version fail the required check', t => {
   f.summary('1.0.1'); const sha = f.commit();
   assert.deepEqual(f.run(), { needed: true, version: '1.0.1', sha });
 });
+test('README release section may follow install and features without borrowing their bullets', t => {
+  const f = fixture(t);
+  f.version('1.0.1');
+  f.write('docs/release-1.0.1.md', '# New behavior');
+  const prefix = '# Test project\n\n## 安装和更新\n\n- Install guide\n\n## 功能列表\n\n- Feature\n\n';
+  const history = '\n## 历史版本\n\n- Old behavior\n';
+  const heading = '## 最新版本 · v1.0.1\n\n';
+  for (const [section, error] of [
+    [heading, /release highlight/],
+    ['# 最新版本 · v1.0.1\n\n- New behavior\n', /release section/],
+    [heading + '- New behavior\n\n## 最新版本 · v1.0.0\n\n- Another version\n', /release section/],
+  ]) {
+    f.write('README.md', prefix + section + history); f.commit();
+    assert.throws(() => f.run(), error);
+  }
+  f.write('README.md', (prefix + heading + '- New behavior\n' + history).replaceAll('\n', '\r\n'));
+  const sha = f.commit();
+  assert.deepEqual(f.run(), { needed: true, version: '1.0.1', sha });
+});
+
 test('duplicate release and index-only changes do not publish again', t => {
   const f = fixture(t);
   assert.equal(f.run().needed, false);
