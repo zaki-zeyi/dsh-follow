@@ -1,10 +1,18 @@
 import { saveHostSchedule, removeHostSchedule, scheduleFailure } from './host-schedule.mjs';
 import { z } from 'zod';
-import { topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleDate, topicScheduleRequestKey, topicStoragePlacement, topicDocumentKey, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER } from './topics.mjs';
+import { ServiceError } from './service-error.mjs';
+import { topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleDate, topicScheduleRequestKey, topicStoragePlacement, topicDocumentKey, topicDailyDocumentKey, topicDeletionState, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER } from './topics.mjs';
 import { withTopicTotalMerge } from './topic-defaults.mjs';
 import { previousScheduleRun, scheduleTiming } from './briefings.mjs';
 import { topicMinuteWindow, topicRangeError, topicTimePattern, wholeDayTopicRange } from './topic-window.mjs';
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
+const catchUpInterval = 60_000;
+const hostTriggerGrace = 120_000;
+const failureRetryDelay = 5 * 60_000;
+const failureSetting = scope => 'topic-daily-dispatch:' + scope;
+const pendingError = '未确认启动日报，请重试本期。';
+const dispatchError = error => error instanceof ServiceError && error.status < 500
+  ? error.message : '未能启动专题日报，请稍后重试。';
 const autoDailyKey = task => 'topic-auto-daily:' + task.id;
 const timeInput = z.string().regex(topicTimePattern, '时间格式应为 HH:mm');
 const daysAgoInput = z.number().int().nonnegative();
@@ -102,7 +110,7 @@ export class TopicSchedules {
     const persist=()=>this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:plan});
     if(v.enabled){
       const endpoint=this.service.briefingSchedules.endpointFile;
-      const prompt=`使用 Node.js 读取 ${JSON.stringify(endpoint)} 的 url，向该 url 加 /api/topics/trigger/${id} 发起 POST，Content-Type application/json，body ${JSON.stringify({scope})}。不要自行调研，平台会创建独立会话并通知用户。`;
+      const prompt=`使用 Node.js 读取 ${JSON.stringify(endpoint)} 的 url，向该 url 加 /api/topics/trigger/${id} 发起 POST，Content-Type application/json，body ${JSON.stringify({scope})}。若提醒中含 occurrence_at，将该时间原样加为 body 的 scheduledFor。请求超时设为 30 秒，只发送一次。无论成功、超时或返回错误，简述结果并立即结束本轮。不要自行调研，不要修复环境、重复请求或询问用户。`;
       const schedule = this.schedule;
       if (newOnly) this.#assertScope(scope);
       try {
@@ -118,15 +126,95 @@ export class TopicSchedules {
     if(!v.enabled&&old.record){try{await removeHostSchedule(this.schedule,sessionId,old.record.id);}catch(error){throw scheduleFailure(error);}}
     plan.enabled=v.enabled;plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();persist();return this.get(id);
   }
-  async trigger(id,{scope=this.scope(),scheduledFor=Date.now()}={}){
-    if(scope!==this.scope())throw Object.assign(new Error('专题日报绑定的账号或目录已切换'),{status:409});
+  #dispatching = new Map();
+  #failures(scope) { return this.service.store.setting(failureSetting(scope)) ?? {}; }
+  #changeFailure(scope, key, failure) {
+    const saved = this.#failures(scope);
+    if (failure) saved[key] = failure;
+    else if (saved[key]) delete saved[key];
+    else return;
+    this.service.store.saveSetting(failureSetting(scope), saved);
+  }
+  #input(plan, scheduledFor) {
+    return topicTask({...plan.research,topicId:plan.topicId},scheduledFor,plan.range,plan.storage);
+  }
+  #missing(key, failure) {
+    const {topicId} = failure.input.topic;
+    const root = this.service.feishuSettings(), app = this.service.binding?.applicationSnapshot?.();
+    return !this.service.store.request(key) && !this.#dispatching.has(key) &&
+      !topicDeletionState(this.service.store, root, app, topicId) &&
+      !this.service.store.setting(topicDailyDocumentKey({...failure.input,feishuRoot:root,feishuApp:app}))?.url;
+  }
+  failures(scope = this.scope(), now = Date.now()) {
+    if (scope !== this.scope()) return [];
+    const plans = this.all();
+    const candidates = {...this.#failures(scope)};
+    // Before dispatch failures were persisted, the digest recorded the topics
+    // whose callbacks reached the workbench. Recover those known missed dates.
+    for (const [date, day] of Object.entries(this.service.topicDigest?.days?.(scope) ?? {})) {
+      for (const id of day.triggered ?? []) {
+        const plan = plans[scope+':'+id];
+        if (!plan?.enabled) continue;
+        const scheduledFor = Date.parse(date + 'T' + plan.time + ':00+08:00');
+        if (!Number.isFinite(scheduledFor) || scheduledFor + hostTriggerGrace > now ||
+          Date.parse(plan.activatedAt) > scheduledFor) continue;
+        const key = topicScheduleRequestKey(scope,id,date);
+        if (!candidates[key] && !this.service.store.request(key)) {
+          candidates[key] = {scheduledFor, input:this.#input(this.get(id),scheduledFor), error:pendingError};
+        }
+      }
+    }
+    return Object.entries(candidates).filter(([key, failure]) =>
+      plans[scope+':'+failure.input.topic.topicId]?.enabled && this.#missing(key,failure))
+      .map(([, {scheduledFor,input,error}]) => ({
+        topicId:input.topic.topicId, title:input.topic.question, scheduledFor:new Date(scheduledFor).toISOString(),
+        date:topicScheduleDate(new Date(scheduledFor)), window:input.topic.window.display, error,
+      })).sort((a,b) => b.scheduledFor.localeCompare(a.scheduledFor));
+  }
+  async retryFailure(scope, id, date) {
+    this.#assertScope(scope);
+    const failure = this.failures(scope).find(item => item.topicId === id && item.date === date);
+    if (!failure) return null;
+    return this.trigger(id,{scope,scheduledFor:Date.parse(failure.scheduledFor)});
+  }
+  async trigger(id, {scope=this.scope(), scheduledFor} = {}) {
+    if (scope !== this.scope()) throw new ServiceError(409, '专题日报绑定的账号或目录已切换');
+    if (this.service.closed) throw new ServiceError(503, '工作台正在停止，请稍后重试');
     assertTopicAvailable(this.service,{topicId:id});
-    const p=this.get(id);if(!p.enabled)throw Object.assign(new Error('专题日报未启用'),{status:409});
-    const date=new Date(scheduledFor),day=topicScheduleDate(date),key=topicScheduleRequestKey(scope,id,day);
+    const plan = this.get(id);
+    if (!plan.enabled) throw new ServiceError(409, '专题日报未启用');
+    scheduledFor = new Date(scheduledFor ?? Date.now()).getTime();
+    const date = new Date(scheduledFor), day = topicScheduleDate(date);
+    const key = topicScheduleRequestKey(scope,id,day);
+    const prior = this.service.store.request(key);
+    if (prior) return this.service.require(prior.task_id);
+    const pending = this.#dispatching.get(key);
+    if (pending) return pending;
+
+    const failure = this.#failures(scope)[key];
+    scheduledFor = failure?.scheduledFor ?? scheduledFor;
+    const input = failure?.input ?? this.#input(plan,scheduledFor);
     this.service.topicDigest?.expect(scope,day,id);
-    const old=this.service.store.request(key);if(old)return this.service.require(old.task_id);
-    const input=topicTask({...p.research,topicId:id},date,p.range,p.storage);
-    return this.service.createAuthorized(input,key,{scheduled:{kind:'topic',scheduledFor:date.toISOString()}});
+    const job = this.#dispatch(scope,key,scheduledFor,input).finally(() => this.#dispatching.delete(key));
+    this.#dispatching.set(key,job);
+    return job;
+  }
+  async #dispatch(scope, key, scheduledFor, input) {
+    try {
+      const task = await this.service.createAuthorized(input,key,{
+        scheduled:{kind:'topic',scheduledFor:new Date(scheduledFor).toISOString()},topicScheduleScope:scope,
+      });
+      this.#changeFailure(scope,key,null);
+      return task;
+    } catch (error) {
+      if (!this.service.store.request(key)) {
+        this.#changeFailure(scope,key,{scheduledFor,input,error:dispatchError(error),failedAt:Date.now()});
+        this.service.store.runtimeLog('topic.daily.dispatch_failed',{
+          code:error.code ?? 'TOPIC_SCHEDULE_FAILED',httpStatus:error.status,
+        },'warn');
+      }
+      throw error;
+    }
   }
   #assertScope(scope){
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新核对专题'),{status:409});
@@ -158,10 +246,36 @@ export class TopicSchedules {
     });
   }
   removeTopic(id,scope){return this.#enqueue(()=>this.#disable(id,scope,{deleting:true}));}
-  async catchUpMissed(now=Date.now()){
-    for(const p of Object.values(this.all())){if(!p.enabled||p.scope!==this.scope())continue;
-      const slot=previousScheduleRun({...p,kind:'daily'},now);if(!p.activatedAt||Date.parse(p.activatedAt)>Date.parse(slot))continue;
-      try{await this.trigger(p.topicId,{scope:p.scope,scheduledFor:Date.parse(slot)});}catch(error){this.service.store.runtimeLog('topic.catchup.failed',{code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');}
+  start() {
+    void Promise.resolve(this.recoverMissed()).finally(() => this.service.topicDigest?.tick());
+    if (!this.service.nativeSessions) return;
+    this.catchUpTimer = setInterval(() => void this.recoverMissed(),catchUpInterval);
+    this.catchUpTimer.unref?.();
+  }
+  async close() {
+    clearInterval(this.catchUpTimer);
+    await this.catchingUp;
+    await Promise.allSettled(this.#dispatching.values());
+  }
+  recoverMissed() {
+    const binding = this.service.binding;
+    if (this.service.closed || binding?.completing || binding?.configuring) return;
+    this.catchingUp ??= this.catchUpMissed(Date.now(),hostTriggerGrace).catch(() => {
+      this.service.store.runtimeLog('topic.catchup.failed',{code:'TOPIC_SCHEDULE_FAILED'},'warn');
+    }).finally(() => { this.catchingUp = null; });
+    return this.catchingUp;
+  }
+  async catchUpMissed(now = Date.now(), graceMs = 0) {
+    const scope = this.scope(), failures = this.#failures(scope);
+    for (const plan of Object.values(this.all())) {
+      if (this.service.closed || scope !== this.scope()) return;
+      if (!plan.enabled || plan.scope !== scope) continue;
+      const slot = Date.parse(previousScheduleRun({...plan,kind:'daily'},now));
+      if (!plan.activatedAt || Date.parse(plan.activatedAt) > slot || now-slot < graceMs) continue;
+      const key = topicScheduleRequestKey(scope,plan.topicId,topicScheduleDate(new Date(slot)));
+      if (this.service.store.request(key) || now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;
+      // A failed submission records its own reason. Continue checking other topics.
+      await this.trigger(plan.topicId,{scope,scheduledFor:slot}).catch(() => {});
     }
   }
 }

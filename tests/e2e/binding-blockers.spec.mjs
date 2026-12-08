@@ -25,17 +25,24 @@ for(const kind of ['daily','weekly','internal','industry','analysis'])test('绑�
 });
 
 test('任务阻塞后可直接重新检查获取二维码，不持续显示正在生成',async({page})=>{
- let attempts=0;
+ let attempts=0, pollsAfterRetry=0;
+ const registration={status:'awaiting_scan',flowId:'new-flow',authorizationUrl:'https://open.feishu.cn/page/fixture'};
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/awsAAAAAElFTkSuQmCC','base64');
  await page.route('**/api/feishu-binding',r=>r.fulfill({json:{bound:true,appId:'cli_fixture123',userName:'测试用户'}}));
+ await page.route('**/api/feishu-registration/qr/new-flow',r=>r.fulfill({contentType:'image/png',body:png}));
  await page.route('**/api/feishu-registration',r=>{
-  if(r.request().method()!=='POST')return r.fulfill({json:{status:'idle'}});
+  if(r.request().method()!=='POST'){
+   if(attempts>1) pollsAfterRetry++;
+   return r.fulfill({json:attempts>1?registration:{status:'idle'}});
+  }
   attempts++;
-  return attempts===1?r.fulfill({status:409,json:{code:'FEISHU_TASKS_BUSY',error:'有调研或上传正在执行，请完成/停止后再重新绑定',blockers:[]}}):r.fulfill({json:{status:'awaiting_scan',flowId:'new-flow',authorizationUrl:'https://open.feishu.cn/page/fixture'}});
+  return attempts===1?r.fulfill({status:409,json:{code:'FEISHU_TASKS_BUSY',error:'有调研或上传正在执行，请完成/停止后再重新绑定',blockers:[]}}):r.fulfill({json:registration});
  });
  await page.goto('/');await page.getByRole('button',{name:'重新绑定',exact:true}).click();
  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('完成/停止');
  await expect(page.getByText('正在生成应用绑定二维码…',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'重新获取应用绑定二维码',exact:true}).click();
+ await expect.poll(()=>pollsAfterRetry).toBeGreaterThan(0);
  await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0);
  await expect(page.getByRole('link',{name:'打开飞书应用绑定页',exact:true})).toBeVisible();expect(attempts).toBe(2);
 });

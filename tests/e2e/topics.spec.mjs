@@ -691,6 +691,36 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
  expect(requests).toBe(1);
 });
 
+test('专题日报启动失败显示原因并按原计划日期提交重试', async ({page}) => {
+  const {topicScope:scope} = await (await page.request.get('/api/config')).json();
+  const topicId = '66666666-6666-4666-8666-666666666667';
+  const topic = {topicId,question:'定时启动失败验收',workflowVersion:468};
+  const date = '2026-12-08';
+  const window = '2026-12-07 00:00 至 2026-12-08 00:00（北京时间，结束时间不含）';
+  const failure = {topicId,date,window,scheduledFor:date+'T02:00:00.000Z',error:'未找到飞书 CLI'};
+  let submitted = false;
+  await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{items:[{
+    id:'failed-dispatch',topic,status:'ready',totalReport:null,dailyDispatchFailures:submitted?[]:[failure],
+    dailyReports:submitted?[{id:'recovered-daily',topic:{...topic,window:{display:window}},status:'queued'}]:[],
+  }]}}));
+  await page.route('**/api/topics/'+topicId+'/daily-retry', route => {
+    expect(route.request().postDataJSON()).toEqual({scope,date});
+    submitted = true;
+    return route.fulfill({status:202,json:{accepted:1,rejected:[]}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toBeEnabled();
+  const card = page.getByRole('button',{name:'查看专题：'+topic.question,exact:true});
+  await expect(card).toContainText('1 期日报启动失败');
+  await card.click();
+  await expect(page.getByRole('heading',{name:date+' 10:00（北京时间）'})).toBeVisible();
+  await expect(page.getByText(failure.error,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'重试本期'}).click();
+  await expect(page.getByRole('button',{name:'重试本期'})).toHaveCount(0);
+  await expect(page.locator('.topic-report-card').filter({hasText:window}).locator('.task-status')).toHaveText('排队中');
+});
+
 test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞书原文链接', async ({page}) => {
   const {topicScope:scope} = await (await page.request.get('/api/config')).json();
   const topic = {topicId:'74660000-0000-4000-8000-000000000001',question:'市场追踪专题'};
