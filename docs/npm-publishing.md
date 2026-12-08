@@ -6,6 +6,6 @@
 
 正式包默认使用所选 Release 的原版本并发到 `latest`。同一产物可分别用 `原版本-beta.1` 和 `原版本-beta.2` 验收 npm 更新，这些版本发到 `beta`。两个 beta 都可从 DSH「添加插件」用含精确版本的 npm 包名安装。要测试原地更新，先装 beta.1，再在详情页开启「显示预发布版本」并选 beta.2。
 
-默认发布名为 `@zaki-zeyi/dsh-industry-research`。可用 GitHub Actions 仓库变量 `DSH_NPM_PACKAGE_NAME` 指定另一个受控的 scoped 包名。包名仅用于 npm 产物与其中的模块引用，Git 安装继续使用原仓库的安装包。
+本仓库通过 GitHub Actions 仓库变量 `DSH_NPM_PACKAGE_NAME=dsh-follow` 选择正式包名（无 `@`）。保留此变量；删除后，已有工作流会回退到旧包名 `@zaki-zeyi/dsh-industry-research`。Git 安装仍使用 `dsh-industry-research`，默认数据目录不变。旧 npm 安装不会跨包名更新，见[迁移说明](official-git-update.md#从旧安装迁移)。
 
-首次发布需由有 scope 发布权限的 npm 账户发布 **Verify only** 产出的已验收 tarball，再为该包配置 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，关联 `zaki-zeyi/dsh-industry-research` 的 `npm-release.yml`，允许直接 `npm publish`。应在合入自动发布配置之前完成首发和绑定。后续自动发布和手动补发均使用 OIDC，无需长期 npm token；重试会比对 registry 摘要，拒绝覆盖同版本不同的产物。
+旧包的发布权限不会转移给 `dsh-follow`。首次发布时，维护者应选取 **Publish verified npm bundle** 运行的 `verified-npm-candidate`：确认两平台通过、包名和版本正确后，用有权发布该名称的 npm 账号发布产物中的原始 `.tgz`（不要重新打包）。然后在新包的 [Trusted Publisher](https://docs.npmjs.com/trusted-publishers/) 设置中关联仓库 `zaki-zeyi/dsh-follow`、工作流 `npm-release.yml`，允许直接 `npm publish`。若合入时尚未配置，GitHub Release 仍可用；完成首发和绑定后，按上文补发失败版本。后续自动发布和手动补发使用 OIDC，无需长期 npm token；重试会比对 registry 摘要，拒绝覆盖同版本不同的产物。

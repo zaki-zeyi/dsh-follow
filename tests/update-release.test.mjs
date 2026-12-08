@@ -8,7 +8,7 @@ import { newerVersion, verifyRelease } from '../scripts/release-validation.mjs';
 
 const version = '1.1.0', source = 'a'.repeat(40), installer = 'b'.repeat(40);
 const archiveName = `dsh-industry-research-${version}.tgz`;
-const base = `https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v${version}/`;
+const base = `https://github.com/zaki-zeyi/dsh-follow/releases/download/v${version}/`;
 function fixture() {
   const manifest = { schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research', version,
     sourceCommit: source, installCommit: installer, installTag: `plugin-install-v${version}`,
@@ -52,7 +52,8 @@ test('the frozen Discover index still points to its verified historical Git inst
   assert.equal(index.format, 1);
   const { schema, manifest: bytes, release } = index.verifiedRelease;
   assert.equal(schema, 'dsh-industry-research/release-mirror/v1');
-  const manifest = verifyRelease(release, Buffer.from(bytes));
+  // The frozen index records GitHub's URLs from before the repository rename.
+  const manifest = verifyRelease(release, Buffer.from(bytes), 'https://github.com/zaki-zeyi/dsh-industry-research');
   const [entry] = index.plugins;
   assert.equal(entry.name, manifest.name);
   assert.deepEqual(entry.versions, [{ version: manifest.version, publishTimestamp: Date.parse(release.published_at) / 1000,

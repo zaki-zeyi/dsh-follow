@@ -23,7 +23,7 @@ npm run plugin:pack
 
 开发源码位于 `main`；`release` 与 `main` 共享历史，由源码目录（不含 `.github`）叠加经 CI 验证的预构建安装产物，安装包按 `files` 限定产品代码、页面、文档和运行期脚本。
 
-CI 在 [GitHub Actions](https://github.com/zaki-zeyi/dsh-industry-research/actions) 的 Windows、macOS 云端环境中执行，不依赖开发者电脑开机：
+CI 在 [GitHub Actions](https://github.com/zaki-zeyi/dsh-follow/actions) 的 Windows、macOS 云端环境中执行，不依赖开发者电脑开机：
 
 - [平台验收工作流](../.github/workflows/acceptance.yml)：代码提交与 PR 触发构建、业务测试、浏览器及安装验收。
 - [正式发布工作流](../.github/workflows/release.yml)：`main` 每次更新自动验证安装包与宿主更新链路，通过后发布版本包及更新清单。PR 必过检查确保更新包含新版本号和发布说明。

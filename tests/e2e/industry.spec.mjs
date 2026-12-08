@@ -20,7 +20,7 @@ test('PRD 7940 工作台导航与页面副标题', async ({page}) => {
 });
 
 test('侧栏 Star 链接只打开 GitHub 仓库并保留工作台', async ({page, context}) => {
-  const repository = 'https://github.com/zaki-zeyi/dsh-industry-research';
+  const repository = 'https://github.com/zaki-zeyi/dsh-follow';
   await context.route(repository, route => route.fulfill({contentType:'text/plain', body:'Repository fixture'}));
   await page.goto('/?view=library');
   const workbenchUrl = page.url();

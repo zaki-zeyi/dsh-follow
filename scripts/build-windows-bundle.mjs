@@ -106,7 +106,7 @@ ManifestDPIAware true
 !define PRODUCT_NAME "DSH 行研工作台"
 !define PRODUCT_VERSION "${version}"
 !define PRODUCT_PUBLISHER "DSH Industry Research"
-!define PRODUCT_URL "https://github.com/zaki-zeyi/dsh-industry-research"
+!define PRODUCT_URL "https://github.com/zaki-zeyi/dsh-follow"
 !define UNINSTALL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7D83B2E5-2D8F-4B2A-9D8A-3A4E1C7B6F10}"
 !define INSTALLER_MUTEX "Local\\DSH-Industry-Research-Installer-{7D83B2E5-2D8F-4B2A-9D8A-3A4E1C7B6F10}"
 !define SETUP_CAPTION "DSH 行研工作台 安装程序（Windows 10/11 x64）"

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const name = 'dsh-industry-research';
 const commit = /^[a-f0-9]{40}$/;
-const downloadUrl = (version, asset) => `https://github.com/zaki-zeyi/${name}/releases/download/v${version}/${asset}`;
+const repository = 'https://github.com/zaki-zeyi/dsh-follow';
 
 export function newerVersion(candidate, installed) {
   const next = /^(\d+)\.(\d+)\.(\d+)$/.exec(candidate);
@@ -13,7 +13,8 @@ export function newerVersion(candidate, installed) {
 }
 
 // Downstream packaging must use the exact assets of an immutable, stable GitHub Release.
-export function verifyRelease(release, bytes) {
+export function verifyRelease(release, bytes, expectedRepository = repository) {
+  const downloadUrl = (version, asset) => `${expectedRepository}/releases/download/v${version}/${asset}`;
   if (release.immutable !== true || release.draft !== false || release.prerelease !== false) {
     throw new Error('An immutable stable release is required');
   }
