@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import { hostOrigin } from './host-origin.mjs';
 
 export function RegistryUpdateNotice() {
@@ -25,7 +26,9 @@ export function RegistryUpdateNotice() {
     <button type="button" aria-label={`${label}，查看插件详情`} onClick={event => {
       if (event.nativeEvent.isTrusted) window.parent.postMessage({ type: 'industry-research:open-update-details', version }, origin);
     }}>
-      <span className="industry-registry-dot" aria-hidden="true"/><span>{label}</span>
+      <span className="industry-registry-dot" aria-hidden="true"/>
+      <span>{label}</span>
+      <ArrowUpRight className="industry-registry-arrow" size={13} aria-hidden="true"/>
     </button>
   </div>;
 }
