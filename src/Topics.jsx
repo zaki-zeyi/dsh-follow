@@ -1,6 +1,6 @@
 import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText, FolderOpen, ArrowUpRight, Settings2, Trash2 } from 'lucide-react';
+import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
 import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
@@ -425,7 +425,7 @@ function TopicCard({task, onSelect, onDelete}) {
 
   return <article className="industry-company topic-card-wrap">
     <button type="button" className="topic-card" id={'task-card-'+task.id} aria-label={'查看主题：'+question} onClick={onSelect}>
-      <span className="company-top"><span className="company-monogram">题</span><span className={'task-status '+task.status}>{taskStatus(task)}</span></span>
+      <span className="company-top"><span className="company-monogram"><Tag size={18} aria-hidden="true"/></span><span className={'task-status '+task.status}>{taskStatus(task)}</span></span>
       <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
       <span className="topic-card-meta">{totalUrl?'已保存主题总报':'总报待生成'} · {dailyReports.length} 份日报</span>
       {task.dailyDispatchFailures?.length > 0 && <span className="task-status failed">{task.dailyDispatchFailures.length} 期日报启动失败</span>}
