@@ -15,7 +15,7 @@
 
  **更新方法：**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；
 ## 功能列表
-- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即prompt！prompt永久生效可改，沉淀标准好prompt！！节省prompt跨会话复制粘贴！！**
+- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即prompt！prompt永久生效可改，沉淀标准好prompt！！避免冗长prompt跨会话复制粘贴！！**
 - <img width="770" height="730" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书连接、资讯推送](docs/feishu-auth-recovery.md)：支持绑定飞书、切换应用和重新授权，按应用和账号隔离目录缓存。
