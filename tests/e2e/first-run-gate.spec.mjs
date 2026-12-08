@@ -10,7 +10,9 @@ function observeRequests(page) {
   const business = [], setupWrites = [];
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
-    if (/^\/api\/(?:industry|topics|tasks|briefings|analysis|internal-materials)(?:\/|$)/.test(path)) business.push([req.method(),path]);
+    // A name/link-only local projection is public; the cloud index and every write are not.
+    const sharedRead = req.method() === 'GET' && path === '/api/industry/shared-company-cards' && !new URL(req.url()).search;
+    if (!sharedRead && /^\/api\/(?:industry|topics|tasks|briefings|analysis|internal-materials)(?:\/|$)/.test(path)) business.push([req.method(),path]);
     if (req.method() !== 'GET' && /^\/api\/feishu-(?:cli|binding|registration|application)(?:\/|$)/.test(path)) setupWrites.push([req.method(),path]);
   });
   return {business,setupWrites};
@@ -43,6 +45,8 @@ test('延迟的身份读取不阻挡浏览，确认已绑定后自动读取所�
   const flow = await firstRunFixture(page);
   flow.identity = bound;
   const requests = observeRequests(page);
+  const sharedReads = [];
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/industry/shared-company-cards') sharedReads.push(req.method()); });
   const arrived = Promise.withResolvers(), release = Promise.withResolvers();
   await page.route('**/api/feishu-binding',async route => {
     arrived.resolve(); await release.promise; return route.fallback();
@@ -53,6 +57,7 @@ test('延迟的身份读取不阻挡浏览，确认已绑定后自动读取所�
     await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(requests.business).toEqual([]);
+    expect(sharedReads).toEqual([]);
   } finally {release.resolve();}
   await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();

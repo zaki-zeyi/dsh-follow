@@ -109,8 +109,10 @@ for (const changed of [false,true]) test(`取消重新绑定后可浏览工作�
   try {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('navigation',{name:'研究空间'})).toBeVisible();
-    await expect(page.getByRole('heading',{name:'绑定飞书后可查看公司档案'})).toBeVisible();
-    await expect(query).toHaveValue('');
+    await expect(page.getByRole('tab',{name:'公司档案',selected:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'查看公司档案',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('tabpanel').locator('article')).toHaveCount(0);
+    await expect(page.getByRole('searchbox',{name:'搜索公司名称'})).toHaveValue('');
     await expect(page.getByText('已绑定：测试账号',{exact:true})).toHaveCount(0);
     if (changed) flow.identity = {...bound, openId:'ou_other', userName:'另一账号'};
   } finally { release.resolve(); }

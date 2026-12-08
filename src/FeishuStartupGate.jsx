@@ -19,15 +19,15 @@ async function readIdentity() {
   return binding;
 }
 
-// The frame and navigation are public; the data-bearing workspace is not.
-// Never pass cached configuration, account names, task IDs or store keys to a
-// guest. A scope transition remounts the page with only a data-free intent.
+// Guest library cards are local and public. All account data stays behind the
+// private workspace gate; guests receive no cached config, identity or store keys.
 const identityFields = ['appId', 'openId'];
 const scopeFields = ['cloudOnly', 'documentScope', 'publicationScope', 'topicScope', 'internalDirectoryName'];
 const differs = (fields, a, b) => fields.some(key => a?.[key] !== b?.[key]);
-const guest = { ready: false, config: { cloudOnly: true } };
+const checking = { ready: false, config: { cloudOnly: true } };
+const guest = { ...checking, sharedCards: true };
 export function FeishuStartupGate({ workspace }) {
-  const [access, setAccess] = useState(guest), [dialog, setDialog] = useState(null);
+  const [access, setAccess] = useState(checking), [dialog, setDialog] = useState(null);
   const [startupError, setStartupError] = useState('');
   const [notice, setNotice] = useState('');
   const tab = useRef(null), generation = useRef(0), pending = useRef(null);
@@ -37,10 +37,8 @@ export function FeishuStartupGate({ workspace }) {
     setStartupError('');
     // A manual rebind/replace may have just changed accounts, or failed.
     // Detach the old scope even if the following checks fail or time out.
-    if (access.ready) {
-      if (previousView) tab.current = previousView.tab;
-      setAccess(guest);
-    }
+    if (access.ready && previousView) tab.current = previousView.tab;
+    setAccess(checking);
     try {
       const mode = await readConfig();
       if (!current(id)) return;
@@ -62,6 +60,8 @@ export function FeishuStartupGate({ workspace }) {
   function cancel() {
     const trigger = pending.current?.trigger;
     generation.current++; pending.current = null; setDialog(null);
+    // Cancel never confirms an identity or resumes private workspace reads.
+    setAccess(current => current.ready ? current : guest);
     requestAnimationFrame(() => { if (trigger?.isConnected && !pending.current) trigger.focus(); });
   }
   useEffect(() => {
@@ -157,6 +157,7 @@ export function FeishuStartupGate({ workspace }) {
     <div inert={dialog ? true : undefined}>{workspace({
       key:access.ready ? access.epoch : 'guest', restricted:!access.ready, cacheSession:access.epoch,
       initialConfig:access.config, initialBinding:access.binding, initialIntent:access.intent,
+      sharedCards:access.sharedCards === true && !dialog,
       initialTab:tab.current, restoredView:access.restoredView, onTabChange:next => { if (pending.current && !dialog) cancel(); tab.current = next; },
       requireFeishu, startupError, onCheck:inspect, notice,
     })}</div>
