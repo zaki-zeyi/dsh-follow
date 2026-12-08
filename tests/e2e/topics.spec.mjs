@@ -322,6 +322,9 @@ test('专题卡片直达总报和最近发布的日报，打开报告仍停留�
  await context.route('https://example.feishu.cn/docx/*',route=>route.fulfill({body:'报告验收'}));
  await page.goto('/');
  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+ const badge = page.getByRole('button',{name:'查看主题：'+topic.question,exact:true}).locator('.company-monogram');
+ await expect(badge).toHaveText('');
+ await expect(badge.locator('svg[aria-hidden="true"]')).toBeVisible();
  for(const [label,url] of [['打开总报',totalUrl],['打开最新日报',dailyUrl]]){
   const link = page.getByRole('link',{name:topic.question+' · '+label,exact:true});
   const [report] = await Promise.all([page.waitForEvent('popup'),link.click()]);
