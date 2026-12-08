@@ -1,19 +1,19 @@
 # 安装与发布
 
-插件标识 `dsh-industry-research`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 为准。
+插件标识 `dsh-industry-research`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 为准。
 
 ## 用户安装
 
-推荐在 DSH「插件 → 添加插件」中输入 `@zaki-zeyi/dsh-industry-research` 安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
+新包发布后，在 DSH「插件 → 添加插件」中输入 `dsh-follow` 安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
 
-如需固定 Git 版本，从对应的 [GitHub Release](https://github.com/zaki-zeyi/dsh-industry-research/releases) 下载 `update-manifest.json` 读取 `installCommit`，在「添加插件」填写 `https://github.com/zaki-zeyi/dsh-industry-research.git#<安装提交>`。Git 安装可继续使用，但不会通过「发现」收到今后的版本。
+如需固定 Git 版本，从对应的 [GitHub Release](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 `update-manifest.json` 读取 `installCommit`，在「添加插件」填写 `https://github.com/zaki-zeyi/dsh-follow.git#<安装提交>`。Git 安装可继续使用，但不会通过「发现」收到今后的版本。
 
 本地目录安装：从 GitHub Releases 下载所需版本的 `desktop.zip`，解压后在弹窗填写包含 `package.json` 的目录绝对路径。网页版填写服务所在机器上的路径。保留目录，按宿主提示启用或重新加载。ZIP 包含 Windows/macOS x64、arm64 的原生终端依赖。
 
 也可使用宿主 CLI：
 
 ```sh
-dsh plugin --profile <profile> add 'https://github.com/zaki-zeyi/dsh-industry-research.git#<安装提交>'
+dsh plugin --profile <profile> add 'https://github.com/zaki-zeyi/dsh-follow.git#<安装提交>'
 dsh plugin --profile <profile> add <tgz绝对路径>
 ```
 
@@ -27,7 +27,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 ## 从 DSH 插件页面安装与更新
 
-新版本只在 DSH「插件 → 已安装 → 资讯追踪平台」的 npm 插件详情页提供原地更新。更新前请让在途调研与保存先完成。若当前来源为 Git 或本地包，见[迁移指引](official-git-update.md#从旧安装迁移)。工作台设置仅显示当前运行版本。
+新版本只在 DSH「插件 → 已安装 → 资讯追踪平台」的 npm 插件详情页提供原地更新。更新前请让在途调研与保存先完成。若当前使用旧 npm 包 `@zaki-zeyi/dsh-industry-research`、Git 或本地包，见[迁移指引](official-git-update.md#从旧安装迁移)。工作台设置仅显示当前运行版本。
 
 [「发现」索引](../dsh-plugin-index.json)保留历史 Git 安装记录，不再发布新版本。
 

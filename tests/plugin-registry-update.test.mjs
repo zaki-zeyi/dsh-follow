@@ -71,7 +71,7 @@ function fixture({ name = baseName, access = true, navigation = true, remote = t
 }
 
 test('relays only the native manager candidate and opens only the registered bundle detail', async () => {
-  const name = '@custom-scope/dsh-industry-research';
+  const name = 'dsh-follow';
   const f = fixture({ name, listVersions: () => listed(
     available('0.14.3', { prerelease: true }), available('0.14.2', { deprecated: 'deprecated' }),
     available('0.14.1', { bundle: false }), available('0.14.0', { incompatible: {} }),

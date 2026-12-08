@@ -135,12 +135,12 @@ test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更�
   assert.equal(detail.length, 1);
   const [{options, component}] = detail;
   assert.equal(options.name, 'plugins.detail.actions');
-  for (const name of ['dsh-industry-research', '@zaki-zeyi/dsh-industry-research']) {
+  for (const name of ['dsh-follow', 'dsh-industry-research', '@zaki-zeyi/dsh-industry-research']) {
     const pkg = {name, rows: [{rowId: 'dsh-industry-research', moduleName: name}]};
     const link = component({subject: {kind: 'bundle', pkg}});
     assert.equal(link.tag, 'a');
     assert.equal(link.children[0], 'GitHub');
-    assert.equal(link.props.href, 'https://github.com/zaki-zeyi/dsh-industry-research');
+    assert.equal(link.props.href, 'https://github.com/zaki-zeyi/dsh-follow');
     assert.equal(link.props.rel, 'noopener noreferrer');
     assert.equal(component({subject: {kind: 'row', pkg}}), null);
   }

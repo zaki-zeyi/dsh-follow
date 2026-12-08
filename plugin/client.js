@@ -54,7 +54,7 @@ const client = {
     function GitHubAction({ subject }) {
       if (subject?.kind !== 'bundle' || !subject.pkg.rows.some(row =>
         row.rowId === 'dsh-industry-research' && row.moduleName === subject.pkg.name)) return null;
-      return h('a', { href: 'https://github.com/zaki-zeyi/dsh-industry-research', target: '_blank', rel: 'noopener noreferrer',
+      return h('a', { href: 'https://github.com/zaki-zeyi/dsh-follow', target: '_blank', rel: 'noopener noreferrer',
         style: { display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, padding: '0 8px', borderRadius: 6,
           border: '1px solid var(--dsw-alias-line-default, #9aa49d)', color: 'var(--dsw-alias-label-primary, currentColor)',
           fontSize: 13, textDecoration: 'none' } }, 'GitHub', h('span', { 'aria-hidden': true }, '↗'));

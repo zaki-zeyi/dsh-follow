@@ -7,12 +7,13 @@ import { basename, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
 import { npmCommand } from './npm-command.mjs';
+import { npmPackageName } from './npm-package-name.mjs';
 import { newerVersion } from './release-validation.mjs';
 
 const artifacts = resolve('artifacts/npm-bundle');
 const { name, version, tag, file, integrity, sourceVersion } = JSON.parse(
   readFileSync(resolve(artifacts, 'package-release.json'), 'utf8'));
-assert.equal(name, process.env.DSH_NPM_PACKAGE_NAME);
+assert.equal(name, npmPackageName(process.env.DSH_NPM_PACKAGE_NAME));
 assert.equal(basename(file), file);
 assert.ok((version === sourceVersion && tag === 'latest') ||
   (/^(.*)-beta\.[1-9]\d*$/.exec(version)?.[1] === sourceVersion && tag === 'beta'));
@@ -36,6 +37,8 @@ if (process.argv[2] === 'verify') {
     assert.equal(manifest.publishConfig.tag, tag);
     assert.notEqual(manifest.private, true);
     assert.ok(readFileSync(resolve(installed, manifest.dsh.bundle.patch), 'utf8').includes(`name: '${name}'`));
+    const client = readFileSync(requireInstalled.resolve(name + '/client'), 'utf8');
+    assert.ok(client.split(/\r?\n/).includes(`  id: '${name}',`), 'The client must register the installed npm package ID');
     // Manual verification also accepts an immutable release from before the display rename.
     const oldDisplayName = newerVersion('0.13.68', sourceVersion);
     assert.equal(requireInstalled(name + '/locale/zh.json').meta.title, oldDisplayName ? '信息追踪平台' : '资讯追踪平台');

@@ -7,12 +7,14 @@ import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, chmodSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
+import { npmPackageName } from './npm-package-name.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packageIndex = process.argv.indexOf('--package-root');
 const packageRoot = packageIndex < 0 ? root : resolve(process.argv[packageIndex + 1]);
+const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name ?? '');
 const installDirectory = process.argv.includes('--install-directory');
 const cli = process.env.DSH_CLI_PATH ?? (process.platform === 'win32' ? resolve(process.env.APPDATA, 'npm/node_modules/@deepseek-ai/dsh/lib/bin.js') : null);
 const hostCommand = cli ? process.execPath : process.env.DSH_COMMAND ?? 'dsh';
@@ -24,8 +26,8 @@ mkdirSync(resolve(profile, 'node_modules'), { recursive: true });
 const profileFile = resolve(profile, 'package.json');
 const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'];
 writeFileSync(profileFile, JSON.stringify({ name: 'native-host-test', private: true,
-  dependencies: installDirectory ? {} : { 'dsh-industry-research': `link:${packageRoot}` },
-  dsh: { profile: { bundles: installDirectory ? bundles : [...bundles, 'dsh-industry-research'] } } }));
+  dependencies: installDirectory ? {} : { [packageName]: `link:${packageRoot}` },
+  dsh: { profile: { bundles: installDirectory ? bundles : [...bundles, packageName] } } }));
 if (installDirectory) {
   try {
     const result = spawnSync(hostCommand, [...hostArgs, 'plugin', '--profile', 'native-test', 'add', packageRoot], {
@@ -33,13 +35,17 @@ if (installDirectory) {
     });
     if (result.error || result.status !== 0) throw result.error ?? new Error(`DSH local-directory install failed: ${result.status}`);
     const installed = JSON.parse(readFileSync(profileFile, 'utf8'));
-    assert.ok(installed.dependencies?.['dsh-industry-research']);
-    assert.ok(installed.dsh?.profile?.bundles?.includes('dsh-industry-research'));
+    assert.ok(installed.dependencies?.[packageName]);
+    assert.ok(installed.dsh?.profile?.bundles?.includes(packageName));
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-} else symlinkSync(packageRoot, resolve(profile, 'node_modules/dsh-industry-research'), 'junction');
+} else {
+  const link = resolve(profile, 'node_modules', packageName);
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(packageRoot, link, 'junction');
+}
 let retryAttempts = 0;
 let modelCalls = 0, browser, page, followUpObserved = false, parallelGate=null,releaseParallel;const parallelSeen=new Set();
 const fakeLark = resolve(dir, 'fake-lark.cjs');
