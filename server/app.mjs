@@ -8,7 +8,7 @@ import { cloudPublications, mergePublicationCards, publicationCacheKey } from '.
 import { createScopedSync } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
+import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -80,6 +80,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/industry/company-options', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(companyOptions(service.store, companyOptionDocumentNames(req))); } catch (e) { next(e); } });
   app.post('/api/industry/company-options', (req, res, next) => { try { res.json(addCompanyOption(service.store, req.body)); } catch (e) { next(e); } });
   app.delete('/api/industry/company-options', (req, res, next) => { try { res.json(removeCompanyOption(service.store, req.body, companyOptionDocumentNames(req))); } catch (e) { next(e); } });
+  app.get('/api/industry/shared-company-cards', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const application = service.binding?.applicationSnapshot?.();
+    res.json(sharedCompanyCards(service.store, service.feishuSettings(application), application));
+  });
   app.get('/api/industry/preferences', (_req, res) => res.json(preferences(service.store)));
   app.put('/api/industry/preferences', (req, res, next) => { try { res.json(service.store.saveSetting('industry-preferences', preferencesSchema.parse(req.body))); } catch (e) { next(e); } });
   app.get('/api/industry/preference-options', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(preferenceOptions(service.store)); });

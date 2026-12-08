@@ -48,9 +48,12 @@ export function checkReleaseVersion(cwd, base) {
   assert.ok(existsSync(notes) && readFileSync(notes, 'utf8').trim(), `Release notes missing: docs/release-${version}.md`);
   const readmePath = resolve(cwd, 'README.md');
   assert.ok(existsSync(readmePath), 'Release summary missing: README.md');
-  const [, summary = ''] = readFileSync(readmePath, 'utf8').split(/^##[ \t]+/m);
-  const [heading, ...lines] = summary.split(/\r?\n/);
-  assert.equal(heading.trim(), `最新版本 · v${version}`, `README.md must start with a release section for v${version}`);
+  const readme = readFileSync(readmePath, 'utf8');
+  const sections = readme.split(/(?=^#{1,2}[ \t]+)/m);
+  const summaries = sections.filter(section => /^##[ \t]+最新版本 · v/.test(section));
+  const [heading, ...lines] = (summaries[0] ?? '').split(/\r?\n/);
+  assert.ok(summaries.length === 1 && heading.replace(/^##[ \t]+/, '').trim() === `最新版本 · v${version}`,
+    `README.md must contain exactly one release section for v${version}`);
   assert.ok(lines.some(line => /^-\s+\S/.test(line)), `README.md needs a release highlight for v${version}`);
   return { needed: true, version, sha };
 }

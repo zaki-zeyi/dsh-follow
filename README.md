@@ -1,22 +1,44 @@
 # 你关注的，才是重要的！
 
-**全网资讯追踪平台**：一句话定义主题，每日追踪全网动态并自动发送飞书提醒，结构化汇总主题和公司情报。
+# 全网资讯追踪平台 
+**一句话设定主题，每日追踪全网动态。微信飞书自动推送，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
 
+**【如：追踪股票公司信息，最新AI模型发布、找工作岗位发布、行业资讯、热门游戏短剧动漫发布、最新AI技术、热词搜索趋势等。一切皆可自定义】**
+<img width="2550" height="1352" alt="image" src="https://github.com/user-attachments/assets/70c6fcc9-2b88-4879-9329-46b37d04cbd5" />
+**【关键词：每日全网关注追踪｜最新资讯｜新闻动态｜飞书微信推送｜沉淀聚合总库｜录音转录聚合总库】**
+
+## 安装和更新
+
+**安装方法：**
+- **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
+- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。 Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
+
+ **更新方法：**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；
+## 功能列表
+- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即prompt！prompt永久生效可改，沉淀标准好prompt！！避免冗长prompt跨会话复制粘贴！！**
+- <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
+
+- [飞书连接和资讯推送](docs/feishu-auth-recovery.md)：绑定飞书，机器人信息推送。
+- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
+- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
+- [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
+- [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书。
+- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【全量信息库】多家公司，形成【分析报告】。
+- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本等文件或网络资料】，形成逐字稿、会议纪要，并聚合到【全量公司信息库】。
+
+
+
+## 最新版本 · v0.13.71
+
+- 未绑定飞书也可浏览本机已有的公司档案，关闭绑定窗口即可返回工作台；侧栏标语更新为「你关注的，才是重要的！」。
+
+[完整发布说明](docs/release-0.13.71.md)
+
+## 问题反馈和交流
 <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
 
 扫码加入QQ群聊，反馈问题，交流建议和使用心得。
 
-## 最新版本 · v0.13.70
-
-- README 更新标语和项目简介，换用新版 QQ 群二维码并缩小显示尺寸。
-
-[完整发布说明](docs/release-0.13.70.md)
-
-## 安装和更新
-
-- **npm 安装**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
-- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
-- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
 
 ## 项目 PRD 链接
 
@@ -27,6 +49,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.70](docs/release-0.13.70.md)：README 更新标语和项目简介，换用新版 QQ 群二维码并缩小显示尺寸。
 - [0.13.69](docs/release-0.13.69.md)：npm 安装名改为 `dsh-follow`，旧包用户可保留数据迁移到新包。
 - [0.13.68](docs/release-0.13.68.md)：工作台更名为「资讯追踪平台」并采用 DSH 蓝色主题，首个页签更名为「主题追踪」，README 更新标语和介绍。
 - [0.13.67](docs/release-0.13.67.md)：专题日报漏触发时自动补跑，启动失败时显示原因并支持按原计划日期重试。
@@ -125,13 +148,3 @@
 
 </details>
 
-## 功能列表
-
-- [飞书连接](docs/feishu-auth-recovery.md)：支持绑定飞书、切换应用和重新授权，按应用和账号隔离目录缓存。
-- [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：按公司、维度和信源调研，将新事实去重并合并到对应的飞书公司文档。
-- [公司日报和周报](docs/workbench-features.md#日报与周报fr-02)：按计划生成并保存报告、增量更新公司信息，并将结果发送给已绑定的飞书用户。
-- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：依据全量信息库比较多家公司，生成附来源的报告并注明资料缺口。
-- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析本地文件或网络资料，将逐字稿、纪要及相关事实保存至飞书。
-- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：为独立主题持续生成日报并将新信息去重合并到主题总报。
-- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：在当期主题日报齐备后汇总各主题的摘要与原文链接，并通过飞书发送。
-- [并行原生会话](docs/workbench-features.md#多会话并行prd815)：复用 DSH 原生会话并行调研，允许回到历史会话继续对话或重试任务。

@@ -64,8 +64,8 @@ test('主动更换应用后若未完成个人授权，关闭窗口不能恢复�
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'绑定飞书',exact:true})).toBeVisible();
   const reads=[];
-  page.on('request', request => { if (/\/api\/(?:industry|topics|tasks|analysis)(?:\/|\?|$)/.test(request.url())) reads.push(request.url()); });
+  page.on('request', request => { if (/\/api\/(?:industry|topics|tasks|analysis)(?:\/|\?|$)/.test(request.url())) reads.push([request.method(), new URL(request.url()).pathname]); });
   await page.getByRole('navigation').getByRole('button',{name:'公司追踪',exact:true}).click();
   await expect(page.getByRole('heading',{level:1,name:'全量信息'})).toBeVisible();
-  expect(reads).toEqual([]);
+  await expect.poll(() => reads).toEqual([['GET','/api/industry/shared-company-cards']]);
 });
