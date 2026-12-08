@@ -18,13 +18,14 @@
 - **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即prompt！prompt永久生效可改，沉淀标准好prompt！！避免冗长prompt跨会话复制粘贴！！**
 - <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
-- [飞书连接、资讯推送](docs/feishu-auth-recovery.md)：支持绑定飞书、切换应用和重新授权，按应用和账号隔离目录缓存。
-- [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：按公司、维度和信源调研，将新事实去重并合并到对应的飞书公司文档。
-- [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：按计划生成并保存报告、并增量聚合到【全量信息库】。，并将结果发送给已绑定的飞书用户。
-- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：依据全量信息库比较多家公司，生成附来源的报告并注明资料缺口。
-- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析本地录音、文本等文件或网络资料，将逐字稿、纪要及相关事实保存至飞书，并聚合到【全量信息库】。
-- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：为独立主题持续生成日报，并将新信息去重合并到主题总报。
-- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：在当期主题日报齐备后汇总各主题的摘要与原文链接，并通过飞书推送。
+- [飞书连接和资讯推送](docs/feishu-auth-recovery.md)：绑定飞书，机器人信息推送。
+- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
+- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
+- [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
+- [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书。
+- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【全量信息库】多家公司，形成【分析报告】。
+- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本等文件或网络资料】，形成逐字稿、会议纪要，并聚合到【全量公司信息库】。
+
 
 
 ## 最新版本 · v0.13.70
