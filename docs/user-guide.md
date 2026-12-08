@@ -69,19 +69,19 @@ D:\dsh-plugins\dsh-industry-research-0.8.4
 
 当前版本下载页：
 
-<https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.8.4>
+<https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.8.4>
 
 Windows 一键安装包（推荐）：
 
-<https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.8.4/DSH-Industry-Research-Windows-Setup-v0.8.4-x64.exe>
+<https://github.com/zaki-zeyi/dsh-follow/releases/download/v0.8.4/DSH-Industry-Research-Windows-Setup-v0.8.4-x64.exe>
 
 桌面版 ZIP 安装包：
 
-<https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.8.4/dsh-industry-research-0.8.4-desktop.zip>
+<https://github.com/zaki-zeyi/dsh-follow/releases/download/v0.8.4/dsh-industry-research-0.8.4-desktop.zip>
 
 网页版或 DSH CLI 使用的包：
 
-<https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.8.4/dsh-industry-research-0.8.4.tgz>
+<https://github.com/zaki-zeyi/dsh-follow/releases/download/v0.8.4/dsh-industry-research-0.8.4.tgz>
 
 ***
 

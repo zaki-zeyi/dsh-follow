@@ -290,7 +290,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
         </ul>
       </nav>
       <div className="industry-side-bottom">
-        <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-industry-research" target="_blank" rel="noopener noreferrer">🌟点个Star支持一下</a>
+        <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-follow" target="_blank" rel="noopener noreferrer">🌟点个Star支持一下</a>
         <div><span className="live-dot"/>定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。</div>
         <small>DSH · News Tracking</small>
       </div>

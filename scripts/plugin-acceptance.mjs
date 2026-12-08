@@ -55,7 +55,7 @@ try {
       proc.onExit(() => { clearTimeout(timer); try { assert.match(output, /PLUGIN_PTY_OK/); done(); } catch (e) { reject(e); } });
     });
   }
-  console.log(`PASS: 已安装 dsh-industry-research ${manifest.version}；页面、服务复用、权限、来源限制、${withoutLegacyPty ? '无旧版 PTY 时可运行演示且旧终端明确拒绝' : '原生 PTY'}均通过`);
+  console.log(`PASS: 已安装 ${manifest.name} ${manifest.version}；页面、服务复用、权限、来源限制、${withoutLegacyPty ? '无旧版 PTY 时可运行演示且旧终端明确拒绝' : '原生 PTY'}均通过`);
 } finally { await runtime?.close(); rmSync(dataDir, { recursive: true, force: true }); }
 // node-pty may retain a Windows worker MessagePort after its child exits.
 // All assertions, runtime shutdown and cleanup have completed at this point.

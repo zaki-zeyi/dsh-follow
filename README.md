@@ -8,17 +8,17 @@
 
 基于 DSH 和可自定义的 Prompt 每日追踪关注的主题，自动发送飞书提醒，并将成果结构化沉淀为资讯情报库。
 
-## 最新版本 · v0.13.68
+## 最新版本 · v0.13.69
 
-- 工作台更名为「资讯追踪平台」并采用 DSH 蓝色主题，首个页签更名为「主题追踪」，README 更新标语和介绍。
+- npm 安装名改为 `dsh-follow`，旧包用户可保留数据迁移到新包。
 
-[完整发布说明](docs/release-0.13.68.md)
+[完整发布说明](docs/release-0.13.69.md)
 
 ## 安装和更新
 
-- **npm 安装**：在 DSH「插件 → 添加插件」输入 `@zaki-zeyi/dsh-industry-research`，按提示安装并启用。
+- **npm 安装**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
 - **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
-- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
+- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
 
 ## 项目 PRD 链接
 
@@ -29,6 +29,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.68](docs/release-0.13.68.md)：工作台更名为「资讯追踪平台」并采用 DSH 蓝色主题，首个页签更名为「主题追踪」，README 更新标语和介绍。
 - [0.13.67](docs/release-0.13.67.md)：专题日报漏触发时自动补跑，启动失败时显示原因并支持按原计划日期重试。
 - [0.13.66](docs/release-0.13.66.md)：未绑定也能打开工作台，使用飞书功能时再扫码，缺少 `lark-cli` 时从国内镜像安装。
 - [0.13.65](docs/release-0.13.65.md)：未绑定时先扫码再进入工作台，缺少 `lark-cli` 时自动安装并复检，已有安装不变。
@@ -103,7 +104,7 @@
 - [0.8.14](docs/performance-tabs-0.8.14.md)：日报、周报和内部资料按来源与页签独立缓存，合并同范围刷新，后台同步失败时保留缓存并可重试。
 - [0.8.13](docs/release-0.8.13.md)：统一源码、默认安装分支和 GitHub 版本包的发布流程，把 Windows/macOS 验收、冷缓存 Git 安装版本核对和安装包摘要校验列为发布前置条件。
 - [0.8.12](docs/folder-reuse-0.8.12.md)：优先复用已有飞书目录，从历史同名目录汇总并去重报告；索引读取失败也可单独重试，成功后才清除错误提示。
-- [0.8.11](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.8.11)：Windows 10/11 x64 一体化安装包预装 DSH、行研工作台与悬浮球等插件，并修复飞书 CLI 全局启动及已有目录复用。
+- [0.8.11](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.8.11)：Windows 10/11 x64 一体化安装包预装 DSH、行研工作台与悬浮球等插件，并修复飞书 CLI 全局启动及已有目录复用。
 - [0.8.10](docs/global-lark-cli.md)：认证、目录及页签刷新共用 CLI 执行器，任务沿用解析后的 CLI 路径和 profile，错误时提供环境检测与安装指引。
 - [0.8.9](docs/folder-uniqueness.md)：按条目合并并支持索引删除恢复，在保存锁内复用已核实的飞书目录，友商分析刷新统一使用 Windows CLI 启动器。
 - [0.8.8](docs/binding-task-navigation.md)：飞书绑定遇到在途调研或上传时可查看状态、定位卡片并打开原会话，任务处理后可重新检查绑定。
@@ -115,13 +116,13 @@
 - [0.8.2](docs/release-0.8.2.md)：Windows 安装器仅打开一个实例并避免安装与卸载同时执行，增加标准安装卸载向导、系统卸载项和静默安装卸载支持。
 - [0.8.1](docs/release-0.8.1.md)：Windows 一键安装器在写入文件前校验系统与架构，明确只支持 Windows 10/11 x64，并在安装包文件名标出架构。
 - [0.8.0](docs/release-0.8.0.md)：Windows 一键安装包预装三个固定版本且经 SHA-256 校验的 DSH 插件，保留已有同名插件及配置。
-- [0.7.3](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.7.3)：保存飞书根目录时可只读导入已有公司，优先读取公司索引，没有索引则通过全量信息库中的公司文档识别并去重。
-- [0.7.2](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.7.2)：发布 Windows x64 一键安装包，可在缺少宿主时安装官方 DSH 并启用行研工作台，保留已有 DSH 设置、插件和调研数据。
-- [0.7.1](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.7.1)：修复重新绑定飞书应用时重复创建凭据导致的保存失败，以及 Windows 下 CLI 不在 PATH 时无法定位的问题。
-- [0.1.1](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.1.1)：修复北京时间索引校验和合法交付被拒收的问题，索引刷新失败时保留缓存并区分原因，调研超时上限从 10 分钟延长至 30 分钟。
-- [0.1.0](https://github.com/zaki-zeyi/dsh-industry-research/releases/tag/v0.1.0)：首个公开版提供预置公司、维度与信源和可编辑 Prompt，支持通过 DSH 原生会话调研、增量更新飞书公司信息库、查看历史和重试失败任务。
+- [0.7.3](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.7.3)：保存飞书根目录时可只读导入已有公司，优先读取公司索引，没有索引则通过全量信息库中的公司文档识别并去重。
+- [0.7.2](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.7.2)：发布 Windows x64 一键安装包，可在缺少宿主时安装官方 DSH 并启用行研工作台，保留已有 DSH 设置、插件和调研数据。
+- [0.7.1](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.7.1)：修复重新绑定飞书应用时重复创建凭据导致的保存失败，以及 Windows 下 CLI 不在 PATH 时无法定位的问题。
+- [0.1.1](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.1.1)：修复北京时间索引校验和合法交付被拒收的问题，索引刷新失败时保留缓存并区分原因，调研超时上限从 10 分钟延长至 30 分钟。
+- [0.1.0](https://github.com/zaki-zeyi/dsh-follow/releases/tag/v0.1.0)：首个公开版提供预置公司、维度与信源和可编辑 Prompt，支持通过 DSH 原生会话调研、增量更新飞书公司信息库、查看历史和重试失败任务。
 
-完整发布记录见 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases)。
+完整发布记录见 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases)。
 
 </details>
 

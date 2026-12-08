@@ -5,11 +5,10 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { npmCommand } from './npm-command.mjs';
+import { npmPackageName } from './npm-package-name.mjs';
 import { verifyRelease } from './release-validation.mjs';
 
-const name = process.env.DSH_NPM_PACKAGE_NAME;
-assert.match(name ?? '', /^@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*$/);
-assert.ok(name.length <= 214, 'The npm name exceeds the DSH installer limit');
+const name = npmPackageName(process.env.DSH_NPM_PACKAGE_NAME);
 
 const base = resolve('artifacts/npm-base');
 const output = resolve('artifacts/npm-bundle');
@@ -40,7 +39,7 @@ try {
   delete manifest.private;
   manifest.name = name;
   manifest.version = version;
-  manifest.repository = { type: 'git', url: 'git+https://github.com/zaki-zeyi/dsh-industry-research.git' };
+  manifest.repository = { type: 'git', url: 'git+https://github.com/zaki-zeyi/dsh-follow.git' };
   manifest.publishConfig = { access: 'public', registry: 'https://registry.npmjs.org/', tag };
   // Older verified GitHub archives did not package shared display metadata yet.
   if (!manifest.exports['./locale/*.json']) {
@@ -52,6 +51,8 @@ try {
   const readme = readFileSync(resolve('packaging/npm/README.md'), 'utf8');
   writeFileSync(resolve(dir, 'README.md'), readme.replaceAll('{{PACKAGE_NAME}}', name));
 
+  // Only change the Cordis module reference and the client registration. Keep
+  // the stable row/workspace IDs, storage keys and repository links intact.
   const patchPath = resolve(dir, manifest.dsh.bundle.patch);
   const patch = readFileSync(patchPath, 'utf8');
   const oldModule = /^( +name: )dsh-industry-research$/m;
