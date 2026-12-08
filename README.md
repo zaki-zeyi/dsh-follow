@@ -22,9 +22,9 @@
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
 - [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
- <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
-
+<img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
 - [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书。
+<img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【全量信息库】多家公司，形成【分析报告】。
 - [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本等文件或网络资料】，形成逐字稿、会议纪要，并聚合到【全量公司信息库】。
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
