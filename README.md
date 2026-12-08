@@ -5,9 +5,12 @@
 
 ## 安装和更新
 
+- **安装方法：**
 - **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
-- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
 - **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
+- 
+- **更新方法：**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
+
 
 ## 最新版本 · v0.13.70
 
