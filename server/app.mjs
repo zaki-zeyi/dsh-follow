@@ -130,7 +130,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const scope = currentScope();
     const remote=await readPublications('topic',{refresh:req.query.refresh==='true',force:req.query.force==='true'});
     if (scope !== currentScope()) throw new ServiceError(409, '读取期间飞书账号或存储位置已变化，请重新刷新');
-    const items=topicCards(service,remote.items);
+    const failures = service.topicSchedules?.failures?.(scope) ?? [];
+    const items = topicCards(service,remote.items).map(group => ({
+      ...group,
+      dailyDispatchFailures: group.deletion ? [] : failures.filter(failure => failure.topicId === group.topic.topicId),
+    }));
     const local = service.topicDigest?.latest(scope);
     const cloud = service.topicDigest ? service.topicDigest.remoteVisible(scope, remote.digest) : remote.digest;
     const digest = !cloud || (local?.date ?? '') >= cloud.date ? local ?? null : cloud;
@@ -235,13 +239,28 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     });
     res.status(202).json(result);
   }catch(e){next(e);}});
+  // The unbound preview can report local scheduler health without returning any
+  // topic names, periods, saved reports or content.
+  app.get('/api/topic-daily-failures', (_req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({count: service.topicSchedules?.failures?.().length ?? 0});
+    } catch (error) { next(error); }
+  });
+  app.post('/api/topics/:id/daily-retry', async (req, res, next) => {
+    try {
+      const id = z.uuid().parse(req.params.id);
+      const {scope,date} = z.object({scope:z.string().min(1).max(4000),date:z.iso.date()}).strict().parse(req.body);
+      const task = await service.topicSchedules.retryFailure(scope,id,date);
+      res.status(task ? 202 : 200).json({accepted:task ? 1 : 0,rejected:[]});
+    } catch (error) { next(error); }
+  });
   app.post('/api/topics/retry-failed-dailies', async (req, res, next) => {
     try {
       const {scope} = z.object({scope:z.string().min(1).max(4000)}).strict().parse(req.body);
+      const currentScope = () => topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.());
       const checkScope = () => {
-        if (scope !== topicScope(service.feishuSettings(), service.binding?.applicationSnapshot?.())) {
-          throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
-        }
+        if (scope !== currentScope()) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
       };
       checkScope();
       if (service.cloudOnly) await service.binding.requireBound();
@@ -264,7 +283,18 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
           rejected.push({id:task.id, title:task.direction, error:error instanceof ServiceError?error.message:'暂时无法提交，请稍后重试'});
         }
       }
-      const digestRetry = service.topicDigest?.retryBatch(scope) ?? null;
+      for (const failure of service.topicSchedules?.failures?.(scope) ?? []) {
+        if (service.closed || scope !== currentScope()) break;
+        try {
+          const submitted = await service.topicSchedules.retryFailure(scope,failure.topicId,failure.date);
+          if (submitted) accepted++;
+        } catch (error) {
+          rejected.push({id:failure.topicId+':'+failure.date,title:failure.title+' · '+failure.date,
+            error:error instanceof ServiceError ? error.message : '暂时无法提交，请稍后重试'});
+        }
+      }
+      const digestRetry = !service.closed && scope === currentScope()
+        ? service.topicDigest?.retryBatch(scope) ?? null : null;
       res.status(accepted || digestRetry ? 202 : 200).json({accepted,rejected,digestRetry});
     } catch (error) { next(error); }
   });
@@ -280,7 +310,16 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
   app.put('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body));}catch(e){next(e);}});
   app.delete('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope)));}catch(e){next(e);}});
-  app.post('/api/topics/trigger/:id',async(req,res,next)=>{try{z.string().uuid().parse(req.params.id);const body=z.object({scope:z.string().min(1)}).strict().parse(req.body);res.status(202).json(await service.topicSchedules.trigger(req.params.id,body));}catch(e){next(e);}});
+  app.post('/api/topics/trigger/:id', async (req,res,next) => {
+    try {
+      const id = z.uuid().parse(req.params.id);
+      const body = z.object({
+        scope:z.string().min(1),
+        scheduledFor:z.iso.datetime().refine(time => Date.parse(time) <= Date.now(),'计划时间尚未到达').optional(),
+      }).strict().parse(req.body);
+      res.status(202).json(await service.topicSchedules.trigger(id,body));
+    } catch (error) { next(error); }
+  });
   app.post('/api/topics/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);assertTopicAvailable(service,t.topic,t.feishuRoot,t.feishuApp);if(!t.topic?.window||t.status!=='ready')throw new ServiceError(409,'专题日报尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
   app.get('/api/briefings', async (req,res,next) => { try {
     const kind=z.enum(['daily','weekly']).optional().parse(req.query.kind),kinds=kind?[kind]:['daily','weekly'];
