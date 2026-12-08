@@ -1,4 +1,4 @@
-import { documentRemoved, documentDeletionState } from './document-deletion-state.mjs';
+import { canonicalDocumentUrl, documentRemoved, documentDeletionState } from './document-deletion-state.mjs';
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { companyReceiptSchema } from './agent-delivery.mjs';
 import { z } from 'zod';
@@ -120,6 +120,30 @@ export function library(store, root, app) {
     if(provenRoot===token){store.saveSetting(key,{...legacy,rootFolderToken:token});return library(store,root,app);}
   }
   return {companies:[],folderToken:null};
+}
+const sharedCompanyCard = z.object({ name: label, url: companyReceiptSchema.shape.url.transform(canonicalDocumentUrl) });
+export function sharedCompanyCards(store, root, app) {
+  const token = rootToken(root);
+  // A display name alone cannot distinguish folders in the legacy namespace.
+  if (!token) return { companies: [] };
+  let cache = store.setting(libraryKey(root, app));
+  if (!cache) {
+    // Unlike library(), a shared read must not consult private task receipts or
+    // migrate settings. Only a stamped legacy cache proves which root owns it.
+    const legacy = store.setting(libraryNamespaceKey(root, app));
+    if (legacy?.rootFolderToken === token) cache = legacy;
+  }
+  const companies = [], names = new Set(), urls = new Set();
+  if (cache?.manifestUrl) urls.add(canonicalDocumentUrl(cache.manifestUrl));
+  for (const entry of Array.isArray(cache?.companies) ? cache.companies : []) {
+    const card = sharedCompanyCard.safeParse(entry); // strip every field outside the allowlist
+    if (!card.success) continue;
+    const { name, url } = card.data;
+    if (names.has(name) || urls.has(url) || documentRemoved(store, root, app, url)) continue;
+    companies.push({ name, url });
+    names.add(name); urls.add(url);
+  }
+  return { companies };
 }
 export function industryPrompt(input) {
   return withReportFormat(`帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【${LIBRARY_DIRECTORY}】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`);

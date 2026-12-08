@@ -2,11 +2,13 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-test('PRD 7940 工作台导航与页面副标题', async ({page}) => {
+test('工作台侧栏标语与页面副标题', async ({page}) => {
   await page.goto('/?view=library');
-  const tagline = page.locator('.industry-side-bottom');
+  const tagline = page.locator('.industry-side-tagline');
   await expect(tagline).toBeVisible();
-  await expect(tagline).toContainText('定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。');
+  await expect(tagline).toHaveText('你关注的，才是重要的！');
+  await expect(tagline).toHaveCSS('font-size', '14px');
+  await expect(page.locator('.industry-star-link + .industry-side-tagline')).toBeVisible();
   const heading = page.locator('.industry-heading');
   await expect(heading).toContainText('追踪公司最新信息，自动聚合总库，长期沉淀信息库。');
   for (const [pageName, subtitle] of [
