@@ -36,8 +36,10 @@ if (process.argv[2] === 'verify') {
     assert.equal(manifest.publishConfig.tag, tag);
     assert.notEqual(manifest.private, true);
     assert.ok(readFileSync(resolve(installed, manifest.dsh.bundle.patch), 'utf8').includes(`name: '${name}'`));
-    assert.equal(requireInstalled(name + '/locale/zh.json').meta.title, '信息追踪平台');
-    assert.equal(requireInstalled(name + '/locale/en.json').meta.title, 'Information tracking platform');
+    // Manual verification also accepts an immutable release from before the display rename.
+    const oldDisplayName = newerVersion('0.13.68', sourceVersion);
+    assert.equal(requireInstalled(name + '/locale/zh.json').meta.title, oldDisplayName ? '信息追踪平台' : '资讯追踪平台');
+    assert.equal(requireInstalled(name + '/locale/en.json').meta.title, oldDisplayName ? 'Information tracking platform' : 'News tracking platform');
     execFileSync(process.execPath, [resolve('scripts/plugin-acceptance.mjs'), '--package-root', installed],
       { stdio: 'inherit', timeout: 180_000, windowsHide: true });
   } finally {

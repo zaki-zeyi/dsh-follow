@@ -257,7 +257,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
   const briefingConfig = restricted || config?.publicationScopePending ? null : scopedConfig;
   const companyTab = tab === 'history' || isBriefingView(tab) ? 'library' : tab;
   const companyView = companyViews.find(([key]) => key === companyTab);
-  const pageName = selected ? 'AI 会话' : ({ topic: '专题追踪', settings: '设置', history: '历史 AI 任务' })[tab] ?? (isBriefingView(tab) ? briefingViews[tab] : companyView?.[1]);
+  const pageName = selected ? 'AI 会话' : ({ topic: '主题追踪', settings: '设置', history: '历史 AI 任务' })[tab] ?? (isBriefingView(tab) ? briefingViews[tab] : companyView?.[1]);
   function navigate(next) {
     back();
     setTab(next);
@@ -271,12 +271,12 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
     {manualSuspended ? <main className="industry-main"><p className="industry-preview-note" role="status">正在确认飞书账号，确认前暂不显示工作台资料。</p></main> : <><aside className="industry-sidebar">
-      <a className="industry-brand" href="#" onClick={back}><span>研</span>信息追踪平台</a>
+      <a className="industry-brand" href="#" onClick={back}><span>研</span>资讯追踪平台</a>
       <RegistryUpdateNotice/>
       <div className="side-caption" id="industry-nav-label">研究空间</div>
       <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
         <ul role="list">
-          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>专题追踪</button></li>
+          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>主题追踪</button></li>
           <li>
             <button type="button" id="industry-company-nav-label" aria-current={!selected && companyView ? 'true' : undefined} onClick={() => navigate('library')}><Building2 size={18} aria-hidden="true"/>公司追踪</button>
             <ul role="list" aria-labelledby="industry-company-nav-label" className="industry-company-nav">
@@ -292,10 +292,10 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, onTabCh
       <div className="industry-side-bottom">
         <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-industry-research" target="_blank" rel="noopener noreferrer">🌟点个Star支持一下</a>
         <div><span className="live-dot"/>定制化全网追踪信息，每日自动聚合总库，沉淀个人情报库。</div>
-        <small>DSH · Industry Research</small>
+        <small>DSH · News Tracking</small>
       </div>
     </aside>
-    <main className="industry-main"><header className="industry-top"><span>信息追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => requireFeishu('root', () => setModal('root'))}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
+    <main className="industry-main"><header className="industry-top"><span>资讯追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => requireFeishu('root', () => setModal('root'))}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
     {restricted && <p className="industry-preview-note">可以先浏览工作台。启动追踪或查看已有资料时，再扫码绑定飞书。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
     {startupError && <div className="industry-error" role="alert">{startupError}<button onClick={onCheck}>重新检查绑定</button></div>}

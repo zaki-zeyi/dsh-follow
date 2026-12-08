@@ -28,7 +28,7 @@ test('绑定前CLI缺失时显示安装帮助，不误导用户重复扫码', as
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: '研究空间' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('button', {name:'启动专题追踪',exact:true}).click();
+  await page.getByRole('button', {name:'启动主题追踪',exact:true}).click();
   const gate = page.getByRole('dialog');
   await expect(gate.getByLabel('官方安装命令', { exact: true })).toHaveValue(install.windowsCommand);
   await expect(gate.getByAltText('飞书账号登录与应用绑定二维码')).toHaveCount(0);

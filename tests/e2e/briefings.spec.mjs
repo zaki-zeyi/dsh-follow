@@ -106,7 +106,7 @@ test('当前报告卡片不拿旧报告冒充当期，重试原有任务',async(
   await expect(card(page,'日报').getByRole('status',{name:'当前任务状态'})).toHaveText('暂无任务');
   await expect(card(page,'周报').getByRole('status',{name:'当前任务状态'})).toHaveText('失败');
   await expect(page.getByRole('link',{name:/当日日报|当周周报/})).toHaveCount(0);
-  await button(card(page,'周报'),'重试任务').click();
+  await button(card(page,'周报'),'重试').click();
   await expect(page).toHaveURL(new RegExp('#'+failed.id+'$'));
   expect(retried).toEqual({stage:'research'});
 });

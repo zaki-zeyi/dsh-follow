@@ -3,9 +3,9 @@ import { firstRunFixture, bound, registration, personal } from '../fixtures/firs
 
 const nav = page => page.getByRole('navigation', { name: '研究空间' });
 const button = (target,name) => target.getByRole('button',{name,exact:true});
-const composer = page => page.getByRole('dialog',{name:'启动专题追踪',exact:true});
+const composer = page => page.getByRole('dialog',{name:'启动主题追踪',exact:true});
 const qr = page => page.getByRole('dialog').getByRole('img', { name: '飞书账号登录与应用绑定二维码' });
-const start = page => button(page,'启动专题追踪').click();
+const start = page => button(page,'启动主题追踪').click();
 function observeRequests(page) {
   const business = [], setupWrites = [];
   page.on('request', req => {
@@ -29,10 +29,10 @@ test('云端未绑定仍能浏览工作台；深链、切换标签和后台轮�
   await expect(page.getByRole('heading',{name:'其他资料',level:1})).toBeVisible();
   await button(page,'设置').click();
   await expect(page.getByRole('tab',{name:'平台日志'})).toBeVisible();
-  await button(nav(page),'专题追踪').click();
-  await expect(button(page,'启动专题追踪')).toBeEnabled();
-  await expect(page.getByRole('heading',{name:/绑定飞书后.*专题/})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'暂无追踪专题'})).toHaveCount(0);
+  await button(nav(page),'主题追踪').click();
+  await expect(button(page,'启动主题追踪')).toBeEnabled();
+  await expect(page.getByRole('heading',{name:/绑定飞书后.*主题/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'暂无追踪主题'})).toHaveCount(0);
   await page.clock.fastForward(65000);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(requests).toEqual({business:[],setupWrites:[]});
@@ -174,7 +174,7 @@ test('CLI 缺失不在首页自动安装；选中操作并补装后重新核验�
   expect(cli).toEqual([{}]); expect(flow.writes).toEqual([]);
 });
 
-test('取消专题操作后，迟到的登记成功响应不串入每周追踪；成功恢复周报而非日报', async ({page}) => {
+test('取消主题操作后，迟到的登记成功响应不串入每周追踪；成功恢复周报而非日报', async ({page}) => {
   const flow = await firstRunFixture(page);
   const requests = observeRequests(page);
   const held = Promise.withResolvers(), release = Promise.withResolvers(), sent = Promise.withResolvers();
@@ -196,7 +196,7 @@ test('取消专题操作后，迟到的登记成功响应不串入每周追踪�
   try {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(button(page,'启动专题追踪')).toBeFocused();
+    await expect(button(page,'启动主题追踪')).toBeFocused();
     await button(nav(page),'公司追踪').click();
     await button(page,'设置每周追踪').click();
     await expect(qr(page)).toBeVisible();

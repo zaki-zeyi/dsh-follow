@@ -68,15 +68,15 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
   await page.screenshot({ path: 'artifacts/feishu-app-replace.png', fullPage: true });
 });
 
-test('启动专题追踪才弹出二维码，应用登记完成仍须个人授权，成功后打开原配置', async ({ page }) => {
+test('启动主题追踪才弹出二维码，应用登记完成仍须个人授权，成功后打开原配置', async ({ page }) => {
   const flow = await firstRunFixture(page);
   await page.goto('/');
-  const composer = page.getByRole('dialog', { name: '启动专题追踪', exact: true });
+  const composer = page.getByRole('dialog', { name: '启动主题追踪', exact: true });
   const dialog = page.getByRole('dialog');
   await expect(page.getByRole('navigation', { name: '研究空间' })).toBeVisible();
   await expect(dialog).toHaveCount(0);
   expect(flow.writes).toEqual([]);
-  await page.getByRole('button', {name:'启动专题追踪',exact:true}).click();
+  await page.getByRole('button', {name:'启动主题追踪',exact:true}).click();
   await expect(dialog.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
   expect(flow.writes).toEqual([['registration', { refresh: false }]]);
   flow.registration = { ...flow.registration, status: 'completed', appId: bound.appId };
@@ -227,9 +227,9 @@ test('个人授权二维码生成失败后可重试，失败时不执行所选�
       : route.fulfill({ json: personal });
   });
   await page.goto('/');
-  await page.getByRole('button', {name:'启动专题追踪',exact:true}).click();
+  await page.getByRole('button', {name:'启动主题追踪',exact:true}).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('无法发起飞书绑定');
-  await expect(page.getByRole('dialog',{name:'启动专题追踪'})).toHaveCount(0);
+  await expect(page.getByRole('dialog',{name:'启动主题追踪'})).toHaveCount(0);
   await page.getByRole('dialog').getByRole('button', { name: '重新获取个人授权二维码', exact:true }).click();
   await expect(page.getByRole('img', { name: '绑定飞书授权二维码' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);

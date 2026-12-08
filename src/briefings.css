@@ -11,7 +11,7 @@
   min-width: 0;
   min-height: 0;
   padding: 18px;
-  border-color: #dde6da;
+  border-color: var(--tracking-line);
 }
 
 .briefing-report-card .company-top {
@@ -42,7 +42,7 @@
   flex: 1;
   padding: 12px;
   border-radius: 8px;
-  background: #f4f7f3;
+  background: var(--tracking-soft);
   font-size: 13px;
 }
 
@@ -50,14 +50,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #244f3d;
+  color: var(--tracking-link);
   font-weight: 650;
   text-underline-offset: 3px;
 }
 
 .briefing-report-current > span,
 .briefing-report-card .briefing-report-current p {
-  color: #546b5d;
+  color: var(--tracking-muted);
 }
 
 .briefing-report-card .briefing-report-current p {
