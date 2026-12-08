@@ -425,8 +425,10 @@ function TopicCard({task, onSelect, onDelete}) {
 
   return <article className="industry-company topic-card-wrap">
     <button type="button" className="topic-card" id={'task-card-'+task.id} aria-label={'查看主题：'+question} onClick={onSelect}>
-      <span className="company-top"><span className="company-monogram">题</span><span className={'task-status '+task.status}>{taskStatus(task)}</span></span>
-      <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
+      <span className="tracking-card-heading">
+        <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
+        <span className={'task-status '+task.status}>{taskStatus(task)}</span>
+      </span>
       <span className="topic-card-meta">{totalUrl?'已保存主题总报':'总报待生成'} · {dailyReports.length} 份日报</span>
       {task.dailyDispatchFailures?.length > 0 && <span className="task-status failed">{task.dailyDispatchFailures.length} 期日报启动失败</span>}
       {task.schedule?.enabled&&<span className="topic-card-meta">主题日报 · 每天 {task.schedule.time}（北京时间）</span>}

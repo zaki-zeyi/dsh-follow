@@ -465,7 +465,10 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .industry-shell .topic-card{display:flex;flex:1;flex-direction:column;align-items:stretch;width:100%;padding:23px 22px 16px;background:transparent;border:0;text-align:left;color:inherit}
 .topic-card:hover{background:var(--tracking-canvas)}
 .industry-shell .topic-card:focus-visible{outline-offset:-4px}
-.topic-card-title{font-size:17px;font-weight:600;line-height:1.6;color:var(--tracking-link);overflow-wrap:anywhere;margin-bottom:10px}
+.tracking-card-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+.tracking-card-heading .company-title{justify-content:flex-start;gap:4px;overflow-wrap:anywhere}
+.topic-card .tracking-card-heading{margin-bottom:10px}
+.topic-card-title{font-size:17px;font-weight:600;line-height:1.6;color:var(--tracking-link);overflow-wrap:anywhere}
 .topic-card-meta{display:block;font-size:11px;line-height:1.8;color:var(--tracking-muted);margin-bottom:7px}
 .topic-card-wrap .topic-card-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;margin:0;padding:9px 14px;border-top:1px solid var(--tracking-line)}
 .topic-report-shortcut,.topic-report-unavailable{display:inline-flex;align-items:center;gap:5px;padding:7px 9px;border-radius:5px;font-size:12px;white-space:nowrap}
@@ -483,7 +486,6 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .topic-batch-result p{margin:0}
 .topic-batch-result summary{margin-top:6px;cursor:pointer}
 .topic-batch-result ul{margin:6px 0 0;padding-left:20px;overflow-wrap:anywhere}
-.topic-card .company-top{margin-bottom:18px}
 @media(max-width:850px){.topic-storage{flex-wrap:wrap;align-items:flex-start;padding:18px;gap:12px}.topic-storage-location{flex-basis:calc(100% - 60px)}.topic-storage-sync{flex-basis:100%;flex-direction:row;flex-wrap:wrap;gap:8px;border-left:0;border-top:1px solid var(--tracking-line);padding:12px 0 0;margin-top:2px}}
 .industry-shell .topic-delete{display:grid;place-items:center;margin-left:auto;width:30px;height:30px;border:0;border-radius:6px;background:transparent;color:var(--tracking-muted)}.industry-shell .topic-delete:hover{background:#fcefeb;color:#a24e3b}
 .topic-deletion-note{align-self:flex-start;margin:0 18px 8px;color:#9a684c;font-size:11px;background:#fff9f0;padding:3px 6px;border-radius:4px}

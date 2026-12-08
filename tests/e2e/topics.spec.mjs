@@ -78,7 +78,10 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:'历史日报',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(0);
  await page.getByRole('button',{name:'主题追踪',exact:true}).click();await expect(page.locator('.topic-report-card')).toHaveCount(1);
  await page.getByRole('button',{name:'← 返回主题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
- await page.getByRole('button',{name:/^查看主题：/}).click();await expect(page.getByRole('heading',{name:'主题总报',exact:true})).toBeVisible();
+ const topicCard = page.getByRole('button',{name:/^查看主题：/});
+ await expect(topicCard.getByText('题',{exact:true})).toHaveCount(0);
+ await expect(topicCard.getByText('已完成',{exact:true})).toBeVisible();
+ await topicCard.click();await expect(page.getByRole('heading',{name:'主题总报',exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/fr05-topic-library.png',fullPage:true});
  await page.getByRole('button',{name:'AI 会话详情',exact:false}).click();await expect(page.getByRole('button',{name:'← 返回工作台'})).toBeVisible();
  }finally{

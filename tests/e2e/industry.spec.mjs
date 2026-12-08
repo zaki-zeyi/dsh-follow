@@ -54,6 +54,9 @@ test('完整公司调研流程：默认配置、自定义持久化、可编辑Pr
  await companyGroup.getByRole('button',{name:'全选',exact:true}).click();
  await dialog.getByLabel('其他要求').fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await dialog.getByLabel('任务 Prompt',{exact:false}).fill('请调研选择的全部公司，保留来源与日期，呈现更新摘要。');await dialog.getByRole('button',{name:'启动',exact:true}).click();
  await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
+ const companyCard = page.getByRole('article').filter({has:page.getByRole('link',{name:'后摩智能',exact:true})});
+ await expect(companyCard.getByText('后',{exact:true})).toHaveCount(0);
+ await expect(companyCard.getByText('已收录',{exact:true})).toBeVisible();
  await expect(page.getByText('1 处信息冲突，请在文档中核对来源')).toBeVisible();await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await page.getByRole('textbox',{name:'搜索',exact:true}).fill('后摩');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(1);await page.reload();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17);
  await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();
