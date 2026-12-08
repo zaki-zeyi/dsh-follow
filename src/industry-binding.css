@@ -34,7 +34,7 @@
     padding-left: 0;
   }
 }
-.industry-preview-note { margin: 15px 0 0; padding: 0 clamp(20px, 4vw, 44px); color: #617363; font-size: 13px; line-height: 1.6; }
+.industry-preview-note { margin: 15px 0 0; padding: 0 clamp(20px, 4vw, 44px); color: var(--tracking-muted); font-size: 13px; line-height: 1.6; }
 .binding-dialog p { line-height: 1.7; overflow-wrap: anywhere; }
 .binding-dialog .binding-qr { padding: 16px 12px; border-radius: 10px; background: #f7f9f6; text-align: center; }
 .binding-dialog .binding-qr img { order: -1; background: #fff; border-radius: 8px; }
@@ -43,7 +43,7 @@
 .binding-task-error ul { list-style: none; padding: 0; margin: 12px 0 0; max-height: 35vh; overflow: auto; }
 .binding-task-error li { padding: 12px 0; border-top: 1px solid #eadbd2; }
 .binding-task-error li > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.binding-task-error strong { overflow-wrap: anywhere; color: #34493c; font-size: 14px; }
+.binding-task-error strong { overflow-wrap: anywhere; color: var(--tracking-ink); font-size: 14px; }
 .binding-task-error li span { flex-shrink: 0; font-size: 12px; }
 .binding-task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.task-card-target { outline: 3px solid #6c9376 !important; outline-offset: 4px; box-shadow: 0 0 0 7px #6c93761a; scroll-margin: 80px; }
+.task-card-target { outline: 3px solid var(--tracking-accent) !important; outline-offset: 4px; box-shadow: 0 0 0 7px #6c93761a; scroll-margin: 80px; }

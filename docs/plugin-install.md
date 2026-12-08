@@ -1,10 +1,10 @@
 # 安装与发布
 
-插件包名 `dsh-industry-research`，页签「行研工作台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 为准。
+插件标识 `dsh-industry-research`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 为准。
 
 ## 用户安装
 
-推荐在 DSH「插件 → 添加插件」中输入 `@zaki-zeyi/dsh-industry-research` 安装，再按提示启用。以后在「插件 → 已安装 → 信息追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
+推荐在 DSH「插件 → 添加插件」中输入 `@zaki-zeyi/dsh-industry-research` 安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
 
 如需固定 Git 版本，从对应的 [GitHub Release](https://github.com/zaki-zeyi/dsh-industry-research/releases) 下载 `update-manifest.json` 读取 `installCommit`，在「添加插件」填写 `https://github.com/zaki-zeyi/dsh-industry-research.git#<安装提交>`。Git 安装可继续使用，但不会通过「发现」收到今后的版本。
 
@@ -27,7 +27,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 ## 从 DSH 插件页面安装与更新
 
-新版本只在 DSH「插件 → 已安装 → 信息追踪平台」的 npm 插件详情页提供原地更新。更新前请让在途调研与保存先完成。若当前来源为 Git 或本地包，见[迁移指引](official-git-update.md#从旧安装迁移)。工作台设置仅显示当前运行版本。
+新版本只在 DSH「插件 → 已安装 → 资讯追踪平台」的 npm 插件详情页提供原地更新。更新前请让在途调研与保存先完成。若当前来源为 Git 或本地包，见[迁移指引](official-git-update.md#从旧安装迁移)。工作台设置仅显示当前运行版本。
 
 [「发现」索引](../dsh-plugin-index.json)保留历史 Git 安装记录，不再发布新版本。
 
@@ -39,9 +39,9 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 每次更新合入 `main` 自动触发 **Publish verified plugin**，包括代码、界面、配置和文档；只有 `dsh-plugin-index.json` 单独变更不另发版本。仓库长期规则见 [AGENTS.md](../AGENTS.md)。
 
-每次发布按仓库规则递增版本，更新 `package.json` 和 `package-lock.json`，新增 `docs/release-<版本>.md`。README 只保留以下六节，按顺序排列：最新版本、项目简介、安装和更新、项目 PRD 链接、历史版本、功能列表。
+每次发布按仓库规则递增版本，更新 `package.json` 和 `package-lock.json`，新增 `docs/release-<版本>.md`。README 先写一行标语，再显示项目标题、标题下的入群说明和二维码，以及一句话简介；下方依次保留最新版本、安装和更新、项目 PRD 链接、历史版本、功能列表。
 
-第一节标题为「最新版本 · v<版本>」，用一个项目符号写一句话概括本版特性，并链接完整发布说明；更新时将上一版的一句话摘要及发布说明链接移入历史版本列表，不删除旧记录。项目简介和功能列表的每项说明各用一句话；详细内容留在[工作台功能详解](workbench-features.md)和[开发与验证](development.md)。Windows 和 macOS 的必过验收均通过 `check-release-version.mjs` 检查版本、发布说明和 README。构建、验收及 Release 都绑定合入后的同一个源码提交。
+最新版本标题为「最新版本 · v<版本>」，用一个项目符号写一句话概括本版特性，并链接完整发布说明；更新时将上一版的一句话摘要及发布说明链接移入历史版本列表，不删除旧记录。项目简介和功能列表的每项说明各用一句话；详细内容留在[工作台功能详解](workbench-features.md)和[开发与验证](development.md)。Windows 和 macOS 的必过验收均通过 `check-release-version.mjs` 检查版本、发布说明和 README。构建、验收及 Release 都绑定合入后的同一个源码提交。
 
 发布流程串行排队，不取消正在发布的任务；已发布源码不会重复发版。`main` 受 PR 和双平台必过检查保护，发布机器人不直接向 `main` 提交版本号。保持 Release immutability 已开启。
 

@@ -6,11 +6,11 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  const confirmed=await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl:'https://example.feishu.cn/drive/folder/RootFixture'}});
  expect(confirmed.ok()).toBe(true);
  try{
- await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
- await expect(page.getByRole('heading',{name:'专题追踪',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'主题追踪',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
  const dialog=page.getByRole('dialog');
- await expect(dialog).toHaveAccessibleName('启动专题追踪');
+ await expect(dialog).toHaveAccessibleName('启动主题追踪');
  await dialog.getByLabel('调研方向',{exact:true}).fill('国产推理芯片的软件生态如何发展？');
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/国产推理芯片.*【专题追踪】/);
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/每个信息条目附可点击的原始来源链接和信息日期，链接紧跟该条正文/);
@@ -37,11 +37,11 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:'← 返回工作台'}).click();
  await expect(page.getByRole('link',{name:'打开总报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await expect(page.locator('.topic-report-card .task-status')).toHaveText('已完成');
-  const scheduled=page.getByText('专题日报 · 每天 10:00（北京时间）',{exact:true});
+  const scheduled=page.getByText('主题日报 · 每天 10:00（北京时间）',{exact:true});
   await expect(scheduled).toBeVisible();
   await testInfo.attach('新专题的默认日报已启用',{body:await scheduled.screenshot(),contentType:'image/png'});
  await page.getByRole('button',{name:'设置日报',exact:true}).click();
- await expect(dialog).toHaveAccessibleName('设置专题追踪日报');
+ await expect(dialog).toHaveAccessibleName('设置主题追踪日报');
  await expect(dialog.getByLabel('调研方向',{exact:true})).toHaveValue('国产推理芯片的软件生态如何发展？');
  await expect(dialog.getByRole('group',{name:/^数据源/})).toHaveClass('industry-choices');
  await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
@@ -60,7 +60,7 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/每日日报信息去重合并保存到【本专题追踪】的总报/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【专题总报合并规则】/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/禁止把本次调研摘要或专题日报整体追加到专题总报/);
  await dialog.getByLabel('发送时间（北京时间）').fill('10:30');await expect(dialog.getByLabel('启用此定时任务')).toHaveCount(0);
  await dialog.getByRole('button',{name:'完成',exact:true}).click();await expect(dialog).toHaveCount(0);
- await expect(page.getByText('专题日报 · 每天 10:30（北京时间）')).toBeVisible();
+ await expect(page.getByText('主题日报 · 每天 10:30（北京时间）')).toBeVisible();
  await page.route(/\/api\/topics\/[^/]+\/schedule$/,async route=>{
   if(route.request().method()!=='GET')return route.continue();
   const response=await route.fetch(),plan=await response.json();
@@ -73,12 +73,12 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/自定义补充：关注算力成本/);
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toHaveValue(/【调研结论】|【调研依据】/);
  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/每日日报信息去重合并保存到【本专题追踪】的总报/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【专题总报合并规则】/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/禁止把本次调研摘要或专题日报整体追加到专题总报/);
- await dialog.getByRole('button',{name:'关闭专题配置'}).click();
+ await dialog.getByRole('button',{name:'关闭主题配置'}).click();
  await page.getByRole('button',{name:'公司追踪',exact:true}).click();
  await page.getByRole('button',{name:'历史日报',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(0);
- await page.getByRole('button',{name:'专题追踪',exact:true}).click();await expect(page.locator('.topic-report-card')).toHaveCount(1);
- await page.getByRole('button',{name:'← 返回专题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
- await page.getByRole('button',{name:/^查看专题：/}).click();await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'主题追踪',exact:true}).click();await expect(page.locator('.topic-report-card')).toHaveCount(1);
+ await page.getByRole('button',{name:'← 返回主题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
+ await page.getByRole('button',{name:/^查看主题：/}).click();await expect(page.getByRole('heading',{name:'主题总报',exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/fr05-topic-library.png',fullPage:true});
  await page.getByRole('button',{name:'AI 会话详情',exact:false}).click();await expect(page.getByRole('button',{name:'← 返回工作台'})).toBeVisible();
  }finally{
@@ -100,15 +100,15 @@ test('PRD7974 专题日报未确认启用时保留已提交的调研并提示手
     return route.fulfill({json:{items:submitted?[{...task,totalReport:task,dailyReports:[],schedule:{enabled:false}}]:[]}});
   });
   await page.route('**/api/topics/'+topicId+'/schedule',route=>route.fulfill({json:{time:'10:00',enabled:false,available:true}}));
-  await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
-  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
+  await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('调研方向',{exact:true}).fill(question);
   await dialog.getByRole('button',{name:'启动',exact:true}).click();
-  const notice=page.getByRole('alert').filter({hasText:'调研已提交，未能确认启用专题日报'});
+  const notice=page.getByRole('alert').filter({hasText:'调研已提交，未能确认启用主题日报'});
   await expect(notice).toBeVisible();
-  await expect(page.getByText('专题日报 · 每天 10:00（北京时间）',{exact:true})).toHaveCount(0);
-  await expect(page.getByRole('heading',{name:'专题总报',exact:true})).toBeVisible();
+  await expect(page.getByText('主题日报 · 每天 10:00（北京时间）',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'主题总报',exact:true})).toBeVisible();
   await testInfo.attach('总报已提交但日报未确认启用',{body:await notice.screenshot(),contentType:'image/png'});
   await page.getByRole('button',{name:'设置日报',exact:true}).click();
   await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
@@ -139,12 +139,12 @@ test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计
   });
 
   await page.goto('/');
-  const tab=page.getByRole('button',{name:'专题追踪',exact:true});
+  const tab=page.getByRole('button',{name:'主题追踪',exact:true});
   await tab.click();
-  const card=page.getByRole('button',{name:'查看专题：'+question,exact:true});
+  const card=page.getByRole('button',{name:'查看主题：'+question,exact:true});
   await card.click();
   const settings=page.getByRole('button',{name:'设置日报',exact:true});
-  const dialog=page.getByRole('dialog',{name:'设置专题追踪日报'});
+  const dialog=page.getByRole('dialog',{name:'设置主题追踪日报'});
   const stop=dialog.getByRole('button',{name:'关闭每日追踪',exact:true});
   const complete=dialog.getByRole('button',{name:'完成',exact:true});
   const time=dialog.getByLabel('发送时间（北京时间）');
@@ -165,7 +165,7 @@ test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计
   await prompt.fill('按 {{时间范围}} 调研，保留已保存的专题关注点。');
   await complete.click();
   await expect(dialog).toHaveCount(0);
-  const scheduleLabel=page.getByText('专题日报 · 每天 10:25（北京时间）',{exact:true});
+  const scheduleLabel=page.getByText('主题日报 · 每天 10:25（北京时间）',{exact:true});
   await expect(scheduleLabel).toBeVisible();
   const saved=await getPlan();
   expect(saved).toMatchObject({enabled:true,time:'10:25',range:{startTime:'15:30'},research:{sources:['企业官网'],requirements:topic.requirements}});
@@ -187,7 +187,7 @@ test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计
   await expect(dialog).toHaveCount(0);
   await expect(scheduleLabel).toHaveCount(0);
   await expect(page.getByRole('link',{name:'打开总报',exact:false})).toHaveAttribute('href',total.publication.url);
-  await expect(page.getByRole('link',{name:'打开专题日报',exact:false})).toHaveAttribute('href',ready.publication.url);
+  await expect(page.getByRole('link',{name:'打开主题日报',exact:false})).toHaveAttribute('href',ready.publication.url);
   await expect(page.locator('#task-card-stop-running-daily .task-status')).toHaveText('调研中');
   const stopped=await getPlan();
   expect(stopped).toMatchObject({enabled:false,nextRunAt:null,time:saved.time,range:saved.range,research:saved.research});
@@ -211,13 +211,13 @@ test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计
 test('PRD6497 空列表和创建配置使用专题追踪名称', async ({page}) => {
   await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{items:[],syncedAt:new Date().toISOString()}}));
   await page.goto('/');
-  await expect(page.getByRole('heading',{name:'暂无追踪专题',exact:true})).toBeVisible();
-  await expect(page.getByText('启动专题追踪后，可在这里查看每个专题的总报与日报。',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'暂无追踪主题',exact:true})).toBeVisible();
+  await expect(page.getByText('启动主题追踪后，可在这里查看每个主题的总报与日报。',{exact:true})).toBeVisible();
   const storage = page.locator('.topic-storage-location');
-  await expect(storage).toContainText('新专题默认存储位置');
+  await expect(storage).toContainText('新主题默认存储位置');
   await expect(storage).toContainText('飞书云盘 / 信息追踪平台 / 专题追踪');
-  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
-  const dialog = page.getByRole('dialog',{name:'启动专题追踪',exact:true});
+  await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
+  const dialog = page.getByRole('dialog',{name:'启动主题追踪',exact:true});
   await expect(dialog.getByLabel('调研方向',{exact:true})).toBeVisible();
   await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/飞书云盘【专题追踪】/);
 });
@@ -246,12 +246,12 @@ test('PRD6497 专题详情显示新旧目录实况，缺少证据时不猜测', 
     research:{question:items[2].topic.question,sources:['示例来源'],requirements:'',prompt:legacyPrompt},storage:{rootName:'专题调研库',flat:true}}}));
   await page.goto('/');
   const storage = page.locator('.topic-storage-location');
-  await expect(storage).toContainText('新专题默认存储位置');
+  await expect(storage).toContainText('新主题默认存储位置');
   await expect(storage).toContainText('飞书云盘 / 指定文件夹 / 专题追踪');
   await expect(storage.getByRole('link',{name:'指定文件夹'})).toHaveAttribute('href',rootUrl);
-  await expect(storage).toContainText('已有专题保留在原目录。');
+  await expect(storage).toContainText('已有主题保留在原目录。');
   for (const [index,[question,topicPath]] of fixtures.entries()) {
-    await page.getByRole('button',{name:'查看专题：'+question,exact:true}).click();
+    await page.getByRole('button',{name:'查看主题：'+question,exact:true}).click();
     await expect(storage.locator('strong')).toHaveText(topicPath
       ? ['飞书云盘','指定文件夹',topicPath.rootName,topicPath.folderName].filter(Boolean).join(' / ')
       : '存储位置待确认');
@@ -259,14 +259,14 @@ test('PRD6497 专题详情显示新旧目录实况，缺少证据时不猜测', 
     await expect(page.getByText(/存储位置：.*\/ 日报/)).toHaveCount(0);
     if (index === 1 || index === 2) {
       await page.getByRole('button',{name:'设置日报',exact:true}).click();
-      const dialog = page.getByRole('dialog',{name:'设置专题追踪日报',exact:true});
+      const dialog = page.getByRole('dialog',{name:'设置主题追踪日报',exact:true});
       await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(index === 1 ? /飞书云盘【专题调研】/ : legacyPrompt);
-      await dialog.getByRole('button',{name:'关闭专题配置'}).click();
+      await dialog.getByRole('button',{name:'关闭主题配置'}).click();
     }
-    await page.getByRole('button',{name:'← 返回专题列表'}).click();
+    await page.getByRole('button',{name:'← 返回主题列表'}).click();
   }
-  await page.getByRole('button',{name:'启动专题追踪',exact:true}).click();
-  const dialog = page.getByRole('dialog',{name:'启动专题追踪',exact:true});
+  await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
+  const dialog = page.getByRole('dialog',{name:'启动主题追踪',exact:true});
   const direction = dialog.getByLabel('调研方向',{exact:true});
   const prompt = dialog.getByLabel('任务 Prompt',{exact:false});
   await direction.fill('旧专题');
@@ -281,21 +281,21 @@ test('PRD468 专题列表进入详情，分别展示总报与全部日期日报�
  const total=report('total','总报','https://example.feishu.cn/docx/Total'),daily1=report('day1','2026-11-13','https://example.feishu.cn/docx/Day1',true),daily2=report('day2','2026-11-14','https://example.feishu.cn/docx/Day2',true);
  await page.route(/\/api\/industry\/library(?:\?.*)?$/,route=>route.fulfill({json:{companies:[]}}));
  let reads=0;await page.route(/\/api\/topics(?:\?.*)?$/,route=>{reads++;return route.fulfill({json:{items:[{...total,totalReport:total,dailyReports:[daily2,daily1],schedule:{enabled:false}}],syncedAt:new Date().toISOString()}});});
- await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
  await expect(page.locator('.topic-card')).toHaveCount(1);await expect(page.locator('.topic-report-card')).toHaveCount(0);
  const storage=await page.locator('.topic-storage').boundingBox(),location=await page.locator('.topic-storage-location').boundingBox();
  expect(location.x-storage.x).toBeGreaterThan(20);expect(storage.height).toBeLessThan(130);
  await page.screenshot({path:'artifacts/prd497-topic-list.png',fullPage:true});
  // Click the card padding, away from its title and footer.
- await page.getByRole('button',{name:'查看专题：'+question,exact:true}).click({position:{x:8,y:8}});await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'查看主题：'+question,exact:true}).click({position:{x:8,y:8}});await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
  await expect(page.getByRole('link',{name:'打开总报',exact:false})).toHaveAttribute('href',total.publication.url);
- await expect(page.getByRole('link',{name:'打开专题日报',exact:false})).toHaveCount(2);await expect(page.locator('.topic-report-card')).toHaveCount(3);
+ await expect(page.getByRole('link',{name:'打开主题日报',exact:false})).toHaveCount(2);await expect(page.locator('.topic-report-card')).toHaveCount(3);
  await expect(page.getByText('2026-11-13',{exact:true})).toBeVisible();await expect(page.getByText('2026-11-14',{exact:true})).toBeVisible();
  const before=reads;await page.getByRole('button',{name:'刷新',exact:true}).click();await expect.poll(()=>reads).toBeGreaterThan(before);await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/prd468-topic-detail.png',fullPage:true});
- await page.getByRole('button',{name:'← 返回专题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
- const card=page.getByRole('button',{name:'查看专题：'+question,exact:true});await card.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
- await page.getByRole('button',{name:'← 返回专题列表'}).click();
+ await page.getByRole('button',{name:'← 返回主题列表'}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
+ const card=page.getByRole('button',{name:'查看主题：'+question,exact:true});await card.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'← 返回主题列表'}).click();
  await page.setViewportSize({width:390,height:844});
  await expect(page.locator('.topic-storage')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -321,12 +321,12 @@ test('专题卡片直达总报和最近发布的日报，打开报告仍停留�
  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items:[card,empty]}}));
  await context.route('https://example.feishu.cn/docx/*',route=>route.fulfill({body:'报告验收'}));
  await page.goto('/');
- await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+ await page.getByRole('button',{name:'主题追踪',exact:true}).click();
  for(const [label,url] of [['打开总报',totalUrl],['打开最新日报',dailyUrl]]){
   const link = page.getByRole('link',{name:topic.question+' · '+label,exact:true});
   const [report] = await Promise.all([page.waitForEvent('popup'),link.click()]);
   await expect(report).toHaveURL(url);
-  await expect(page.getByRole('heading',{level:1,name:'专题追踪',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{level:1,name:'主题追踪',exact:true})).toBeVisible();
   await report.close();
  }
  const emptyCard = page.locator('.topic-card-wrap').filter({hasText:empty.topic.question});
@@ -345,8 +345,8 @@ test('PRD 6004 专题列表置顶显示已完成的日报汇总并打开飞书�
   } }));
   await context.route(url, route => route.fulfill({ body:'汇总日报验收' }));
   await page.goto('/');
-  await page.getByRole('button', { name:'专题追踪', exact:true }).click();
-  await expect(page.getByText('全部专题日报生成后，汇总会显示在这里。')).toBeVisible();
+  await page.getByRole('button', { name:'主题追踪', exact:true }).click();
+  await expect(page.getByText('全部主题日报生成后，汇总会显示在这里。')).toBeVisible();
   const link = page.getByRole('link', { name:'打开最新日报汇总' });
   await expect(link).toHaveCount(0);
   const card = page.locator('.topic-digest-card');
@@ -363,10 +363,10 @@ test('PRD 6004 专题列表置顶显示已完成的日报汇总并打开飞书�
   const [report] = await Promise.all([page.waitForEvent('popup'), link.click()]);
   await expect(report).toHaveURL(url);
   await report.close();
-  await expect(page.getByRole('heading', { level:1, name:'专题追踪', exact:true })).toBeVisible();
-  await page.getByRole('button', { name:'查看专题：测试专题' }).click();
+  await expect(page.getByRole('heading', { level:1, name:'主题追踪', exact:true })).toBeVisible();
+  await page.getByRole('button', { name:'查看主题：测试专题' }).click();
   await expect(link).toHaveCount(0);
-  await page.getByRole('button', { name:'← 返回专题列表' }).click();
+  await page.getByRole('button', { name:'← 返回主题列表' }).click();
   await expect(link).toBeVisible();
 });
 
@@ -399,7 +399,7 @@ test('PRD6264 保存汇总默认 Prompt，现有任务不变，重载后仍保�
     return route.fulfill({json:{prompt:configuredPrompt}});
   });
   await page.goto('/');
-  const tab = page.getByRole('button', {name:'专题追踪',exact:true});
+  const tab = page.getByRole('button', {name:'主题追踪',exact:true});
   await tab.click();
   const card = page.locator('.topic-digest-card');
   const settings = card.getByRole('button', {name:'设置汇总 Prompt',exact:true});
@@ -467,7 +467,7 @@ for (const startStatus of [202, 200]) test(`PRD6282 日报齐备时手动生成�
   });
   await page.route('**/api/tasks/'+task.id, route => route.fulfill({json:{task}}));
   await page.goto('/');
-  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
   const card = page.locator('.topic-digest-card');
   const create = card.getByRole('button',{name:'生成汇总',exact:true});
   await expect(card.getByRole('heading',{name:'日报汇总',exact:true})).toBeVisible();
@@ -510,7 +510,7 @@ test('PRD6282 会话准备与启动失败不指向旧会话，提交错误显示
     return route.fulfill({status:409,json:{error:eligibilityError}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
   const listUrl = page.url(), card = page.locator('.topic-digest-card');
   const create = card.getByRole('button',{name:'生成汇总',exact:true});
   const details = card.getByRole('button',{name:'AI 会话详情',exact:true});
@@ -549,7 +549,7 @@ test('PRD6264 同日存档文档与失败任务状态同时可见，仍可打开
     return canOpen ? route.fulfill({json:{task}}) : route.fulfill({status:503,json:{error:'暂时无法读取会话'}});
   });
   await page.goto('/');
-  await page.getByRole('button', {name:'专题追踪',exact:true}).click();
+  await page.getByRole('button', {name:'主题追踪',exact:true}).click();
   const card = page.locator('.topic-digest-card');
   const link = card.getByRole('link', {name:'打开最新日报汇总'});
   await expect(link).toHaveAttribute('href',url);
@@ -601,7 +601,7 @@ test('仅汇总失败可从顶部重试，等待宿主接收时可打开本期�
     return route.fulfill({status:202,json:{accepted:0,rejected:[],digestRetry:'submitted'}});
   });
   await page.goto('/');
-  await page.getByRole('button', {name:'专题追踪',exact:true}).click();
+  await page.getByRole('button', {name:'主题追踪',exact:true}).click();
   const card = page.locator('.topic-digest-card');
   const retry = page.getByRole('button', {name:'日报一键重试',exact:true});
   const link = card.getByRole('link', {name:'打开最新日报汇总'});
@@ -662,10 +662,10 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
      ...(digestWaiting && {digestRetry:'waiting'})}});
  });
  await page.goto('/');
- await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+ await page.getByRole('button',{name:'主题追踪',exact:true}).click();
  await page.getByRole('button',{name:'日报一键重试',exact:true}).click();
  const result = page.locator('.topic-batch-result').getByRole('status');
- await expect(result).toContainText('已提交 1 份专题日报重试');
+ await expect(result).toContainText('已提交 1 份主题日报重试');
  await expect(result).toContainText('1 份未能提交');
  const card = page.locator('.topic-digest-card');
  if (digestWaiting) {
@@ -677,11 +677,11 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
  }
  await page.getByText('查看未提交原因',{exact:true}).click();
  await expect(page.getByText('专题日报 · 2026-11-21：任务正在执行，请勿重复重试',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'查看专题：'+topic.question,exact:true}).click();
+ await page.getByRole('button',{name:'查看主题：'+topic.question,exact:true}).click();
  await expect(page.locator('.topic-report-card').filter({hasText:day}).locator('.task-status')).toHaveText('排队中');
  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toHaveCount(0);
  if (digestWaiting) {
-   await page.getByRole('button',{name:'← 返回专题列表'}).click();
+   await page.getByRole('button',{name:'← 返回主题列表'}).click();
    const details = card.getByRole('button',{name:'AI 会话详情',exact:true});
    await expect(details).toHaveAccessibleDescription('打开 '+archive.date+' 已存档汇总的 AI 会话');
    await details.click();
@@ -709,9 +709,9 @@ test('专题日报启动失败显示原因并按原计划日期提交重试', as
     return route.fulfill({status:202,json:{accepted:1,rejected:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
   await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toBeEnabled();
-  const card = page.getByRole('button',{name:'查看专题：'+topic.question,exact:true});
+  const card = page.getByRole('button',{name:'查看主题：'+topic.question,exact:true});
   await expect(card).toContainText('1 期日报启动失败');
   await card.click();
   await expect(page.getByRole('heading',{name:date+' 10:00（北京时间）'})).toBeVisible();
@@ -746,8 +746,8 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
     return route.fulfill({json:requests === 2 ? {items, hasConflicts:true} : {items:[], hasConflicts:false}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'专题追踪',exact:true}).click();
-  const query = page.getByRole('textbox',{name:'搜索专题'});
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  const query = page.getByRole('textbox',{name:'搜索主题'});
   await query.fill('市场');
   const top = page.locator('.topic-digest-card');
   await expect(top.getByRole('link',{name:'打开最新日报汇总'})).toHaveAttribute('href',items[0].url);
@@ -787,7 +787,7 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
   await expect(page.locator('.topic-card,.topic-report-card')).toHaveCount(0);
   await expect(page.locator(`a[href="${daily.publication.url}"]`)).toHaveCount(0);
 
-  const back = page.getByRole('button',{name:'← 返回专题列表',exact:true});
+  const back = page.getByRole('button',{name:'← 返回主题列表',exact:true});
   await back.click();
   await expect(entry).toBeFocused();
   await expect(query).toHaveValue('市场');
@@ -795,8 +795,8 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
   await entry.click();
   await expect(page.getByRole('heading',{name:'暂无历史汇总日报',exact:true})).toBeVisible();
   await back.click();
-  await page.getByRole('button',{name:'查看专题：'+topic.question,exact:true}).click();
-  await expect(page.getByRole('link',{name:'打开专题日报',exact:false})).toHaveAttribute('href',daily.publication.url);
+  await page.getByRole('button',{name:'查看主题：'+topic.question,exact:true}).click();
+  await expect(page.getByRole('link',{name:'打开主题日报',exact:false})).toHaveAttribute('href',daily.publication.url);
   expect(requests).toBe(3);
 });
 
@@ -817,13 +817,13 @@ for(const asynchronous of [false,true])test(`PRD519 删除专题确认、取消�
   if(asynchronous&&attempts===1)return route.fulfill({status:202,json:{status:'pending',message:'飞书正在处理删除，请稍后继续核对。'}});
   deleted=true;await route.fulfill({json:{status:'deleted',topicId}});
  });
- await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
- await page.getByRole('button',{name:'删除专题：'+question,exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'删除专题？'});await expect(dialog).toBeVisible();await expect(page.getByRole('heading',{level:1,name:question,exact:true})).toHaveCount(0);
+ await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(1);
+ await page.getByRole('button',{name:'删除主题：'+question,exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'删除主题？'});await expect(dialog).toBeVisible();await expect(page.getByRole('heading',{level:1,name:question,exact:true})).toHaveCount(0);
  await expect(dialog).toContainText('总报 1 份 · 日报 2 份');await expect(dialog).toContainText('飞书回收站');
  await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toHaveCount(0);expect(attempts).toBe(0);
  if(!asynchronous){delayNext=true;await page.getByRole('button',{name:'刷新',exact:true}).click();await expect.poll(()=>waiting).toBe(true);}
- await page.getByRole('button',{name:'删除专题：'+question,exact:true}).click();await expect(dialog.getByRole('button',{name:'确认删除',exact:true})).toBeEnabled();
+ await page.getByRole('button',{name:'删除主题：'+question,exact:true}).click();await expect(dialog.getByRole('button',{name:'确认删除',exact:true})).toBeEnabled();
  await page.screenshot({path:'artifacts/prd519-topic-delete-confirm.png',fullPage:true});
  await dialog.getByRole('button',{name:'确认删除',exact:true}).click();
  if(asynchronous){await expect(dialog.getByRole('status')).toHaveText('飞书正在处理删除，请稍后继续核对。');await expect(page.locator('.topic-card')).toHaveCount(1);await dialog.getByRole('button',{name:'继续核对',exact:true}).click();}
@@ -838,8 +838,8 @@ test('PRD519 删除范围核对失败不能提交，可取消且不影响其他�
  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items:[{id:'busy-topic',status:'running',topic:{topicId,question},totalReport:null,dailyReports:[]}],syncedAt:new Date().toISOString()}}));
  await page.route('**/api/topics/'+topicId+'/deletion?*',route=>route.fulfill({status:409,json:{error:'该专题有调研正在执行，请完成后再删除'}}));
  await page.route('**/api/topics/'+topicId,route=>{deletes++;return route.fulfill({json:{status:'deleted'}});});
- await page.goto('/');await page.getByRole('button',{name:'专题追踪',exact:true}).click();
- await page.getByRole('button',{name:'删除专题：'+question,exact:true}).click();const dialog=page.getByRole('dialog');
+ await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+ await page.getByRole('button',{name:'删除主题：'+question,exact:true}).click();const dialog=page.getByRole('dialog');
  await expect(dialog.getByRole('alert')).toContainText('调研正在执行');await expect(dialog.getByRole('button',{name:'确认删除',exact:true})).toBeDisabled();
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(page.locator('.topic-card')).toHaveCount(1);expect(deletes).toBe(0);
 });

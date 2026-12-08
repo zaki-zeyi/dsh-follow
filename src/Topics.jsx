@@ -103,11 +103,11 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
    restoreHistoryFocus.current = true;
    setHistoryKey(null);
  }}/>;
- return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回专题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取专题…':'专题追踪'}</h1><p>{selected?'专题总报与每期日报，分别保留研究成果和对应会话。':'定制专题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
+ return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回主题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取主题…':'主题追踪'}</h1><p>{selected?'主题总报与每期日报，分别保留研究成果和对应会话。':'定制主题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
    <button type="button" className="secondary" disabled={Boolean(batch?.pending)||(!restricted&&!canRetry)} onClick={() => requireFeishu('topic-retry', retryFailedDailies)}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>
-   <button className="primary" onClick={begin}>启动专题追踪</button>
+   <button className="primary" onClick={begin}>启动主题追踪</button>
  </div>}</div>{!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
     generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
@@ -115,16 +115,16 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
     }}/> }
   {!restricted && <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
-  {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用专题日报，可在「设置日报」中手动开启。</p>}
-  <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索专题" placeholder="搜索专题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
+  {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。</p>}
+  <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索主题" placeholder="搜索主题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {restricted && restrictedFailures > 0 && <p role="alert" className="industry-error">
-   {restrictedFailures} 期专题日报启动失败。连接飞书后可查看详情并重试。
+   {restrictedFailures} 期主题日报启动失败。连接飞书后可查看详情并重试。
  </p>}
  {batch?.error&&<p role="alert" className="industry-error">{batch.error}</p>}
  {batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}
- {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{restricted ? '绑定飞书后可查看已追踪的专题' : state.status!=='ready'||state.syncing?'正在读取专题追踪…':'暂无追踪专题'}</h2><p>启动专题追踪后，可在这里查看每个专题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">专题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无专题总报</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>生成专题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">专题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">专题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{(topic.dailyDispatchFailures??[]).map(failure=><DailyDispatchFailure
+ {!selected?<><div className="industry-cards">{items.filter(t=>t.topic.question.includes(query)).map(t=><TopicCard key={t.topic.topicId} task={t} onSelect={()=>select(t.topic.topicId)} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{restricted ? '绑定飞书后可查看已追踪的主题' : state.status!=='ready'||state.syncing?'正在读取主题追踪…':'暂无追踪主题'}</h2><p>启动主题追踪后，可在这里查看每个主题的总报与日报。</p></div>}</>:topic?<><h2 className="topic-section-heading">主题总报</h2><div className="industry-cards">{total?<TopicReportCard task={total} title="总报" onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>暂无主题总报</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>生成主题总报</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">主题日报 · 每天 {topic.schedule.time}（北京时间）</p>}<h2 className="topic-section-heading">主题日报 <small>{topic.dailyReports.length} 份</small></h2><div className="industry-cards">{(topic.dailyDispatchFailures??[]).map(failure=><DailyDispatchFailure
    key={failure.date} failure={failure} pending={Boolean(batch?.pending)}
-   onRetry={() => requireFeishu('topic-daily-retry', () => retryFailedDailies(failure))}/>)}{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&!topic.dailyDispatchFailures?.length&&<div className="industry-empty"><h3>暂无专题日报</h3><p>设置专题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此专题，请返回专题列表。':'正在读取专题…'}</div>}
+   onRetry={() => requireFeishu('topic-daily-retry', () => retryFailedDailies(failure))}/>)}{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&!topic.dailyDispatchFailures?.length&&<div className="industry-empty"><h3>暂无主题日报</h3><p>设置主题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此主题，请返回主题列表。':'正在读取主题…'}</div>}
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
  {modal?.key===key&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
@@ -144,12 +144,12 @@ function TopicStorage({root, detail, topicPath, syncedAt}) {
   return <div className="topic-storage">
     <span className="topic-storage-icon" aria-hidden="true"><FolderOpen size={21}/></span>
     <div className="topic-storage-location">
-      <span>{detail ? '存储位置' : '新专题默认存储位置'}</span>
+      <span>{detail ? '存储位置' : '新主题默认存储位置'}</span>
       <strong>{rootName ? <>飞书云盘 / {root?.folderUrl
         ? <a href={root.folderUrl} target="_blank" rel="noreferrer">指定文件夹</a>
         : root?.rootName || '飞书根目录'} / {rootName}{folderName && ` / ${folderName}`}</>
         : '存储位置待确认'}</strong>
-      {!detail && <small>已有专题保留在原目录。</small>}
+      {!detail && <small>已有主题保留在原目录。</small>}
       {detail && !rootName && <small>已保存文档的实际位置以飞书中的记录为准。</small>}
     </div>
     <div className="topic-storage-sync">
@@ -160,8 +160,8 @@ function TopicStorage({root, detail, topicPath, syncedAt}) {
 }
 
 function TopicBatchResult({result:{accepted, rejected, digestRetry}}) {
-  const dailyResult = accepted > 0 ? `已提交 ${accepted} 份专题日报重试。`
-    : rejected.length ? '本次未提交任何专题日报。' : '';
+  const dailyResult = accepted > 0 ? `已提交 ${accepted} 份主题日报重试。`
+    : rejected.length ? '本次未提交任何主题日报。' : '';
   const digestResult = {
     submitted: '汇总重试已排队，将向日报汇总的 AI 会话发送 Prompt。',
     waiting: '日报汇总正在等待日报补齐，全部恢复后将自动重试。',
@@ -170,7 +170,7 @@ function TopicBatchResult({result:{accepted, rejected, digestRetry}}) {
   }[digestRetry];
   return <div className="topic-batch-result">
     <p role="status">{[dailyResult, rejected.length ? `${rejected.length} 份未能提交。` : '', digestResult]
-      .filter(Boolean).join(' ') || '当前没有可重试的专题日报或汇总。'}</p>
+      .filter(Boolean).join(' ') || '当前没有可重试的主题日报或汇总。'}</p>
     {rejected.length > 0 && <details><summary>查看未提交原因</summary><ul>{rejected.map(report=><li key={report.id}>{report.title}：{report.error}</li>)}</ul></details>}
   </div>;
 }
@@ -180,7 +180,7 @@ const digestStates = {
   start_failed: ['会话尚未创建', '', 'failed'],
   queued: ['排队中', '汇总任务等待处理。', 'active'],
   running: ['生成中', '完成后会发送飞书通知。', 'active'],
-  waiting: ['等待日报', '专题日报尚未全部生成，补齐后会继续汇总。', 'waiting'],
+  waiting: ['等待日报', '主题日报尚未全部生成，补齐后会继续汇总。', 'waiting'],
   retry_queued: ['等待发送 Prompt', '正在等待 DSH 接收汇总重试指令。', 'waiting'],
   retrying: ['等待重试', '汇总生成尚未完成，系统会继续重试。', 'waiting'],
   archiving: ['归档中', '正在保存汇总稿并核对飞书文档。', 'active'],
@@ -221,10 +221,10 @@ function TopicDigestHistory({scope, onBack}) {
 
   return <section className="industry-content topic-digest-history">
     <p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>
-    <button type="button" className="secondary" onClick={onBack}>← 返回专题列表</button>
+    <button type="button" className="secondary" onClick={onBack}>← 返回主题列表</button>
     <div className="industry-heading"><div>
       <h1 ref={heading} tabIndex={-1}>历史汇总日报</h1>
-      <p>查看已存档的专题日报汇总，阅读正文请打开飞书原文。</p>
+      <p>查看已存档的主题日报汇总，阅读正文请打开飞书原文。</p>
     </div></div>
     {error ? <div role="alert" className="industry-error">{error}<button type="button" onClick={() => {setError('');retry(n => n + 1);}}>重试读取</button></div>
       : !result ? <p role="status">正在读取历史汇总日报…</p> : <>
@@ -278,7 +278,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     setStartError('');
     try {
       const {task} = await api('/topics/digest/start', { method:'POST', body:JSON.stringify({scope}) });
-      if (!task?.id) throw new Error('未能取得汇总会话，请刷新专题列表后再试');
+      if (!task?.id) throw new Error('未能取得汇总会话，请刷新主题列表后再试');
       if (live.current) onOpen(task);
     } catch (error) {
       if (live.current) setStartError(error.message);
@@ -321,7 +321,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     <span className="topic-storage-icon" aria-hidden="true"><FileText size={21}/></span>
     <div className="topic-digest-label">
       <h2>日报汇总</h2>
-      {digest?.url ? <span>已存档文档 · <time dateTime={digest.date}>{digest.date}</time></span> : <span>全部专题日报生成后，汇总会显示在这里。</span>}
+      {digest?.url ? <span>已存档文档 · <time dateTime={digest.date}>{digest.date}</time></span> : <span>全部主题日报生成后，汇总会显示在这里。</span>}
     </div>
     {digest?.url && <ArrowUpRight size={16} aria-hidden="true"/>}
   </>;
@@ -424,12 +424,12 @@ function TopicCard({task, onSelect, onDelete}) {
   const shortcuts = [{label: '总报', url: totalUrl}, {label: '日报', url: dailyUrl}];
 
   return <article className="industry-company topic-card-wrap">
-    <button type="button" className="topic-card" id={'task-card-'+task.id} aria-label={'查看专题：'+question} onClick={onSelect}>
-      <span className="company-top"><span className="company-monogram">专</span><span className={'task-status '+task.status}>{taskStatus(task)}</span></span>
+    <button type="button" className="topic-card" id={'task-card-'+task.id} aria-label={'查看主题：'+question} onClick={onSelect}>
+      <span className="company-top"><span className="company-monogram">题</span><span className={'task-status '+task.status}>{taskStatus(task)}</span></span>
       <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
-      <span className="topic-card-meta">{totalUrl?'已保存专题总报':'总报待生成'} · {dailyReports.length} 份日报</span>
+      <span className="topic-card-meta">{totalUrl?'已保存主题总报':'总报待生成'} · {dailyReports.length} 份日报</span>
       {task.dailyDispatchFailures?.length > 0 && <span className="task-status failed">{task.dailyDispatchFailures.length} 期日报启动失败</span>}
-      {task.schedule?.enabled&&<span className="topic-card-meta">专题日报 · 每天 {task.schedule.time}（北京时间）</span>}
+      {task.schedule?.enabled&&<span className="topic-card-meta">主题日报 · 每天 {task.schedule.time}（北京时间）</span>}
     </button>
     {task.deletion&&<span className="topic-deletion-note">删除未完成，请继续核对</span>}
     <footer className="topic-card-footer">
@@ -439,7 +439,7 @@ function TopicCard({task, onSelect, onDelete}) {
             {label}<ArrowUpRight size={14} aria-hidden="true"/>
           </a>
         : <span key={label} className="topic-report-unavailable">暂无{label}</span>)}
-      <button type="button" className="topic-delete" aria-label={'删除专题：'+question} title={task.deletion?'继续核对删除':'删除专题'} onClick={onDelete}>
+      <button type="button" className="topic-delete" aria-label={'删除主题：'+question} title={task.deletion?'继续核对删除':'删除主题'} onClick={onDelete}>
         <Trash2 size={15} aria-hidden="true"/>
       </button>
     </footer>
@@ -458,7 +458,7 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
   </article>;
 }
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
- return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开专题日报':'打开总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}{t.notification?.status==='sent'&&<p>飞书机器人已通知</p>}{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
+ return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}{t.notification?.status==='sent'&&<p>飞书机器人已通知</p>}{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
 function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);
@@ -540,10 +540,10 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  }
  return <div className="industry-modal-backdrop">
    <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="topic-modal-title">
-     <header><span>专题追踪</span><button disabled={Boolean(busy)} aria-label="关闭专题配置" onClick={onClose}>×</button></header>
-     <h2 id="topic-modal-title">{scheduled?'设置专题追踪日报':task?'生成专题总报':'启动专题追踪'}</h2>
+     <header><span>主题追踪</span><button disabled={Boolean(busy)} aria-label="关闭主题配置" onClick={onClose}>×</button></header>
+     <h2 id="topic-modal-title">{scheduled?'设置主题追踪日报':task?'生成主题总报':'启动主题追踪'}</h2>
      <p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p>
-      {!scheduled&&!task&&<p>新专题默认开启每天 {DEFAULT_TOPIC_DAILY_TIME}（北京时间）的日报，已有专题的设置不变。</p>}
+      {!scheduled&&!task&&<p>新主题默认开启每天 {DEFAULT_TOPIC_DAILY_TIME}（北京时间）的日报，已有主题的设置不变。</p>}
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
          <label className="industry-field">调研方向<textarea aria-label="调研方向" placeholder="如：最新大模型发布、最新 AI 行业政策" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>
@@ -552,7 +552,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
          {scheduled&&<>
            <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label>
            <TopicRangeFields range={range} onChange={setRange}/>
-           {savedPlan&&!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置专题日报。</p>}
+           {savedPlan&&!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置主题日报。</p>}
          </>}
          <label className="industry-field">任务 Prompt（可直接编辑）<textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
        </fieldset>
@@ -603,5 +603,5 @@ function TopicDeleteModal({task,scope,onClose,onDeleted,onRebind}){
    if(result.status==='deleted'){await onDeleted();return;}
    if(live.current){setMessage(result.message??'飞书正在处理删除，请稍后继续核对。');setPlan({...plan,status:'pending'});}
  }catch(e){if(live.current){setError(e.message);setNeedsAuthorization(e.code==='FEISHU_DELETE_SCOPE_REQUIRED');setPlan(null);}}finally{locked.current=false;if(live.current)setBusy(false);}}
- return <div className="industry-modal-backdrop"><section ref={dialog} className="industry-modal topic-delete-modal" role="dialog" aria-modal="true" aria-labelledby="topic-delete-title"><header><span>专题管理</span><button aria-label="关闭删除确认" disabled={busy} onClick={onClose}>×</button></header><h2 id="topic-delete-title">删除专题？</h2><p className="topic-delete-name">{task.topic.question}</p><p>将停止该专题的日报，并将核对后的专题内容移入飞书回收站。若有独立专题目录，目录及其中所有内容一并移入。</p>{loading?<p role="status">正在核对删除范围…</p>:plan&&<p className="topic-delete-summary">已保存总报 {plan.totalCount} 份 · 日报 {plan.dailyCount} 份</p>}{message&&<p role="status">{message}</p>}{error&&<p role="alert" className="industry-error">{error}</p>}<footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><div>{needsAuthorization&&<button type="button" className="secondary" disabled={busy} onClick={onRebind}>补充删除授权</button>}{error&&!needsAuthorization&&<button type="button" className="secondary" disabled={busy||loading} onClick={read}>重新核对</button>}<button type="button" className="topic-confirm-delete" disabled={busy||loading||!plan} onClick={remove}>{busy?'处理中…':plan?.status==='pending'?'继续核对':'确认删除'}</button></div></footer></section></div>;
+ return <div className="industry-modal-backdrop"><section ref={dialog} className="industry-modal topic-delete-modal" role="dialog" aria-modal="true" aria-labelledby="topic-delete-title"><header><span>主题管理</span><button aria-label="关闭删除确认" disabled={busy} onClick={onClose}>×</button></header><h2 id="topic-delete-title">删除主题？</h2><p className="topic-delete-name">{task.topic.question}</p><p>将停止该主题的日报，并将核对后的主题内容移入飞书回收站。若有独立主题目录，目录及其中所有内容一并移入。</p>{loading?<p role="status">正在核对删除范围…</p>:plan&&<p className="topic-delete-summary">已保存总报 {plan.totalCount} 份 · 日报 {plan.dailyCount} 份</p>}{message&&<p role="status">{message}</p>}{error&&<p role="alert" className="industry-error">{error}</p>}<footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><div>{needsAuthorization&&<button type="button" className="secondary" disabled={busy} onClick={onRebind}>补充删除授权</button>}{error&&!needsAuthorization&&<button type="button" className="secondary" disabled={busy||loading} onClick={read}>重新核对</button>}<button type="button" className="topic-confirm-delete" disabled={busy||loading||!plan} onClick={remove}>{busy?'处理中…':plan?.status==='pending'?'继续核对':'确认删除'}</button></div></footer></section></div>;
 }

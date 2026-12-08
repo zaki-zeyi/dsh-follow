@@ -1,34 +1,35 @@
+你关注的，才是重要的！
+
+# 全网资讯追踪平台
+
 扫码加入QQ群聊，反馈问题，交流建议和使用心得。
 
-<img src="docs/qq-group.jpg" width="300" alt="信息追踪平台交流 QQ 群二维码">
+<img src="docs/qq-group.jpg" width="300" alt="资讯追踪平台交流 QQ 群二维码">
 
-# dsh-industry-research · 信息追踪平台
+基于 DSH 和可自定义的 Prompt 每日追踪关注的主题，自动发送飞书提醒，并将成果结构化沉淀为资讯情报库。
 
-## 最新版本 · v0.13.67
+## 最新版本 · v0.13.68
 
-- 专题日报漏触发时自动补跑，启动失败时显示原因并支持按原计划日期重试。
+- 工作台更名为「资讯追踪平台」并采用 DSH 蓝色主题，首个页签更名为「主题追踪」，README 更新标语和介绍。
 
-[完整发布说明](docs/release-0.13.67.md)
-
-## 项目简介
-
-信息追踪平台是一个 DSH 插件，用于追踪公司与专题动态、生成日报周报并将成果保存到飞书。
+[完整发布说明](docs/release-0.13.68.md)
 
 ## 安装和更新
 
 - **npm 安装**：在 DSH「插件 → 添加插件」输入 `@zaki-zeyi/dsh-industry-research`，按提示安装并启用。
-- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 信息追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
+- **更新**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；「发现」不再同步新版，Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
 - **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-industry-research/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。
 
 ## 项目 PRD 链接
 
-[《全网信息追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc)
+[《全网资讯追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc)
 
 ## 历史版本
 
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.67](docs/release-0.13.67.md)：专题日报漏触发时自动补跑，启动失败时显示原因并支持按原计划日期重试。
 - [0.13.66](docs/release-0.13.66.md)：未绑定也能打开工作台，使用飞书功能时再扫码，缺少 `lark-cli` 时从国内镜像安装。
 - [0.13.65](docs/release-0.13.65.md)：未绑定时先扫码再进入工作台，缺少 `lark-cli` 时自动安装并复检，已有安装不变。
 - [0.13.63](docs/release-0.13.63.md)：工作台侧栏新增 GitHub Star 入口，README 顶部提供 QQ 群二维码，方便反馈和交流。
@@ -131,6 +132,6 @@
 - [公司日报和周报](docs/workbench-features.md#日报与周报fr-02)：按计划生成并保存报告、增量更新公司信息，并将结果发送给已绑定的飞书用户。
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：依据全量信息库比较多家公司，生成附来源的报告并注明资料缺口。
 - [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析本地文件或网络资料，将逐字稿、纪要及相关事实保存至飞书。
-- [专题追踪](docs/workbench-features.md#专题追踪与日报汇总)：为独立专题持续生成日报并将新信息去重合并到专题总报。
-- [专题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：在当期专题日报齐备后汇总各专题的摘要与原文链接，并通过飞书发送。
+- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：为独立主题持续生成日报并将新信息去重合并到主题总报。
+- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：在当期主题日报齐备后汇总各主题的摘要与原文链接，并通过飞书发送。
 - [并行原生会话](docs/workbench-features.md#多会话并行prd815)：复用 DSH 原生会话并行调研，允许回到历史会话继续对话或重试任务。
