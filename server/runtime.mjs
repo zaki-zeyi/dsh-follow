@@ -87,7 +87,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.recover();
     service.cloudWrites.start();
     service.queuedSaves?.start();
-    void service.topicSchedules.catchUpMissed().catch(() => {}).finally(() => service.topicDigest?.tick());
+    service.topicSchedules.start();
     service.topicDigest?.start();
     void service.briefingSchedules.catchUpMissed().catch(() => {});
     recordTrace(store,'runtime.started',{status:'ready',phase:service.mode});

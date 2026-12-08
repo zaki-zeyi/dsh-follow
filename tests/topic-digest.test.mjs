@@ -5,7 +5,8 @@ import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
 import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
-import { topicScope } from '../server/topics.mjs';
+import { topicScope, topicScheduleRequestKey } from '../server/topics.mjs';
+import { ServiceError } from '../server/service-error.mjs';
 
 const APP = { appId: 'cli_demo', ownerOpenId: 'ou_fixture' };
 const DATE = '2026-11-26';
@@ -102,6 +103,102 @@ function nativeDigest({ service, store, control }) {
   return service.topicDigest;
 }
 const nativePrompt = task => queuedSavePrompt(task, { queuedSavePath:'save.mjs', queuedSaveConfig:'save.json' });
+
+test('a missed host callback is recovered while running and unblocks the digest only after the daily report is published', async t => {
+  const f = fixture(t);
+  const {store, scope, service, control} = f;
+  const schedules = service.topicSchedules;
+  const plans = schedules.all();
+  plans[scope + ':' + IDs[1]].activatedAt = new Date(slot('00:00')).toISOString();
+  store.saveSetting('topic-schedules', plans);
+  service.nativeSessions = {};
+  control.now = slot('10:59');
+  t.mock.timers.enable({apis:['Date','setInterval'], now:control.now});
+  f.record(await f.trigger(0), 'First', '## 摘要\n第一份。');
+  const lateKey = topicScheduleRequestKey(scope, IDs[1], DATE);
+  schedules.start();
+  try {
+    await schedules.catchingUp;
+    assert.equal(service.topicDigest.manualStatus(scope).status, 'waiting');
+    for (const time of ['11:00', '11:01']) {
+      control.now = slot(time);
+      t.mock.timers.tick(60_000);
+      await schedules.catchingUp;
+      assert.equal(store.request(lateKey), undefined);
+    }
+
+    control.now = slot('11:02');
+    t.mock.timers.tick(60_000);
+    await schedules.catchingUp;
+    const recovered = store.get(store.request(lateKey).task_id);
+    assert.equal(recovered.scheduled.scheduledFor, new Date(slot('11:00')).toISOString());
+    assert.equal((await f.trigger(1)).id, recovered.id);
+    await service.topicDigest.tick();
+    assert.equal(control.creates.length, 0);
+
+    f.record(recovered, 'Second', '## 摘要\n第二份。');
+    await service.topicDigest.tick();
+    assert.equal(service.topicDigest.manualStatus(scope).status, 'sent');
+    assert.equal(control.creates.length, 1);
+    assert.equal(store.list().length, 2);
+  } finally {
+    await schedules.close();
+  }
+});
+
+test('a pre-task failure is visible, survives restart, and can retry the original date once', async t => {
+  const f = fixture(t);
+  const {service,store,scope} = f;
+  const id = IDs[0], scheduledFor = slot('08:00');
+  const key = topicScheduleRequestKey(scope,id,DATE);
+  const olderDate = '2026-11-25';
+  const plans = service.topicSchedules.all();
+  plans[scope+':'+id].activatedAt = new Date(slot('00:00',olderDate)).toISOString();
+  store.saveSetting('topic-schedules',plans);
+  const olderKey = topicScheduleRequestKey(scope,id,olderDate);
+  const create = service.createAuthorized;
+  service.createAuthorized = async () => { throw new ServiceError(428,'未找到飞书 CLI'); };
+  service.topicDigest.expect(scope,olderDate,id); // Pre-upgrade callback without a task.
+  await assert.rejects(f.trigger(0), /未找到飞书 CLI/);
+  assert.equal(store.request(key), undefined);
+  const schedules = service.topicSchedules = new TopicSchedules(service);
+  const server = createApp(service).listen(0,'127.0.0.1');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  await new Promise(resolve => server.once('listening',resolve));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const retry = () => fetch(url + '/api/topics/' + id + '/daily-retry',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,date:DATE}),
+  });
+  const failures = schedules.failures();
+  assert.deepEqual(failures.map(failure => failure.date),[DATE,olderDate]);
+  assert.equal(failures[0].error,'未找到飞书 CLI');
+  assert.deepEqual(await fetch(url+'/api/topic-daily-failures').then(res=>res.json()),{count:2});
+  assert.equal((await retry()).status,428);
+
+  service.createAuthorized = create;
+  const outcomes = await Promise.all([retry(),retry()]);
+  assert.deepEqual(outcomes.map(result => result.status).sort(),[200,202]);
+  const task = store.get(store.request(key).task_id);
+  assert.equal(task.scheduled.scheduledFor,new Date(scheduledFor).toISOString());
+  assert.equal(task.topic.window.display,failures[0].window);
+  assert.equal(task.topic.window.start,'2026-11-24T16:00:00.000Z');
+  const lateCallback = await fetch(url + '/api/topics/trigger/' + id,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({scope,scheduledFor:new Date(scheduledFor).toISOString()}),
+  });
+  assert.equal(lateCallback.status,202);
+  assert.equal((await lateCallback.json()).id,task.id);
+  assert.equal(schedules.failures('other-root').length,0);
+  assert.deepEqual(schedules.failures().map(failure => failure.date),[olderDate]);
+
+  const batch = await fetch(url + '/api/topics/retry-failed-dailies',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope}),
+  });
+  assert.equal(batch.status,202);
+  assert.equal((await batch.json()).accepted,1);
+  assert.ok(store.request(olderKey));
+  assert.equal(schedules.failures().length,0);
+});
 
 for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default digest uses numbered Heading 1 sections and source links`, async t => {
   const f = fixture(t);
