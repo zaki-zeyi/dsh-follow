@@ -13,6 +13,7 @@ import { QueuedSaves } from './queued-saves.mjs';
 import { QueuedSaveDocuments } from './queued-save-documents.mjs';
 import { AISettings } from './ai-settings.mjs';
 import { NativeSessions, NativeResearcher } from './native-sessions.mjs';
+import { supportsWorkbenchModels, WorkbenchModels } from './workbench-models.mjs';
 import { Store } from './store.mjs';
 import { ResearchService } from './service.mjs';
 import { createApp } from './app.mjs';
@@ -29,7 +30,7 @@ import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection
 import { fileURLToPath } from 'node:url';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
-export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments } = {}) {
+export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported } = {}) {
   dataDir = resolve(dataDir);
   mkdirSync(dataDir, { recursive: true });
   const lock = resolve(dataDir, '.runtime.lock');
@@ -42,7 +43,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   }
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
-  let store, terminals, service, terminalSockets, nativeSessions;
+  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels;
   const release = () => { try { unlinkSync(lock); } catch {} };
   try {
     await new Promise((done, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', done); });
@@ -82,6 +83,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     if (nativeSessions) {
       // Reconcile existing host sessions before observing events or receipts.
       await nativeSessions.reconcileWorkspace();
+      const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
+      workbenchModels = new WorkbenchModels(store, host, id => nativeSessions.ownsBoundSession(id), enabled);
+      service.workbenchModels = workbenchModels;
       nativeSessions.paused = false;
     }
     service.recover();
@@ -96,10 +100,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     terminalSockets = attachTerminalWebSocket(server, terminals);
   } catch (error) {
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
-    server.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
+    server.close(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }
   let closing;
   return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
-    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopped; await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

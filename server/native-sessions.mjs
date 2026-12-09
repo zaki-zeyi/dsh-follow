@@ -13,7 +13,7 @@ import { prepareLarkAgent } from './lark-agent-files.mjs';
 export class NativeSessions {
   constructor(store, host, { workRoot, pollMs = 200, paused = false } = {}) {
     this.paused = paused;
-    this.store = store; this.host = host; this.workRoot = workRoot; this.bySession = new Map(); this.closed = false;
+    this.store = store; this.host = host; this.workRoot = workRoot; this.bySession = new Map(); this.boundSessionIds = new Set(); this.closed = false;
     for (const meta of store.terminalList()) if (meta.agent === 'dsh-native') this.bySession.set(meta.sessionId, meta.id);
     this.disposeEvent = host.on('session/event', (session, event) => this.observeEvent(String(session.id), event));
     this.timer = setInterval(() => this.observeDeliveries(), pollMs); this.timer.unref();
@@ -40,8 +40,10 @@ export class NativeSessions {
   async bindSession(sessionId) {
     const workspace = await this.workspace();
     if (!workspace.sessionIds.includes(sessionId)) await workspace.attachSession(sessionId);
+    this.boundSessionIds.add(String(sessionId));
     return workspace;
   }
+  ownsBoundSession(sessionId) { return this.boundSessionIds.has(sessionId); }
   async createHostSession(onCreated) {
     const workspace = await this.workspace();
     const created = await this.host.sessionController.create({ workspaceId: workspace.id, agentPreset: 'standard' });

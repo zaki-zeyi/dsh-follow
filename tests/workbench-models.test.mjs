@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { WorkbenchModels, supportsWorkbenchModels } from '../server/workbench-models.mjs';
+
+function setup(t, enabled = true) {
+  const bus = new EventEmitter(), settings = new Map(), writes = [], logs = [];
+  const store = {
+    setting: key => settings.get(key) ?? null,
+    saveSetting: (key, value) => settings.set(key, value),
+    runtimeLog: (...args) => logs.push(args),
+  };
+  const controller = {
+    async modelCatalog() {
+      return {
+        groups: [{ id: 'test', name: '示例模型服务', key: 'must not expose', models: [
+          { id: 'flash', name: 'Flash', url: 'must not expose' }, { id: 'pro', name: 'Pro' },
+        ] }],
+        failures: [{ id: 'unavailable', name: '不可用服务', message: 'contains sensitive diagnostic' }],
+      };
+    },
+    selectModel() { assert.fail('must not update DSH defaults'); },
+  };
+  const host = { sessionController: controller, on: (event, handler) => { bus.on(event, handler); return () => bus.off(event, handler); } };
+  const models = new WorkbenchModels(store, host, id => id !== 'ordinary', enabled);
+  t.after(() => models.close());
+  const agent = id => ({ session: { id }, model: { select: value => writes.push([id, value]) } });
+  const start = (owner, turn) => bus.emit('session/event', owner.session, { type: 'turn/start', data: { turn } });
+  const claim = (owner, turn) => bus.emit('agent/inbox/claimed', { agent: owner, turn });
+  return { models, controller, logs, writes, agent, start, claim };
+}
+
+const flash = { provider: 'test', model: 'flash' }, pro = { provider: 'test', model: 'pro' };
+
+test('offers only model names and IDs from the native catalog; rejects unknown and unsupported routes', async t => {
+  const { models, controller } = setup(t);
+  assert.deepEqual(models.status(), { available: true, selection: null });
+  assert.deepEqual(await models.catalog(), {
+    groups: [{ id: 'test', name: '示例模型服务', models: [{ id: 'flash', name: 'Flash' }, { id: 'pro', name: 'Pro' }] }], partial: true,
+  });
+  assert.deepEqual(await models.save(flash), { available: true, selection: { ...flash, name: 'Flash' } });
+  await assert.rejects(models.save({ ...flash, provider: 'unknown' }), { status: 409 });
+  await assert.rejects(models.save({ ...flash, model: 'not-advertised' }), { status: 409 });
+  await assert.rejects(models.save({ ...flash, sessionId: 'ordinary' }));
+  controller.modelCatalog = async () => { throw new Error('token=private'); };
+  await assert.rejects(models.save(pro), error => error.status === 503 && !error.message.includes('private'));
+  assert.equal(models.status().selection.model, 'flash');
+});
+
+test('applies the captured choice once per workbench session and revision at the next real turn', async t => {
+  const { models, agent, start, claim, writes } = setup(t);
+  const existing = agent('existing'), fresh = agent('new'), schedule = agent('schedule'), outside = agent('ordinary');
+  start(existing, 1);
+  await models.save(pro);
+  claim(existing, 1);
+  claim(existing, 1); // existing turn, including steering, keeps its previous route
+  assert.deepEqual(writes, []);
+  start(existing, 2);
+  await models.save(flash);
+  claim(existing, 2); // capture is fixed when the turn starts, not at claim time
+  claim(existing, 2);
+  start(existing, 3);
+  claim(existing, 3);
+  start(existing, 4);
+  claim(existing, 4); // no repeated mutation; a later native per-session choice remains valid
+  for (const owner of [fresh, schedule, outside]) { start(owner, 1); claim(owner, 1); }
+  claim(agent('already-running-on-reload'), 1); // no matching start observed
+  assert.deepEqual(writes, [['existing', pro], ['existing', flash], ['new', flash], ['schedule', flash]]);
+});
+
+test('older hosts are not mutated and model write failures do not leak sensitive details', async t => {
+  assert.equal(await supportsWorkbenchModels({ sessionController: { modelCatalog() {} } }), false);
+  const unsupported = setup(t, false);
+  assert.deepEqual(unsupported.models.status(), { available: false, selection: null });
+  await assert.rejects(unsupported.models.save(flash), { status: 503 });
+  const { models, agent, start, claim, logs, writes } = setup(t);
+  await models.save(flash);
+  const owner = agent('existing');
+  owner.model.select = () => { throw new Error('private info'); };
+  start(owner, 1); claim(owner, 1);
+  assert.equal(logs.length, 1);
+  assert.ok(!JSON.stringify(logs).includes('private info'));
+  owner.model = agent('existing').model;
+  start(owner, 2); claim(owner, 2);
+  models.close();
+  await models.save(pro);
+  start(owner, 3); claim(owner, 3);
+  assert.deepEqual(writes, [['existing', flash]]);
+});

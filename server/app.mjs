@@ -71,6 +71,22 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     try { withTrace(traceFor(data.traceId,data.attempt,data.action),()=>service.store.runtimeLog('feishu.ui.'+data.event,{phase:data.phase,flowId:data.flowId,appId:data.appId,status:data.status},['request_failed','script_error','qr_error'].includes(data.event)?'warn':'info')); } catch {}
     res.setHeader('Cache-Control','no-store'); res.sendStatus(204);
   } catch(e) { next(e); } });
+  app.get('/api/workbench-model', async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const models = service.workbenchModels;
+      const state = models?.status() ?? { available: false, selection: null };
+      res.json(req.query.catalog === 'true' && state.available ? { ...state, ...await models.catalog() } : state);
+    } catch (error) { next(error); }
+  });
+  app.put('/api/workbench-model', async (req, res, next) => {
+    try {
+      if (!req.is('application/json')) throw new ServiceError(415, '请使用 JSON 选择模型');
+      if (!service.workbenchModels?.enabled) throw new ServiceError(503, '当前 DSH 版本不支持工作台单独选择模型');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await service.workbenchModels.save(req.body));
+    } catch (error) { next(error); }
+  });
   app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),kind:z.enum(['update']).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before,update:query.kind==='update'})}); } catch(e) { next(e); } });
   function companyOptionDocumentNames(req) {
     if (req.query.includeDocuments !== 'true') return [];
