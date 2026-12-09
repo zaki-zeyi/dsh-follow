@@ -71,10 +71,10 @@ export function WorkbenchModelPicker() {
   if (!state?.available) return null;
   const current = state.selection;
   return <>
-    <button type="button" className="workbench-model-button" aria-label="选择模型" aria-haspopup="dialog" title={current ? `当前工作台模型：${current.name}` : '请选择模型'} onClick={() => {
+    <button type="button" className="workbench-model-button industry-top-compact" aria-label="选择模型" aria-haspopup="dialog" title={current ? `当前工作台模型：${current.name}` : '请选择模型'} onClick={() => {
       dialog.current.showModal();
       void loadChoices();
-    }}><Cpu size={14} aria-hidden="true"/><span>{current ? current.name : '请选择模型'}</span></button>
+    }}><Cpu size={14} aria-hidden="true"/><span className="industry-top-label">{current ? current.name : '请选择模型'}</span></button>
     <dialog ref={dialog} className="workbench-model-dialog" aria-labelledby="workbench-model-title" onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => pendingLoad.current?.abort()}>
       <form onSubmit={save}>
         <h2 id="workbench-model-title">选择模型</h2>
