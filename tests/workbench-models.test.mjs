@@ -47,6 +47,35 @@ test('offers only model names and IDs from the native catalog; rejects unknown a
   assert.equal(models.status().selection.model, 'flash');
 });
 
+test('validates model-specific reasoning IDs and clears an explicit effort without pinning the default', async t => {
+  const { models, controller, agent, start, claim, writes } = setup(t);
+  controller.modelCatalog = async () => ({
+    groups: [{ id: 'test', name: 'Test', models: [
+      { id: 'flash', name: 'Flash', reasoning: { efforts: [] } },
+      { id: 'pro', name: 'Pro', reasoning: { defaultEffort: 'high', efforts: [
+        { id: 'high', name: '高', description: 'not returned' }, { id: 'off', name: '关闭' },
+      ] } },
+    ] }], failures: [],
+  });
+  assert.deepEqual((await models.catalog()).groups[0].models, [
+    { id: 'flash', name: 'Flash' },
+    { id: 'pro', name: 'Pro', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: '高' }, { id: 'off', name: '关闭' }] } },
+  ]);
+  const selected = { ...pro, reasoningEffort: 'off' };
+  assert.deepEqual((await models.save(selected)).selection, { ...selected, name: 'Pro' });
+  await assert.rejects(models.save({ ...flash, reasoningEffort: 'high' }), { status: 409 });
+  await assert.rejects(models.save({ ...pro, reasoningEffort: 'HIGH' }), { status: 409 });
+  await assert.rejects(models.save({ ...pro, reasoningEffort: '' }));
+  assert.equal(models.status().selection.reasoningEffort, 'off');
+
+  const owner = agent('owned');
+  start(owner, 1);
+  assert.deepEqual((await models.save(pro)).selection, { ...pro, name: 'Pro' });
+  claim(owner, 1);
+  start(owner, 2); claim(owner, 2);
+  assert.deepEqual(writes, [['owned', selected], ['owned', pro]]);
+});
+
 test('applies the captured choice once per workbench session and revision at the next real turn', async t => {
   const { models, agent, start, claim, writes } = setup(t);
   const existing = agent('existing'), fresh = agent('new'), schedule = agent('schedule'), outside = agent('ordinary');

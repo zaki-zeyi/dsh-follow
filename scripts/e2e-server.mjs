@@ -9,7 +9,9 @@ import { analysisLibrary } from '../server/analysis.mjs';
 import { createHash } from 'node:crypto';
 const dir=mkdtempSync(resolve(tmpdir(),'industry-e2e-')),host=mockHost();let bound=true;
 host.sessionController.modelCatalog = async () => ({
-  groups: [{ id:'deepseek-official', name:'DeepSeek', models:[{ id:'deepseek-flash', name:'DeepSeek Flash' }, { id:'deepseek-pro', name:'DeepSeek Pro' }] }],
+  groups: [{ id:'deepseek-official', name:'DeepSeek', models:[{ id:'deepseek-flash', name:'DeepSeek Flash' }, {
+    id:'deepseek-pro', name:'DeepSeek Pro', reasoning:{ efforts:[{ id:'low', name:'低' }, { id:'high', name:'高' }], defaultEffort:'high' },
+  }] }],
   failures: [],
 });
 const binding={applicationSnapshot:()=>({mode:'default'}),async status(){return{bound,authenticated:bound,applicationConfigured:true};},async requireBound(){if(!bound)throw Object.assign(new Error('请先绑定飞书'),{status:428});return{openId:'ou_e2e',appId:'cli_e2e'};},async json(args){return args[0]==='auth'?{appId:'cli_e2e',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,openId:'ou_e2e'}}}:{ok:true};},registration:{snapshot:()=>({status:'idle'})},close(){}};

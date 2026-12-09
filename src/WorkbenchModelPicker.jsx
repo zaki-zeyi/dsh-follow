@@ -4,6 +4,11 @@ import './workbench-model-picker.css';
 
 const endpoint = '/api/workbench-model';
 const routeKey = (provider, model) => JSON.stringify([provider, model]);
+function findModel(groups, key) {
+  if (!key) return;
+  const [provider, model] = JSON.parse(key);
+  return groups.find(group => group.id === provider)?.models.find(item => item.id === model);
+}
 async function readModel(path, options) {
   const response = await fetch(endpoint + path, options);
   const body = await response.json();
@@ -18,9 +23,11 @@ export function WorkbenchModelPicker() {
   const [groups, setGroups] = useState([]);
   const [partial, setPartial] = useState(false);
   const [choice, setChoice] = useState('');
+  const [effort, setEffort] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const efforts = findModel(groups, choice)?.reasoning?.efforts ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,15 +43,20 @@ export function WorkbenchModelPicker() {
     setError('');
     setGroups([]);
     setChoice('');
+    setEffort('');
     try {
       const result = await readModel('?catalog=true', { signal: controller.signal });
       if (controller.signal.aborted) return;
+      const groups = result.groups ?? [];
       setState(result);
-      setGroups(result.groups ?? []);
+      setGroups(groups);
       setPartial(result.partial);
       const current = result.selection;
-      if (current && result.groups?.some(group => group.id === current.provider && group.models.some(model => model.id === current.model))) {
-        setChoice(routeKey(current.provider, current.model));
+      const key = current ? routeKey(current.provider, current.model) : '';
+      const model = findModel(groups, key);
+      if (model) {
+        setChoice(key);
+        if (model.reasoning?.efforts.some(level => level.id === current.reasoningEffort)) setEffort(current.reasoningEffort);
       }
     } catch (error) {
       if (!controller.signal.aborted) setError(error.message);
@@ -60,7 +72,8 @@ export function WorkbenchModelPicker() {
     setError('');
     const [provider, model] = JSON.parse(choice);
     try {
-      const result = await readModel('', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, model }) });
+      const body = { provider, model, ...(effort ? { reasoningEffort: effort } : {}) };
+      const result = await readModel('', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       setState(result);
       dialog.current?.close();
     } catch (error) {
@@ -78,14 +91,21 @@ export function WorkbenchModelPicker() {
     <dialog ref={dialog} className="workbench-model-dialog" aria-labelledby="workbench-model-title" onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => pendingLoad.current?.abort()}>
       <form onSubmit={save}>
         <h2 id="workbench-model-title">选择模型</h2>
-        <p>仅影响工作台。新会话和已有会话的下一轮会使用所选模型，不打断正在运行的任务。</p>
+        <p>仅影响工作台。新会话和已有会话的下一轮会使用所选模型和推理等级，不打断正在运行的任务。</p>
         {current && <p>当前工作台模型：<strong>{current.name}</strong></p>}
         {loading ? <p role="status">正在读取 DSH 模型列表…</p> : <>
           {partial && <p role="status">部分模型服务暂不可用，仍可选择已加载的模型。</p>}
-          {groups.length > 0 ? <label>模型<select value={choice} onChange={event => setChoice(event.target.value)} disabled={saving}>
+          {groups.length > 0 ? <label>模型<select value={choice} onChange={event => {
+            setChoice(event.target.value);
+            setEffort('');
+          }} disabled={saving}>
             <option value="" disabled>请选择模型</option>
             {groups.map(group => <optgroup key={group.id} label={group.name}>{group.models.map(model => <option key={model.id} value={routeKey(group.id, model.id)}>{model.name}</option>)}</optgroup>)}
           </select></label> : !error && <p>没有可用模型，请先在 DSH 的模型设置中配置。</p>}
+          {efforts.length > 0 && <label>推理等级<select value={effort} onChange={event => setEffort(event.target.value)} disabled={saving}>
+            <option value="">模型默认</option>
+            {efforts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select></label>}
         </>}
         {error && <p role="alert">{error}</p>}
         <div className="workbench-model-actions">
