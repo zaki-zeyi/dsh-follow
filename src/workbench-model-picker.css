@@ -1,6 +1,4 @@
-.industry-top .workbench-model-button{min-width:0;max-width:14rem}
-.workbench-model-button svg{flex-shrink:0}
-.workbench-model-button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workbench-model-button{--button-shrink:2;max-width:14rem}
 .workbench-model-dialog{box-sizing:border-box;max-width:calc(100vw - 2rem);width:26rem;padding:24px;border:1px solid var(--tracking-line);border-radius:14px;background:var(--tracking-canvas);color:var(--tracking-ink);font:inherit;font-size:14px;box-shadow:0 18px 48px #17243930}
 .workbench-model-dialog::backdrop{background:#17243956}
 .workbench-model-dialog h2{font-size:19px;margin:0 0 12px}

@@ -28,7 +28,7 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   await expect(page.getByRole('button', { name: '启动主题追踪', exact: true })).toHaveCSS('background-color', 'rgb(72, 104, 178)');
   await expect(company).not.toHaveAttribute('aria-current', /.+/);
   await expect(heading(page, '主题追踪')).toBeVisible();
-  await expect(page.locator('.industry-top')).toContainText('资讯追踪平台 / 主题追踪');
+  await expect(page.locator('.industry-top')).not.toContainText('资讯追踪平台 / 主题追踪');
 
   await company.press('Enter');
   await expect(heading(page, '全量信息')).toBeVisible();
@@ -47,6 +47,43 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
   await topic.click();
   await expect(heading(page, '主题追踪')).toBeVisible();
+});
+
+test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', async ({ page }) => {
+  const modelName = 'deepseek-v4.1-flash-1017';
+  await page.route('**/api/feishu-binding', route => route.fulfill({
+    json: { available: true, bound: true, userName: '测试账号', appName: '测试行研应用' },
+  }));
+  await page.route('**/api/workbench-model', route => route.fulfill({
+    json: { available: true, selection: { name: modelName } },
+  }));
+  await page.goto('/');
+  const header = page.locator('.industry-top');
+  const picker = header.getByRole('button', { name: '选择模型', exact: true });
+  const actions = header.locator('.industry-top-actions > :is(button, [role="status"])');
+  const modelLabel = picker.getByText(modelName, { exact: true });
+  await expect(actions).toHaveCount(6);
+  await expect(modelLabel).toBeVisible();
+  const fullModelWidth = await modelLabel.evaluate(label => label.scrollWidth);
+
+  for (const width of [1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const row = await header.locator('.industry-top-actions').boundingBox();
+    const controls = await actions.evaluateAll(elements => elements.map(element => {
+      const { top, left, right, height } = element.getBoundingClientRect();
+      return { center: top + height / 2, left, right };
+    }));
+    for (const [index, control] of controls.entries()) {
+      expect(control.center).toBeCloseTo(controls[0].center, 0);
+      expect(control.left).toBeGreaterThanOrEqual(controls[index - 1]?.right ?? row.x);
+      expect(control.right).toBeLessThanOrEqual(row.x + row.width);
+    }
+  }
+
+  expect(await modelLabel.evaluate(label => label.clientWidth)).toBeLessThan(fullModelWidth);
+  await expect(picker).toHaveAttribute('title', `当前工作台模型：${modelName}`);
+  await header.getByRole('button', { name: '设置飞书根目录', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '设置飞书根目录', exact: true })).toBeVisible();
 });
 
 test('全量信息空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
