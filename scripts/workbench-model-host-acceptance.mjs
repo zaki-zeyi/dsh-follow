@@ -1,4 +1,4 @@
-// Real DSH model selection, with disposable profile/data and loopback-only model and Feishu fixtures.
+// Real DSH model and reasoning selection, with disposable profile/data and loopback-only model and Feishu fixtures.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +19,7 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name);
 const provider = 'deepseek-official';
 const defaultModel = 'deepseek-flash', firstModel = 'deepseek-v4-pro', nextModel = 'fixture-next';
+const globalEffort = 'high', firstEffort = 'max', providerEffort = 'low';
 const unrelatedPrompt = 'UNRELATED_NATIVE_DEFAULT_' + randomUUID();
 const fakeKey = 'sk-' + 'a'.repeat(32);
 const token = randomUUID(), probePath = '/workbench-model-acceptance';
@@ -71,17 +72,19 @@ const model = createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
     assert.ok([defaultModel, firstModel, nextModel].includes(body.model), `unexpected request model ${body.model}`);
+    // Observe the real provider payload and DSH's session header, not the SSE reply.
+    const call = { model: body.model, effort: body.output_config?.effort, sessionId: req.headers['x-deepseek-harness-session-id'] };
     const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\', '\\');
     const promptPath = [...input.matchAll(/请读取 (.+?prompt-[a-f0-9-]+\.txt)，按照/g)].at(-1)?.[1];
-    if (body.tools?.length && input.includes(unrelatedPrompt)) unrelatedCalls.push(body.model);
+    if (body.tools?.length && input.includes(unrelatedPrompt)) unrelatedCalls.push(call);
     if (body.tools?.length && promptPath && !workbenchCalls.has(promptPath)) {
       assert.ok(resolve(promptPath).startsWith(dir + sep), 'prompt fixture must remain in the disposable profile');
       const prompt = readFileSync(promptPath, 'utf8');
       if (prompt.includes('WORKBENCH_MODEL_ACCEPTANCE')) {
-        workbenchCalls.set(promptPath, body.model); // Record the outgoing request, never infer it from the SSE reply.
+        workbenchCalls.set(promptPath, call);
         if (workbenchCalls.size === 1) {
           // Hold the first response until the setting changes. Then use a real read-only tool
-          // to prove the active turn's second provider call keeps its original model too.
+          // to prove the next provider call of the active turn keeps its original model and effort.
           await firstReleased.promise;
           assert.equal(res.destroyed, false, 'changing the setting must not abort the active model call');
           assert.ok(body.tools.some(tool => tool.name === 'working_directory'));
@@ -90,7 +93,7 @@ const model = createServer(async (req, res) => {
         await submitSave(prompt);
       }
     } else if (body.tools?.length && workbenchCalls.size === 1 && workbenchCalls.has(promptPath) &&
-      input.includes(`"tool_use_id":"${firstToolId}"`)) activeContinuations.push(body.model);
+      input.includes(`"tool_use_id":"${firstToolId}"`)) activeContinuations.push(call);
     // The first turn omits delivery so the workbench has a genuine failed task to retry.
     sse(res, body.model);
   } catch (error) {
@@ -148,11 +151,16 @@ if (args.includes('+create')) {
   writeFileSync(probe, `import { randomUUID } from 'node:crypto';
 export const inject = ['webServer', 'sessionController'];
 export function apply(ctx, { cwd, token, marker }) {
-  const turns = new Map();
+  const turns = new Map(), requestHeaders = new Map();
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'turn/end') return;
-    const rows = turns.get(session.id) ?? [];
-    rows.push(event.data.reason.kind); turns.set(session.id, rows);
+    if (event.type === 'request/header') {
+      const { config, adapterDefaults } = event.data.header;
+      const { provider, model, reasoningEffort } = config;
+      requestHeaders.set(session.id, { provider, model, reasoningEffort, defaulted: adapterDefaults?.reasoningEffort === true });
+    } else if (event.type === 'turn/end') {
+      const rows = turns.get(session.id) ?? [];
+      rows.push(event.data.reason.kind); turns.set(session.id, rows);
+    }
   });
   ctx.effect(() => ctx.webServer.register({ kind:'exact',path:${JSON.stringify(probePath)}, async handler(req,res) {
     if (req.headers['x-acceptance-token'] !== token) return res.writeHead(404).end();
@@ -162,7 +170,7 @@ export function apply(ctx, { cwd, token, marker }) {
       if (req.method === 'GET') {
         const id = new URL(req.url, 'http://127.0.0.1').searchParams.get('sessionId');
         const { default: selection } = await controller.modelCatalog();
-        return res.end(JSON.stringify({ selection, turns:turns.get(id) ?? [] }));
+        return res.end(JSON.stringify({ selection, turns: turns.get(id) ?? [], requestHeader: requestHeaders.get(id) }));
       }
       if (req.method !== 'POST') return res.writeHead(405).end();
       const { sessionId } = await controller.create({ cwd, agentPreset:'standard' });
@@ -197,17 +205,20 @@ async function json(url, { method = 'GET', body, headers = {}, status = 200 } = 
 const api = (path, options) => json(workbenchURL + path, options);
 const hostProbe = (id, method = 'GET') => json(hostURL + probePath + (id ? '?sessionId=' + encodeURIComponent(id) : ''),
   { method, headers: {'x-acceptance-token': token} });
-const assertGlobal = ({ selection }) => assert.deepEqual({ provider: selection.provider, model: selection.model }, { provider, model: defaultModel });
+const assertGlobal = ({ selection }) => assert.deepEqual(selection, { provider, model: defaultModel, reasoningEffort: globalEffort });
+const requestHeader = (model, reasoningEffort, defaulted = false) => ({ provider, model, reasoningEffort, defaulted });
+const providerCall = (model, effort, sessionId) => ({ model, effort, sessionId });
 
 try {
   writeFixtures();
   await new Promise((done, reject) => { model.once('error', reject); model.listen(0, '127.0.0.1', done); });
   writeFileSync(patch, JSON.stringify([
     { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench') } },
-    { id: 'agent-default-model', config: { provider, model: defaultModel } },
+    { id: 'agent-default-model', config: { provider, model: defaultModel, reasoningEffort: globalEffort } },
     { id: 'llm-deepseek-account', disabled: true },
     { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_MODEL_ACCEPTANCE_KEY',
-      models: [defaultModel, firstModel, nextModel].map(id => ({id, name:id})), retryPolicy: { mode: 'normal', maxRetries: 0 } } },
+      reasoningEffort: providerEffort, models: [defaultModel, firstModel, nextModel].map(id => ({id, name:id})),
+      retryPolicy: { mode: 'normal', maxRetries: 0 } } },
     { insert: [{ id: 'workbench-model-acceptance', name: probe, config: { token, cwd: resolve(dir, 'unrelated'), marker: unrelatedPrompt } }] },
   ]));
   child = spawn(process.execPath, ['--expose-internals', cli, '--profile', 'model-acceptance', '--patch', patch, '--no-open', '--port', '0'], {
@@ -230,16 +241,27 @@ try {
   const initial = await api('/api/workbench-model?catalog=true');
   assert.equal(initial.available, true);
   assert.equal(initial.selection, null);
-  const ids = initial.groups.find(group => group.id === provider)?.models.map(model => model.id);
-  assert.deepEqual(new Set(ids), new Set([defaultModel, firstModel, nextModel]));
+  const models = initial.groups.find(group => group.id === provider)?.models;
+  assert.deepEqual(new Set(models?.map(model => model.id)), new Set([defaultModel, firstModel, nextModel]));
+  for (const model of models) {
+    assert.equal(model.reasoning?.defaultEffort, providerEffort, `${model.id} must advertise the provider default`);
+    assert.deepEqual(new Map(model.reasoning.efforts.map(({ id, name }) => [id, name])),
+      new Map([['off', 'Off'], ['low', 'Low'], ['high', 'High'], ['max', 'Max']]), `${model.id} must advertise its exact effort choices`);
+  }
   assertGlobal(await hostProbe());
-  const choose = async (model) => {
-    const state = await api('/api/workbench-model', { method: 'PUT', body: {provider,model} });
+  const assertSelection = (state, model, reasoningEffort) => {
     assert.equal(state.available, true);
     assert.equal(state.selection.provider, provider);
     assert.equal(state.selection.model, model);
+    if (reasoningEffort === undefined) assert.equal(Object.hasOwn(state.selection, 'reasoningEffort'), false, 'selection must omit provider-default effort');
+    else assert.equal(state.selection.reasoningEffort, reasoningEffort);
   };
-  await choose(firstModel);
+  const choose = async (model, reasoningEffort) => {
+    const body = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+    assertSelection(await api('/api/workbench-model', { method: 'PUT', body }), model, reasoningEffort);
+  };
+  await choose(firstModel, firstEffort);
+  assertSelection(await api('/api/workbench-model'), firstModel, firstEffort);
   assertGlobal(await hostProbe());
   const created = await api('/api/industry/tasks', { method: 'POST', status: 202, body: {
     companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: 'WORKBENCH_MODEL_ACCEPTANCE',
@@ -250,13 +272,19 @@ try {
     if (current.status === 'failed') throw new Error(current.error);
     return workbenchCalls.size > 0;
   });
-  assert.deepEqual([...workbenchCalls.values()], [firstModel]);
   const active = await task();
   assert.equal(active.status, 'running');
   assert.equal(active.nativeSession, true);
   assert.ok(active.nativeSessionId);
-  await choose(nextModel);
-  assert.deepEqual((await hostProbe(active.nativeSessionId)).turns, [], 'settings change must not end the held turn');
+  const firstCall = providerCall(firstModel, firstEffort, active.nativeSessionId);
+  assert.deepEqual([...workbenchCalls.values()], [firstCall]);
+  const heldHeader = requestHeader(firstModel, firstEffort);
+  assert.deepEqual((await hostProbe(active.nativeSessionId)).requestHeader, heldHeader);
+  await choose(nextModel); // Omit effort; the provider must choose its own default on the next turn.
+  const held = await hostProbe(active.nativeSessionId);
+  assert.deepEqual(held.turns, [], 'settings change must not end the held turn');
+  assert.deepEqual(held.requestHeader, heldHeader, 'settings change must not rewrite the held request header');
+  assertGlobal(held);
   firstReleased.resolve();
 
   const failed = await until('the completed native turn without a delivery', async () => {
@@ -265,8 +293,10 @@ try {
   });
   assert.match(failed.error, /增量/);
   assert.equal(failed.nativeSessionId, active.nativeSessionId);
-  assert.deepEqual((await hostProbe(active.nativeSessionId)).turns, ['completed']);
-  assert.deepEqual(activeContinuations, [firstModel], 'the active turn keeps its original model after its tool call');
+  const firstTurn = await hostProbe(active.nativeSessionId);
+  assert.deepEqual(firstTurn.turns, ['completed']);
+  assert.deepEqual(firstTurn.requestHeader, heldHeader);
+  assert.deepEqual(activeContinuations, [firstCall], 'the active turn keeps its original model and effort after its tool call');
   await api('/api/tasks/' + created.id + '/retry', { method: 'POST', body: {stage:'research'}, status: 202 });
   const recovered = await until('the retry publishes from the same native session', async () => {
     const current = await task();
@@ -276,17 +306,25 @@ try {
   assert.equal(recovered.nativeSessionId, active.nativeSessionId);
   assert.equal(recovered.publication.status, 'published');
   assert.deepEqual(recovered.runs.map(run => run.status), ['failed', 'completed']);
-  assert.deepEqual([...workbenchCalls.values()], [firstModel, nextModel]);
-  assert.deepEqual((await hostProbe(active.nativeSessionId)).turns, ['completed', 'completed']);
+  assert.deepEqual([...workbenchCalls.values()], [firstCall, providerCall(nextModel, providerEffort, active.nativeSessionId)]);
+  const retryTurn = await hostProbe(active.nativeSessionId);
+  assert.deepEqual(retryTurn.turns, ['completed', 'completed']);
+  // A low payload alone could come from an explicit override. The native header must mark it as adapter-defaulted.
+  assert.deepEqual(retryTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
 
   const other = await hostProbe(undefined, 'POST');
   assert.equal(other.accepted, true);
   assert.ok(other.sessionId && other.sessionId !== active.nativeSessionId);
-  await until('an unrelated native session completes using the DSH default', async () => (await hostProbe(other.sessionId)).turns.length > 0);
-  assert.deepEqual(unrelatedCalls, [defaultModel]);
-  assertGlobal(await hostProbe());
-  assert.equal((await api('/api/workbench-model')).selection.model, nextModel);
-  console.log(`PASS: workbench model ${firstModel} → ${nextModel} on one native session; live turn completed, retry published, unrelated DSH default still ${defaultModel}`);
+  const unrelated = await until('an unrelated native session completes using the DSH default', async () => {
+    const state = await hostProbe(other.sessionId);
+    return state.turns.length > 0 && state;
+  });
+  assert.deepEqual(unrelated.turns, ['completed']);
+  assert.deepEqual(unrelated.requestHeader, requestHeader(defaultModel, globalEffort));
+  assert.deepEqual(unrelatedCalls, [providerCall(defaultModel, globalEffort, other.sessionId)]);
+  assertGlobal(unrelated);
+  assertSelection(await api('/api/workbench-model'), nextModel);
+  console.log(`PASS: ${firstModel}/${firstEffort} stayed fixed through the active tool turn; ${nextModel}/default (${providerEffort}) retried and published in the same session; unrelated DSH default stayed ${defaultModel}/${globalEffort}`);
 } catch (error) {
   console.error(log.slice(-6000).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]'));
   throw handlerError ?? error;

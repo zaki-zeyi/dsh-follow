@@ -1,0 +1,105 @@
+{
+  "stage": "after",
+  "baseCommit": "2017d6c9cb202d267da0c1a0afdcc05d27994995",
+  "baseVersion": "0.13.79",
+  "captureHead": "2017d6c9cb202d267da0c1a0afdcc05d27994995",
+  "runtimeVersion": "0.13.80",
+  "origin": "http://127.0.0.1:34973",
+  "scene": "/?view=library",
+  "chromium": "149.0.7827.0",
+  "browserSettings": {
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "light",
+    "locale": "zh-CN",
+    "timezoneId": "Asia/Shanghai",
+    "reducedMotion": "reduce",
+    "serviceWorkers": "block"
+  },
+  "fixedTime": "2030-01-01T00:00:00Z",
+  "catalog": {
+    "path": "/api/workbench-model?catalog=true",
+    "source": "Native-host fixture API (no response override)",
+    "body": {
+      "available": true,
+      "selection": null,
+      "groups": [
+        {
+          "id": "deepseek-official",
+          "name": "DeepSeek",
+          "models": [
+            {
+              "id": "deepseek-flash",
+              "name": "DeepSeek Flash"
+            },
+            {
+              "id": "deepseek-pro",
+              "name": "DeepSeek Pro",
+              "reasoning": {
+                "efforts": [
+                  {
+                    "id": "low",
+                    "name": "低"
+                  },
+                  {
+                    "id": "high",
+                    "name": "高"
+                  }
+                ],
+                "defaultEffort": "high"
+              }
+            }
+          ]
+        }
+      ],
+      "partial": false
+    }
+  },
+  "matchedSelection": {
+    "provider": "deepseek-official",
+    "model": "deepseek-pro",
+    "applyRequests": 0
+  },
+  "assets": [
+    {
+      "type": "document",
+      "requestPath": "/?view=library",
+      "path": "dist/index.html",
+      "gitBlob": "bcc06a3bd5f93c1768630caeed07960ef2ed581e",
+      "sha256": "c7da50830f8b37ee3b90f4f951fffdf899d33cc0570913bc276f054f2531f0b2",
+      "baselineGitBlob": "64a9a6acf40d8f9290f18e5fc17ea49073af17e9",
+      "matchesBaseline": false
+    },
+    {
+      "type": "script",
+      "requestPath": "/assets/index-ccMmC1Se.js",
+      "path": "dist/assets/index-ccMmC1Se.js",
+      "gitBlob": "a33b7c57948fd130a9b317327184f320881e602a",
+      "sha256": "3c3a38f28098b3e913d507512803ebd367c02595c62f4fe416a26c6fd6f71189",
+      "baselineGitBlob": null,
+      "matchesBaseline": false
+    },
+    {
+      "type": "stylesheet",
+      "requestPath": "/assets/index-C30X2oNa.css",
+      "path": "dist/assets/index-C30X2oNa.css",
+      "gitBlob": "1dd108556d15c58b39078c234d8cb78b88f00933",
+      "sha256": "10ae8db95f584ac01c67524c4c69bf894a944d87cecccdae13f02f0048f09e7d",
+      "baselineGitBlob": "1dd108556d15c58b39078c234d8cb78b88f00933",
+      "matchesBaseline": true
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "after.png",
+      "sha256": "192f84016c6f613a98d7c43a6b8063c2276d865aef5878aba9f957160f1f9302"
+    },
+    {
+      "file": "after-flash.png",
+      "sha256": "468769320a396511838402df5e8a9ca9dfee8fcf3ecac6e4ec2e49042fa83e4d"
+    }
+  ]
+}
