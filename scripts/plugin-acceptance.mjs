@@ -3,12 +3,16 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 const i = process.argv.indexOf('--profile');
 const profile = i < 0 ? 'industry-research' : process.argv[i + 1];
 if (!/^[a-zA-Z0-9_-]+$/.test(profile ?? '')) throw new Error('profile 无效');
 const rootIndex = process.argv.indexOf('--package-root');
-const packageRoot = rootIndex >= 0 ? resolve(process.argv[rootIndex + 1]) : resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'profiles', profile, 'node_modules/dsh-industry-research');
+const modules = resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'profiles', profile, 'node_modules');
+const packageName = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).name;
+const current = resolve(modules, packageName);
+const packageRoot = rootIndex >= 0 ? resolve(process.argv[rootIndex + 1])
+  : existsSync(resolve(current, 'package.json')) ? current : resolve(modules, 'dsh-industry-research');
 const requireInstalled = createRequire(resolve(packageRoot, 'package.json'));
 const manifest = requireInstalled('./package.json');
 const withoutLegacyPty = process.argv.includes('--without-legacy-pty');

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 test('GitHub安装契约：入口存在，且不要求安装时构建、准备或打包', () => {
  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json')));
- assert.equal(manifest.name, 'dsh-industry-research');assert.ok(existsSync(resolve(root, manifest.main)));assert.ok(existsSync(resolve(root, manifest.exports['.'])));
+ assert.equal(manifest.name, 'dsh-follow');assert.ok(existsSync(resolve(root, manifest.main)));assert.ok(existsSync(resolve(root, manifest.exports['.'])));
  for(const hook of ['prepare','prepack','prepublish','publish','preinstall','install','postinstall'])assert.ok(!manifest.scripts?.[hook], `禁止安装生命周期：${hook}`);
 });
 test('GitHub安装契约：页面与其引用的预构建资源完整存在', () => {
