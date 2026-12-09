@@ -4,6 +4,7 @@ import { ChoiceGroup } from './ChoiceGroup.jsx';
 import { Topics } from './Topics.jsx';
 import { Settings } from './Settings.jsx';
 import { RegistryUpdateNotice } from './RegistryUpdateNotice.jsx';
+import { WorkbenchModelPicker } from './WorkbenchModelPicker.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
@@ -299,7 +300,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         <small>DSH · News Tracking</small>
       </div>
     </aside>
-    <main className="industry-main"><header className="industry-top"><span>资讯追踪平台 <i>/</i> {pageName}</span><div>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => requireFeishu('root', () => setModal('root'))}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
+    <main className="industry-main"><header className="industry-top"><span>资讯追踪平台 <i>/</i> {pageName}</span><div><WorkbenchModelPicker/>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => requireFeishu('root', () => setModal('root'))}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
     {restricted && <p className="industry-preview-note">无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
     {startupError && <div className="industry-error" role="alert">{startupError}<button onClick={onCheck}>重新检查绑定</button></div>}

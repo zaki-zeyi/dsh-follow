@@ -8,9 +8,13 @@ import { library } from '../server/industry.mjs';
 import { analysisLibrary } from '../server/analysis.mjs';
 import { createHash } from 'node:crypto';
 const dir=mkdtempSync(resolve(tmpdir(),'industry-e2e-')),host=mockHost();let bound=true;
+host.sessionController.modelCatalog = async () => ({
+  groups: [{ id:'deepseek-official', name:'DeepSeek', models:[{ id:'deepseek-flash', name:'DeepSeek Flash' }, { id:'deepseek-pro', name:'DeepSeek Pro' }] }],
+  failures: [],
+});
 const binding={applicationSnapshot:()=>({mode:'default'}),async status(){return{bound,authenticated:bound,applicationConfigured:true};},async requireBound(){if(!bound)throw Object.assign(new Error('请先绑定飞书'),{status:428});return{openId:'ou_e2e',appId:'cli_e2e'};},async json(args){return args[0]==='auth'?{appId:'cli_e2e',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,openId:'ou_e2e'}}}:{ok:true};},registration:{snapshot:()=>({status:'idle'})},close(){}};
 const analysisRun=async(_command,args)=>{if(args.includes('drive'))return{stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})};const root=runtime.service.feishuSettings(),app=runtime.service.binding?.applicationSnapshot?.()??{mode:'default'};return{stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({reports:analysisLibrary(runtime.service.store,root,app).reports})}}})};};
-const runtime=await startRuntime({port:3099,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,analysisRun,publicationRun:async()=>({stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})}),libraryRun:async()=>({stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({companies:library(runtime.service.store,runtime.service.feishuSettings()).companies.map(c=>({...c,updatedAt:'2026-11-02T19:41:58+08:00'}))})}}})})});
+const runtime=await startRuntime({port:Number(process.env.E2E_TEST_PORT ?? 3099),dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,workbenchModelsSupported:true,analysisRun,publicationRun:async()=>({stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})}),libraryRun:async()=>({stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({companies:library(runtime.service.store,runtime.service.feishuSettings()).companies.map(c=>({...c,updatedAt:'2026-11-02T19:41:58+08:00'}))})}}})})});
 const schedules=new Map();host.schedule={async create(sessionId,v){const r={...v,id:crypto.randomUUID()};schedules.set(r.id,r);return r;},async delete({id}){schedules.delete(id);return{deleted:true};}};
 const attempts=new Map();
 host.sessionController.prompt=async request=>{
