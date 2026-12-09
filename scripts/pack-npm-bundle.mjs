@@ -55,14 +55,16 @@ try {
   // the stable row/workspace IDs, storage keys and repository links intact.
   const patchPath = resolve(dir, manifest.dsh.bundle.patch);
   const patch = readFileSync(patchPath, 'utf8');
-  const oldModule = /^( +name: )dsh-industry-research$/m;
-  assert.match(patch, oldModule);
-  writeFileSync(patchPath, patch.replace(oldModule, `$1'${name}'`));
+  const bundleModule = patch.split(/\r?\n/).find(line =>
+    line === `      name: ${source.name}` || line === `      name: '${source.name}'`);
+  assert.ok(bundleModule, 'Release bundle must load its declared package');
+  const publishedModule = `      name: '${name}'`;
+  if (bundleModule !== publishedModule) writeFileSync(patchPath, patch.replace(bundleModule, publishedModule));
   const clientPath = resolve(dir, 'plugin/client.js');
   const client = readFileSync(clientPath, 'utf8');
-  const oldId = /^  id: 'dsh-industry-research',/m;
-  assert.match(client, oldId);
-  writeFileSync(clientPath, client.replace(oldId, `  id: '${name}',`));
+  const clientId = `  id: '${source.name}',`;
+  assert.ok(client.split(/\r?\n/).includes(clientId), 'Release client must register its declared package');
+  if (source.name !== name) writeFileSync(clientPath, client.replace(clientId, `  id: '${name}',`));
 
   const npm = npmCommand(['pack', dir, '--json', '--ignore-scripts', '--pack-destination', output]);
   const [pack] = JSON.parse(execFileSync(npm.command, npm.args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));

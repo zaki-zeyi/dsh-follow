@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8');
-const baseName = 'dsh-industry-research';
+const baseName = 'dsh-follow';
 const updateSlot = 'industry-research.registry-update';
 const frameOrigin = 'http://127.0.0.1:5088';
 const available = (version, fields) => ({ version, bundle: true, prerelease: false, ...fields });
@@ -49,7 +49,7 @@ function fixture({ name = baseName, access = true, navigation = true, remote = t
     removeEventListener(type, fn) { if (type === 'message') events.delete(fn); },
   };
   // npm packaging replaces this registration ID, including for a custom scope.
-  const scoped = source.replace(/^  id: 'dsh-industry-research',/m, `  id: '${name}',`);
+  const scoped = source.replace(`  id: '${baseName}',`, `  id: '${name}',`);
   runInNewContext(scoped, {
     window, AbortController,
     fetch(path) { fetches.push(path); return Promise.resolve({ ok: true, json: async () => ({ state: 'ready', url: frameOrigin }) }); },

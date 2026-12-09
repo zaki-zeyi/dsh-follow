@@ -16,7 +16,7 @@ const artifacts = resolve(import.meta.dirname, '../artifacts');
 const cli = process.env.DSH_CLI_PATH && resolve(process.env.DSH_CLI_PATH);
 assert.ok(cli && existsSync(cli), 'Set DSH_CLI_PATH to the official @deepseek-ai/dsh@0.2.2-rc.5 lib/bin.js');
 const { name, version: target, directory, zipFilename, zipSha256 } = JSON.parse(readFileSync(resolve(artifacts, 'plugin-release.json')));
-assert.equal(name, 'dsh-industry-research');
+assert.equal(name, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).name);
 assert.match(target, /^\d+\.\d+\.\d+$/);
 const archive = readFileSync(resolve(artifacts, zipFilename));
 assert.equal(createHash('sha256').update(archive).digest('hex'), zipSha256, 'The native candidate ZIP must be the verified package');
@@ -76,7 +76,7 @@ try {
     assert.ok(entry && otherEntries.length === 0, 'Expected a desktop ZIP with one plugin directory');
     const baseline = resolve(expandedBase, entry);
     const oldManifest = JSON.parse(readFileSync(resolve(baseline, 'package.json')));
-    assert.equal(oldManifest.name, name);
+    assert.equal(oldManifest.name, name, 'Native in-place Git updates need a baseline with the same package name');
     assert.match(oldManifest.version, /^\d+\.\d+\.\d+$/);
     base = oldManifest.version;
     baseCommit = commit(base, baseline);

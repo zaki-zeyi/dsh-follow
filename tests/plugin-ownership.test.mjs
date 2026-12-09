@@ -9,7 +9,7 @@ import { BriefingSchedules } from '../server/briefings.mjs';
 
 const ownPatch = '- insert:\n    - id: dsh-industry-research\n      name: dsh-industry-research\n';
 test('安装包仅声明行研组件，不占用宿主共享服务且无调度时可加载', () => {
-  assert.equal(readFileSync(new URL('../plugin/cordis.patch.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim(), ownPatch.trim());
+  assert.equal(readFileSync(new URL('../plugin/cordis.patch.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim(), ownPatch.replace('name: dsh-industry-research', "name: 'dsh-follow'").trim());
   assert.ok(!inject.includes('schedule'));
 });
 test('旧包声明修复有备份、可重复执行，不更改宿主配置', () => {

@@ -10,7 +10,7 @@
 
 ## 从旧安装迁移
 
-从 0.13.69 起，npm 新版使用 `dsh-follow`。DSH 按包名查找更新，不会把旧包 `@zaki-zeyi/dsh-industry-research` 自动换成新包。使用旧 npm 包、Git（含「发现」安装）、本地目录或 ZIP/TGZ 时，请在确认新包已发布后迁移一次：
+从 0.13.69 起，npm 新版使用 `dsh-follow`。DSH 按包名查找更新，不会把旧包 `@zaki-zeyi/dsh-industry-research` 自动换成新包。从 0.13.79 起，新 Git 和本地安装包也使用 `dsh-follow`。已安装旧包名 `dsh-industry-research` 的用户，以及希望切换到 npm 更新的 Git 或本地安装用户，可以迁移一次。
 
 1. 等正在执行的调研和保存完成，记下当前数据目录（默认 `~/.dsh/industry-research`）。不要删除该目录。
 2. 在 DSH 中卸载旧插件，然后在「插件 → 添加插件」输入 `dsh-follow` 安装并按原状态启用。若原来配置了自定义数据目录，在新安装中指向同一路径。

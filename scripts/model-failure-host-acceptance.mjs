@@ -13,11 +13,12 @@ import {chromium} from '@playwright/test';
 import {requiredScopes} from '../server/feishu-binding.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url)),dir=mkdtempSync(resolve(tmpdir(),'model-failure-host-'));
 const packageRoot=process.argv.includes('--package-root')?resolve(process.argv[process.argv.indexOf('--package-root')+1]):root;
+const packageName=JSON.parse(readFileSync(resolve(packageRoot,'package.json'),'utf8')).name;
 const live=process.argv.includes('--live-feishu'),output=resolve(root,'artifacts/diagnostics/model-failure-host-'+(live?'live':'fixture')+'.json');
 let child,browser,page,log='',workbench,handlerError;const scenarios=new Map(),results=[];
 const profile=resolve(dir,'profiles/model-failure');mkdirSync(resolve(profile,'node_modules'),{recursive:true});
-symlinkSync(packageRoot,resolve(profile,'node_modules/dsh-industry-research'),'junction');
-writeFileSync(resolve(profile,'package.json'),JSON.stringify({name:'model-failure-test',private:true,dependencies:{'dsh-industry-research':`link:${packageRoot}`},dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','dsh-industry-research']}}}));
+symlinkSync(packageRoot,resolve(profile,'node_modules',packageName),'junction');
+writeFileSync(resolve(profile,'package.json'),JSON.stringify({name:'model-failure-test',private:true,dependencies:{[packageName]:`link:${packageRoot}`},dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app',packageName]}}}));
 const cloud={live,rootToken:'Root123',libraryToken:'Library123',companyToken:'Company123',indexToken:'Index123',indexUrl:'https://example.feishu.cn/docx/Index123',scopes:requiredScopes,stateFile:resolve(dir,'cloud.json')};
 let productionURL;
 if(live){

@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { newerVersion, verifyRelease } from '../scripts/release-validation.mjs';
 
 const version = '1.1.0', source = 'a'.repeat(40), installer = 'b'.repeat(40);
-const archiveName = `dsh-industry-research-${version}.tgz`;
 const base = `https://github.com/zaki-zeyi/dsh-follow/releases/download/v${version}/`;
-function fixture() {
-  const manifest = { schema: 'dsh-industry-research/update/v1', name: 'dsh-industry-research', version,
+function fixture(name = 'dsh-industry-research') {
+  const archiveName = `${name}-${version}.tgz`;
+  const manifest = { schema: 'dsh-industry-research/update/v1', name, version,
     sourceCommit: source, installCommit: installer, installTag: `plugin-install-v${version}`,
     archiveName, archiveSha256: 'c'.repeat(64), archiveSize: 123 };
   const bytes = Buffer.from(JSON.stringify(manifest));
@@ -23,8 +23,12 @@ function fixture() {
 }
 
 test('release publishing accepts the immutable asset and its exact Git installer commit', () => {
-  const { release, bytes, manifest } = fixture();
-  assert.deepEqual(verifyRelease(release, bytes), manifest);
+  for (const name of ['dsh-industry-research', 'dsh-follow']) {
+    const { release, bytes, manifest } = fixture(name);
+    assert.deepEqual(verifyRelease(release, bytes), manifest);
+  }
+  const { release, bytes } = fixture('unrelated-plugin');
+  assert.throws(() => verifyRelease(release, bytes), /same plugin version and commit/);
 });
 
 test('release publishing rejects a different source, wrong URL, or mismatched archive digest or size', () => {

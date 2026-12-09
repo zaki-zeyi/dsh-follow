@@ -1,6 +1,6 @@
 # 安装与发布
 
-插件标识 `dsh-industry-research`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 为准。
+安装包名 `dsh-follow`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 为准。
 
 ## 用户安装
 
