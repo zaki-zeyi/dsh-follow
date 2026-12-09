@@ -5,7 +5,19 @@ import { ServiceError } from './service-error.mjs';
 import { newId } from './store.mjs';
 
 const setting = 'workbench-model';
-const selectionInput = z.object({ provider: z.string().min(1).max(256), model: z.string().min(1).max(256) }).strict();
+const routeId = z.string().min(1).max(256);
+const selectionInput = z.object({ provider: routeId, model: routeId, reasoningEffort: routeId.optional() }).strict();
+const modelRoute = ({ provider, model, reasoningEffort }) => ({
+  provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+});
+
+function catalogModel({ id, name, reasoning }) {
+  if (!reasoning?.efforts?.length) return { id, name };
+  return { id, name, reasoning: {
+    efforts: reasoning.efforts.map(({ id, name }) => ({ id, name })),
+    ...(reasoning.defaultEffort === undefined ? {} : { defaultEffort: reasoning.defaultEffort }),
+  } };
+}
 
 // Resolve the running host's own compatibility helper, not a vendored version.
 // Earlier hosts have a catalog but their model setter also changes the global default.
@@ -21,7 +33,7 @@ export async function supportsWorkbenchModels(host) {
   }
 }
 
-const publicSelection = value => value ? { provider: value.provider, model: value.model, name: value.name } : null;
+const publicSelection = value => value ? { ...modelRoute(value), name: value.name } : null;
 
 export class WorkbenchModels {
   #turns = new WeakMap();
@@ -50,7 +62,7 @@ export class WorkbenchModels {
     try {
       const { groups, failures } = await this.host.sessionController.modelCatalog();
       return {
-        groups: groups.map(group => ({ id: group.id, name: group.name, models: group.models.map(({ id, name }) => ({ id, name })) })).filter(group => group.models.length),
+        groups: groups.map(group => ({ id: group.id, name: group.name, models: group.models.map(catalogModel) })).filter(group => group.models.length),
         partial: failures.length > 0,
       };
     } catch {
@@ -59,11 +71,15 @@ export class WorkbenchModels {
   }
 
   async save(input) {
-    const { provider, model } = selectionInput.parse(input);
+    const selection = selectionInput.parse(input);
+    const { provider, model, reasoningEffort } = selection;
     const { groups } = await this.catalog();
     const entry = groups.find(group => group.id === provider)?.models.find(item => item.id === model);
     if (!entry) throw new ServiceError(409, '模型不再可用，请重新选择');
-    this.store.saveSetting(setting, { provider, model, name: entry.name, revision: newId() });
+    if (reasoningEffort !== undefined && !entry.reasoning?.efforts.some(level => level.id === reasoningEffort)) {
+      throw new ServiceError(409, '此模型不支持所选推理等级，请重新选择');
+    }
+    this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
     return this.status();
   }
 
@@ -78,7 +94,8 @@ export class WorkbenchModels {
       if (this.store.setting(key) === selection.revision) return;
       // The host claims input before preparing the first model step. Its local
       // setter records a native selection without writing DSH's default.
-      agent.model.select({ provider: selection.provider, model: selection.model });
+      // Omit an unset effort so the host resolves the selected model's default.
+      agent.model.select(modelRoute(selection));
       // A later explicit per-conversation choice may override this generation.
       this.store.saveSetting(key, selection.revision);
     } catch {
