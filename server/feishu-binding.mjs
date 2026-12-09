@@ -46,7 +46,7 @@ export class FeishuBinding {
     } finally { this.configuring = false; }
   }
   selectedArgs(args, application = this.applicationSnapshot()) { cliFor(application); return application?.profile ? ['--profile', application.profile, ...args] : args; }
-  async json(args, application = this.applicationSnapshot()) { const raw = await this.run(this.selectedArgs(args, application)); return typeof raw === 'string' ? JSON.parse(raw) : raw; }
+  async json(args, application = this.applicationSnapshot(), options) { const raw = await this.run(this.selectedArgs(args, application), options); return typeof raw === 'string' ? JSON.parse(raw) : raw; }
 
   async status(application = this.applicationSnapshot()) {
     try {

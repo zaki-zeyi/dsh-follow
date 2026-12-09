@@ -39,6 +39,17 @@ function cliFixture() {
   let afterUpdate = async () => {};
   let afterCreate = async () => {};
   let beforeReport = async () => {};
+  const trashCalls = [];
+  const removeDraft = token => {
+    const doc = docs.get(url(token));
+    assert.equal(doc?.folder, '');
+    assert.match(doc.title, /^行研保存草稿 /);
+    docs.delete(url(token));
+  };
+  let trashResponse = async args => {
+    removeDraft(args[args.indexOf('--file-token') + 1]);
+    return { ok: true, data: { deleted: true } };
+  };
   function seed(id, title, folder, content) {
     docs.set(url(id), { id, title, folder, content, revision: 1 });
   }
@@ -84,8 +95,19 @@ function cliFixture() {
     } else throw new Error('Unexpected fake CLI arguments: ' + args.join(' '));
     return JSON.stringify({ ok: true, data });
   });
-  return { docs, writes, adapter, seed, get maximumReports() { return maximumReports; },
+  return { docs, writes, adapter, seed, trashCalls, removeDraft, get maximumReports() { return maximumReports; },
     afterUpdate: fn => { afterUpdate = fn; },
+    trashResponse: fn => { trashResponse = fn; },
+    async trash(args, application) {
+      assert.deepEqual(application, app);
+      assert.equal(args[args.indexOf('--as') + 1], 'user');
+      if (args.includes('+delete')) {
+        assert.ok(args.includes('--yes'));
+        assert.equal(args[args.indexOf('--type') + 1], 'docx');
+      }
+      trashCalls.push(args);
+      return trashResponse(args);
+    },
     beforeReport: fn => { beforeReport = fn; }, afterCreate: fn => { afterCreate = fn; } };
 }
 
@@ -111,7 +133,7 @@ function createTask(runtime, topic, kind) {
 }
 
 async function runtimeFor(dataDir, fixture, host, payloads, ended) {
-  const binding = { applicationSnapshot: () => app, requireBound: async () => ({ openId: app.ownerOpenId }), close() {} };
+  const binding = { applicationSnapshot: () => app, requireBound: async () => ({ openId: app.ownerOpenId }), json: fixture.trash, close() {} };
   const directories = { async prepare(task) {
     task.feishuRoot = root;
     if (task.briefing) runtime.service.store.saveSetting(briefingKey(task), { folderToken: task.briefing.kind + '-folder' });
@@ -169,8 +191,9 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
   let directoryReadError, waitBeforeTurn;
   const retryGate = Promise.withResolvers();
   const binding = { applicationSnapshot: () => app, requireBound: async () => ({ openId:app.ownerOpenId, appId }), close() {},
-    async json(args) {
+    async json(args, application) {
       if (args[0] === 'auth') return { appId, identities:{user:{openId:app.ownerOpenId,available:true,verified:true},bot:{available:true,verified:true}} };
+      if (args[0] === 'drive') return fixture.trash(args, application);
       notices.push(args);
       return {ok:true};
     } };
@@ -325,7 +348,9 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     });
     fixture.afterCreate(async () => {});
     const [[pendingUrl, pendingDoc]] = [...fixture.docs].filter(([,entry]) => entry.folder === 'digest-folder' && entry.title.startsWith('汇总日报 · '));
-    assert.ok(store.get(failed.id).queuedSave);
+    const draftUrl = store.get(failed.id).queuedSave.url;
+    assert.ok(fixture.docs.has(draftUrl), 'an unverified archive must keep its retry draft');
+    assert.equal(fixture.trashCalls.length, 0);
     assert.deepEqual(digest.latest(scope), priorArchive);
     assert.equal(digest.remoteVisible(scope, {date:day,url:pendingUrl}), null);
     assert.equal(notices.length, 0);
@@ -367,6 +392,8 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.match(doc.originalContent,/href="https:\/\/example\.feishu\.cn\/docx\/sourceReport"/);
     assert.equal(digestUrl,pendingUrl);
     assert.equal(finished.publication.url,digestUrl);
+    await until(() => !fixture.docs.has(draftUrl));
+    assert.equal(fixture.trashCalls.length, 1);
     assert.equal(notices.length, 1);
     assert.equal((await generate('当天汇总已存在，不应创建另一份文档。')).status, 409);
     assert.equal((await createDigest()).status,409);
@@ -452,6 +479,11 @@ test('同一公司按文档排队且重启后去重，其他公司和日报周�
     await until(() => runtime.service.require(weekly.id).status === 'ready');
     assert.equal(runtime.service.require(daily.id).stage, 'waiting_save');
     assert.ok(runtime.service.require(daily.id).publication.url);
+    const dailyDraft = runtime.service.require(daily.id).queuedSave.url;
+    assert.ok(fixture.docs.has(dailyDraft), 'the report alone is not enough while its index or facts are pending');
+    const weeklySaved = runtime.service.require(weekly.id);
+    await until(() => !fixture.docs.has(weeklySaved.queuedSave.url));
+    assert.ok(fixture.docs.has(weeklySaved.publication.url));
     assert.deepEqual(fixture.writes.filter(write => write.id === 'one').map(write => write.command), ['block_insert_after']);
     assert.equal(host.calls.filter(call => call.kind === 'create').length, 3);
     const before = runtime.service.store.saveJobs(daily.id);
@@ -479,6 +511,117 @@ test('同一公司按文档排队且重启后去重，其他公司和日报周�
   } finally {
     releaseReports();
     failAfterWrite();
+    await runtime.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('准备保存目录期间换绑飞书账号，不会创建归属错误的草稿', async () => {
+  const store = new Store(':memory:');
+  let openId = app.ownerOpenId, creates = 0;
+  const queue = new QueuedSaves({ store, binding: { requireBound: async () => ({ openId }) },
+    directories: { async prepare() { openId = 'ou_other'; } },
+  }, { async create() { creates++; } });
+  queue.assertSubmission = () => {};
+  queue.plan = () => [];
+  try {
+    await assert.rejects(queue.accept({ id: 'save-task', feishuApp: app }, {}, { requestId: 'save-request' }),
+      /请恢复创建草稿时的飞书账号/);
+    assert.equal(creates, 0);
+    assert.equal(store.setting('save-stage:save-request'), null);
+  } finally { await queue.close(); store.close(); }
+});
+
+test('草稿清理不会将同一文档的知识库别名当成不同的正式报告', async () => {
+  const store = new Store(':memory:');
+  const wikiUrl = 'https://example.feishu.cn/wiki/FinalAlias';
+  let reads = 0, deletes = 0;
+  const queue = new QueuedSaves({ store, binding: {
+    requireBound: async () => ({ openId: app.ownerOpenId }),
+    json: async () => { deletes++; return { ok: true, data: { deleted: true } }; },
+  } }, { async read(application, url) {
+    assert.deepEqual(application, app);
+    assert.equal(url, wikiUrl);
+    reads++;
+    return { id: 'draftDoc' };
+  } });
+  try {
+    queue.scheduleDraftCleanup({ id: 'save-task', feishuApp: app, publication: { url: wikiUrl },
+      queuedSave: { requestId: 'save-request', url: url('draftDoc'), ownerOpenId: app.ownerOpenId } });
+    const { key } = store.nextDraftCleanup(Date.now());
+    await until(() => !store.setting(key));
+    assert.equal(reads, 1);
+    assert.equal(deletes, 0);
+    assert.equal(store.setting(key), null);
+  } finally { await queue.close(); store.close(); }
+});
+
+test('草稿已从飞书删除但响应丢失时，续查不会无限重试', async () => {
+  const store = new Store(':memory:');
+  const queue = new QueuedSaves({ store, binding: {
+    requireBound: async () => ({ openId: app.ownerOpenId }),
+    async json() { throw Object.assign(new Error('Feishu CLI error'), {
+      stderr: JSON.stringify({ ok: false, error: { code: 1061007 } }),
+    }); },
+  } }, {});
+  try {
+    queue.scheduleDraftCleanup({ id: 'save-task', feishuApp: app, publication: { url: url('finalDoc') },
+      queuedSave: { requestId: 'save-request', url: url('draftDoc'), ownerOpenId: app.ownerOpenId } });
+    const { key } = store.nextDraftCleanup(Date.now());
+    await until(() => !store.setting(key));
+    assert.equal(store.setting(key), null);
+  } finally { await queue.close(); store.close(); }
+});
+
+test('草稿清理使用原飞书账号，重启后继续核对云端删除任务，不重复发布', async () => {
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'queued-draft-cleanup-'));
+  const fixture = cliFixture(), host = mockHost(), ended = new Set();
+  const payloads = new Map([['日报 · 清理续跑', { report: '正式报告保留', noUpdates: true }]]);
+  const publish = Promise.withResolvers();
+  let reportStarted = false;
+  fixture.beforeReport(() => { reportStarted = true; return publish.promise; });
+  fixture.seed('untracked', '行研保存草稿 其他任务', '', '<p>未纳入本次清理</p>');
+  let runtime = await runtimeFor(dataDir, fixture, host, payloads, ended);
+  try {
+    const task = await createTask(runtime, '清理续跑', 'daily');
+    await until(() => reportStarted);
+    const { url: draftUrl, requestId } = runtime.service.require(task.id).queuedSave;
+    const key = 'save-draft-cleanup:' + requestId;
+    const requireBound = runtime.service.binding.requireBound;
+    runtime.service.binding.requireBound = async () => ({ openId: 'ou_other' });
+    publish.resolve();
+    const ready = await until(() => {
+      const current = runtime.service.require(task.id);
+      return current.status === 'ready' && current;
+    });
+    await until(() => runtime.service.store.setting(key)?.attempt);
+    assert.ok(fixture.docs.has(draftUrl));
+    assert.equal(fixture.trashCalls.length, 0);
+    assert.ok(fixture.docs.has(ready.publication.url));
+
+    runtime.service.binding.requireBound = requireBound;
+    fixture.trashResponse(async args => {
+      assert.equal(args[args.indexOf('--file-token') + 1], draftUrl.split('/').pop());
+      return { ok: true, data: { ready: false, task_id: 'cleanup-job' } };
+    });
+    await until(() => runtime.service.store.setting(key)?.target.taskId === 'cleanup-job');
+    await runtime.close();
+    assert.ok(fixture.docs.has(draftUrl));
+    fixture.trashResponse(async args => {
+      assert.equal(args[args.indexOf('--task-id') + 1], 'cleanup-job');
+      fixture.removeDraft(draftUrl.split('/').pop());
+      return { ok: true, data: { ready: true, status: 'success' } };
+    });
+    runtime = await runtimeFor(dataDir, fixture, host, payloads, ended);
+    await until(() => !runtime.service.store.setting(key));
+    assert.equal(fixture.docs.has(draftUrl), false);
+    assert.ok(fixture.docs.has(url('untracked')));
+    assert.equal(fixture.docs.get(ready.publication.url).content, '正式报告保留');
+    assert.equal(runtime.service.require(task.id).publication.url, ready.publication.url);
+    assert.equal(host.created, 1);
+    assert.deepEqual(fixture.trashCalls.map(args => args[1]), ['+delete', '+task_result']);
+  } finally {
+    publish.resolve();
     await runtime.close();
     rmSync(dataDir, { recursive: true, force: true });
   }
@@ -572,6 +715,8 @@ async function verifyNativeQueuedRetry(legacyDraft) {
     assert.equal(completedCompany.status, 'done');
     assert.equal(reportAttempts, 1);
     assert.equal(failed.queuedSave.turnSequence, store.terminal(meta.id).turnSequence);
+    assert.ok(fixture.docs.has(failed.queuedSave.url));
+    assert.equal(fixture.trashCalls.length, 0);
     if (legacyDraft) {
       delete failed.queuedSave.turnSequence;
       store.save(failed);
@@ -603,6 +748,10 @@ async function verifyNativeQueuedRetry(legacyDraft) {
     assert.equal(ready.publication.status, 'published');
     assert.ok(ready.publication.url);
     assert.equal(ready.queuedSave.url, failed.queuedSave.url);
+    await until(() => !fixture.docs.has(ready.queuedSave.url));
+    assert.ok(fixture.docs.has(ready.publication.url));
+    assert.deepEqual(await runClient(meta, payload), { accepted: true });
+    assert.equal(fixture.trashCalls.length, 1);
     assert.deepEqual(store.saveJobs(task.id).find(job => job.role === 'company'), completedCompany);
     assert.equal(fixture.writes.filter(write => write.id === 'one').length, 1);
     assert.equal(reportAttempts, 2);

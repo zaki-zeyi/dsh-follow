@@ -74,6 +74,10 @@ if(args.includes('+create')){
  const input=body();doc.content=arg('--command')==='overwrite'?input:doc.content+input;doc.revision_id++;save(doc);value({document:{revision_id:doc.revision_id}});
 }else if(args.includes('+update-title')){
  const doc=fromUrl('--url');doc.title=arg('--title');save(doc);value({});
+}else if(args.includes('+delete')){
+  const token=arg('--file-token'),doc=read(token);
+  if(arg('--as')!=='user'||arg('--type')!=='docx'||!args.includes('--yes')||doc.parent!==''||!doc.title.startsWith('行研保存草稿 '))process.exit(1);
+  fs.unlinkSync(path.join(cloud,token+'.json'));value({deleted:true});
 }else if(args.includes('files')&&args.includes('list')){
  const parent=args[args.indexOf('--folder-token')+1]??'';
  const files=parent==='autoFolder123'?[{name:'全量信息库',type:'folder',token:'industryNativeFolder'},{name:'日报',type:'folder',token:'nativeDailyFolder'}]:parent==='industryNativeFolder'||parent==='nativeDailyFolder'?[]:[{name:${JSON.stringify(DEFAULT_FEISHU_ROOT_NAME)},type:'folder',token:'autoFolder123'}];
@@ -83,7 +87,7 @@ if(args.includes('+create')){
  process.stdin.resume();process.stdin.on('end',()=>{profiles[args[args.indexOf('--name')+1]]=args[args.indexOf('--app-id')+1];fs.writeFileSync(file,JSON.stringify(profiles));console.log('saved');});
 }else if(args.includes('+messages-send')){if(args[args.indexOf('--as')+1]!=='bot'||args[args.indexOf('--user-id')+1]!=='ou_nativefixture')process.exit(1);console.log(JSON.stringify({ok:true,data:{message_id:'om_fixture'}}));}else{
  const profile=args[0]==='--profile'?args[1]:null;
-  console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly drive:file:upload drive:file:download space:folder:create offline_access'}}}));
+  console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
 }
 `); chmodSync(fakeLark, 0o700);
 const model = createServer(async (req, res) => {
@@ -158,7 +162,10 @@ try {
   const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`)).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
   const research={companies:['后摩智能'],dimensions:['技术路线'],sources:['芯东西'],requirements:''};
   const daily=await (await fetch(status.url+'/api/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...research,kind:'daily'})})).json();
-  await until(async()=>{const t=(await(await fetch(status.url+'/api/tasks/'+daily.id)).json()).task;if(t.status==='failed')throw new Error(t.error);if(t.notification?.status==='failed')throw new Error(t.notification.error);return t.status==='ready'&&t.notification?.status==='sent';});
+  const deliveredDaily = await until(async()=>{const t=(await(await fetch(status.url+'/api/tasks/'+daily.id)).json()).task;if(t.status==='failed')throw new Error(t.error);if(t.notification?.status==='failed')throw new Error(t.notification.error);return t.status==='ready'&&t.notification?.status==='sent'&&t;});
+  const cloudPath = url => resolve(cloudDir, new URL(url).pathname.split('/').at(-1) + '.json');
+  await until(() => !existsSync(cloudPath(deliveredDaily.queuedSave.url)));
+  assert.match(JSON.parse(readFileSync(cloudPath(deliveredDaily.publication.url), 'utf8')).content, /本机原生宿主日报验收正文/);
   // Exercise the same retry endpoint as the workbench button, with a real
   // host session and BOM receipts. Only model/Feishu I/O are deterministic fixtures.
   const retryTask = await (await fetch(status.url+'/api/briefings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...research,kind:'daily',requirements:'PLATFORM_RETRY_ACCEPTANCE'}) })).json();
