@@ -111,7 +111,7 @@ test('DSH 直接启动已安装版本，忽略旧更新槽位并保留数据库�
 test('PRD6533 宿主侧栏显示资讯追踪平台，保留模块、面板和会话标识', () => {
   let loaded;
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window: { __ModuleLoader__: { load(value) { loaded = value; } } } });
-  assert.equal(loaded.id, 'dsh-industry-research');
+  assert.equal(loaded.id, 'dsh-follow');
   const client = loaded.factory(() => ({ createElement() {} }));
   const rows = []; client.apply({ slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
   const panel = rows.find(r => r.options.name === 'main').options;
@@ -149,8 +149,8 @@ test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更�
 });
 
 test('DSH 用本地化展示名，不更换插件包名和标识', async () => {
-  const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-industry-research/' + name)), 'utf8'));
-  assert.equal(packageFile('package.json').name, 'dsh-industry-research');
+  const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-follow/' + name)), 'utf8'));
+  assert.equal(packageFile('package.json').name, 'dsh-follow');
   assert.equal(packageFile('locale/zh.json').meta.title, '资讯追踪平台');
   assert.equal(packageFile('locale/en.json').meta.title, 'News tracking platform');
 });

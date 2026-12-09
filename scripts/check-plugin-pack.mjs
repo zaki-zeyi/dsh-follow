@@ -10,12 +10,12 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const release = JSON.parse(readFileSync(resolve(root, 'artifacts/plugin-release.json')));
 const directory = resolve(root, 'artifacts', release.directory);
 const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json')));
-assert.equal(manifest.name, 'dsh-industry-research');
+assert.equal(manifest.name, release.name);
 assert.equal(manifest.version, release.version);
 assert.deepEqual(manifest, installationManifest(JSON.parse(readFileSync(resolve(root, 'package.json')))), '安装清单必须由源码清单生成并内置全部生产依赖');
 assert.equal(manifest.dsh.bundle.patch, './plugin/cordis.patch.yml');
 const patch = readFileSync(resolve(directory, 'plugin/cordis.patch.yml'), 'utf8').replaceAll('\r\n', '\n').trim();
-assert.equal(patch, '- insert:\n    - id: dsh-industry-research\n      name: dsh-industry-research', '发布包不得声明宿主共享组件，否则可能触发 bundle-in-use 无法卸载');
+assert.equal(patch, `- insert:\n    - id: dsh-industry-research\n      name: '${manifest.name}'`, '发布包不得声明宿主共享组件，否则可能触发 bundle-in-use 无法卸载');
 assert.ok(existsSync(resolve(directory, 'scripts/repair-legacy-schedule-reference.mjs')));
 // 安装分支同样保留源码目录，因此 files 必须逐项列出运行期脚本，避免把开发脚本装进用户环境。
 assert.ok(!manifest.files.includes('scripts'), 'files 不得整目录包含 scripts');

@@ -1,7 +1,11 @@
 {
-  "name": "dsh-industry-research",
-  "version": "0.13.78",
+  "name": "dsh-follow",
+  "version": "0.13.79",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaki-zeyi/dsh-follow.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13"
