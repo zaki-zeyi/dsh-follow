@@ -267,6 +267,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     if (next === 'analysis') enterAnalysis();
   }
   const pageIntro = tab === 'library' ? '追踪公司最新信息，自动聚合总库，长期沉淀信息库。' : tab === 'analysis' ? '定制比较方式，对比公司差距' : '每一次调研都有迹可循，随时回到原生会话继续探索。';
+  const bindingLabel = binding?.bound ? `已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}` : undefined;
   const primaryLabel = tab === 'analysis' ? '新建友商分析' : START_COMPANY_TRACKING;
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
@@ -300,7 +301,24 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         <small>DSH · News Tracking</small>
       </div>
     </aside>
-    <main className="industry-main"><header className="industry-top"><span>资讯追踪平台 <i>/</i> {pageName}</span><div><WorkbenchModelPicker/>{binding?.bound ? <><span className="industry-binding-summary" role="status" aria-label={`已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}`}><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</span><button onClick={() => setModal('binding-replace')}>更换应用</button><button onClick={() => setModal('binding-rebind')}>重新绑定</button></> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}<button onClick={() => requireFeishu('root', () => setModal('root'))}><Folder size={14}/>设置飞书根目录</button><button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17}/>设置</button></div></header>
+    <main className="industry-main">
+    <header className="industry-top">
+      <div className="industry-top-actions">
+        <WorkbenchModelPicker/>
+        {binding?.bound ? <>
+          <span className="industry-binding-summary" role="status" aria-label={bindingLabel} title={bindingLabel}>
+            <strong>已绑定：{binding.userName || '当前账号'}</strong>
+            {binding.appName && <small>{binding.appName}</small>}
+          </span>
+          <button onClick={() => setModal('binding-replace')}>更换应用</button>
+          <button onClick={() => setModal('binding-rebind')}>重新绑定</button>
+        </> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}
+        <button className="industry-top-compact" title="设置飞书根目录" onClick={() => requireFeishu('root', () => setModal('root'))}>
+          <Folder size={14} aria-hidden="true"/><span className="industry-top-label">设置飞书根目录</span>
+        </button>
+        <button aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17} aria-hidden="true"/>设置</button>
+      </div>
+    </header>
     {restricted && <p className="industry-preview-note">无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
     {startupError && <div className="industry-error" role="alert">{startupError}<button onClick={onCheck}>重新检查绑定</button></div>}
