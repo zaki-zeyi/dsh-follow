@@ -18,6 +18,7 @@ import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCirc
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
+import workbenchLogo from './assets/workbench-logo.png';
 import './industry.css';
 import './industry-binding.css';
 import './analysis.css';
@@ -269,7 +270,10 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
     {!manualSuspended && <><aside className="industry-sidebar">
-      <a className="industry-brand" href="#" onClick={back}><span>研</span>资讯追踪平台</a>
+      <a className="industry-brand" href="#" onClick={back}>
+        <img src={workbenchLogo} alt="" width={34} height={34}/>
+        资讯追踪平台
+      </a>
       <RegistryUpdateNotice/>
       <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-follow" target="_blank" rel="noopener noreferrer" aria-label="🌟点个Star支持一下">
         <span aria-hidden="true">🌟</span><span className="industry-star-label">点个Star支持一下</span>

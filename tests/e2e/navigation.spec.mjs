@@ -22,7 +22,9 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   await expect(nav.getByText('历史 AI 任务', { exact: true })).toHaveCount(0);
   await expect(topic).toHaveAttribute('aria-current', 'page');
   await expect(topic).toHaveCSS('background-color', 'rgb(228, 237, 253)');
-  await expect(page.locator('.industry-brand > span')).toHaveCSS('background-color', 'rgb(65, 118, 230)');
+  const logo = page.locator('.industry-brand > img');
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveJSProperty('naturalWidth', 1254);
   await expect(page.getByRole('button', { name: '启动主题追踪', exact: true })).toHaveCSS('background-color', 'rgb(72, 104, 178)');
   await expect(company).not.toHaveAttribute('aria-current', /.+/);
   await expect(heading(page, '主题追踪')).toBeVisible();
