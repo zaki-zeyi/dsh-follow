@@ -12,7 +12,7 @@ const companyViews = [
 test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveTitle('资讯追踪平台');
-  await expect(page.locator('.industry-brand')).toContainText('资讯追踪平台');
+  await expect(page.locator('.industry-brand')).toHaveText('资讯追踪');
   const nav = workbenchNav(page);
   const topic = nav.getByRole('button', { name: '主题追踪', exact: true });
   const company = nav.getByRole('button', { name: '公司追踪', exact: true });
@@ -47,6 +47,33 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
   await topic.click();
   await expect(heading(page, '主题追踪')).toBeVisible();
+});
+
+test('工作台完整侧栏使用单行短标题和两行导航留白', async ({ page }) => {
+  await page.goto('/');
+  const sidebar = page.locator('.industry-sidebar');
+  await expect(sidebar.getByRole('link', { name: '资讯追踪', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const [width, sidebarWidth] of [[1440, 200], [1024, 185]]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await sidebar.evaluate(node => {
+      const brand = node.querySelector('.industry-brand');
+      const title = document.createRange();
+      title.selectNode(brand.lastChild);
+      const star = node.querySelector('.industry-star-link');
+      const caption = node.querySelector('.side-caption');
+      return {
+        width: node.getBoundingClientRect().width,
+        titleLines: title.getClientRects().length,
+        titleFits: title.getBoundingClientRect().right <= brand.getBoundingClientRect().right,
+        gap: caption.getBoundingClientRect().top - star.getBoundingClientRect().bottom,
+        lineHeight: parseFloat(getComputedStyle(caption).lineHeight),
+      };
+    });
+    expect(layout).toMatchObject({ width: sidebarWidth, titleLines: 1, titleFits: true });
+    expect(layout.gap).toBe(layout.lineHeight * 2);
+  }
 });
 
 test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', async ({ page }) => {
@@ -157,9 +184,13 @@ test('旧任务链接打开会话并返回相应视图', async ({ page }) => {
   }
 });
 
-test('窄屏仍可访问公司追踪子导航', async ({ page }) => {
+test('窄屏保留紧凑侧栏，并仍可访问公司追踪子导航', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  const sidebar = page.locator('.industry-sidebar');
+  await expect(sidebar).toHaveCSS('width', '64px');
+  await expect(sidebar.locator('.industry-brand')).toHaveCSS('font-size', '0px');
+  await expect(sidebar.getByText('研究空间', { exact: true })).toBeHidden();
   const company = companyNav(page);
   await company.getByRole('button', { name: '其他资料', exact: true }).click();
   await expect(heading(page, '其他资料')).toBeVisible();
