@@ -274,7 +274,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
         <img src={workbenchLogo} alt="" width={34} height={34}/>
-        资讯追踪平台
+        资讯追踪
       </a>
       <RegistryUpdateNotice/>
       <a className="industry-star-link" href="https://github.com/zaki-zeyi/dsh-follow" target="_blank" rel="noopener noreferrer" aria-label="🌟点个Star支持一下">
