@@ -39,6 +39,11 @@ export class Store {
       : this.db.prepare("SELECT body FROM save_jobs WHERE status IN ('pending','running') ORDER BY seq").all();
     return rows.map(row => JSON.parse(row.body));
   }
+  nextDraftCleanup(now) {
+    const row = this.db.prepare(`SELECT key, body FROM settings WHERE key GLOB 'save-draft-cleanup:*'
+      AND json_extract(body, '$.nextAt') <= ? ORDER BY json_extract(body, '$.nextAt'), key LIMIT 1`).get(now);
+    return row && { key: row.key, cleanup: JSON.parse(row.body) };
+  }
   get(id) { const r = this.db.prepare('SELECT body FROM tasks WHERE id=?').get(id); return r ? JSON.parse(r.body) : null; }
   list() { return this.db.prepare('SELECT body FROM tasks ORDER BY created_at DESC, id DESC').all().map(r => JSON.parse(r.body)); }
   save(task) { task.updatedAt = new Date().toISOString(); this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(task.id, JSON.stringify(task), task.createdAt); return task; }

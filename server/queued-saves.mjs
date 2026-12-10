@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { analysisLibrary, parseAnalysisManifest } from './analysis.mjs';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { briefingKey } from './briefings.mjs';
+import { serializeTrash, trashTarget } from './cloud-trash.mjs';
 import { assertDocumentAvailable, documentDeletionState, documentRemoved } from './document-deletion-state.mjs';
 import { library, libraryNamespaceKey, mergeCompanyDelivery, parseLibraryManifest } from './industry.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
@@ -17,6 +18,8 @@ const jobRef = ref => 'save-resource:' + ref;
 const stamp = () => new Date().toISOString();
 const nextStatus = note => new ServiceError(503, note);
 const conflict = note => new ServiceError(409, note);
+const sameDraftOwner = (record, bound) => (!record?.ownerOpenId || record.ownerOpenId === bound.openId) &&
+  (!record?.appId || record.appId === bound.appId);
 const isIndex = job => job.role === 'companyIndex' || job.role === 'analysisIndex';
 const prerequisites = (job, jobs) => isIndex(job) ? jobs.filter(candidate => !isIndex(candidate))
   : job.depends ? jobs.filter(candidate => candidate.id === job.depends) : [];
@@ -121,28 +124,38 @@ export class QueuedSaves {
     const stageKey = 'save-stage:' + requestId;
     const stage = this.store.setting(stageKey);
     const title = '行研保存草稿 ' + requestId;
+    const identity = { ownerOpenId: bound.openId, appId: bound.appId };
     let url = stage?.url;
     if (stage && stage.digest !== digest) throw conflict('草稿已提交，请使用相同的内容重试');
+    const verifyDraftOwner = async () => {
+      const current = await this.service.binding.requireBound(task.feishuApp);
+      if (!sameDraftOwner(identity, current) || !sameDraftOwner(stage, current)) {
+        throw conflict('请恢复创建草稿时的飞书账号后继续保存');
+      }
+    };
+    await verifyDraftOwner();
+    this.assertSubmission(task.id, requestId, terminalId);
     if (!url && stage) {
-      url = await this.documents.find(task.feishuApp, '', title);
+      url = await this.documents.find(task.feishuApp, '', title, { draft: true });
       if (!url) throw nextStatus('草稿创建结果尚未确认，请使用同一份增量重试提交');
     }
     if (!url) {
-      this.store.saveSetting(stageKey, { digest });
+      this.store.saveSetting(stageKey, { digest, ...identity });
       try { url = await this.documents.create(task.feishuApp, '', title, draftBlocks(payload)); }
       catch (error) {
         if (error.definitelyRejected) this.store.deleteSetting(stageKey);
         throw error;
       }
     }
-    this.store.saveSetting(stageKey, { url, digest });
+    this.store.saveSetting(stageKey, { url, digest, ...identity });
     const draft = await this.documents.read(task.feishuApp, url);
     if (saveDigest(JSON.stringify(this.parseDraft(draft))) !== digest) throw nextStatus('飞书草稿内容尚未完整读回，请重试提交');
+    await verifyDraftOwner();
     const { task: latest, meta } = this.assertSubmission(task.id, requestId, terminalId);
     if (latest.topicDigest) this.service.topicDigest.assertTask(latest);
     latest.feishuRoot = task.feishuRoot;
     latest.industryLibrary = task.industryLibrary ?? latest.industryLibrary;
-    latest.queuedSave = { requestId, digest, url, ownerOpenId: bound.openId, turnSequence: meta.turnSequence,
+    latest.queuedSave = { requestId, digest, url, ...identity, turnSequence: meta.turnSequence,
       noUpdates: payload.noUpdates, partial: payload.partial, sourceTitle: payload.sourceTitle };
     if (latest.status === 'failed') {
       latest.runs.push({ id: randomUUID(), terminalId, sessionId: meta.sessionId, startedAt: meta.lastTurnStartedAt,
@@ -258,8 +271,82 @@ export class QueuedSaves {
     return [job.ref, token && 'doc:' + token].filter(Boolean);
   }
 
+  scheduleDraftCleanup(task, jobs = []) {
+    const save = task.queuedSave;
+    if (!save?.ownerOpenId) return;
+    const token = documentToken(save.url, 'docx');
+    const delivered = jobs.map(job => ({ url: job.result?.url, id: job.documentId }));
+    if (!delivered.some(doc => doc.url === task.publication.url)) delivered.push({ url: task.publication.url });
+    if (!token || delivered.some(doc => doc.id === token || documentToken(doc.url) === token)) return;
+    // A Wiki URL can refer to the same Docx through a different path token.
+    const unresolved = [...new Set(delivered.filter(doc => !doc.id && documentToken(doc.url) && !documentToken(doc.url, 'docx')).map(doc => doc.url))];
+    this.store.saveSetting('save-draft-cleanup:' + save.requestId, {
+      researchTaskId: task.id, app: task.feishuApp, ownerOpenId: save.ownerOpenId, appId: save.appId,
+      target: { token, type: 'docx' }, unresolved, nextAt: 0,
+    });
+    this.wake();
+  }
+
+  pumpDraftCleanup() {
+    if (this.cleanup) return;
+    const pending = this.store.nextDraftCleanup(Date.now());
+    if (!pending) return;
+    const { key, cleanup } = pending;
+    this.cleanup = this.cleanDraft(key, cleanup).catch(() => {
+      this.store.runtimeLog('cloud.save.draft_cleanup_worker_failed', { taskId: cleanup.researchTaskId }, 'error');
+    }).finally(() => {
+      this.cleanup = null;
+      this.wake();
+    });
+  }
+
+  async cleanDraft(key, cleanup) {
+    const persist = () => {
+      // Keep a terminal Drive failure for diagnosis without reissuing deletion.
+      if (cleanup.target.failed) delete cleanup.nextAt;
+      this.store.saveSetting(key, cleanup);
+    };
+    try {
+      const done = await serializeTrash(this.service, async () => {
+        if (this.closed) return false;
+        if (cleanup.target.done) return true;
+        const binding = this.service.binding;
+        const verifyOwner = async () => {
+          const bound = await binding.requireBound(cleanup.app);
+          if (!sameDraftOwner(cleanup, bound) || bound.deletionReady === false ||
+            binding.completing || binding.configuring || binding.registration?.busy) {
+            throw new ServiceError(428, '恢复草稿所属飞书账号的删除权限后将继续清理');
+          }
+        };
+        await verifyOwner();
+        if (!cleanup.target.taskId && cleanup.unresolved.length) {
+          for (const url of cleanup.unresolved) {
+            if (this.closed) return false;
+            const { id } = await this.documents.read(cleanup.app, url);
+            if (!id) throw nextStatus('飞书未返回可核对的文档身份');
+            if (id === cleanup.target.token) {
+              this.store.runtimeLog('cloud.save.draft_cleanup_skipped', { taskId: cleanup.researchTaskId, code: 'DRAFT_IS_DELIVERY' }, 'warn');
+              return true;
+            }
+          }
+          if (this.closed) return false;
+          await verifyOwner();
+        }
+        if (this.closed) return false;
+        return trashTarget(this.service, cleanup.app, cleanup.target, persist, { automatic: true });
+      });
+      if (done) { this.store.deleteSetting(key); return; }
+    } catch (error) {
+      this.store.runtimeLog('cloud.save.draft_cleanup_retry', { taskId: cleanup.researchTaskId, status: error.status }, 'warn');
+    }
+    cleanup.attempt = (cleanup.attempt ?? 0) + 1;
+    cleanup.nextAt = Date.now() + Math.min(300_000, this.retryMs * 2 ** Math.min(9, cleanup.attempt - 1));
+    persist();
+  }
+
   pump() {
     if (this.closed) return;
+    this.pumpDraftCleanup();
     const byTask = new Map();
     const reserved = new Set([...this.running.values()].flatMap(run => this.keys(run.job)));
     for (const job of this.store.saveJobs()) {
@@ -308,7 +395,7 @@ export class QueuedSaves {
         this.service.save(task);
       }
       const bound = await this.service.binding.requireBound(task.feishuApp);
-      if (task.queuedSave.ownerOpenId && bound.openId !== task.queuedSave.ownerOpenId) throw new ServiceError(428, '请恢复提交时的飞书账号后继续保存');
+      if (!sameDraftOwner(task.queuedSave, bound)) throw new ServiceError(428, '请恢复提交时的飞书账号后继续保存');
       const payload = await this.readDraft(task);
       const dependency = job.depends && this.store.saveJobs(task.id).find(candidate => candidate.id === job.depends);
       const result = await this.write(job, task, payload, dependency?.result);
@@ -513,7 +600,12 @@ export class QueuedSaves {
     }
     // A company-only run can legitimately have no verified change and no document.
     const delivery = details.url ? agentDeliverySchema.parse({ ...details, status: 'published' }) : { ...details, status: 'published' };
-    store.transaction(() => this.service.completeQueuedSave(task, delivery));
+    // Commit publication and the cleanup intent together. Never remove a draft
+    // that can still be needed to resume an unfinished delivery.
+    store.transaction(() => {
+      this.service.completeQueuedSave(task, delivery);
+      this.scheduleDraftCleanup(task, jobs);
+    });
     if (task.briefing || task.topic?.window) void this.service.notifications?.send(task.id).catch(() => {});
     if (task.internal) void this.service.internalNotifications?.send(task.id).catch(() => {});
   }
@@ -566,6 +658,6 @@ export class QueuedSaves {
   async close() {
     this.closed = true;
     clearInterval(this.timer);
-    await Promise.allSettled([...this.running.values(), ...this.submissions.values()].map(run => run.promise));
+    await Promise.allSettled([this.cleanup, ...[...this.running.values(), ...this.submissions.values()].map(run => run.promise)]);
   }
 }

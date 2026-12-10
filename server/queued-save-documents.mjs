@@ -10,12 +10,13 @@ export const plainXml = value => value.replace(/<[^>]*>/g, '').replace(/&(amp|lt
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'",
 })[entity]);
 export const jsonBlock = value => '<pre lang="json"><code>' + escapeXml(JSON.stringify(value)) + '</code></pre>';
-export function documentToken(url) {
+export function documentToken(url, kind) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.port &&
       /(^|\.)(feishu\.cn|larksuite\.com)$/.test(parsed.hostname)) {
-      return /^\/(?:docx|docs|wiki)\/([\w-]+)\/?$/.exec(parsed.pathname)?.[1];
+      const match = /^\/(docx|docs|wiki)\/([\w-]+)\/?$/.exec(parsed.pathname);
+      if (match && (!kind || match[1] === kind)) return match[2];
     }
   } catch {}
 }
@@ -53,11 +54,12 @@ export class QueuedSaveDocuments {
     if (listing.truncated) throw new ServiceError(503, '飞书目录读取不完整，稍后重新核对保存结果');
     return listing.files;
   }
-  async find(app, parent, title) {
-    const matches = (await this.files(app, parent)).filter(file => ['docx', 'doc', 'wiki'].includes(file.shortcut_info?.target_type ?? file.type) &&
+  async find(app, parent, title, { draft = false } = {}) {
+    const matches = (await this.files(app, parent)).filter(file =>
+      (draft ? file.type === 'docx' && !file.shortcut_info : ['docx', 'doc', 'wiki'].includes(file.shortcut_info?.target_type ?? file.type)) &&
       String(file.name).replace(/\.(docx?|md)$/i, '') === title);
     if (matches.length > 1) throw new ServiceError(409, '该目录存在多个同名文档，请核对后重试保存');
-    if (matches.length && !documentToken(matches[0].url)) throw new ServiceError(503, '飞书未返回有效文档链接');
+    if (matches.length && !documentToken(matches[0].url, draft ? 'docx' : undefined)) throw new ServiceError(503, '飞书未返回有效文档链接');
     return matches[0]?.url;
   }
   async create(app, parent, title, content, format = 'xml') {

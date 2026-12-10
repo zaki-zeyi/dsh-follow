@@ -636,7 +636,10 @@ export class TopicDigest {
     task.publication = { ...task.publication, status:'published', url };
     const run = task.runs.at(-1);
     if (run) { run.status = 'completed'; run.endedAt = new Date(this.now()).toISOString(); }
-    this.service.save(task);
+    this.store.transaction(() => {
+      this.service.save(task);
+      this.service.queuedSaves?.scheduleDraftCleanup(task);
+    });
     this.service.event(id, 'system', (reused ? '已存在当天的汇总，未改写或重发：' : '专题日报汇总已保存到飞书：') + url);
   }
 
