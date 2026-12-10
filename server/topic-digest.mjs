@@ -4,20 +4,23 @@ import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs'
 import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDate, mergeDigestHistory, ownsLegacyDigestTopic, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
 import { ServiceError } from './service-error.mjs';
-import { reportCitationLabel, REPORT_FORMAT } from './report-format.mjs';
+import { reportCitationLabel } from './report-format.mjs';
 import { z } from 'zod';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
 const retryLimit = 3;
-export const defaultDigestPrompt = [
-  '汇总当日已完成的专题日报，优先保证可读性：先说结论，语言简明，便于快速扫读。',
-  '用 1–2 句话概括当天最重要的发现或变化，工作台会将它放在一级标题「总摘要」下。',
-  '每个专题用一句话写结论；工作台会用「专题 N：专题名」作一级标题，在结论后附上详细摘要和可点击的专题原文链接。',
-  '仅依据原日报，不补写未经核实的信息；没有更新或资料不足时如实说明。',
-  REPORT_FORMAT,
-].join('\n');
+// Keep the editable default verbatim. The native delivery adapter appends execution rules.
+export const defaultDigestPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。
+【报告内容要求】同【启动公司调研】
+【信息来源显示格式】同【启动公司追踪】
+「报告格式：
+【总摘要（一级标题）】：一两句话总结所有主题。
+【主题1: XXX（一级标题）】：一句话总结。
+XXX主题具体摘要内容
+【主题原文链接】
+」`;
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
   FOLDER_LIST_INCOMPLETE:'飞书目录未读取完整，请检查连接后重试。',
