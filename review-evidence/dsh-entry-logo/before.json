@@ -1,0 +1,24 @@
+{
+  "stage": "before",
+  "revision": "6cf1ee0a255936d16a5ad67c4109f2b2ca7ef0a9",
+  "version": "0.13.80",
+  "clientBlob": "5057e9a4edaa9c29fd1d20cd6d755efd1bd2de3b",
+  "workbenchLogoSha256": "a99d5fa9e06c0cbc8f7dfe724600628df155c735f0972d6a547420c6ed26e01b",
+  "chromium": "149.0.7827.0",
+  "settings": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "light",
+    "locale": "zh-CN",
+    "reducedMotion": "reduce"
+  },
+  "clip": {
+    "x": 0,
+    "y": 0,
+    "width": 520,
+    "height": 290
+  }
+}

@@ -7,6 +7,14 @@ const client = {
     const updateSlot = 'industry-research.registry-update';
     let hostContext, lastTask = '';
 
+    function SidebarIcon({ size = 20 }) {
+      // Keep the magnifier and whale tail, using the host's contrast in either theme.
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', style: { filter: 'grayscale(1)' }, 'aria-hidden': true },
+      h('circle', { cx: 11, cy: 11, r: 9 }),
+      h('path', { d: 'm17.4 17.4 4.1 4.1M6.5 15.8c.4-1.6 2.9-3.6 1.7-5.1C6.8 9 6.4 7.6 7.7 5.2c1.8 1 2.1 2.8 3.8 3.8 1.3.7 3.3-.1 5.2 2.1-1.8 1.4-3.5.5-4.5.9-1.3.5-2 2.9-2.5 3.8' }));
+    }
+
     function RegistryUpdateBridge({ scope, frame, frameOrigin }) {
       React.useEffect(() => {
         const manager = scope.remote.pluginManager;
@@ -190,7 +198,7 @@ const client = {
           scope.remoteAccess.whenAccess('pluginManager/listVersions', () => scope.slots.inject(updateSlot, () =>
             scope.slots.register({ name: updateSlot }, ({ frame, frameOrigin }) => h(RegistryUpdateBridge, { scope, frame, frameOrigin }))));
         });
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: productName, order: 50 }, ({ size = 20 }) => h('span', { style: { fontSize: size }, 'aria-hidden': true }, '▤')));
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-industry-research', label: productName, order: 50 }, SidebarIcon));
       },
     };
   },
