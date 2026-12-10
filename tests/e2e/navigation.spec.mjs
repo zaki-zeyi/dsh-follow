@@ -25,6 +25,20 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   const logo = page.locator('.industry-brand > img');
   await expect(logo).toBeVisible();
   await expect(logo).toHaveJSProperty('naturalWidth', 1254);
+  const { center, corner } = await logo.evaluate(async image => {
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return {
+      center: [...context.getImageData(625, 625, 1, 1).data],
+      corner: context.getImageData(0, 0, 1, 1).data[3],
+    };
+  });
+  expect(center).toEqual([66, 118, 230, 255]);
+  expect(corner).toBe(0);
   await expect(page.getByRole('button', { name: '启动主题追踪', exact: true })).toHaveCSS('background-color', 'rgb(72, 104, 178)');
   await expect(company).not.toHaveAttribute('aria-current', /.+/);
   await expect(heading(page, '主题追踪')).toBeVisible();
