@@ -38,7 +38,8 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   await expect(extra).toHaveAttribute('placeholder', `如：${requirements}`);
   await expect(extra).toHaveValue('');
   await expect(prompt).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
-  await expect(prompt).toHaveValue(/自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
+  await expect(prompt).toHaveValue(/帮我从飞书根目录【全量信息】里，提取【后摩智能、光羽芯辰】的相关信息，在【技术路线】进行详细对比/);
+  await expect(prompt).toHaveValue(/自动保存到飞书根目录的【友商分析】中\n【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】$/);
   await extra.fill(` ${requirements} `);
   await expect(prompt).toHaveValue(/其他要求：使用框图对比公司营收增长趋势/);
   const submittedPrompt = await prompt.inputValue();

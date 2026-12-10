@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { fixture } from './helpers.mjs';
 import { createApp } from '../server/app.mjs';
 import { cloudPublications, publicationCacheKey, mergePublicationCards } from '../server/cloud-publications.mjs';
-import { briefingPrompt, reportWindow } from '../server/briefing-prompt.mjs';
+import { briefingTask, briefingCloudPrompt } from '../server/briefings.mjs';
 
-test('PRD4549 日报周报默认 Prompt 呈现公司维度、三种日期和无更新规则',()=>{
+test('PRD4549 日报周报运行要求保留公司维度、三种日期和无更新规则',()=>{
  for(const kind of ['daily','weekly']){
-  const prompt=briefingPrompt({kind,companies:['后摩智能'],sources:['芯东西'],dimensions:['技术路线']},reportWindow(kind,new Date('2026-11-06T03:00:00Z')));
-  for(const value of ['公司名称下按当前配置维度','披露日','事件发生日','入库日','原始来源链接',kind==='daily'?'本日无更新':'本周无更新'])assert.ok(prompt.includes(value));
+  const task=briefingTask({kind,companies:['后摩智能'],sources:['芯东西'],dimensions:['技术路线']},new Date('2026-11-06T03:00:00Z'));
+  const prompt=briefingCloudPrompt({...task,feishuApp:{mode:'default'}},{deliveryPath:'delivery.json',deliveryRequestId:'fixture'});
+  for(const value of ['按公司、当前配置维度分条','披露日','事件发生日','入库日','原始来源链接',kind==='daily'?'本日无更新':'本周无更新'])assert.ok(prompt.includes(value));
  }
 });
 

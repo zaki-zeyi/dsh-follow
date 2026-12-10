@@ -1,6 +1,8 @@
 import { cliFor } from './feishu-application.mjs';
-import { internalTranscriptFormat } from './internal-material-prompt.mjs';
-import { topicCitationRule } from './topic-defaults.mjs';
+import { briefingPrompt } from './briefing-prompt.mjs';
+import { industryPrompt } from './industry-defaults.mjs';
+import { internalMaterialPrompt, internalTranscriptFormat } from './internal-material-prompt.mjs';
+import { topicCitationRule, topicDailyPrompt } from './topic-defaults.mjs';
 import { withReportFormat } from './report-format.mjs';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER } from './topics.mjs';
 
@@ -38,7 +40,24 @@ export function queuedSavePrompt(task, meta) {
     }
     if (task.topic) instructions.push('专题事实省略 company，按有意义的章节指定 dimension。' + topicCitationRule);
   }
-  const flatTopicDaily = task.topic?.window && task.topic.workflowVersion !== 468;
+  // The editable defaults are PRD text. Keep the protected execution details
+  // for those defaults without rewriting custom or pre-upgrade task prompts.
+  if (task.industry && task.industry.prompt === undefined && task.prompt === industryPrompt(task.industry)) {
+    instructions.push('全量信息按配置的维度合并到原位置，不新增“增量更新”章节。');
+  }
+  const briefing = task.briefing;
+  if (briefing && briefing.prompt === undefined && task.prompt === briefingPrompt(briefing, briefing.window, task.direction)) {
+    instructions.push('按公司和配置维度分条组织动态，每条紧跟原始来源链接，保留披露日、事件发生日和入库日。无更新的公司不列出；标明资料缺口，不把资料不足误作无更新。已有公司文档先只读核对，提交独立新事实；平台按原位置合并并核对，保留历史、来源及人工备注。飞书通知由工作台发送，不自行发消息。');
+  }
+  if (task.internal && task.prompt === internalMaterialPrompt(task.internal)) {
+    instructions.push('若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。');
+  }
+  const daily = task.topic?.window;
+  if (daily && task.topic.workflowVersion === 468 && task.topic.storageRoot === TOPIC_FOLDER && task.topic.prompt === undefined &&
+    task.prompt === topicDailyPrompt(task.topic, daily.display)) {
+    instructions.push('本期日报单独成文；如有总报，先只读核对既有事实。由平台将新事实按条目去重合并到已有总报，保留原文和人工内容，不把日报整篇追加到总报。');
+  }
+  const flatTopicDaily = daily && task.topic.workflowVersion !== 468;
   if (flatTopicDaily) instructions.push('旧版平铺专题沿用原总报：report 提供本期摘要，facts 用于更新原文档。工作台不另建日报，不改名或移动原文档。');
   else if (task.topic?.window) instructions.push('专题日报的 report 和用于合并总报的 facts 分别提供。');
   else if (task.topic) instructions.push('直接更新专题总报只提交 facts。');

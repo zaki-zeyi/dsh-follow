@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {reportWindow,briefingTask,BriefingSchedules,scheduleTiming,previousScheduleRun} from '../server/briefings.mjs';
+import {reportWindow,briefingPrompt,briefingTask,briefingCloudPrompt,BriefingSchedules,scheduleTiming,previousScheduleRun} from '../server/briefings.mjs';
 import {startRuntime} from '../server/runtime.mjs';
 import {mockHost} from './fixtures/fake-native-host.mjs';
 import {until} from './helpers.mjs';
@@ -17,10 +17,51 @@ test('FR02 北京时间完整自然日：跨年、闰月、UTC日界、前七个
  assert.equal(reportWindow('weekly',new Date('2026-11-06T01:00:00Z')).display,'2026-10-30 00:00 至 2026-11-05 23:59（北京时间）');
  const daily=briefingTask(input,new Date('2026-12-31T16:00:00Z'));
  assert.equal(daily.direction,'公司追踪日报：2027.01.01日');
- assert.match(daily.prompt,/来源名-YYYYMMDD/);
+ assert.match(briefingCloudPrompt(daily,{}),/来源名-YYYYMMDD/);
  assert.match(briefingTask({...input,kind:'weekly'},new Date('2026-12-31T16:00:00Z')).direction,/^周报 · /);
  assert.throws(()=>briefingTask({...input,kind:'research'}));assert.throws(()=>briefingTask({...input,companies:[]}));
 });
+test('PRD9158 日报默认提示词逐字匹配 PRD，周报只替换报告周期',()=>{
+ const daily = `帮我统计【{{时间范围}}】内,【后摩智能、光羽芯辰】在【全网、公司官网】的【融资、技术路线】的相关动态，并满足【保留来源】，保存到飞书云盘根目录的【公司追踪】的【日报】目录中，名字为【公司追踪日报：XXXX.XX.XX日】。同时自动去重合并保存到飞书云盘根目录的【全量信息】的对应公司的资料中。并呈现本次更新摘要。
+【报告内容要求】同【启动公司调研】
+【信息来源显示格式】同【启动公司追踪】
+【全量信息合并规则】
+合并入公司文档前，必须先完整读取目标公司文档，建立“维度—条目—事实—时间—来源”清单；将本次资料更新拆成独立事实，逐条与已有条目比较，并分类为：重复、补充、状态更新、冲突、新增。
+重复：不新增段落，只补充来源；补充：更新原条目并保留全部来源；状态更新：保留旧状态、旧时间和来源，同时写入新状态、时间、来源；冲突：并列保留双方来源、日期并标注【信息冲突】，不得自行覆盖；新增：只有现有维度均不适配时才新增条目或维度。
+禁止把本次调研摘要整体追加到公司文档。
+条目附带来源链接。
+【消息提醒】：所有追踪公司无更新时需由飞书机器人发送“本日无更新”的消息。否则向用户发送日报飞书文档链接。每次完成报告后发送消息。`;
+ const options = {companies:['后摩智能','光羽芯辰'],dimensions:['融资','技术路线'],sources:['全网','公司官网'],requirements:'保留来源'};
+ const preview = {display:'{{时间范围}}'};
+ assert.equal(briefingPrompt({...options,kind:'daily'},preview),daily);
+ assert.equal(briefingPrompt({...options,kind:'weekly'},preview),daily.replaceAll('日报','周报').replace('本日无更新','本周无更新'));
+ assert.match(briefingPrompt({...options,kind:'weekly',requirements:'保留日报记录'},preview),/【保留日报记录】/);
+});
+
+test('PRD9158 新默认任务使用当期标题和范围，既有显式提示词只替换时间范围',()=>{
+ const date = new Date('2027-01-01T01:00:00Z');
+ for (const [kind, range, title, noUpdates] of [
+   ['daily','2026-12-31 00:00 至 2026-12-31 23:59（北京时间）','公司追踪日报：2027.01.01日','本日无更新'],
+   ['weekly','2026-12-25 00:00 至 2026-12-31 23:59（北京时间）','周报 · 2026-12-25 00:00 至 2026-12-31 23:59（北京时间）','本周无更新'],
+ ]) {
+   const current = briefingTask({...input,kind},date);
+   assert.equal(current.direction,title);
+   assert.ok(current.prompt.startsWith(`帮我统计【${range}】内,`));
+   assert.ok(current.prompt.includes(`名字为【${title}】`));
+   assert.ok(current.prompt.includes(`“${noUpdates}”`));
+   assert.doesNotMatch(current.prompt,/XXXX|\{\{时间范围\}\}|【报告内容与出处】|条目级变更计划/);
+   const native = briefingCloudPrompt(current,{});
+   assert.ok(native.startsWith(current.prompt));
+   assert.match(native,/条目级变更计划/);
+   assert.match(native,/不要自行发送 IM/);
+   assert.match(native,/禁止自行新建目录/);
+   const explicit = '旧版自定义提示词：统计 {{时间范围}} 的动态，保留原文。';
+   const custom = briefingTask({...input,kind,prompt:explicit},date);
+   assert.equal(custom.briefing.prompt,explicit);
+   assert.equal(custom.prompt,explicit.replace('{{时间范围}}',range));
+ }
+});
+
 test('PRD6771 未配置的日报和周报不预选公司，默认全网且不覆盖历史配置',()=>{
  const oldResearch={companies:['后摩智能'],dimensions:['融资'],sources:['全网查询'],requirements:'历史要求'};
  let saved;const service={store:{setting:key=>key==='briefing-schedule'?saved:key==='industry-preferences'?{dimensions:['自定义维度'],sources:['官网']}:null}};

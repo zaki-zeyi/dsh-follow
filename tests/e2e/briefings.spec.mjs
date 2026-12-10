@@ -37,17 +37,27 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
   await expect(weeklySettings.getByLabel('每周')).toHaveValue('5');
   await expect(weeklySettings.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();
+  const weeklyPrompt=weeklySettings.getByLabel('任务 Prompt',{exact:false});
+  await expect(weeklyPrompt).toHaveValue(/^帮我统计【\{\{时间范围\}\}】内,【调研公司】在【全网】/);
+  await expect(weeklyPrompt).toHaveValue(/【周报】目录中，名字为【公司追踪周报：XXXX\.XX\.XX日】/);
+  await expect(weeklyPrompt).toHaveValue(/“本周无更新”的消息。否则向用户发送周报飞书文档链接。/);
   await expect(button(weeklySettings,'保存')).toBeDisabled();
   await weeklySettings.getByRole('checkbox',{name:'后摩智能',exact:true}).check();
+  await weeklySettings.getByLabel('其他要求',{exact:true}).fill('保留人工备注');
   await weeklySettings.getByLabel('发送时间（北京时间）').fill('09:15');
+  await expect(weeklyPrompt).toHaveValue(/【后摩智能】在【全网】.*并满足【保留人工备注】/);
+  const expectedWeeklyPrompt=await weeklyPrompt.inputValue();
   await expect(weeklySettings.getByLabel('启用此定时任务')).toHaveCount(0);
   await expect(button(weeklySettings,'关闭每周追踪')).toHaveCount(0);
   await button(weeklySettings,'保存').click();
   await expect(weeklySettings).toHaveCount(0);
-  expect((await(await request.get('/api/briefings/schedule?kind=weekly')).json()).enabled).toBe(true);
+  const savedWeekly=await(await request.get('/api/briefings/schedule?kind=weekly')).json();
+  expect(savedWeekly.enabled).toBe(true);
+  expect(savedWeekly.research.prompt).toBeUndefined();
   await button(weekly,'设置每周追踪').click();
   await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('09:15');
   await expect(weeklySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).toBeChecked();
+  await expect(weeklyPrompt).toHaveValue(expectedWeeklyPrompt);
   await weeklySettings.getByLabel('发送时间（北京时间）').fill('13:00');
   await button(weeklySettings,'关闭每周追踪').click();
   await expect(weeklySettings).toHaveCount(0);
@@ -59,6 +69,9 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   const dailySettings=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
   await expect(dailySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
   await expect(dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).not.toBeChecked();
+  const dailyPrompt=dailySettings.getByLabel('任务 Prompt',{exact:false});
+  await expect(dailyPrompt).toHaveValue(/【日报】目录中，名字为【公司追踪日报：XXXX\.XX\.XX日】/);
+  await expect(dailyPrompt).toHaveValue(/“本日无更新”的消息。否则向用户发送日报飞书文档链接。/);
   await dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true}).check();
   await button(dailySettings,'保存').click();
   await expect(dailySettings).toHaveCount(0);
@@ -68,6 +81,28 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   expect((await(await request.get('/api/briefings/schedule?kind=daily')).json()).enabled).toBe(false);
   await button(daily,'历史日报').click();
   await expect(page.getByRole('link',{name:'打开飞书日报'})).toBeVisible();
+});
+
+test('PRD9158 已保存的自定义提示词不会随预设措辞变化或仅修改时间而改写',async({page})=>{
+  const custom='请核对 {{时间范围}} 的融资轮次，并保留原始资料链接。';
+  await page.route('**/api/briefings/schedule?kind=daily',route=>route.fulfill({json:{
+    kind:'daily',available:true,enabled:false,time:'08:30',weekday:5,
+    research:{companies:['后摩智能'],dimensions:['技术路线'],sources:['全网'],requirements:'',prompt:custom},
+  }}));
+  let saved;
+  await page.route('**/api/briefings/schedule',route=>{
+    saved=route.request().postDataJSON();
+    return route.fulfill({json:saved});
+  });
+  await page.goto('/?view=library');
+  await button(card(page,'日报'),'设置每日追踪').click();
+  const dialog=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
+  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(custom);
+  await dialog.getByLabel('发送时间（北京时间）').fill('08:45');
+  await button(dialog,'保存').click();
+  await expect(dialog).toHaveCount(0);
+  expect(saved.time).toBe('08:45');
+  expect(saved.research.prompt).toBe(custom);
 });
 
 test('PRD7974 公司追踪启动前说明自动时间，调研已提交与计划登记失败分别展示',async({page,request})=>{

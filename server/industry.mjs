@@ -8,13 +8,12 @@ import { resolve } from 'node:path';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
-import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_RESEARCH_SOURCE, DEFAULT_SOURCES } from './industry-defaults.mjs';
-import { withReportFormat } from './report-format.mjs';
+import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_RESEARCH_SOURCE, DEFAULT_SOURCES, industryPrompt } from './industry-defaults.mjs';
 import { materialSourceNames } from './material-directory-names.mjs';
 import { LIBRARY_DIRECTORY, selectLibraryFolder } from './library-directory-names.mjs';
 import { driveToken } from './folder-identity.mjs';
 import { companyTrackingChildren } from './company-tracking-folders.mjs';
-export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES };
+export { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_SOURCES, industryPrompt };
 const label = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
 const maxChoices = 60;
 const choices = z.array(label).min(1).max(maxChoices).transform(v => [...new Set(v)]);
@@ -144,9 +143,6 @@ export function sharedCompanyCards(store, root, app) {
     names.add(name); urls.add(url);
   }
   return { companies };
-}
-export function industryPrompt(input) {
-  return withReportFormat(`帮我对【${input.companies.join('、')}】在【${input.sources.join('、')}】进行【${input.dimensions.join('、')}】的调研${input.requirements ? `，并满足【${input.requirements}】` : ''}，按维度就地合并到飞书云盘【${LIBRARY_DIRECTORY}】对应公司文档，不新增“增量更新”章节。并呈现本次更新摘要。`);
 }
 export function mergeCompanyDelivery(store, task, delivery, {preserveExisting=false}={}) {
   const research = task.industry ?? task.briefing ?? task.internal?.research;
