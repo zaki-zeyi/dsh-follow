@@ -124,7 +124,11 @@ test('PRD6533 宿主侧栏显示资讯追踪平台，保留模块、面板和会
   assert.equal(icon.props.width, 16);
   assert.equal(icon.props.height, 16);
   assert.equal(icon.props['aria-hidden'], true);
-  assert.equal(icon.props.style.filter, 'grayscale(1)');
+  assert.equal(icon.children[0].props.fill, 'currentColor');
+  const { style } = icon.props;
+  assert.equal(style.filter, 'grayscale(1)');
+  assert.match(style.mask, /^url\(data:image\/webp;base64,[A-Za-z0-9+/=]+\) center \/ calc\(100% - 1px\) no-repeat$/);
+  assert.equal(style.WebkitMask, style.mask);
   assert.equal(panel.children['industry-research.session'].kind, 'single');
   assert.equal(panel.children['industry-research.session'].scope, 'session');
   assert.equal(panel.children['industry-research.registry-update'].kind, 'single');
