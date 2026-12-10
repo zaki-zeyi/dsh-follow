@@ -7,12 +7,13 @@ const client = {
     const updateSlot = 'industry-research.registry-update';
     let hostContext, lastTask = '';
 
+    // Alpha of src/assets/workbench-logo.png, cropped to its artwork and sampled at 48px.
+    // Inline so the DSH entry draws even before the workbench server or frame loads.
+    const sidebarLogoMask = 'url(data:image/webp;base64,UklGRnoFAABXRUJQVlA4TG4FAAAvL8ALEAYHbRsJkvnT3r39h5BGUIBt27QdrYP7Ytu2bdu29X9s27Zt20nbtm13/HnfPVgT0DNJQalknCPe85c0npPqT+84aLTyUDQJfyYoSDEzvSkNn6V41RSFIOo/JKSsfZKwREJx9mAnZLA8tl0JiPwDBTJYJgkTiXfdOnlxUXlsHgXUT3Rq+QgTMVg+sdtozVVSYiprYaz9PsdiRJi3VAb6h2WwVGTC/GmtmvBKqGuzfzEm9FRPoJ+WmRgbemyBXBBFL7KiNij5LJeEbJgEoB+WGchyQzeUgpMk4HMkDangOeS2jAP6gwKDkOF4tBASA62dNgyIfVSjy2rkxqJuQF1IUE06x443FCiaUFwqZg8B5EORgURk4z1TFkgogpLBZ8iwaCgIosBxlCaemzIB+RIhSCIyobepCIgCS5Fh0QIQRIKyIg4TopdkIvZSgqxDlkHTgQKSUEIqx6A7QBPRWYucf32A0tEdkiKeRuc1ZDhPFCBIChxAEeepogQJjfI1ZqeMXk1a9gL9FAnKSeNEaCPQKSSVZ9ACoIsEFVketQZZvYNCNASop+isRxHvsdyQmSjKP7KRBESnP+ah7AQo4A+O8VghknoiCXk9QVHGAuEdXojWAd1hNeYtIOg058XRMSBImiI+orMHhbwXQAUh8qyqBHmxH3MJKFh2IsNqLoCKIm8UoSFySVJUAoryGTG4WIS832UmiZLL/yzH+MldS7WQGSKoowR+RAYNcAyFaDfQBwlqIoOWA92yAlk8/WK3RhAZFAVOoBBt9z6KZ+QtCtxA0dQGiiDl9b7o4Cov6gRREJ2pKJ6X/BOLmgF1IQllpIrQFzKRxIBURnOJjvgai8FcUxYooEAnZND30jFeRSAvUWACCtFGoIDopNS1xk8Yi54YAGSgDnJ5yGPiSnxF5yYy0hQEghRMTAYZKUh243yNojIIBKmMJeUXklBcMoe6ghi8yuJtXjrnFojdpGG8Sg/EZPE/8vpASpvmmOvO2WCgaippY7mPxRkOdQFB6iGXB/5CFjUH6oNOL+R4lcEqKXjnq8UZDyQFuiCDvvMuimcM0B9kPuDnQ3AU+d2u3tQUKKAzA4XoeYdRiPZ9LUNRlA56oRAlu2ybw173gOMl+9phHSAKosAZFKItRiODviSJy0iZ/Mzx3gO/s5zvVYBKLuVVUoiEIiEiMb8gi/oqIx25qUlQB52pKEpt7WJ4TUGMHgknFVQUoSmy6KlC4A1eiDYDXRGT3d8sehGc5dFbQFcRZBtcKXAIhbx7kCkoygM5SQKiMx9FvDq03zBzicsrSSgoiWfQCEh+STyDVgAdMdn8y6FroNp41BCoX+hsQxHvgRxAZweKOClKA0mDSShi1SEkYP6VFYgfKFBFnBOhVUCThCKSOAa9BPTyAuYu5CzLeQ4oeCdo0nvIcB7IQwwoMBcZFq0GGTOC8UQDEszDjCToN0KQHcgyKBEoiKBo7yMTSgRByikCxNJP94ieJ8gsZFj0MkFBRYLykjg2NB7oIuGPFAFmIcvxflGSII8o0B1ZbmgtJEZA0dQTQUfZjizPoE0gBnc6CciNRS+qDNEUAY+jgtTyJrIcw3MZD4JbdBIwNpRqrcJQFF1kVAtKcVvFkQ3jtySA4BadHp4gE+ah3ZoI4FFGLRzwFGNCf9qCPMeiRKBvLRW8jolW+d5J03VRT+XU09VMZ/yEJWIwzysFxiPLhcbCNwWkmR5gInGu54kzmL9NhMRAArLcUK+vSEgRG/yPxQjFGQ4bIz4Wy99WyQ8ECYIkIiec+w9FQfIa5zlP8Nkjt42UC6KgEmQslulPEXSlhAG2ecF3HkiR7H/fes5mfRWFoomudHq5ZDoB) center / calc(100% - 1px) no-repeat';
     function SidebarIcon({ size = 20 }) {
-      // Keep the magnifier and whale tail, using the host's contrast in either theme.
-      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-        strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', style: { filter: 'grayscale(1)' }, 'aria-hidden': true },
-      h('circle', { cx: 11, cy: 11, r: 9 }),
-      h('path', { d: 'm17.4 17.4 4.1 4.1M6.5 15.8c.4-1.6 2.9-3.6 1.7-5.1C6.8 9 6.4 7.6 7.7 5.2c1.8 1 2.1 2.8 3.8 3.8 1.3.7 3.3-.1 5.2 2.1-1.8 1.4-3.5.5-4.5.9-1.3.5-2 2.9-2.5 3.8' }));
+      return h('svg', { width: size, height: size, 'aria-hidden': true,
+        style: { filter: 'grayscale(1)', WebkitMask: sidebarLogoMask, mask: sidebarLogoMask },
+      }, h('rect', { width: '100%', height: '100%', fill: 'currentColor' }));
     }
 
     function RegistryUpdateBridge({ scope, frame, frameOrigin }) {
