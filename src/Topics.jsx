@@ -502,7 +502,9 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  const path=matches.length===1?matches[0].topicPath:null;
  const rootName=matches.length?path?.rootName??null:TOPIC_FOLDER;
  const flat=Boolean(path&&!path.folderName);
- const generated=scheduled?topicDailyPrompt(research,undefined,rootName,flat):topicPrompt(research,rootName,false,flat);
+ const usesPrdDefault=rootName===TOPIC_FOLDER&&!flat;
+ const rangePreview=scheduled&&usesPrdDefault&&!topicRangeError(range,time)?topicRangePreview(range):undefined;
+ const generated=scheduled?topicDailyPrompt(research,rangePreview,rootName,flat):topicPrompt(research,rootName,false,flat);
  const available=savedPlan?.available;
  const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
  const change=setter=>v=>{setter(v);setPrompt(null);};
@@ -528,7 +530,8 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
    if(lock.current||!canSubmit)return;
    const windowError=scheduled?topicRangeError(range,time):'';
    if(windowError){setError(windowError);return;}
-   const payload={...research,prompt:prompt??generated};
+   // Keep built-in schedules as defaults so each run can render its actual date range.
+   const payload={...research,prompt:prompt??(usesPrdDefault?undefined:generated)};
    return mutate('save',()=>api(schedulePath??'/topics',{
      method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research:payload}:task?{...payload,topicId:task.topic.topicId}:payload),
@@ -566,6 +569,11 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
      </form>
    </section>
  </div>;
+}
+
+function topicRangePreview({startDaysAgo,startTime,endDaysAgo,endTime}) {
+ const day=days=>days===0?'发送当天':`发送日前 ${days} 天`;
+ return `${day(startDaysAgo)} ${startTime} 至 ${day(endDaysAgo)} ${endTime}（北京时间，结束时间不含）`;
 }
 
 function TopicRangeFields({range,onChange}){

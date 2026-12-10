@@ -8,7 +8,8 @@ import { internalMaterialPrompt, internalMaterialCloudPrompt } from '../server/i
 import { topicDailyPrompt, withTopicTotalMerge } from '../server/topic-defaults.mjs';
 import { topicTask, topicCloudPrompt } from '../server/topics.mjs';
 import { libraryMergeRules, topicMergeRules, withLibraryMergeRules, withTopicMergeRules } from '../server/library-merge-prompt.mjs';
-import { BriefingSchedules } from '../server/briefings.mjs';
+import { BriefingSchedules, briefingTask } from '../server/briefings.mjs';
+import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 
 const meta = { deliveryPath: 'delivery.json', deliveryRequestId: 'request-fixture' };
 const check = prompt => {
@@ -53,19 +54,33 @@ test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用
   const input = { companies: ['后摩智能'], dimensions: ['融资'], sources: ['全网'], requirements: '' };
   const tasks = [industryPrompt(input), ...['daily', 'weekly'].map(kind => briefingPrompt({ ...input, kind }, { display: '测试区间' }))];
   for (const prompt of tasks) {
-    assert.match(prompt, /按维度就地合并.*【全量信息】/);
-    assert.match(prompt, /不新增“增量更新”章节/);
+    assert.match(prompt, /自动去重合并保存到飞书云盘.*【全量信息】/);
     assert.doesNotMatch(prompt, /全量信息库/);
   }
-  assert.match(internalMaterialPrompt({}), /保存到【全量信息】对应公司文档/);
+  assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【全量信息】对应的公司资料中/);
   assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
+  assert.equal(industryPrompt(input), '帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要');
+  assert.equal(companyTaskInput(input).prompt, industryPrompt(input));
+  assert.equal(companyTaskInput({...input,prompt:'自定义：只补融资并保留来源链接。'}).prompt, '自定义：只补融资并保留来源链接。');
   assert.equal(companyTaskInput(input).direction, '更新全量信息 · 1 家公司');
 });
 
-test('PRD4821 日报、周报和内部资料的配置提示词包含完整强制合并规则', () => {
+test('PRD4821 原文默认提示和原生保存约束分开，旧任务与自定义不被替换', () => {
   const input={companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],requirements:'保留人工备注'};
-  for(const kind of ['daily','weekly'])check(briefingPrompt({...input,kind},{display:'{{时间范围}}'}));
-  check(internalMaterialPrompt({source:'https://example.feishu.cn/docx/Source',requirements:'核对数字'}));
+  const exec = task => queuedSavePrompt({feishuApp:{mode:'default'}, ...task}, {queuedSavePath:'submit.mjs',queuedSaveConfig:'save.json'});
+  assert.match(exec(companyTaskInput(input)), /全量信息按配置的维度合并到原位置/);
+  for (const kind of ['daily','weekly']) {
+    const task=briefingTask({...input,kind},new Date('2026-11-07T02:00:00Z'));
+    const native = exec(task);
+    assert.ok(native.startsWith(task.prompt));
+    assert.match(native, /只读操作.*不要直接修改飞书资源/);
+    assert.match(native, /披露日、事件发生日和入库日/);
+    assert.doesNotMatch(exec({...task,prompt:'原来的在途提示词。'}), /披露日、事件发生日和入库日/);
+  }
+  const internal={source:'https://example.feishu.cn/docx/Source',requirements:'核对数字'};
+  const text=internalMaterialPrompt(internal);
+  assert.match(text, /【全量信息合并规则】：同日报的【全量信息合并规则】/);
+  assert.match(exec({internal,prompt:text}), /不把逐字稿或会议纪要整体追加/);
 });
 
 test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则，不重复注入', () => {
@@ -82,8 +97,9 @@ test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则
 
 test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求、原链接与独立日报', () => {
   const v={question:'agent harness',sources:['公司官网'],requirements:'比较运行成本'};
-  const generated=topicDailyPrompt(v);assert.ok(generated.includes(topicMergeRules.trim()));
-  assert.match(generated,/每期一份独立报告/);
+  const generated=topicDailyPrompt(v);
+  assert.match(generated,/【合并规则】同【全量信息合并规则】/);
+  assert.ok(!generated.includes(topicMergeRules.trim()));
   const old='调研 {{时间范围}}，重点比较运行成本。\n每日日报信息去重增量保存到【本专题调研】的总报。';
   const upgraded=withTopicTotalMerge(old);
   assert.equal(withTopicTotalMerge(upgraded),upgraded);
@@ -98,6 +114,10 @@ test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求
   assert.doesNotMatch(actual,/确认后才更新公司索引/);
   const configured=topicCloudPrompt({...task,prompt:generated},meta);
   assert.equal(configured.split(topicMergeRules.trim()).length-1,1);
+  const newDaily=topicTask(v,new Date('2026-11-16T01:00:00Z'));
+  const queued = daily => queuedSavePrompt({...daily,feishuApp:{mode:'default'}}, {queuedSavePath:'submit.mjs',queuedSaveConfig:'save.json'});
+  assert.match(queued(newDaily), /由平台将新事实按条目去重合并到已有总报/);
+  assert.doesNotMatch(queued(task), /由平台将新事实按条目去重合并到已有总报/);
 });
 
 test('PRD4821 旧日报周报配置读出时补齐规则，不改保存数据或自动化时间', () => {

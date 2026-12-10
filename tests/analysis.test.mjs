@@ -8,6 +8,7 @@ import { analysisInputSchema, analysisKey, analysisLibrary, analysisTaskCards, a
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { analysisReportSchema } from '../server/agent-delivery.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
+import { REPORT_FORMAT, withReportFormat } from '../server/report-format.mjs';
 import { libraryKey } from '../server/industry.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
@@ -63,10 +64,11 @@ test('AC-AN-01 友商分析默认Prompt、去重、至少两家公司与对比�
   assert.equal(normalized.analysis.companies.length, 2);
   assert.equal(normalized.analysis.dimensions.length, 1);
   assert.equal(normalized.sources, '全量信息');
-  assert.match(normalized.prompt, /对比报告里的数据必须严格来自【全量信息】/);
-  assert.match(normalized.prompt, /将报告自动保存到飞书【公司追踪 \/ 友商分析】；如有旧目录则沿用/);
-  assert.match(normalized.prompt, /对于优势数据要做高亮处理/);
+  assert.equal(normalized.prompt, `帮我从飞书根目录【全量信息】里，提取【后摩智能、光羽芯辰】的相关信息，在【技术路线】进行详细对比，输出这些公司的相同点、差异点及分析，可以使用图表来丰富报告的表达，在使用表格来做数据对比时，对于优势数据要做高亮处理。最终整理成带数据来源的报告，对比报告里的数据必须严格来自【全量信息】。将报告自动保存到飞书根目录的【友商分析】中
+【报告内容要求】同【启动公司调研】
+【信息来源显示格式】同【启动公司追踪】`);
   assert.equal(normalized.prompt, analysisDefaultPrompt(['后摩智能', '光羽芯辰'], ['技术路线']));
+  assert.match(analysisDefaultPrompt([], []), /提取【调研公司】的相关信息，在【对比维度】/);
   assert.throws(() => analysisInputSchema.parse({ companies: ['后摩智能'], dimensions: ['技术路线'] }), /至少选择两家公司/);
   assert.throws(() => analysisInputSchema.parse({ companies: ['后摩智能', '光羽芯辰'], dimensions: [] }), /至少选择一项/);
 });
@@ -79,12 +81,17 @@ test('友商分析其他要求选填、进入默认 Prompt，但不覆盖手动 
 
   const withRequirements = analysisTaskInput({ ...input, requirements: ` ${requirements} ` });
   assert.equal(withRequirements.analysis.requirements, requirements);
-  assert.match(withRequirements.prompt, /其他要求：使用框图对比公司营收增长趋势/);
-  const queued = queuedSavePrompt(withRequirements, { queuedSavePath: 'save.mjs', queuedSaveConfig: 'save.json' });
-  assert.ok(queued.startsWith(`${withRequirements.prompt}\n\n`));
+  assert.equal(withRequirements.prompt, `${original.prompt}\n\n其他要求：${requirements}`);
+  const queueMeta = { queuedSavePath: 'save.mjs', queuedSaveConfig: 'save.json' };
+  const queued = queuedSavePrompt(withRequirements, queueMeta);
+  assert.ok(queued.startsWith(`${withReportFormat(withRequirements.prompt)}\n\n`));
+  assert.match(queued, /只读取以下所选公司的全量信息文档，比较所选维度，不补充库外事实/);
+  assert.match(queued, /资料不足的公司放进 insufficient 数组/);
 
   const custom = '请按我手动编辑的方式呈现分析结果。';
-  assert.equal(analysisTaskInput({ ...input, requirements, prompt: custom }).prompt, custom);
+  const edited = analysisTaskInput({ ...input, requirements, prompt: custom });
+  assert.equal(edited.prompt, custom);
+  assert.ok(queuedSavePrompt(edited, queueMeta).startsWith(`${custom}\n\n${REPORT_FORMAT}\n\n`));
 });
 
 test('AC-AN-02 只使用全量信息来源，生成报告元信息并复用友商分析目录', async () => {
@@ -99,7 +106,8 @@ test('AC-AN-02 只使用全量信息来源，生成报告元信息并复用友�
     const task = f.service.require(a.id);
     assert.equal(task.analysis.requirements, requirements);
     assert.equal(task.prompt, analysisDefaultPrompt(input.companies, input.dimensions, requirements));
-    assert.ok(f.prompts[0].includes(`${task.prompt}\n\n以下 JSON 是用户配置`));
+    assert.ok(f.prompts[0].includes(`${withReportFormat(task.prompt)}\n\n以下 JSON 是用户配置`));
+    assert.match(f.prompts[0], /实际位置以保存锁返回的 analysisIndex\.folderToken 为准，已有目录原地复用/);
     assert.equal(task.report, null);
     assert.match(task.analysisReport.url, /\/docx\/AnalysisReport/);
     assert.equal(task.analysisReport.taskId, a.id);
