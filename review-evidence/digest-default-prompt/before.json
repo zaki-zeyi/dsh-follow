@@ -1,0 +1,24 @@
+{
+  "stage": "before",
+  "revision": "0987dc48faf8a80b4fdd2efe3ca072853cfbb9af",
+  "serverBlob": "3a3e12ae754e5b5688b8ecc83a3b7550392de512",
+  "version": "0.13.83",
+  "browser": "149.0.7827.0",
+  "settings": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "light",
+    "locale": "zh-CN",
+    "timezoneId": "Asia/Shanghai",
+    "reducedMotion": "reduce"
+  },
+  "inputView": {
+    "scrollHeight": 313,
+    "clientHeight": 313,
+    "scrollTop": 0
+  },
+  "promptSha256": "0202bf1d32dccb417823024202cd916464c157d53605583fd3e7b42d9ac5f8a1"
+}
