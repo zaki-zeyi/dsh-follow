@@ -1,0 +1,432 @@
+{
+  "before": {
+    "stage": "before",
+    "baseRevision": "8ebc259d3bc97c03f2eeaa3cdadd938697a2dadf",
+    "headRevision": "8ebc259d3bc97c03f2eeaa3cdadd938697a2dadf",
+    "tree": "git archive of base revision",
+    "appVersion": "0.13.85",
+    "capturedAtUtc": "2026-12-10T14:47:56.227Z",
+    "chromiumVersion": "149.0.7827.0",
+    "settings": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "deviceScaleFactor": 1,
+      "colorScheme": "light",
+      "locale": "zh-CN",
+      "timezoneId": "Asia/Shanghai",
+      "reducedMotion": "reduce"
+    },
+    "fixedPageTimeUtc": "2026-12-10T03:00:00Z",
+    "servedAssets": {
+      "index-DoauM8Ul.js": "b59e9a96b337de79aca88d4b58d204137b099cfb13f59ef8457ed0dfcf0de212",
+      "index-C30X2oNa.css": "10ae8db95f584ac01c67524c4c69bf894a944d87cecccdae13f02f0048f09e7d"
+    },
+    "fileHashes": {
+      "package.json": "36b96e7ba4670de3265e30072101a50c67cb404643dda17c450ef0ec03f32f62",
+      "dist/index.html": "b5cd647b5715020a4292cdfe42adeea73f8f6cd947be9277a917a4a78e632e73",
+      "scripts/e2e-server.mjs": "285eaba28de5a58eb63dd37845047648afade89c9f15513b82c8c1b907186c84",
+      "server/topic-digest.mjs": "33bc6a90a0788fa7458733b7b43048c4d8fdb24b3d8714df4300d766862ada07",
+      "server/industry-defaults.mjs": "96d4cb06f580d0988d6b3bd5f396c000b739630fe915710a3a743e6ea80d303d",
+      "server/topic-defaults.mjs": "c0742564d49bd79191a51a3ebafcdede82c6061a54b28f9892253e2bfde20ad4",
+      "server/analysis-defaults.mjs": "f934f92e0fbbc962a89332bc56600e9c847390d2b7af9cee2f2bbd11fd87f9fa",
+      "server/briefing-prompt.mjs": "1b592ce0973888b4df75e2c9c770df40d481338fcc465526954392153c5ecdf3",
+      "server/internal-material-prompt.mjs": "ad654b3cc9e84f04e9c186189f62839fc624e8ddb5ae62cfc850d684033d99bd",
+      "server/library-merge-prompt.mjs": "bacf928843e7935cd57d04dbc92b4cce7da3b09704540b0e28a0a1950978affa"
+    },
+    "scene": {
+      "company": "后摩智能",
+      "comparisonCompanies": [
+        "后摩智能",
+        "光羽芯辰"
+      ],
+      "companyAndDailyTopicExtra": "标注明确的来源日期",
+      "materialsUrl": "https://example.com/interview.mp4",
+      "newTopicQuestion": "",
+      "newTopicExtra": "",
+      "dailyTopicQuestion": "开源数据库动态",
+      "dailyTopicTime": "10:00",
+      "digestCustom": "saved via browser, reopened after navigation, and verified from API in the isolated fixture"
+    },
+    "examples": {
+      "company": {
+        "promptSha256": "58699a7d9169a3de27e440474d3ef7a5adc770f8dbaa915bfe9f216f1dfcee09",
+        "utf16Length": 111,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": false,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "company.png": "3002cc4e07a41cfef75bd1e7713ecd3e4b4298366f45651def79c9ece9ac6ef4"
+        }
+      },
+      "daily": {
+        "promptSha256": "20af6a9e9dbc659805e5cf206be8b04d45da0a63faeeeffae60436762bc06679",
+        "utf16Length": 544,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 68,
+          "clientHeight": 133,
+          "scrollHeight": 303
+        },
+        "screenshotHashes": {
+          "daily.png": "e3f5fe75fb25bc6710310ff56d0ff6a9e145e9c9cf34861ae7e72564ea175c86"
+        }
+      },
+      "weekly": {
+        "promptSha256": "cb937a9db558d158271d77e9bea1969ae3db5cdda6fef1ec8606be3739a2667e",
+        "utf16Length": 544,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 68,
+          "clientHeight": 133,
+          "scrollHeight": 303
+        },
+        "screenshotHashes": {
+          "weekly.png": "e3f5fe75fb25bc6710310ff56d0ff6a9e145e9c9cf34861ae7e72564ea175c86"
+        }
+      },
+      "analysis": {
+        "promptSha256": "a5d3e6971986b97e5dc07fe0ded550faea4d545e3dc063ee0abc44bcc27329b5",
+        "utf16Length": 242,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 19,
+          "clientHeight": 133,
+          "scrollHeight": 152
+        },
+        "screenshotHashes": {
+          "analysis.png": "115e9707f893c758c8b16d20373e039a9e841c0cee897a9aeb49650f62be262b"
+        }
+      },
+      "materials": {
+        "promptSha256": "f6fb5607c2bc7a77f09bbc7b461960aadb11f1c2c5deb7c1e0911516d180c08c",
+        "utf16Length": 564,
+        "anchor": "【全量信息合并规则】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 89,
+          "clientHeight": 156,
+          "scrollHeight": 346
+        },
+        "screenshotHashes": {
+          "materials.png": "c26dadc9bd762909228da6d3208e73e5212049cb7e2e92241ffa117f99f17286"
+        }
+      },
+      "topic": {
+        "promptSha256": "849a1ff07e945cc87ebe7f180da3e1dbd641a9023028c639cfdcda64fb37fd91",
+        "utf16Length": 139,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "topic.png": "07f42cbaed3b889fa75ffdb77c36cba8254df284d2c901007373ea00ccdd15eb",
+          "topic-dialog.png": "3a29f29cfa8c271f63b4c41e8803e4d0e0931a147ed94dad7083d73739c9688f"
+        }
+      },
+      "digest": {
+        "promptSha256": "4bc909b83fb76a7c79ad680aaec5a9666b9197eea6fa44a08a893e9e7a13bdc7",
+        "utf16Length": 155,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 228,
+          "scrollHeight": 228
+        },
+        "screenshotHashes": {
+          "digest.png": "efaba8e78d88cb46355ca04d9bac8b4551ad29ffd0bd769fec8bd87a7931f1b2"
+        }
+      },
+      "digest-custom": {
+        "promptSha256": "dd15b9d908317e5907f648db10a9a1fb6efee43afee6c2932945b310611b711d",
+        "utf16Length": 65,
+        "anchor": null,
+        "fieldView": {
+          "anchorFound": false,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "digest-custom.png": "ad63e5b3728688d1c9063ca41e05a740adcc1b36d64b7f3d18cb85e079e6af5d"
+        }
+      },
+      "topic-daily": {
+        "promptSha256": "a97222b958eaa1c15b62bd167a3a73861ad79d584a6f42bdc30a4da639e85e35",
+        "utf16Length": 215,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 288,
+          "scrollHeight": 288
+        },
+        "screenshotHashes": {
+          "topic-daily.png": "11fd83aa88a83e0b11402f22023a534a3ffdf8d9c604931d547191ea529c007b"
+        }
+      }
+    },
+    "offlineFixture": {
+      "runtimeScriptSha256": "7267033ccfdc30621b2970084f94d633f7b581f41d13ca17d10da4f0ff30f9d6",
+      "syntheticDailyTopicUsesApiFixtures": true,
+      "digestClass": "real settings store attached with no cloud documents or timers"
+    }
+  },
+  "after": {
+    "stage": "after",
+    "baseRevision": "8ebc259d3bc97c03f2eeaa3cdadd938697a2dadf",
+    "headRevision": "8ebc259d3bc97c03f2eeaa3cdadd938697a2dadf",
+    "tree": "v0.13.86 working tree; served assets and capture source identified by hashes",
+    "appVersion": "0.13.86",
+    "capturedAtUtc": "2026-12-10T14:47:56.272Z",
+    "chromiumVersion": "149.0.7827.0",
+    "settings": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "deviceScaleFactor": 1,
+      "colorScheme": "light",
+      "locale": "zh-CN",
+      "timezoneId": "Asia/Shanghai",
+      "reducedMotion": "reduce"
+    },
+    "fixedPageTimeUtc": "2026-12-10T03:00:00Z",
+    "servedAssets": {
+      "index-BLpUJGJ3.js": "572cecfbfb7eca23178350c5191ff0a0e8affcd507a4da8efa201d4c705187bf",
+      "index-C30X2oNa.css": "10ae8db95f584ac01c67524c4c69bf894a944d87cecccdae13f02f0048f09e7d"
+    },
+    "fileHashes": {
+      "package.json": "861a09d58a49591629209fd72f1d775023a7ec66966d1ef5c4fe367e4ebe92ed",
+      "dist/index.html": "80999cbe5912559b963e472fef4d8489e76af34800d6a8341d9f1b519df438d8",
+      "scripts/e2e-server.mjs": "285eaba28de5a58eb63dd37845047648afade89c9f15513b82c8c1b907186c84",
+      "server/topic-digest.mjs": "109235e832578edbcfe117313e22f156ad0210f6829c5cdab4019449b32a03fe",
+      "server/industry-defaults.mjs": "f42e04695362bb46b0d887de888ed8a83037d81991ed3e94e27297e054bf6754",
+      "server/topic-defaults.mjs": "b5246c9d3cb56101884cba014e86678019bb217d73c0281f023bd7edd1aab014",
+      "server/analysis-defaults.mjs": "886b9a60cd1ecc35ebb332088f1dd2789860b759143655908cc399e555bf669f",
+      "server/briefing-prompt.mjs": "d2de2f27b016e97b43000a01ee0ace4147c6bc8080856ebd1f093688cc2efbfe",
+      "server/internal-material-prompt.mjs": "fb7a34dbfe4ef863a1821c4d03901f2870ef0c2347fea6aa378a4cd528892743",
+      "server/library-merge-prompt.mjs": "bacf928843e7935cd57d04dbc92b4cce7da3b09704540b0e28a0a1950978affa"
+    },
+    "scene": {
+      "company": "后摩智能",
+      "comparisonCompanies": [
+        "后摩智能",
+        "光羽芯辰"
+      ],
+      "companyAndDailyTopicExtra": "标注明确的来源日期",
+      "materialsUrl": "https://example.com/interview.mp4",
+      "newTopicQuestion": "",
+      "newTopicExtra": "",
+      "dailyTopicQuestion": "开源数据库动态",
+      "dailyTopicTime": "10:00",
+      "digestCustom": "saved via browser, reopened after navigation, and verified from API in the isolated fixture"
+    },
+    "examples": {
+      "company": {
+        "promptSha256": "474ddc975685e08f142835d7bceb56016e90ab92c947dffb749f3134c30745e7",
+        "utf16Length": 202,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "company.png": "7b0e5dd8b9317f96ad4817555d030cb33fab9f2a00afd5603152bcb2fdee9d2e"
+        }
+      },
+      "daily": {
+        "promptSha256": "fe8b71bbf9addd1dfd0ba5993ab8be326f62e0fadb5a0baf2f96beb18c113eee",
+        "utf16Length": 597,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 68,
+          "clientHeight": 133,
+          "scrollHeight": 303
+        },
+        "screenshotHashes": {
+          "daily.png": "b2b3bfa146847d6c20ac39a83bd341246fa1028b011b9362c29d962454bce237"
+        }
+      },
+      "weekly": {
+        "promptSha256": "3236588c146de5b9e4c6a56f6373ab242333be6ba3a3fb16bbd2ae223cdbe6ea",
+        "utf16Length": 597,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 68,
+          "clientHeight": 133,
+          "scrollHeight": 303
+        },
+        "screenshotHashes": {
+          "weekly.png": "b2b3bfa146847d6c20ac39a83bd341246fa1028b011b9362c29d962454bce237"
+        }
+      },
+      "analysis": {
+        "promptSha256": "f10a92408f857a5dc038b7a3f203c3867c4121317b64462c2ad5e6b1962c127f",
+        "utf16Length": 295,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 19,
+          "clientHeight": 133,
+          "scrollHeight": 152
+        },
+        "screenshotHashes": {
+          "analysis.png": "020559d145b989ad8a2902488a0ca1fa481b4466af76e23263ea08a2f96e3fa6"
+        }
+      },
+      "materials": {
+        "promptSha256": "ad6983aab565ccd4ecdde5e0548b7d27005241d728696873d2231180b2883af4",
+        "utf16Length": 788,
+        "anchor": "【全量信息合并规则】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 111,
+          "clientHeight": 156,
+          "scrollHeight": 475
+        },
+        "screenshotHashes": {
+          "materials.png": "9e816948400d256d459a518798fea0f159848e1805a55ad9edec8140eda1c7ee"
+        }
+      },
+      "topic": {
+        "promptSha256": "d2130f6d5a4d8693457b5933ef951bc2d13339fd9a9081b0e3a25b7ba0739edc",
+        "utf16Length": 196,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "topic.png": "ee547fbec53bb3a68c9e1a0292a845a24fb999fcac24ed40a8cb577597717dac",
+          "topic-dialog.png": "b39e226828dc87612f89b55d2fca148e24f025662ab6f35104468c89b42734fa"
+        }
+      },
+      "digest": {
+        "promptSha256": "4fbd89a2c3521faa336bfc4a082b77b9c087fa89afe12807e68bc40b671ef863",
+        "utf16Length": 208,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 228,
+          "scrollHeight": 228
+        },
+        "screenshotHashes": {
+          "digest.png": "11e42fad6dfb48fc873e30e0b5cae5c5987567d2012f4403989db68a0ca0dbc0"
+        }
+      },
+      "digest-custom": {
+        "promptSha256": "dd15b9d908317e5907f648db10a9a1fb6efee43afee6c2932945b310611b711d",
+        "utf16Length": 65,
+        "anchor": null,
+        "fieldView": {
+          "anchorFound": false,
+          "scrollTop": 0,
+          "clientHeight": 133,
+          "scrollHeight": 133
+        },
+        "screenshotHashes": {
+          "digest-custom.png": "ad63e5b3728688d1c9063ca41e05a740adcc1b36d64b7f3d18cb85e079e6af5d"
+        }
+      },
+      "topic-daily": {
+        "promptSha256": "4151d00175e26f7600feaca035e6d5a9642cda102b437cc69e45b867a1e3a529",
+        "utf16Length": 500,
+        "anchor": "【报告内容要求】",
+        "fieldView": {
+          "anchorFound": true,
+          "scrollTop": 0,
+          "clientHeight": 288,
+          "scrollHeight": 288
+        },
+        "screenshotHashes": {
+          "topic-daily.png": "6bc7d502495bce1409fd4d980b3a8c28929f26000d4904449e7658426ca2109a"
+        }
+      }
+    },
+    "offlineFixture": {
+      "runtimeScriptSha256": "56eccca4fde8df5b75ffdf44abef60d1e9afbe935a001b50e6f42d6a8581d0aa",
+      "syntheticDailyTopicUsesApiFixtures": true,
+      "digestClass": "real settings store attached with no cloud documents or timers"
+    }
+  },
+  "comparison": {
+    "changedDefaultPromptIds": [
+      "company",
+      "daily",
+      "weekly",
+      "analysis",
+      "materials",
+      "topic",
+      "digest",
+      "topic-daily"
+    ],
+    "unchangedCustomPromptIds": [
+      "digest-custom"
+    ],
+    "matchedBrowserSettingsAndFixtures": true
+  },
+  "contactSheets": {
+    "01-company-and-briefings.png": {
+      "sizePx": [
+        1864,
+        831
+      ],
+      "sha256": "5fde40f9e346c3384038d0f09efce19da909763161fab4bd38d018775d91a47a"
+    },
+    "02-analysis-and-materials.png": {
+      "sizePx": [
+        1584,
+        627
+      ],
+      "sha256": "229e8cdc3585a1a5da39dbf98080a90b3e7b5e34f1731826199a1ae53d87121a"
+    },
+    "03-topics-and-digest.png": {
+      "sizePx": [
+        1864,
+        1305
+      ],
+      "sha256": "c4d8b99fa5ae1715b81906f79ed19c1e2fce0a9488ad4b7c064f7dcb398c17ec"
+    },
+    "04-empty-topic-dialog.png": {
+      "sizePx": [
+        1760,
+        1032
+      ],
+      "sha256": "39bda74cc2170025477d76bc8b26b36109aceec4f2cebdcde1de70dfebf41ec5"
+    },
+    "after.png": {
+      "sizePx": [
+        1864,
+        1264
+      ],
+      "sha256": "14b8c3cdbb2949c098dd667e77f2ca0e438e0be89e42756f946150ab5aab96c9"
+    },
+    "before.png": {
+      "sizePx": [
+        1864,
+        1264
+      ],
+      "sha256": "ee9b0c9be60faa31eb52ceb076620297b611554c6128d1196db5b41c6d633376"
+    }
+  }
+}
