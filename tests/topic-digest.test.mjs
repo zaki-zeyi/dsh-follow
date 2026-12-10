@@ -90,7 +90,7 @@ function nativeDigest({ service, store, control }) {
   service.nativeSessions = {};
   service.active = new Map();
   service.directories.list = async () => [];
-  service.queuedSaves = { readDraft: async task => task.queuedSave.payload };
+  service.queuedSaves = { readDraft: async task => task.queuedSave.payload, scheduleDraftCleanup() {} };
   service.save = task => store.save(task);
   service.event = () => {};
   service.createAuthorized = async (input, _key, { topicDigest }) => {
