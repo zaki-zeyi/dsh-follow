@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { reportRequirements } from '../fixtures/prd-9159-prompts.mjs';
 
 test('PRD4549 存储位置设置目录并用于新任务，解析弹窗不恢复多余目录字段',async({page,request})=>{
  try {
@@ -46,7 +47,7 @@ test('PRD4549 云端历史报告提供文档链接，无本机记录时不伪造
  await expect(page.getByRole('button',{name:'AI 会话详情'})).toBeDisabled();expect(refresh).toBe(true);
  await page.getByRole('button',{name:'返回全量信息',exact:true}).click();
   await page.getByRole('button',{name:'设置每日追踪',exact:true}).click();
- await expect(page.getByRole('dialog').getByLabel('任务 Prompt',{exact:false})).toHaveValue(/【报告内容要求】同【启动公司调研】/);
+ await expect(page.getByRole('dialog').getByLabel('任务 Prompt',{exact:false})).toHaveValue(new RegExp(`\n${reportRequirements}\n`));
 });
 
 test('PRD4549 云端读取失败保留卡片并显示同步错误',async({page})=>{
