@@ -84,7 +84,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
 });
 
 test('PRD9158 已保存的自定义提示词不会随预设措辞变化或仅修改时间而改写',async({page})=>{
-  const custom='请核对 {{时间范围}} 的融资轮次，并保留原始资料链接。';
+  const custom='请核对 {{时间范围}} 的融资轮次，并保留原始资料链接。\n【报告内容要求】同【启动公司调研】';
   await page.route('**/api/briefings/schedule?kind=daily',route=>route.fulfill({json:{
     kind:'daily',available:true,enabled:false,time:'08:30',weekday:5,
     research:{companies:['后摩智能'],dimensions:['技术路线'],sources:['全网'],requirements:'',prompt:custom},

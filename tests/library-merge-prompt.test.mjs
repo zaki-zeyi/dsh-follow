@@ -10,6 +10,7 @@ import { topicTask, topicCloudPrompt } from '../server/topics.mjs';
 import { libraryMergeRules, topicMergeRules, withLibraryMergeRules, withTopicMergeRules } from '../server/library-merge-prompt.mjs';
 import { BriefingSchedules, briefingTask } from '../server/briefings.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
+import { libraryMergeBlock, reportRequirements } from './fixtures/prd-9159-prompts.mjs';
 
 const meta = { deliveryPath: 'delivery.json', deliveryRequestId: 'request-fixture' };
 const check = prompt => {
@@ -59,8 +60,9 @@ test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用
   }
   assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【全量信息】对应的公司资料中/);
   assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
-  assert.equal(industryPrompt(input), '帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要');
-  assert.equal(companyTaskInput(input).prompt, industryPrompt(input));
+  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要\n${reportRequirements}`;
+  assert.equal(industryPrompt(input), expected);
+  assert.equal(companyTaskInput(input).prompt, expected);
   assert.equal(companyTaskInput({...input,prompt:'自定义：只补融资并保留来源链接。'}).prompt, '自定义：只补融资并保留来源链接。');
   assert.equal(companyTaskInput(input).direction, '更新全量信息 · 1 家公司');
 });
@@ -79,8 +81,40 @@ test('PRD4821 原文默认提示和原生保存约束分开，旧任务与自定
   }
   const internal={source:'https://example.feishu.cn/docx/Source',requirements:'核对数字'};
   const text=internalMaterialPrompt(internal);
-  assert.match(text, /【全量信息合并规则】：同日报的【全量信息合并规则】/);
+  assert.ok(text.includes(`。\n${libraryMergeBlock}\n【逐字稿规则】`));
   assert.match(exec({internal,prompt:text}), /不把逐字稿或会议纪要整体追加/);
+});
+
+test('PRD9159 原生重试保留 v0.13.85 默认 Prompt 快照和执行约束', () => {
+  const research = { companies:['后摩智能'], dimensions:['融资'], sources:['公司官网'], requirements:'保留人工备注' };
+  const now = new Date('2026-11-07T02:00:00Z');
+  const oldReportReferences = '【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】';
+  const internal = { source:'https://example.feishu.cn/docx/Source', requirements:'核对数字' };
+  const topic = topicTask({ question:'推理芯片', sources:['公司官网'], requirements:'列出发布时间' }, now);
+  const cases = [
+    ['company', companyTaskInput(research), prompt => prompt.replace(`\n${reportRequirements}`, ''),
+      '全量信息按配置的维度合并到原位置，不新增“增量更新”章节。'],
+    ...['daily','weekly'].map(kind => [kind, briefingTask({ ...research, kind }, now),
+      prompt => prompt.replace(reportRequirements, oldReportReferences),
+      '按公司和配置维度分条组织动态，每条紧跟原始来源链接，保留披露日、事件发生日和入库日。无更新的公司不列出；标明资料缺口，不把资料不足误作无更新。已有公司文档先只读核对，提交独立新事实；平台按原位置合并并核对，保留历史、来源及人工备注。飞书通知由工作台发送，不自行发消息。']),
+    ['materials', { internal, prompt:internalMaterialPrompt(internal) },
+      prompt => prompt.replace(`\n${libraryMergeBlock}`, '【全量信息合并规则】：同日报的【全量信息合并规则】。'),
+      '若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。'],
+    ['topic daily', topic, prompt => prompt.replace(reportRequirements, oldReportReferences)
+      .replace(`\n${libraryMergeBlock}`, '【合并规则】同【全量信息合并规则】。'),
+      '本期日报单独成文；如有总报，先只读核对既有事实。由平台将新事实按条目去重合并到已有总报，保留原文和人工内容，不把日报整篇追加到总报。'],
+  ];
+  const exec = task => queuedSavePrompt({ feishuApp:{ mode:'default' }, ...task }, { queuedSavePath:'submit.mjs', queuedSaveConfig:'save.json' });
+  for (const [kind, task, previous, guard] of cases) {
+    const prompt = previous(task.prompt);
+    assert.notEqual(prompt, task.prompt, kind);
+    const stored = Object.freeze({ ...task, prompt });
+    const retry = exec(stored);
+    assert.ok(retry.startsWith(prompt + '\n\n'), kind);
+    assert.equal(retry.split('\n\n').filter(section => section === guard).length, 1, kind);
+    assert.ok(exec(task).split('\n\n').includes(guard), kind);
+    assert.ok(!exec({ ...stored, prompt:prompt + '\n请按我的要求逐条核对。' }).split('\n\n').includes(guard), kind);
+  }
 });
 
 test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则，不重复注入', () => {
@@ -98,7 +132,7 @@ test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则
 test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求、原链接与独立日报', () => {
   const v={question:'agent harness',sources:['公司官网'],requirements:'比较运行成本'};
   const generated=topicDailyPrompt(v);
-  assert.match(generated,/【合并规则】同【全量信息合并规则】/);
+  assert.ok(generated.includes(`。\n${libraryMergeBlock}\n${reportRequirements}`));
   assert.ok(!generated.includes(topicMergeRules.trim()));
   const old='调研 {{时间范围}}，重点比较运行成本。\n每日日报信息去重增量保存到【本专题调研】的总报。';
   const upgraded=withTopicTotalMerge(old);

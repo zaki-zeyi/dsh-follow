@@ -8,6 +8,7 @@ import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
 import { topicScope, topicScheduleRequestKey } from '../server/topics.mjs';
 import { ServiceError } from '../server/service-error.mjs';
+import { digestDefaultPrompt } from './fixtures/prd-9159-prompts.mjs';
 
 const APP = { appId: 'cli_demo', ownerOpenId: 'ou_fixture' };
 const DATE = '2026-11-26';
@@ -201,18 +202,8 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   assert.equal(schedules.failures().length,0);
 });
 
-test('the editable digest default is the verbatim PRD prompt', () => {
-  assert.equal(defaultDigestPrompt, [
-    '聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。',
-    '【报告内容要求】同【启动公司调研】',
-    '【信息来源显示格式】同【启动公司追踪】',
-    '「报告格式：',
-    '【总摘要（一级标题）】：一两句话总结所有主题。',
-    '【主题1: XXX（一级标题）】：一句话总结。',
-    'XXX主题具体摘要内容',
-    '【主题原文链接】',
-    '」',
-  ].join('\n'));
+test('PRD 9159 the editable digest default expands the referenced report and source lines verbatim', () => {
+  assert.equal(defaultDigestPrompt, digestDefaultPrompt);
 });
 
 for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default digest uses numbered Heading 1 sections and source links`, async t => {

@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { reportRequirements } from '../fixtures/prd-9159-prompts.mjs';
 test('工作台侧栏标语与页面副标题', async ({page}) => {
   await page.goto('/?view=library');
   const tagline = page.locator('.industry-side-bottom .industry-side-tagline');
@@ -48,6 +49,7 @@ test('完整公司调研流程：默认配置、自定义持久化、可编辑Pr
   await expect(sourceGroup.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();
   await expect(sourceGroup.locator(':checked')).toHaveCount(1);
   await expect(sourceGroup.getByRole('checkbox',{name:'企查查',exact:true})).not.toBeChecked();
+  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(new RegExp(`并呈现本次更新摘要\n${reportRequirements}$`));
  await dialog.getByRole('textbox',{name:'自定义调研维度'}).fill('客户与合作伙伴');await dialog.getByRole('group',{name:'调研维度'}).getByRole('button',{name:'＋ 添加'}).click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();
  await dialog.getByRole('textbox',{name:'自定义数据源'}).fill('公司官方网站');await dialog.getByRole('group',{name:'数据源'}).getByRole('button',{name:'＋ 添加'}).click();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeChecked();
  await dialog.getByRole('button',{name:'关闭调研配置'}).click();await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeVisible();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).not.toBeChecked();

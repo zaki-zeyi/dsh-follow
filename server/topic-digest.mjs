@@ -5,6 +5,7 @@ import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDat
 export { digestFileDate } from './topic-digest-archive.mjs';
 import { ServiceError } from './service-error.mjs';
 import { reportCitationLabel } from './report-format.mjs';
+import { prdReportRequirements } from './prd-prompt-blocks.mjs';
 import { z } from 'zod';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
@@ -13,8 +14,7 @@ const delay = 15_000;
 const retryLimit = 3;
 // Keep the editable default verbatim. The native delivery adapter appends execution rules.
 export const defaultDigestPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。
-【报告内容要求】同【启动公司调研】
-【信息来源显示格式】同【启动公司追踪】
+${prdReportRequirements}
 「报告格式：
 【总摘要（一级标题）】：一两句话总结所有主题。
 【主题1: XXX（一级标题）】：一句话总结。

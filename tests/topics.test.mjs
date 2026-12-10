@@ -13,6 +13,7 @@ import { cloudPrompt } from '../server/cloud-research.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { createSchema } from '../server/service.mjs';
+import { libraryMergeBlock, reportRequirements } from './fixtures/prd-9159-prompts.mjs';
 const id='11111111-1111-4111-8111-111111111111',input={question:'中国推理芯片的市场机会有哪些？',sources:['公司官网'],requirements:'给出来源'};
 test('FR05 配置校验、可编辑 Prompt、日报完整自然日及互斥任务类型',()=>{
  assert.throws(()=>topicTask({...input,question:''}));assert.throws(()=>topicTask({...input,sources:[]}));
@@ -22,11 +23,10 @@ test('FR05 配置校验、可编辑 Prompt、日报完整自然日及互斥任�
  const p=cloudPrompt({...t,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id,writeClientPath:'/tmp/lock',writeConfigPath:'/tmp/config'});
  assert.match(p,/保存锁/);assert.match(p,/资料不足/);assert.match(p,/每期日报一个独立文档/);assert.match(p,/每日日报信息去重合并保存到【本专题追踪】的总报/);assert.match(p,/禁止整篇替换/);assert.match(p,/两份文档都读回/);assert.equal(t.topic.totalMergeRequired,true);assert.match(p,/不存本地正文/);
 });
-test('PRD9158 主题追踪与日报的默认会话 Prompt 准确替换配置字段',()=>{
+test('PRD9159 主题追踪与日报默认 Prompt 逐字展开引用，并代入配置或字段名',()=>{
  const research={question:'推理芯片',sources:['全网','公司官网'],requirements:'列出发布时间'};
- const references='\n【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】';
- const total='帮我对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。'+references;
- const daily=range=>'帮我在【'+range+'】对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。【合并规则】同【全量信息合并规则】。'+references;
+ const total=`帮我对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。\n${reportRequirements}`;
+ const daily=range=>`帮我在【${range}】对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。\n${libraryMergeBlock}\n${reportRequirements}`;
  assert.equal(topicPrompt(research),total);
  assert.equal(topicTask(research).prompt,total);
  assert.equal(topicDailyPrompt(research),daily('{{时间范围}}'));
@@ -35,8 +35,12 @@ test('PRD9158 主题追踪与日报的默认会话 Prompt 准确替换配置字�
  assert.equal(run.topic.prompt,undefined);
  assert.equal(run.topic.storageRoot,'专题追踪');
  assert.equal(run.topic.totalMergeRequired,true);
- assert.match(topicPrompt({...research,requirements:''}),/并满足【无】/);
- assert.match(topicDailyPrompt({...research,requirements:''}),/并满足【无】/);
+ const fields=text=>text.replace('【推理芯片】','【调研方向】').replace('【全网、公司官网】','【数据源】').replace('【列出发布时间】','【无】');
+ for(const blank of ['', ' \n\t ']) {
+  const empty={question:blank,sources:[],requirements:blank};
+  assert.equal(topicPrompt(empty),fields(total));
+  assert.equal(topicDailyPrompt(empty),fields(daily('{{时间范围}}')));
+ }
  const runtimePrompt=cloudPrompt({...run,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
  assert.ok(runtimePrompt.startsWith(run.prompt));
  assert.match(runtimePrompt,/禁止把本次调研摘要或专题日报整体追加到专题总报/);

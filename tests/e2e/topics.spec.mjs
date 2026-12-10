@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import { defaultDigestPrompt as digestDefaultPrompt } from '../../server/topic-digest.mjs';
+import { digestDefaultPrompt, libraryMergeBlock, reportRequirements } from '../fixtures/prd-9159-prompts.mjs';
 
 test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签隔离',async({page},testInfo)=>{
  const {rootName,folderUrl}=await (await page.request.get('/api/feishu-settings')).json();
@@ -13,9 +13,12 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(dialog).toHaveAccessibleName('启动主题追踪');
  const prompt=dialog.getByLabel('任务 Prompt',{exact:false});
  const question='国产推理芯片的软件生态如何发展？';
- const refs='\n【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】';
- await dialog.getByLabel('调研方向',{exact:true}).fill(question);
- await expect(prompt).toHaveValue(`帮我对【${question}】在【全网】进行调研，并满足【无】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。${refs}`);
+ const direction=dialog.getByLabel('调研方向',{exact:true});
+ const total=(topic, sources, requirements='无')=>`帮我对【${topic}】在【${sources}】进行调研，并满足【${requirements}】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。\n${reportRequirements}`;
+ await expect(direction).toHaveValue('');
+ await expect(prompt).toHaveValue(total('调研方向','全网'));
+ await direction.fill(question);
+ await expect(prompt).toHaveValue(total(question,'全网'));
  await expect(dialog.getByText('报告按问题、结论、依据组织。',{exact:false})).toHaveCount(0);
  await dialog.getByLabel('其他要求',{exact:true}).fill('注明证据日期');
  const sourceGroup=dialog.getByRole('group',{name:/^数据源/});
@@ -30,6 +33,7 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(sourceGroup.getByRole('checkbox',{name:'企查查',exact:true})).toBeChecked();
  await sourceGroup.getByRole('button',{name:'清空',exact:true}).click();
  await expect(sourceGroup.getByRole('checkbox',{checked:true})).toHaveCount(0);
+ await expect(prompt).toHaveValue(total(question,'数据源','注明证据日期'));
  await sourceGroup.getByRole('button',{name:'全选',exact:true}).click();
  await sourceGroup.getByLabel('自定义数据源').fill('专题测试信源');await sourceGroup.getByRole('button',{name:'＋ 添加',exact:true}).click();
  await expect(dialog.getByLabel('专题测试信源',{exact:true})).toBeChecked();
@@ -59,7 +63,7 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await expect(startTime).toHaveValue('00:00');
  await expect(endDay).toHaveValue('0');
  await expect(endTime).toHaveValue('00:00');
- const daily=range=>`帮我在【${range}】对【${question}】在【${research.sources.join('、')}】进行调研，并满足【注明证据日期】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。【合并规则】同【全量信息合并规则】。${refs}`;
+ const daily=range=>`帮我在【${range}】对【${question}】在【${research.sources.join('、')}】进行调研，并满足【注明证据日期】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。\n${libraryMergeBlock}\n${reportRequirements}`;
  await expect(prompt).toHaveValue(daily('发送日前 1 天 00:00 至 发送当天 00:00（北京时间，结束时间不含）'));
  await startDay.fill('3');
  await startTime.fill('18:30');

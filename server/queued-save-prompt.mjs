@@ -3,8 +3,21 @@ import { briefingPrompt } from './briefing-prompt.mjs';
 import { industryPrompt } from './industry-defaults.mjs';
 import { internalMaterialPrompt, internalTranscriptFormat } from './internal-material-prompt.mjs';
 import { topicCitationRule, topicDailyPrompt } from './topic-defaults.mjs';
+import { prdLibraryMergeRules, prdReportRequirements } from './prd-prompt-blocks.mjs';
 import { withReportFormat } from './report-format.mjs';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER } from './topics.mjs';
+
+// v0.13.85 stored built-ins with inline cross-references. Recognize a full
+// snapshot of that version as well so retries keep their execution guards.
+const previousReportRequirements = '【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】';
+function replaceLast(prompt, block, replacement) {
+  const start = prompt.lastIndexOf(block);
+  return start < 0 ? prompt : prompt.slice(0, start) + replacement + prompt.slice(start + block.length);
+}
+const previousReport = prompt => replaceLast(prompt, prdReportRequirements, previousReportRequirements);
+const previousMaterial = prompt => replaceLast(prompt, '\n' + prdLibraryMergeRules, '【全量信息合并规则】：同日报的【全量信息合并规则】。');
+const previousTopicDaily = prompt => replaceLast(previousReport(prompt), '\n' + prdLibraryMergeRules, '【合并规则】同【全量信息合并规则】。');
+const matchesDefault = (stored, current, previous) => stored === current || stored === previous(current);
 
 export function queuedSavePrompt(task, meta) {
   const cli = cliFor(task.feishuApp, meta);
@@ -42,19 +55,19 @@ export function queuedSavePrompt(task, meta) {
   }
   // The editable defaults are PRD text. Keep the protected execution details
   // for those defaults without rewriting custom or pre-upgrade task prompts.
-  if (task.industry && task.industry.prompt === undefined && task.prompt === industryPrompt(task.industry)) {
+  if (task.industry && task.industry.prompt === undefined && matchesDefault(task.prompt, industryPrompt(task.industry), prompt => prompt.slice(0, -prdReportRequirements.length - 1))) {
     instructions.push('全量信息按配置的维度合并到原位置，不新增“增量更新”章节。');
   }
   const briefing = task.briefing;
-  if (briefing && briefing.prompt === undefined && task.prompt === briefingPrompt(briefing, briefing.window, task.direction)) {
+  if (briefing && briefing.prompt === undefined && matchesDefault(task.prompt, briefingPrompt(briefing, briefing.window, task.direction), previousReport)) {
     instructions.push('按公司和配置维度分条组织动态，每条紧跟原始来源链接，保留披露日、事件发生日和入库日。无更新的公司不列出；标明资料缺口，不把资料不足误作无更新。已有公司文档先只读核对，提交独立新事实；平台按原位置合并并核对，保留历史、来源及人工备注。飞书通知由工作台发送，不自行发消息。');
   }
-  if (task.internal && task.prompt === internalMaterialPrompt(task.internal)) {
+  if (task.internal && matchesDefault(task.prompt, internalMaterialPrompt(task.internal), previousMaterial)) {
     instructions.push('若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。');
   }
   const daily = task.topic?.window;
   if (daily && task.topic.workflowVersion === 468 && task.topic.storageRoot === TOPIC_FOLDER && task.topic.prompt === undefined &&
-    task.prompt === topicDailyPrompt(task.topic, daily.display)) {
+    matchesDefault(task.prompt, topicDailyPrompt(task.topic, daily.display), previousTopicDaily)) {
     instructions.push('本期日报单独成文；如有总报，先只读核对既有事实。由平台将新事实按条目去重合并到已有总报，保留原文和人工内容，不把日报整篇追加到总报。');
   }
   const flatTopicDaily = daily && task.topic.workflowVersion !== 468;
