@@ -15,7 +15,7 @@ export function briefingTask(input, now) {
   const v = briefingInput.parse(input), window = reportWindow(v.kind, now);
   const reportDate = new Date(Date.parse(window.end) + 8 * 3600000).toISOString().slice(0, 10).replaceAll('-', '.');
   const direction = v.kind === 'daily' ? `公司追踪日报：${reportDate}日` : `${labelFor(v.kind)} · ${window.display}`;
-  return { direction, sources: v.sources.join('、'), prompt: v.prompt?.replaceAll('{{时间范围}}',window.display) ?? briefingPrompt(v,window), briefing: { ...v, window } };
+  return { direction, sources: v.sources.join('、'), prompt: v.prompt?.replaceAll('{{时间范围}}',window.display) ?? briefingPrompt(v,window,direction), briefing: { ...v, window } };
 }
 export const briefingKey = task => `briefing:${task.briefing.kind}:${libraryNamespaceKey(task.feishuRoot,task.feishuApp)}`;
 export function briefingCloudPrompt(task, meta) {

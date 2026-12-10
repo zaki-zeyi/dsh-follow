@@ -1,0 +1,26 @@
+{
+  "stage": "after",
+  "revision": "2f2c451860589532c8afbe155e8f5530e935c60f",
+  "version": "0.13.85",
+  "browser": "149.0.7827.0",
+  "settings": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "light",
+    "locale": "zh-CN",
+    "timezoneId": "Asia/Shanghai",
+    "reducedMotion": "reduce"
+  },
+  "promptHashes": {
+    "company": "58699a7d9169a3de27e440474d3ef7a5adc770f8dbaa915bfe9f216f1dfcee09",
+    "daily": "20af6a9e9dbc659805e5cf206be8b04d45da0a63faeeeffae60436762bc06679",
+    "weekly": "cb937a9db558d158271d77e9bea1969ae3db5cdda6fef1ec8606be3739a2667e",
+    "analysis": "a5d3e6971986b97e5dc07fe0ded550faea4d545e3dc063ee0abc44bcc27329b5",
+    "materials": "f6fb5607c2bc7a77f09bbc7b461960aadb11f1c2c5deb7c1e0911516d180c08c",
+    "topic": "cde0ba4182397468776f87f9ec132251412351f8414eb098e560629640839f5f",
+    "topic-daily": "a97222b958eaa1c15b62bd167a3a73861ad79d584a6f42bdc30a4da639e85e35"
+  }
+}
