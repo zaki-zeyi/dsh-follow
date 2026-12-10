@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
+import { REPORT_FORMAT } from '../server/report-format.mjs';
 import { Store } from '../server/store.mjs';
 import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
@@ -200,6 +201,20 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   assert.equal(schedules.failures().length,0);
 });
 
+test('the editable digest default is the verbatim PRD prompt', () => {
+  assert.equal(defaultDigestPrompt, [
+    '聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。',
+    '【报告内容要求】同【启动公司调研】',
+    '【信息来源显示格式】同【启动公司追踪】',
+    '「报告格式：',
+    '【总摘要（一级标题）】：一两句话总结所有主题。',
+    '【主题1: XXX（一级标题）】：一句话总结。',
+    'XXX主题具体摘要内容',
+    '【主题原文链接】',
+    '」',
+  ].join('\n'));
+});
+
 for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default digest uses numbered Heading 1 sections and source links`, async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n- 首份摘要。\n- 进一步说明。');
@@ -210,11 +225,15 @@ for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default d
   const task = f.store.get(digest.manualStatus(f.scope).taskId);
   assert.equal(task.prompt, defaultDigestPrompt);
   assert.equal(task.topicDigest.numberedHeadings, true);
-  assert.match(task.prompt, /可读性.*\n.*1–2 句话.*一级标题「总摘要」.*\n.*一句话.*「专题 N：专题名」作一级标题.*详细摘要.*原文链接/);
-  assert.match(nativePrompt(task), /report 为 3 行纯文本：第一行用 1–2 句话给出总体摘要；以后严格按上方顺序，每份日报用一行写一句话要点/);
+  const executionPrompt = nativePrompt(task);
+  assert.ok(executionPrompt.startsWith(defaultDigestPrompt + '\n\n' + REPORT_FORMAT));
+  assert.match(executionPrompt, /report 为 3 行纯文本：第一行用 1–2 句话给出总体摘要；以后严格按上方顺序，每份日报用一行写一句话要点/);
+  assert.match(executionPrompt, /不得修改飞书文档、创建目录或自行发消息/);
   assert.throws(() => digest.validateSubmission({report:'只交一段总述。'}, task), {status:400});
   // Settings edited while the task is in flight apply only to the next task.
   await digest.setPrompt(f.scope, '下次任务使用不同的汇总提示。');
+  assert.equal(digest.prompt(f.scope), '下次任务使用不同的汇总提示。');
+  assert.equal(f.store.get(task.id).prompt, defaultDigestPrompt);
   const payload = digest.validateSubmission({report:'两份日报都有更新。各有不同。\n首份成本 < 10。\n次份没有成本更新。'}, task);
   f.store.save({ ...task, status:'running', queuedSave:{ payload } });
   // Exercise intent reconciliation after the Feishu write succeeds but times out.
