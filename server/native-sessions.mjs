@@ -206,7 +206,7 @@ export class NativeResearcher {
       onPromptAccepted?.();
       if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs });
       const start = Date.now(); let previous, invalid, report;
-      while (Date.now() - start < this.timeoutMs) {
+      while (Date.now() - start <= this.timeoutMs) {
         signal.throwIfAborted();
         if (existsSync(meta.reportPath)) {
           const text = readFileSync(meta.reportPath, 'utf8');

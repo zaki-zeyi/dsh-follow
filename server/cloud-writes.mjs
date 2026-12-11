@@ -7,6 +7,7 @@ import {briefingKey} from './briefings.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFileSync,unlinkSync} from 'node:fs';
 import {resolve} from 'node:path';
+import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 
 export const WRITE_IDLE_TIMEOUT_MS=5*60*1000;
 
@@ -25,7 +26,9 @@ export class CloudWrites {
     const active=s.active.get(t.id);if(active)return ['running','queued'].includes(t.status)&&!active.controller.signal.aborted?active:null;
     // Host Retry continues the same binding without service.retry(). Only a
     // fresh turn of a failed native run may regain permission; never cancellation.
-    if(t.nativeSession&&t.status==='failed'&&run?.status==='failed'&&run.terminalId===t.terminalId&&meta?.activity==='working'&&meta.agent==='dsh-native'&&meta.taskId===t.id&&meta.sessionId===run.sessionId&&Number(meta.turnSequence)>Number(run.failedTurnSequence??0)&&Date.parse(meta.lastTurnStartedAt)>=Date.parse(run.endedAt))return {controller:new AbortController()};
+    const started = Date.parse(meta?.lastTurnStartedAt);
+    const elapsed = this.now() - started;
+    if(t.nativeSession&&t.status==='failed'&&run?.status==='failed'&&run.terminalId===t.terminalId&&meta?.activity==='working'&&meta.agent==='dsh-native'&&meta.taskId===t.id&&meta.sessionId===run.sessionId&&Number(meta.turnSequence)>Number(run.failedTurnSequence??0)&&started>=Date.parse(run.endedAt)&&elapsed>=0&&elapsed<=RESEARCH_TIMEOUT_MS)return {controller:new AbortController()};
     return null;
   }
   operationKey(t,terminalId=t.terminalId){return this.service.store.setting('cloud-write-operation-key:'+terminalId)??'cloud-write-operations:'+libraryNamespaceKey(t.feishuRoot,t.feishuApp);}

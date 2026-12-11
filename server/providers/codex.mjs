@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { executionPrompt, parseReport } from '../report.mjs';
+import { RESEARCH_TIMEOUT_MS } from '../product.mjs';
 
 export const codexReportSchema = {
   type: 'object', additionalProperties: false,
@@ -16,6 +17,7 @@ export const codexReportSchema = {
 // One non-interactive CLI process per run. JSONL is the public CLI event contract.
 export class CodexResearcher {
   constructor(config = {}) { this.config = config; }
+  get timeoutMs() { return this.config.timeoutMs ?? RESEARCH_TIMEOUT_MS; }
   async run(task, { emit, session, checkpoint, signal }) {
     signal.throwIfAborted();
     const c = this.config;
@@ -36,7 +38,7 @@ export class CodexResearcher {
     let escalation;
     const stop = error => { failure ??= error; terminate('SIGTERM'); escalation ??= setTimeout(() => terminate('SIGKILL'), 2000); };
     const onAbort = () => stop(new Error('Codex 调研已取消，已保留命令行会话'));
-    const timer = setTimeout(() => stop(new Error('Codex 调研超时，已保留命令行会话')), c.timeoutMs ?? 600000);
+    const timer = setTimeout(() => stop(new Error('Codex 调研超时，已保留命令行会话')), this.timeoutMs);
     signal.addEventListener('abort', onAbort, { once: true });
     const lines = createInterface({ input: child.stdout });
     const stderr = createInterface({ input: child.stderr });

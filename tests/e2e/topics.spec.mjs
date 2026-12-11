@@ -11,6 +11,7 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
  const dialog=page.getByRole('dialog');
  await expect(dialog).toHaveAccessibleName('启动主题追踪');
+  await expect(dialog.getByText(/超过 60 分钟未完成标记失败/)).toBeVisible();
  const prompt=dialog.getByLabel('任务 Prompt',{exact:false});
  const question='国产推理芯片的软件生态如何发展？';
  const direction=dialog.getByLabel('调研方向',{exact:true});
