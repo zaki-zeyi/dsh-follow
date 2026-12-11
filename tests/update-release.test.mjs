@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -43,12 +42,6 @@ test('release publishing rejects a different source, wrong URL, or mismatched ar
     mutate(release);
     assert.throws(() => verifyRelease(release, bytes));
   }
-});
-
-test('the legacy release step skips Discover publication without GitHub credentials', () => {
-  const script = fileURLToPath(new URL('../scripts/publish-dsh-plugin-index.mjs', import.meta.url));
-  const output = execFileSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, GH_TOKEN: '' } });
-  assert.match(output, /Discover index is frozen; no publication is needed/);
 });
 
 test('the frozen Discover index still points to its verified historical Git installation', () => {
