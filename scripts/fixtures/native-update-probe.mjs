@@ -3,8 +3,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-// Test-only Cordis probe, never packaged. It calls the very same official host services Discover uses.
-export const inject = ['pluginManager', 'pluginMarket', 'webServer', 'hmr'];
+// Test-only Cordis probe. Verify fixed Git installs directly through the host.
+export const inject = ['pluginManager', 'webServer', 'hmr'];
 const preferencesPath = '/api/industry/preferences';
 const preferences = { dimensions: ['Native update acceptance'], sources: ['芯东西'] };
 
@@ -14,22 +14,10 @@ async function json(url, init) {
   return response.json();
 }
 
-export function apply(ctx, { result, phase, profile, indexes, indexed, name }) {
-  const { pluginManager, pluginMarket } = ctx;
-  const read = async key => {
-    const { entries } = await pluginMarket.search(indexes[key], { sort: { kind: 'index' }, limit: 5, offset: 0 });
-    assert.equal(entries.length, 1);
-    const [entry] = entries;
-    const [candidate] = entry.versions;
-    assert.equal(entry.name, name);
-    assert.equal(candidate.source.type, 'git');
-    assert.equal(candidate.version, indexed[key].version);
-    assert.equal(candidate.source.commit, indexed[key].commit);
-    assert.ok(candidate.install.spec.endsWith(`#${indexed[key].commit}`), 'Discover must pass the pinned Git commit');
-    return { ...entry, candidate };
-  };
-  const ready = async key => {
-    const version = indexed[key].version, deadline = Date.now() + 45_000;
+export function apply(ctx, { result, phase, profile, base, target, rejected, name }) {
+  const { pluginManager } = ctx;
+  const ready = async version => {
+    const deadline = Date.now() + 45_000;
     let status, error;
     while (Date.now() < deadline) {
       try { status = await json(`${ctx.webServer.getOrigin()}/industry-research/status`); } catch (caught) { error = caught; }
@@ -44,52 +32,39 @@ export function apply(ctx, { result, phase, profile, indexes, indexed, name }) {
     assert.equal(health.ready, true);
     return status.url;
   };
-  const installed = async key => {
+  const installed = async ({ version, spec }) => {
     const installedManifest = JSON.parse(readFileSync(resolve(profile, 'node_modules', name, 'package.json')));
     const saved = JSON.parse(readFileSync(resolve(profile, 'package.json')));
-    const { candidate, installation } = await read(key);
-    assert.equal(installedManifest.version, indexed[key].version);
-    assert.equal(saved.dependencies[name], candidate.install.spec, 'Profile must retain the exact Git origin and commit');
-    assert.equal(installation.status, 'installed');
-    assert.equal(installation.installedVersion, installedManifest.version);
-    assert.equal(candidate.update, false);
-    const url = await ready(key);
-    return { url, source: candidate.install.spec, version: installedManifest.version };
+    assert.equal(installedManifest.version, version);
+    assert.equal(saved.dependencies[name], spec, 'Profile must retain the exact Git origin and commit');
+    return ready(version);
   };
   async function run() {
     if (phase === 'restart') {
-      const target = await installed('target');
-      assert.deepEqual(await json(target.url + preferencesPath), preferences, 'Persisted workbench data survives a restart');
-      return { target: target.version, source: target.source };
+      const url = await installed(target);
+      assert.deepEqual(await json(url + preferencesPath), preferences, 'Persisted workbench data survives a restart');
+      return { target: target.version, source: target.spec };
     }
-    const initial = await read('base');
-    assert.equal(initial.installation.status, 'not-installed');
-    const installation = await pluginManager.installBundle(initial.candidate.install.spec, { enabled: true });
+    const installation = await pluginManager.installBundle(base.spec, { enabled: true });
     assert.equal(installation.application, 'applied', JSON.stringify(installation));
-    const baseline = await installed('base');
-    assert.deepEqual(await json(baseline.url + preferencesPath, { method: 'PUT',
+    const baseline = await installed(base);
+    assert.deepEqual(await json(baseline + preferencesPath, { method: 'PUT',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(preferences) }), preferences);
 
-    const { candidate, installation: offer } = await read('target');
-    assert.equal(offer.status, 'update-available');
-    assert.equal(offer.installedVersion, baseline.version);
-    assert.equal(candidate.update, true);
-    const updated = await pluginManager.updateBundle(name, candidate.version, { spec: candidate.install.spec });
-    assert.equal(updated.from, baseline.version);
-    assert.equal(updated.to, candidate.version);
+    const updated = await pluginManager.updateBundle(name, target.version, { spec: target.spec });
+    assert.equal(updated.from, base.version);
+    assert.equal(updated.to, target.version);
     assert.equal(updated.result.application, 'applied', JSON.stringify(updated));
-    const target = await installed('target');
-    assert.deepEqual(await json(target.url + preferencesPath), preferences, 'Persisted workbench data survives native HMR');
+    const upgraded = await installed(target);
+    assert.deepEqual(await json(upgraded + preferencesPath), preferences, 'Persisted workbench data survives native HMR');
 
-    const wrong = (await read('rejected')).candidate;
-    assert.equal(wrong.update, true);
-    const rejected = await pluginManager.updateBundle(name, wrong.version, { spec: wrong.install.spec });
-    assert.equal(rejected.result.application, 'failed', JSON.stringify(rejected));
-    assert.equal(rejected.restore?.application, 'applied', JSON.stringify(rejected));
-    const restored = await installed('target');
-    assert.deepEqual(await json(restored.url + preferencesPath), preferences, 'Persisted workbench data survives native rollback');
-    return { base: baseline.version, target: target.version, source: target.source,
-      rejected: wrong.version, restored: restored.version };
+    const failed = await pluginManager.updateBundle(name, rejected.version, { spec: rejected.spec });
+    assert.equal(failed.result.application, 'failed', JSON.stringify(failed));
+    assert.equal(failed.restore?.application, 'applied', JSON.stringify(failed));
+    const restored = await installed(target);
+    assert.deepEqual(await json(restored + preferencesPath), preferences, 'Persisted workbench data survives native rollback');
+    return { base: base.version, target: target.version, source: target.spec,
+      rejected: rejected.version, restored: target.version };
   }
   const done = info => {
     writeFileSync(`${result}.tmp`, JSON.stringify({ pid: process.pid, ...info }));

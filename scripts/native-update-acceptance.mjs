@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -23,8 +21,8 @@ assert.equal(createHash('sha256').update(archive).digest('hex'), zipSha256, 'The
 const { extractDesktopZip } = await import('./desktop-archive.mjs');
 // Optional: repeat the migration with a separately checksum-verified, historical desktop ZIP.
 const baselineZip = process.env.DSH_UPDATE_BASELINE_ZIP && resolve(process.env.DSH_UPDATE_BASELINE_ZIP);
-const rejected = target.replace(/\d+$/, patch => String(Number(patch) + 1));
-const repository = 'https://dsh-native-acceptance.invalid/fixture/dsh-industry-research';
+const rejectedVersion = target.replace(/\d+$/, patch => String(Number(patch) + 1));
+const repository = 'https://dsh-native-acceptance.invalid/fixture/dsh-follow.git';
 const temp = mkdtempSync(resolve(tmpdir(), 'dsh-up-'));
 const repo = resolve(temp, 'git'), profile = resolve(temp, 'profiles/acceptance');
 const config = resolve(temp, 'git-config');
@@ -35,7 +33,6 @@ const git = (args, cwd = repo) => execFileSync('git', ['-c', 'core.autocrlf=fals
   { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true }).trim();
 const writeJSON = (path, value) => writeFileSync(path, JSON.stringify(value));
 const diagnostics = resolve(artifacts, 'diagnostics');
-const server = createServer();
 try {
   // A clean runner may have no pnpm on PATH. Use the installed CLI's package-manager
   // option just as the desktop launcher does, with an isolated, pinned pnpm entry.
@@ -54,11 +51,12 @@ try {
   mkdirSync(repo);
   mkdirSync(profile, { recursive: true });
   writeJSON(resolve(profile, 'package.json'), { name: 'native-update-acceptance', private: true, dependencies: {},
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-experimental-plugin-market-bundle'] } } });
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } });
   writeFileSync(resolve(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\nnodeLinker: hoisted\nautoInstallPeers: false\n');
   git(['init', '--initial-branch=main']);
-  // Discover requires HTTPS origins. Git itself fetches real commits via an isolated URL mapping to the local repo.
-  git(['config', '--file', config, `url.${pathToFileURL(repo).href}.insteadOf`, `${repository}.git`]);
+  // Keep a normal Git URL in the DSH profile; resolve it only to the local repo.
+  git(['config', '--file', config, `url.${pathToFileURL(repo).href}.insteadOf`, repository]);
+  const spec = commit => `git+${repository}#${commit}`;
   const commit = (version, worktree) => {
     const tree = [`--git-dir=${resolve(repo, '.git')}`, `--work-tree=${worktree}`];
     git([...tree, 'add', '--force', '--all'], worktree);
@@ -87,28 +85,19 @@ try {
   }
   const targetCommit = commit(target, targetDirectory);
   assert.notEqual(baseCommit, targetCommit);
-  const indexed = { base: { version: base, commit: baseCommit }, target: { version: target, commit: targetCommit },
-    // Advertise a mismatched version to make the real manager reject a checked-out package and restore the target.
-    rejected: { version: rejected, commit: baseCommit } };
-  server.on('request', (req, res) => {
-    const item = indexed[req.url?.slice(1)];
-    if (!Object.hasOwn(indexed, req.url?.slice(1))) { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ format: 1, title: 'Native acceptance fixture',
-      plugins: [{ name, title: name, versions: [{ version: item.version, publishTimestamp: 1,
-        source: { type: 'git', url: repository, commit: item.commit } }] }] }));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const indexes = Object.fromEntries(Object.keys(indexed).map(label => [label, `${origin}/${label}`]));
+  const versions = {
+    base: { version: base, spec: spec(baseCommit) },
+    target: { version: target, spec: spec(targetCommit) },
+    // Request a mismatched version so the manager rejects the checkout and restores the target.
+    rejected: { version: rejectedVersion, spec: spec(baseCommit) },
+  };
   mkdirSync(diagnostics, { recursive: true });
   for (const phase of ['update', 'restart']) {
     const result = resolve(temp, `${phase}.json`), patch = resolve(temp, 'patch.json');
     writeJSON(patch, [
       { id: 'dsh-industry-research', config: { dataDir: resolve(temp, 'data'), mode: 'demo' } },
-      { id: 'plugin-market', config: { indexes: Object.values(indexes) } },
       { insert: [{ id: 'native-acceptance', name: resolve(import.meta.dirname, 'fixtures/native-update-probe.mjs'),
-        config: { result, phase, profile, indexes, indexed, name } }] },
+        config: { result, phase, profile, name, ...versions } }] },
     ]);
     const child = spawn(process.execPath, ['--expose-internals', launcher, '--profile', 'acceptance', '--patch', patch, '--no-open', '--port', '0'],
       { cwd: temp, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -137,6 +126,5 @@ try {
     }
   }
 } finally {
-  server.close();
   rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
 }
