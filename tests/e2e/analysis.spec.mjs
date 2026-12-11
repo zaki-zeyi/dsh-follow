@@ -43,10 +43,9 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   await expect(prompt).toHaveValue(new RegExp(`自动保存到飞书根目录的【友商分析】中\n${reportRequirements}$`));
   await extra.fill(` ${requirements} `);
   await expect(prompt).toHaveValue(/其他要求：使用框图对比公司营收增长趋势/);
-  const submittedPrompt = await prompt.inputValue();
   const submitted = page.waitForRequest(analysisPost);
   await dialog.getByRole('button', { name: '启动', exact: true }).click();
-  expect((await submitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'], requirements, prompt: submittedPrompt });
+  expect((await submitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'], requirements });
 
   await expect(page.getByRole('heading', { name: /友商分析 · 后摩智能 × 光羽芯辰/ })).toBeVisible();
   await expect(page.getByText(/已完成 ·/)).toBeVisible({ timeout: 15000 });
@@ -63,7 +62,7 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   expect(reports.reports[0].taskId).toBeTruthy();
 });
 
-test('友商分析：手动编辑的 Prompt 原样提交，空白要求不改变默认 Prompt 或请求形状', async ({ page, request }) => {
+test('友商分析：Prompt 随配置更新，只提交有效的其他要求', async ({ page, request }) => {
   await seedCompanies(request);
   await page.route('**/api/analysis/tasks', route => route.fulfill({ status: 409, json: { error: '测试拦截提交' } }));
   await page.goto('/');
@@ -76,20 +75,20 @@ test('友商分析：手动编辑的 Prompt 原样提交，空白要求不改变
   const prompt = dialog.getByRole('textbox', { name: /任务 Prompt/ });
   const start = dialog.getByRole('button', { name: '启动', exact: true });
   const baseline = await prompt.inputValue();
-  const manual = '请按我手动编辑的方式呈现分析结果。';
+  await expect(prompt).not.toBeEditable();
 
   await extra.fill(requirements);
-  await prompt.fill(manual);
+  await expect(prompt).toHaveValue(new RegExp(requirements));
   const edited = page.waitForRequest(analysisPost);
   await start.click();
-  expect((await edited).postDataJSON()).toMatchObject({ requirements, prompt: manual });
+  expect((await edited).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: expect.any(Array), requirements });
   await expect(dialog.getByRole('alert')).toHaveText('测试拦截提交');
 
   await extra.fill('  ');
   await expect(prompt).toHaveValue(baseline);
   const omitted = page.waitForRequest(analysisPost);
   await start.click();
-  expect((await omitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: expect.any(Array), prompt: baseline });
+  expect((await omitted).postDataJSON()).toEqual({ companies: ['后摩智能', '光羽芯辰'], dimensions: expect.any(Array) });
 });
 
 test('友商分析：缓存读取后仍展示进行中和失败任务卡片', async ({ page }) => {

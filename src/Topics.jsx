@@ -2,6 +2,7 @@ import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
 import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
+import { digestPromptForRequirements } from '../server/topic-digest-prompt.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
@@ -15,6 +16,7 @@ const store=createTabStore({ selectExtra: value => ({
   generation: value?.digestGeneration ?? null,
   digestArchivedTaskId: value?.digestArchivedTaskId ?? null,
   digestPrompt: typeof value?.digestPrompt === 'string' ? value.digestPrompt : null,
+  digestRequirements: value?.digestRequirements === null ? null : value?.digestRequirements ?? '',
   digestRetryable: value?.digestRetryable === true,
   digestCanCreate: value?.digestCanCreate === true,
 }) });
@@ -110,7 +112,7 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
    </button>
    <button className="primary" onClick={begin}>启动主题追踪</button>
  </div>}</div>{!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
-    generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt}
+    generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt} digestRequirements={state.extra?.digestRequirements}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
     historyButton={historyButton} onHistory={() => requireFeishu('digest-history', () => setHistoryKey(key))} onOpen={onOpen} onChanged={() => {
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
@@ -243,10 +245,10 @@ function TopicDigestHistory({scope, onBack}) {
   </section>;
 }
 
-function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, loadError, digest, digestDate, generation, archivedTaskId, digestPrompt, digestRetryable, digestCanCreate, scope,
+function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, loadError, digest, digestDate, generation, archivedTaskId, digestPrompt, digestRequirements, digestRetryable, digestCanCreate, scope,
   historyButton, onHistory, onOpen, onChanged}) {
-  const [initialPrompt, setInitialPrompt] = useState(null);
-  const [currentPrompt, setCurrentPrompt] = useState(digestPrompt);
+  const [editingSettings, setEditingSettings] = useState(null);
+  const [settings, setSettings] = useState({prompt:digestPrompt, requirements:digestRequirements});
   const [saved, setSaved] = useState(false);
   const [conversation, setConversation] = useState(null);
   const [startPending, setStartPending] = useState(false), [startError, setStartError] = useState('');
@@ -255,7 +257,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     live.current = true;
     return () => { live.current = false; };
   }, []);
-  useEffect(() => { setCurrentPrompt(digestPrompt); }, [digestPrompt]);
+  useEffect(() => { setSettings({prompt:digestPrompt, requirements:digestRequirements}); }, [digestPrompt, digestRequirements]);
 
   // The document link is the latest archive, not necessarily the output of
   // the task shown here, even when the dates match.
@@ -299,10 +301,10 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
       if (canCreate) void startDigest();
       else setStartError(loadError || '当前无法生成新的汇总，请查看本期任务状态。');
     } else if (action === 'digest-prompt') {
-      if (scope && digestPrompt != null) setInitialPrompt(digestPrompt);
+      if (scope && digestPrompt != null) setEditingSettings({prompt:digestPrompt, requirements:digestRequirements});
       else setStartError(loadError || '未能读取当前汇总 Prompt，请刷新后重试。');
     }
-  }, [loaded, canCreate, digestPrompt, scope, loadError]);
+  }, [loaded, canCreate, digestPrompt, digestRequirements, scope, loadError]);
 
   async function openConversation() {
     if (!taskId || opening.current) return;
@@ -333,7 +335,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
       <button type="button" className="secondary" ref={historyButton} disabled={(!scope && !restricted) || startPending || request?.pending} onClick={onHistory}>
         历史汇总日报
       </button>
-      <button type="button" className="secondary topic-digest-settings" disabled={!restricted && (!scope || currentPrompt == null)} onClick={()=>requireFeishu('digest-prompt', () => {setSaved(false);setInitialPrompt(currentPrompt);})}>
+      <button type="button" className="secondary topic-digest-settings" disabled={!restricted && (!scope || settings.prompt == null)} onClick={()=>requireFeishu('digest-prompt', () => {setSaved(false);setEditingSettings(settings);})}>
         <Settings2 size={16} aria-hidden="true"/>设置汇总 Prompt
       </button>
       {taskId && <button type="button" className="secondary" title={archiveConversation} disabled={request?.pending} onClick={openConversation}>
@@ -349,21 +351,25 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
       {historicalGeneration && <DigestStatus label="最近任务" date={historicalGeneration.date} status={historicalGeneration.status}
         retryable={digestRetryable} startIssue={historicalGeneration.startIssue} deliveryIssue={historicalGeneration.deliveryIssue}/>}
     </div>}
-    {saved && <p className="topic-digest-feedback" role="status">汇总 Prompt 已保存。</p>}
+    {saved && <p className="topic-digest-feedback" role="status">汇总设置已保存。</p>}
     {startError && <p className="topic-digest-feedback topic-digest-error" role="alert">{startError}</p>}
     {request?.error && <p className="topic-digest-feedback topic-digest-error" role="alert">{request.error}</p>}
-    {initialPrompt !== null && <TopicDigestModal scope={scope} initialPrompt={initialPrompt} onClose={()=>setInitialPrompt(null)}
-      onSaved={prompt=>{setCurrentPrompt(prompt);setSaved(true);setInitialPrompt(null);onChanged();}}/>}
+    {editingSettings && <TopicDigestModal scope={scope} initial={editingSettings} onClose={()=>setEditingSettings(null)}
+      onSaved={result=>{setSettings(result);setSaved(true);setEditingSettings(null);onChanged();}}/>}
   </div>;
 }
 
-function TopicDigestModal({scope, initialPrompt, onClose, onSaved}) {
-  const [prompt, setPrompt] = useState(initialPrompt), [pending, setPending] = useState(false), [error, setError] = useState('');
-  const dialog = useRef(null), promptField = useRef(null), inFlight = useRef(false), live = useRef(false);
+function TopicDigestModal({scope, initial, onClose, onSaved}) {
+  const [requirements, setRequirements] = useState(initial.requirements ?? '');
+  const [keepLegacy, setKeepLegacy] = useState(initial.requirements === null);
+  const [pending, setPending] = useState(false), [error, setError] = useState('');
+  const dialog = useRef(null), requirementsField = useRef(null), inFlight = useRef(false), live = useRef(false);
+  const prompt = keepLegacy ? initial.prompt : digestPromptForRequirements(requirements);
+  const canSave = Boolean(scope && !keepLegacy && !pending);
   useEffect(() => {
     live.current = true;
     const previous = document.activeElement;
-    promptField.current?.focus();
+    requirementsField.current?.focus();
     function keyDown(event) {
       if (event.key === 'Escape' && !inFlight.current) onClose();
       const section = dialog.current;
@@ -385,13 +391,13 @@ function TopicDigestModal({scope, initialPrompt, onClose, onSaved}) {
 
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || !scope || !prompt.trim()) return;
+    if (inFlight.current || !canSave) return;
     inFlight.current = true;
     setPending(true);
     setError('');
     try {
-      const result = await api('/topics/digest/settings', { method:'PUT', body:JSON.stringify({scope,prompt}) });
-      if (live.current) onSaved(result.prompt);
+      const result = await api('/topics/digest/settings', { method:'PUT', body:JSON.stringify({scope,requirements:requirements.trim()}) });
+      if (live.current) onSaved(result);
     } catch (error) {
       if (live.current) setError(error.message);
     } finally {
@@ -405,12 +411,18 @@ function TopicDigestModal({scope, initialPrompt, onClose, onSaved}) {
     <h2 id="topic-digest-title">设置汇总 Prompt</h2>
     <p id="topic-digest-settings-help">用于今后新建的汇总任务。保存不会启动汇总，现有任务重试时仍使用原 Prompt。</p>
     <form onSubmit={submit}>
-      <label className="industry-field">默认汇总 Prompt
-        <textarea ref={promptField} className="industry-prompt" required maxLength={14000} readOnly={pending} value={prompt} onChange={event=>setPrompt(event.target.value)}/>
+      {initial.requirements === null && <p>当前使用旧版完整 Prompt。填写其他要求或恢复默认后，保存将切换到新版模板。</p>}
+      <label className="industry-field">其他要求
+        <textarea ref={requirementsField} maxLength={2000} disabled={pending} value={requirements}
+          onChange={event=>{setRequirements(event.target.value);setKeepLegacy(false);}}/>
+      </label>
+      {keepLegacy && <button type="button" className="secondary" onClick={()=>{setKeepLegacy(false);requirementsField.current?.focus();}}>恢复默认</button>}
+      <label className="industry-field">汇总 Prompt 预览
+        <textarea className="industry-prompt" readOnly value={prompt}/>
       </label>
       {error && <p className="industry-error" role="alert">{error}</p>}
       <footer><button type="button" className="secondary" disabled={pending} onClick={onClose}>取消</button>
-        <button type="submit" className="primary" disabled={pending || !scope || !prompt.trim()}>{pending ? '保存中…' : '保存'}</button>
+        <button type="submit" className="primary" disabled={!canSave}>{pending ? '保存中…' : '保存'}</button>
       </footer>
     </form>
   </section></div>;
@@ -506,6 +518,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
  const usesPrdDefault=rootName===TOPIC_FOLDER&&!flat;
  const rangePreview=scheduled&&usesPrdDefault&&!topicRangeError(range,time)?topicRangePreview(range):undefined;
  const generated=scheduled?topicDailyPrompt(research,rangePreview,rootName,flat):topicPrompt(research,rootName,false,flat);
+ const canEditPrompt = scheduled || Boolean(task);
  const available=savedPlan?.available;
  const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
  const change=setter=>v=>{setter(v);setPrompt(null);};
@@ -558,7 +571,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
            <TopicRangeFields range={range} onChange={setRange}/>
            {savedPlan&&!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置主题日报。</p>}
          </>}
-         <label className="industry-field">任务 Prompt（可直接编辑）<textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
+         <label className="industry-field">任务 Prompt（{canEditPrompt ? '可直接编辑' : '预览'}）<textarea className="industry-prompt" readOnly={!canEditPrompt} required={canEditPrompt} minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
        </fieldset>
        {error&&<p className="industry-error" role="alert">{error}</p>}
        {savedPlan?.enabled&&<p>关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。</p>}

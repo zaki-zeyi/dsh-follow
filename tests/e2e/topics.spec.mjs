@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import { digestDefaultPrompt, libraryMergeBlock, reportRequirements } from '../fixtures/prd-9159-prompts.mjs';
 
-test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签隔离',async({page},testInfo)=>{
+test('FR05 专题追踪创建、提示预览、续聊、独立日报与页签隔离',async({page},testInfo)=>{
  const {rootName,folderUrl}=await (await page.request.get('/api/feishu-settings')).json();
  const confirmed=await page.request.put('/api/feishu-settings',{data:{rootName,folderUrl:'https://example.feishu.cn/drive/folder/RootFixture'}});
  expect(confirmed.ok()).toBe(true);
@@ -17,6 +17,7 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
  const direction=dialog.getByLabel('调研方向',{exact:true});
  const total=(topic, sources, requirements='无')=>`帮我对【${topic}】在【${sources}】进行调研，并满足【${requirements}】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。\n${reportRequirements}`;
  await expect(direction).toHaveValue('');
+ await expect(prompt).not.toBeEditable();
  await expect(prompt).toHaveValue(total('调研方向','全网'));
  await direction.fill(question);
  await expect(prompt).toHaveValue(total(question,'全网'));
@@ -110,13 +111,14 @@ test('FR05 专题追踪创建、可编辑提示、续聊、独立日报与页签
 test('PRD7974 专题日报未确认启用时保留已提交的调研并提示手动开启',async({page},testInfo)=>{
   const topicId='79740000-0000-4000-8000-000000000001',question='专题日报服务暂不可用';
   const topic={topicId,question,sources:['全网'],requirements:''};
-  const custom='明确保留人工编辑的总报 Prompt，不用于日报。';
-  const task={id:'79740000-0000-4000-8000-000000000002',topic:{...topic,prompt:custom},status:'queued',publication:{status:'pending'}};
+  const custom='优先给出模型发布的可信原文链接。';
+  const task={id:'79740000-0000-4000-8000-000000000002',topic:{...topic,requirements:custom},status:'queued',publication:{status:'pending'}};
   let submitted=false;
   await page.route(/\/api\/topics(?:\?.*)?$/,async route=>{
     if(route.request().method()==='POST'){
       expect(route.request().headers()['x-start-topic-daily']).toBe('true');
-      expect(route.request().postDataJSON().prompt).toBe(custom);
+      expect(route.request().postDataJSON()).toMatchObject({requirements:custom});
+      expect(route.request().postDataJSON()).not.toHaveProperty('prompt');
       submitted=true;
       return route.fulfill({status:202,json:{...task,autoDaily:{status:'unconfirmed',time:'10:00'}}});
     }
@@ -128,7 +130,8 @@ test('PRD7974 专题日报未确认启用时保留已提交的调研并提示手
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('调研方向',{exact:true}).fill(question);
   const prompt=dialog.getByLabel('任务 Prompt',{exact:false});
-  await prompt.fill(custom);
+  await dialog.getByLabel('其他要求',{exact:true}).fill(custom);
+  await expect(prompt).toHaveValue(new RegExp(custom.replace('。','')));
   await dialog.getByRole('button',{name:'启动',exact:true}).click();
   const notice=page.getByRole('alert').filter({hasText:'调研已提交，未能确认启用主题日报'});
   await expect(notice).toBeVisible();
@@ -137,7 +140,7 @@ test('PRD7974 专题日报未确认启用时保留已提交的调研并提示手
   await testInfo.attach('总报已提交但日报未确认启用',{body:await notice.screenshot(),contentType:'image/png'});
   await page.getByRole('button',{name:'设置日报',exact:true}).click();
   await expect(dialog.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
-  await expect(prompt).not.toHaveValue(custom);
+  await expect(prompt).toBeEditable();
 });
 
 test('PRD6834 完成保存并离开，关闭每日追踪只停止已启用的计划', async ({page}) => {
@@ -399,7 +402,7 @@ test('PRD 6004 专题列表置顶显示已完成的日报汇总并打开飞书�
   await expect(link).toBeVisible();
 });
 
-test('PRD6264 保存汇总默认 Prompt，现有任务不变，重载后仍保留', async ({page}) => {
+test('PRD9279 保存汇总其他要求并预览，兼容旧配置与现有任务', async ({page}) => {
   const scope = (await (await page.request.get('/api/config')).json()).topicScope;
   const response = await page.request.get('/api/topics');
   await expect(response).toBeOK();
@@ -408,24 +411,27 @@ test('PRD6264 保存汇总默认 Prompt，现有任务不变，重载后仍保�
   expect(initial.digestRetryable).toEqual(expect.any(Boolean));
   const date = '2026-01-02', taskId = '62640000-0000-4000-8000-000000000001';
   const taskPrompt = '已经排队的汇总任务使用自己的原 Prompt。';
-  const prompt = '聚合所有日报并在飞书通知中突出共性趋势。';
-  let configuredPrompt = digestDefaultPrompt, saved = 0;
+  const requirements = '在飞书通知中突出共性趋势。';
+  const prompt = digestDefaultPrompt + '\n\n【其他要求】\n' + requirements;
+  const legacyPrompt = '保留升级前用户编辑的完整汇总 Prompt。';
+  let configured = {prompt:legacyPrompt, requirements:null}, saved = 0;
   const mutations = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/topics') && request.method() !== 'GET') mutations.push([request.method(), path]);
   });
   await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{
-    items:[], digestDate:date, digestPrompt:configuredPrompt, digestRetryable:false,
+    items:[], digestDate:date, digestPrompt:configured.prompt, digestRequirements:configured.requirements, digestRetryable:false,
     digestGeneration:{date,status:'queued',taskId,prompt:taskPrompt}, syncedAt:new Date().toISOString(),
   }}));
   await page.route('**/api/topics/digest/settings', route => {
     expect(route.request().method()).toBe('PUT');
-    expect(route.request().postDataJSON()).toEqual({scope,prompt});
+    const expected = saved < 2 ? requirements : '';
+    expect(route.request().postDataJSON()).toEqual({scope,requirements:expected});
     saved++;
     if (saved === 1) return route.fulfill({status:503,json:{error:'暂时无法保存汇总配置'}});
-    configuredPrompt = prompt;
-    return route.fulfill({json:{prompt:configuredPrompt}});
+    configured = {prompt:expected ? prompt : digestDefaultPrompt, requirements:expected};
+    return route.fulfill({json:configured});
   });
   await page.goto('/');
   const tab = page.getByRole('button', {name:'主题追踪',exact:true});
@@ -433,38 +439,47 @@ test('PRD6264 保存汇总默认 Prompt，现有任务不变，重载后仍保�
   const card = page.locator('.topic-digest-card');
   const settings = card.getByRole('button', {name:'设置汇总 Prompt',exact:true});
   const dialog = page.getByRole('dialog', {name:'设置汇总 Prompt'});
-  const promptField = dialog.getByRole('textbox', {name:'默认汇总 Prompt',exact:true});
+  const preview = dialog.getByRole('textbox', {name:'汇总 Prompt 预览',exact:true});
+  const extra = dialog.getByRole('textbox', {name:'其他要求',exact:true});
   const save = dialog.getByRole('button', {name:'保存',exact:true});
   await expect(card.locator('.topic-digest-status')).toContainText('排队中');
   await settings.click();
-  await expect(promptField).toBeFocused();
-  await expect(promptField).toHaveValue(digestDefaultPrompt);
+  await expect(extra).toBeFocused();
+  await expect(preview).not.toBeEditable();
+  await expect(preview).toHaveValue(legacyPrompt);
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', {name:'恢复默认'}).click();
+  await expect(preview).toHaveValue(digestDefaultPrompt);
   await expect(dialog.getByRole('button', {name:'启动',exact:true})).toHaveCount(0);
-  await promptField.fill('不保存此草稿');
+  await extra.fill('不保存此草稿');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(settings).toBeFocused();
   expect(mutations).toEqual([]);
   await settings.click();
-  await expect(promptField).toHaveValue(digestDefaultPrompt);
-  await promptField.fill('   ');
-  await expect(save).toBeDisabled();
-  await promptField.fill(prompt);
+  await expect(preview).toHaveValue(legacyPrompt);
+  await extra.fill(requirements);
+  await expect(preview).toHaveValue(prompt);
   const listUrl = page.url();
   await save.click();
   await expect(dialog.getByRole('alert')).toHaveText('暂时无法保存汇总配置');
-  await expect(promptField).toHaveValue(prompt);
+  await expect(preview).toHaveValue(prompt);
   await save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(card.getByText('汇总 Prompt 已保存。', {exact:true})).toBeVisible();
+  await expect(card.getByText('汇总设置已保存。', {exact:true})).toBeVisible();
   await expect(card.locator('.topic-digest-status')).toContainText('排队中');
   await expect(page).toHaveURL(listUrl);
   await expect(page.getByRole('button', {name:'← 返回工作台'})).toHaveCount(0);
   await page.reload();
   await tab.click();
   await settings.click();
-  await expect(promptField).toHaveValue(prompt);
-  expect(mutations).toEqual([['PUT','/api/topics/digest/settings'],['PUT','/api/topics/digest/settings']]);
+  await expect(preview).toHaveValue(prompt);
+  await expect(extra).toHaveValue(requirements);
+  await extra.fill('');
+  await expect(preview).toHaveValue(digestDefaultPrompt);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(mutations).toEqual(Array.from({length:3},()=>['PUT','/api/topics/digest/settings']));
 });
 
 for (const startStatus of [202, 200]) test(`PRD6282 日报齐备时手动生成汇总并进入原生会话（${startStatus}），同日存档后不可再生成`, async ({page}) => {

@@ -360,7 +360,7 @@ function useOptionMutation(lock, setError) {
 }
 
 function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated }) {
- const [companyOptions, setCompanyOptions] = useState([]), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState([]), [dimensions, setDimensions] = useState([]), [prompt, setPrompt] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+ const [companyOptions, setCompanyOptions] = useState([]), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState([]), [dimensions, setDimensions] = useState([]), [error, setError] = useState(''), [busy, setBusy] = useState(false);
  const [requirements, setRequirements] = useState('');
  const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
  const [saving, mutate] = useOptionMutation(lock, setError);
@@ -380,17 +380,15 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
  const selectedCompanies = selection.filter(name => documented.has(name) && companyOptions.includes(name));
  const extra = requirements.trim();
  const generated = analysisDefaultPrompt(selectedCompanies, dimensions, extra);
- const change = setter => value => { setter(value); setPrompt(null); };
  const removeCompany = name => mutate(async () => {
    setCompanyOptions(await onCompanyOptionChange(name, 'DELETE', true));
    setSelectedCompanies(old => old.filter(value => value !== name));
-   if (selectedCompanies.includes(name)) setPrompt(null);
  });
  const changeDimension = (name, method) => mutate(async () => {
    const saved = await preferenceOption('dimensions', name, method);
    setPrefs(saved);
-   if (method === 'POST') change(setDimensions)(old => [...new Set([...old, name])]);
-   else if (dimensions.includes(name)) change(setDimensions)(old => old.filter(value => value !== name));
+   if (method === 'POST') setDimensions(old => [...new Set([...old, name])]);
+   else if (dimensions.includes(name)) setDimensions(old => old.filter(value => value !== name));
  });
  const editingDisabled = busy || saving;
  const canSubmit = !editingDisabled && prefs && selectedCompanies.length >= 2 && selectedCompanies.length <= 60 && dimensions.length > 0 && dimensions.length <= 60;
@@ -398,7 +396,7 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
    e.preventDefault(); if (lock.current || !canSubmit) return;
    lock.current = true; setBusy(true); setError('');
    try {
-     const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, prompt: prompt ?? generated, ...(extra ? { requirements: extra } : {}) }) });
+     const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, ...(extra ? { requirements: extra } : {}) }) });
      onCreated(task);
    } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); }
  }
@@ -407,10 +405,10 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
      <header><span><GitCompare size={18}/> 友商对比</span><button disabled={editingDisabled} aria-label="关闭友商分析配置" onClick={onClose}><X size={20}/></button></header>
      <h2 id="analysis-modal-title">新建友商分析</h2><p>只从全量信息已有公司文档中提取资料。未收录的公司不可选；资料不足时会明确标注，不使用库外信息补全。</p>
      <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs} className="industry-form-fields">
-       <ChoiceGroup title="调研公司" values={companyOptions} unavailable={unavailable} selected={selectedCompanies} onChange={change(setSelectedCompanies)} onRemove={removeCompany}/>
-       {prefs && <ChoiceGroup title="对比维度" values={prefs.dimensions} selected={dimensions} onChange={change(setDimensions)} onAdd={v => changeDimension(v, 'POST')} onRemove={v => changeDimension(v, 'DELETE')}/>}
-       <label className="industry-field">其他要求 <small>选填</small><textarea maxLength={2000} placeholder="如：使用框图对比公司营收增长趋势" value={requirements} onChange={e => change(setRequirements)(e.target.value)}/></label>
-       <label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt ?? generated} onChange={e => setPrompt(e.target.value)}/></label>
+       <ChoiceGroup title="调研公司" values={companyOptions} unavailable={unavailable} selected={selectedCompanies} onChange={setSelectedCompanies} onRemove={removeCompany}/>
+       {prefs && <ChoiceGroup title="对比维度" values={prefs.dimensions} selected={dimensions} onChange={setDimensions} onAdd={v => changeDimension(v, 'POST')} onRemove={v => changeDimension(v, 'DELETE')}/>}
+       <label className="industry-field">其他要求 <small>选填</small><textarea maxLength={2000} placeholder="如：使用框图对比公司营收增长趋势" value={requirements} onChange={e => setRequirements(e.target.value)}/></label>
+       <label className="industry-field">任务 Prompt <small>预览</small><textarea className="industry-prompt" readOnly value={generated}/></label>
      </fieldset>{error && <p role="alert" className="industry-error">{error}</p>}
      <footer><span>{selectedCompanies.length} 家公司 · {dimensions.length} 个对比维度</span><button className="primary" disabled={!canSubmit}>{busy ? <LoaderCircle className="spin" size={16}/> : <GitCompare size={16}/>}启动</button></footer></form>
    </section>
@@ -492,7 +490,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     if (lock.current || !canSubmit) return;
     lock.current=true; setBusy(true); setError('');
     // An untouched default is generated by the server; only explicit edits are saved.
-    const research = {companies,dimensions,sources,requirements,...(prompt === null ? {} : {prompt})};
+    const research = {companies,dimensions,sources,requirements,...(!scheduled || prompt === null ? {} : {prompt})};
     try {
       if (scheduled) {
         await api('/briefings/schedule',{method:'PUT',body:JSON.stringify({kind,time,weekday,enabled:true,research})});
@@ -525,7 +523,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
           <ChoiceGroup title="数据源" values={prefs.sources} legacy={initialResearch?.sources} selected={sources} onChange={change(setSources)} onAdd={v=>changePreference('sources',v,'POST')} onRemove={v=>changePreference('sources',v,'DELETE')}/>
         </>}
         <label className="industry-field">其他要求<textarea maxLength={2000} placeholder="例如：优先补充最近一年的融资和产品发布信息，注明原始出处" value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
-        <label className="industry-field">任务 Prompt <small>可直接编辑</small><textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
+        <label className="industry-field">任务 Prompt <small>{scheduled ? '可直接编辑' : '预览'}</small><textarea className="industry-prompt" readOnly={!scheduled} required={scheduled} minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
       </fieldset>{error&&<p role="alert" className="industry-error">{error}</p>}
       <footer><span>{companies.length} 家公司 · {dimensions.length} 个维度 · {sources.length} 个信源</span>
         <button type="submit" className="primary" disabled={!canSubmit}>{busy?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>} {scheduled?'保存':'启动'}</button>
@@ -541,7 +539,6 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
   const [picking, setPicking] = useState(false);
   const pickerController = useRef(null);
   const [requirements, setRequirements] = useState('');
-  const [prompt, setPrompt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const key = useRef(crypto.randomUUID());
@@ -578,7 +575,6 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
     setSourceType(value);
     pickerController.current?.abort();
     setSource('');
-    setPrompt(null);
     setError('');
   }
 
@@ -592,7 +588,7 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
       const task = await api('/internal-materials', {
         method: 'POST',
         headers: { 'Idempotency-Key': key.current },
-        body: JSON.stringify({ directoryName, sourceType, source: source.trim(), requirements, prompt: prompt ?? generated }),
+        body: JSON.stringify({ directoryName, sourceType, source: source.trim(), requirements }),
       });
       onCreated(task);
     } catch (cause) {
@@ -619,19 +615,19 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
         <output id="internal-source-path" style={{overflowWrap:'anywhere',whiteSpace:'pre-wrap',display:'block'}}>{source || '点击选择文件获取完整路径'}</output>
         <button type="button" className="secondary" disabled={picking || busy} onClick={async () => {
           if (picking) return; setPicking(true); setError(''); pickerController.current = new AbortController();
-          try { const file = await pickHostFile({signal:pickerController.current.signal}); if (file) {setSource(file.path);setPrompt(null);} }
+          try { const file = await pickHostFile({signal:pickerController.current.signal}); if (file) setSource(file.path); }
           catch (cause) { if (!pickerController.current.signal.aborted) setError(cause.message); }
           finally {setPicking(false);}
         }}>{picking ? '正在选择…' : '选择本地文件'}</button>
         <small>单个文件不超过 100 MB，使用原始路径，不复制本地文件。</small>
       </div> : <label className="industry-field">网络资料链接
-        <input required maxLength={4000} type="url" placeholder="https://…" value={source} onChange={event => { setSource(event.target.value); setPrompt(null); }}/>
+        <input required maxLength={4000} type="url" placeholder="https://…" value={source} onChange={event => setSource(event.target.value)}/>
       </label>}
       <label className="industry-field">其他要求
-        <textarea maxLength={2000} placeholder="例如：重点核对产品发布时间、融资金额和说话人身份" value={requirements} onChange={event => { setRequirements(event.target.value); setPrompt(null); }}/>
+        <textarea maxLength={2000} placeholder="例如：重点核对产品发布时间、融资金额和说话人身份" value={requirements} onChange={event => setRequirements(event.target.value)}/>
       </label>
-      <label className="industry-field">任务 Prompt <small>可直接编辑</small>
-        <textarea className="industry-prompt" required minLength={10} maxLength={14000} value={prompt ?? generated} onChange={event => setPrompt(event.target.value)}/>
+      <label className="industry-field">任务 Prompt <small>预览</small>
+        <textarea className="industry-prompt" readOnly value={generated}/>
       </label>
       <p className="ai-config-hint">保存原始资料、逐字稿和会议纪要；提及调研公司时自动去重更新全量信息。</p>
       {error && <p className="industry-error" role="alert">{error}</p>}

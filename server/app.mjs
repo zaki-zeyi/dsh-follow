@@ -3,7 +3,7 @@ import { documentScope, documentOperationKey, documentRemoved, taskDocumentRemov
 import { topicDeletionInput } from './topic-deletions.mjs';
 import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
 import { isFailedTopicDaily } from './topic-defaults.mjs';
-import { defaultDigestPrompt } from './topic-digest.mjs';
+import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
 import { createScopedSync } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
@@ -160,8 +160,9 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const cloud = service.topicDigest ? service.topicDigest.remoteVisible(scope, remote.digest) : remote.digest;
     const digest = !cloud || (local?.date ?? '') >= cloud.date ? local ?? null : cloud;
     const digestGeneration = service.topicDigest?.manualStatus(scope) ?? null;
+    const digestSettings = service.topicDigest?.settings(scope) ?? {prompt:defaultDigestPrompt, requirements:''};
     res.json({...remote,items,digest,digestGeneration,digestDate:service.topicDigest?.date() ?? topicScheduleDate(new Date()),
-      digestPrompt:service.topicDigest?.prompt(scope) ?? defaultDigestPrompt,
+      digestPrompt:digestSettings.prompt, digestRequirements:digestSettings.requirements,
       digestRetryable:service.topicDigest?.retryable(scope) ?? false,
       digestCanCreate:service.topicDigest?.canCreate(scope, digest) ?? false,
       digestArchivedTaskId:service.topicDigest?.archivedTaskId(scope, digest) ?? null});
@@ -184,9 +185,15 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.put('/api/topics/digest/settings', async (req, res, next) => {
     try {
-      const {scope,prompt} = z.object({scope:z.string().min(1).max(4000),prompt:z.string().trim().min(10).max(14000)}).strict().parse(req.body);
+      const scopeInput = z.string().min(1).max(4000);
+      const settings = z.union([
+        z.object({scope:scopeInput, requirements:z.string().trim().max(2000)}).strict(),
+        z.object({scope:scopeInput, prompt:z.string().trim().min(10).max(14000)}).strict(),
+      ]).parse(req.body);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中设置日报汇总');
-      res.json(await service.topicDigest.setPrompt(scope, prompt));
+      const {scope} = settings;
+      res.json('requirements' in settings ? await service.topicDigest.setRequirements(scope, settings.requirements)
+        : await service.topicDigest.setPrompt(scope, settings.prompt));
     } catch (error) { next(error); }
   });
   app.post('/api/topics/digest', async (req, res, next) => {
