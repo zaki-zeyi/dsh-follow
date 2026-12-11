@@ -13,6 +13,117 @@ test('PRD1907 绑定只认服务端验证的用户授权和所需scope，缺CLI�
   const binding = new FeishuBinding({ run: async () => { throw new Error('device-secret token-secret'); } });
   const state = await binding.status(); assert.equal(state.bound, false); assert.ok(!JSON.stringify(state).includes('secret')); await assert.rejects(binding.start(), e => !e.message.includes('secret'));
 });
+const selected = { mode: 'custom', appId: 'cli_fixture', profile: 'fixture-profile', ownerOpenId: 'ou_fixture' };
+const localStatus = {
+  appId: selected.appId,
+  identities: { user: { openId: selected.ownerOpenId, status: 'ready', available: true, tokenStatus: 'valid', scope: requiredScopes.join(' ') } },
+};
+const timeout = () => Object.assign(new Error('CLI killed during verification'), { killed: true, signal: 'SIGTERM' });
+
+test('慢于旧上限的联网核验成功时不检查本机凭据；手动连接检测也使用新上限', async () => {
+  const calls = [];
+  const binding = new FeishuBinding({ run: async (args, options) => {
+    calls.push([args, options?.timeout]);
+    if ((options?.timeout ?? 15_000) < 22_000) throw timeout();
+    return { ...status(true), appId: selected.appId };
+  } });
+  const state = await binding.status();
+  assert.equal(state.bound, true);
+  assert.equal(state.verifyDeferred, undefined);
+  assert.equal((await binding.connectionMonitor.check()).status, 'ok');
+  assert.deepEqual(calls, Array.from({ length: 2 }, () => [['auth', 'status', '--json', '--verify'], 30_000]));
+});
+
+test('联网超时或网络中断时使用同一 profile 的有效本机凭据，记录延后而非联网成功', async () => {
+  for (const onlineFailure of [timeout(), Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }), 'context deadline exceeded']) {
+    const calls = [], logs = [];
+    const binding = new FeishuBinding({ store: { setting: () => selected, runtimeLog: (...args) => logs.push(args) }, run: async (args, options) => {
+      calls.push([args, options?.timeout]);
+      if (!args.includes('--verify')) return localStatus;
+      if (onlineFailure instanceof Error) throw onlineFailure;
+      return { ...localStatus, identities: { user: { ...localStatus.identities.user, status: 'verify_failed', available: false, verified: false, message: onlineFailure } } };
+    } });
+    const state = await binding.requireBound();
+    assert.equal(state.verifyDeferred, true);
+    assert.equal(state.openId, selected.ownerOpenId);
+    assert.match(state.notice, /本机有效凭据/);
+    assert.deepEqual(calls, [
+      [['--profile', selected.profile, 'auth', 'status', '--json', '--verify'], 30_000],
+      [['--profile', selected.profile, 'auth', 'status', '--json'], 5_000],
+    ]);
+    assert.ok(logs.some(([event, details, level]) => event === 'feishu.verify.deferred' && details.code === 'FEISHU_VERIFY_DEFERRED' && level === 'warn'));
+    assert.ok(!logs.some(([, details]) => ['OK', 'USER_AUTH_REQUIRED'].includes(details.code)));
+    const diagnostic = await binding.connectionMonitor.check();
+    assert.equal(diagnostic.status, 'error');
+    assert.ok(diagnostic.checks.some(check => ['TIMEOUT', 'NETWORK_ERROR'].includes(check.code)));
+    assert.equal(calls.length, 3, 'diagnostics do not substitute local readiness for remote checks');
+  }
+});
+
+test('本机凭据不完整、无效或不匹配时继续报告核验超时，不开启扫码', async () => {
+  const user = localStatus.identities.user;
+  const asLocal = fields => ({ ...localStatus, identities: { user: { ...user, ...fields } } });
+  for (const local of [null, { ...localStatus, appId: 'cli_different' }, { ...localStatus, dpopKeyStatus: 'missing' },
+    asLocal({ openId: 'ou_different' }), asLocal({ tokenStatus: 'expired' }), asLocal({ tokenStatus: 'needs_refresh' }),
+    asLocal({ tokenStatus: undefined }), asLocal({ scope: '' }), asLocal({ scope: requiredScopes }), asLocal({ message: 'DPoP key unavailable' }), new Error('local store failed SECRET')]) {
+    const calls = [];
+    const binding = new FeishuBinding({ store: { setting: () => selected }, run: async args => {
+      calls.push(args);
+      if (args.includes('--verify')) throw timeout();
+      if (local instanceof Error) throw local;
+      return local;
+    } });
+    const state = await binding.status();
+    assert.equal(state.bound, false);
+    assert.equal(state.available, false);
+    assert.equal(state.code, 'FEISHU_CHECK_TIMEOUT');
+    assert.match(state.error, /联网核验超时/);
+    assert.ok(!JSON.stringify(state).includes('SECRET'));
+    await assert.rejects(binding.start(), e => e.status === 503 && e.code === 'FEISHU_CHECK_TIMEOUT');
+    assert.ok(calls.every(args => args.includes('status')));
+  }
+});
+
+test('飞书明确拒绝、密钥故障或无效输出不回退到本机凭据', async () => {
+  for (const user of [
+    { status: 'verify_failed', message: 'HTTP 401: token revoked' },
+    { status: 'verify_failed', message: 'HTTP 403: timeout' },
+    { status: 'verify_failed', message: 'x509: certificate expired; timeout' },
+    { status: 'error', message: 'Local keychain timeout' },
+    { status: 'missing', available: false },
+  ]) {
+    const calls = [];
+    const binding = new FeishuBinding({ run: async args => {
+      calls.push(args);
+      return args.includes('--verify') ? { appId: selected.appId, identities: { user } } : localStatus;
+    } });
+    assert.equal((await binding.status()).bound, false);
+    assert.equal(calls.length, 1);
+  }
+  let calls = 0;
+  const binding = new FeishuBinding({ run: async () => { calls++; return 'timeout: not JSON'; } });
+  assert.equal((await binding.status()).bound, false);
+  assert.equal(calls, 1);
+});
+
+test('确认扫码不以本机凭据代替对新身份的联网核验', async () => {
+  let online = true;
+  const binding = new FeishuBinding({ run: async (args, options) => {
+    if (args.includes('status')) {
+      if (!online) { assert.ok(args.includes('--verify')); throw timeout(); }
+      return { ...status(false), appId: selected.appId };
+    }
+    if (args.includes('qrcode')) { writeFileSync(resolve(options.cwd, args.at(-1)), png); return ''; }
+    if (args.includes('--device-code')) { online = false; return { ok: true }; }
+    return { device_code: 'fixture-device-code', verification_url: 'https://accounts.feishu.cn/device?code=fixture' };
+  } });
+  try {
+    const flow = await binding.start();
+    await assert.rejects(binding.complete(flow.flowId), /联网核验超时/);
+    assert.equal(binding.flow.id, flow.flowId);
+  } finally { binding.close(); }
+});
+
 test('PRD1907 二维码split flow、并发幂等、服务端完成与敏感字段隔离', async () => {
   let bound = false, logins = 0; const calls = [];
   const binding = new FeishuBinding({ run: async (args, options = {}) => {
