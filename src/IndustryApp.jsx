@@ -320,6 +320,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     </header>
     {restricted && <p className="industry-preview-note">无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
+    {binding?.verifyDeferred && <div className="industry-demo" role="status">{binding.notice}</div>}
     {startupError && <div className="industry-error" role="alert">{startupError}<button onClick={onCheck}>重新检查绑定</button></div>}
     {restricted && taskIdPattern.test(linkedTask) && <div className="industry-demo">此链接指向工作台中的 AI 会话。<button onClick={() => requireFeishu('task-link')}>查看 AI 会话</button></div>}
     {briefingNotice && <div className="industry-demo" role="status">{briefingNotice} <button className="industry-icon" aria-label="关闭定时追踪提示" onClick={() => setBriefingNotice('')}><X size={16}/></button></div>}

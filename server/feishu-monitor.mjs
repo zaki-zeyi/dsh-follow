@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { traceContext, nativeDiagnostic } from './connection-trace.mjs';
 
+// Only transport failures permit a local status check. A rejection by Feishu
+// (including revocation), a TLS trust failure, or a local-store fault does not.
+export function verificationTransportCode(error) {
+  if (error instanceof SyntaxError || ['ENOENT', 'EACCES', 'EPERM', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'].includes(error?.code)) return;
+  const text = [error?.code, error?.message, error?.cause?.code, error?.cause?.message, error?.stderr, error?.stdout].filter(Boolean).join('\n');
+  if (/\bHTTP(?: status)?\s+4\d\d\b|\b(?:revoked|unauthorized|forbidden)\b|invalid[_ ](?:access[_ ])?(?:grant|token)|(?:token|auth).{0,35}expired|certificate|\bx509\b/i.test(text)) return;
+  if (error?.killed || /\bETIMEDOUT\b|\btimeout\b|timed out|deadline exceeded/i.test(text)) return 'TIMEOUT';
+  if (/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)\b|connection (?:reset|refused)|network is unreachable|no such host|temporary failure in name resolution/i.test(text)) return 'NETWORK_ERROR';
+}
+
 export function classifyFeishuError(error) {
   const text = [error?.code, error?.message, error?.stdout, error?.stderr, error?.cause?.message].filter(Boolean).join('\n');
   if (/unique app-id|already used by profile|already exists/i.test(text)) return 'PROFILE_CONFLICT';
@@ -32,6 +42,9 @@ export function installFeishuMonitor(binding) {
   let lastIdentity = '';
   binding.run = async (args, options) => {
     const phase = stage(args), operationId = randomUUID(), started = Date.now();
+    // Local-only status does not have a `verified` field. The binding check
+    // logs a deferred result separately rather than mislabeling it as logout.
+    if (phase === 'identity_check' && !args.includes('--verify')) return run(args, options);
     const profile = args[0] === '--profile' ? args[1] : args.includes('--name') ? args[args.indexOf('--name') + 1] : undefined;
     const appId = args.includes('--app-id') ? args[args.indexOf('--app-id') + 1] : undefined;
     if (phase !== 'identity_check') log('feishu.connection.started', { phase, operationId, profile, appId });
@@ -45,7 +58,7 @@ export function installFeishuMonitor(binding) {
         if (!value?.appId) code = 'APP_MISMATCH_OR_MISSING';
         else if (['missing', 'unavailable', 'invalid', 'inconsistent', 'error'].includes(String(value?.dpopKeyStatus ?? '').toLowerCase()) ||
           classifyFeishuError({ message: user?.message }) === 'LOCAL_KEY_UNAVAILABLE') code = 'LOCAL_KEY_UNAVAILABLE';
-        else if (user?.available !== true || user?.verified !== true) code = 'USER_AUTH_REQUIRED';
+        else if (user?.available !== true || user?.verified !== true) code = (user?.status === 'verify_failed' && verificationTransportCode(user)) || 'USER_AUTH_REQUIRED';
         else if (binding.scopes.filter(scope=>!binding.optionalScopes?.includes(scope)).some(scope => !new Set(String(user.scope ?? '').split(/[ ,]+/)).has(scope))) code = 'SCOPE_MISSING';
       }
       const signature = JSON.stringify([traceContext()?.traceId, profile, value?.appId, value?.dpopKeyStatus, value?.identities, code]);
@@ -63,10 +76,12 @@ export function installFeishuMonitor(binding) {
   let lastBinding = '';
   binding.status = async (...args) => {
     const result = await status.apply(binding, args);
-    const code = result.bound ? 'OK' : /账号.*不一致/.test(result.error ?? '') ? 'ACCOUNT_MISMATCH' : /应用.*不一致/.test(result.error ?? '') ? 'APP_MISMATCH_OR_MISSING' : result.missingScopes?.length ? 'SCOPE_MISSING' : result.available === false ? 'CLI_CHECK_FAILED' : 'USER_AUTH_REQUIRED';
+    const code = result.verifyDeferred ? 'FEISHU_VERIFY_DEFERRED' : result.bound ? 'OK' :
+      result.code?.startsWith('FEISHU_CHECK_') || result.code === 'APP_MISMATCH_OR_MISSING' ? result.code :
+      /账号.*不一致/.test(result.error ?? '') ? 'ACCOUNT_MISMATCH' : result.missingScopes?.length ? 'SCOPE_MISSING' : result.available === false ? 'CLI_CHECK_FAILED' : 'USER_AUTH_REQUIRED';
     const signature = JSON.stringify([traceContext()?.traceId,result.appId, code]);
     if (signature !== lastBinding) {
-      log('feishu.monitor.check', { phase: 'binding_validation', appId: result.appId, code, status: result.bound ? 'ok' : 'error' }, result.bound ? 'info' : 'warn');
+      log(result.verifyDeferred ? 'feishu.verify.deferred' : 'feishu.monitor.check', { phase: 'binding_validation', appId: result.appId, code, status: result.verifyDeferred ? 'attention' : result.bound ? 'ok' : 'error' }, code === 'OK' ? 'info' : 'warn');
       lastBinding = signature;
     }
     return result;
@@ -101,7 +116,7 @@ export function installFeishuMonitor(binding) {
           add('application', Boolean(result?.appId) && (app.mode !== 'custom' || result.appId === app.appId), 'APP_MISMATCH_OR_MISSING');
           const key = String(result?.dpopKeyStatus ?? '').toLowerCase();
           if (key) add('local_key', ['available', 'ready', 'present'].includes(key), 'LOCAL_KEY_UNAVAILABLE');
-          add('user_authorization', user?.available === true && user?.verified === true, 'USER_AUTH_REQUIRED');
+          add('user_authorization', user?.available === true && user?.verified === true, (user?.status === 'verify_failed' && verificationTransportCode(user)) || 'USER_AUTH_REQUIRED');
           add('document_permissions', missing.length === 0, 'SCOPE_MISSING');
           if (app.ownerOpenId) add('account', user?.openId === app.ownerOpenId, 'ACCOUNT_MISMATCH');
           add('bot_identity', bot?.available === true && bot?.verified === true, 'BOT_NOT_READY');
@@ -109,7 +124,7 @@ export function installFeishuMonitor(binding) {
           for (const c of checks) log('feishu.monitor.check', { operationId, phase: c.phase, code: c.code, status: c.status, appId: snapshot.appId, durationMs: snapshot.durationMs }, c.status === 'ok' ? 'info' : 'warn');
           return snapshot;
         } catch (error) {
-          const code = classifyFeishuError(error);
+          const code = verificationTransportCode(error) || classifyFeishuError(error);
           log('feishu.monitor.check', { operationId, phase: 'identity_check', code, status: 'error', durationMs: Date.now() - started }, 'error');
           return { checkedAt: new Date().toISOString(), durationMs: Date.now() - started, status: 'error', checks: [{ phase: 'identity_check', status: 'error', code }] };
         }

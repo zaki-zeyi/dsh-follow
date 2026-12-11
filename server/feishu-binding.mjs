@@ -1,6 +1,7 @@
 import { observeFlow, recordTrace } from './connection-trace.mjs';
 import { FeishuRegistration } from './feishu-registration.mjs';
-import { installFeishuMonitor, classifyFeishuError } from './feishu-monitor.mjs';
+import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
+import { feishuVerifyTimeout, feishuLocalStatusTimeout } from './feishu-status-timeouts.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
 import { runLark } from './lark-cli.mjs';
 import { inspectLarkCli, createBindingCliPreflight } from './lark-setup.mjs';
@@ -46,29 +47,64 @@ export class FeishuBinding {
     } finally { this.configuring = false; }
   }
   selectedArgs(args, application = this.applicationSnapshot()) { cliFor(application); return application?.profile ? ['--profile', application.profile, ...args] : args; }
-  async json(args, application = this.applicationSnapshot(), options) { const raw = await this.run(this.selectedArgs(args, application), options); return typeof raw === 'string' ? JSON.parse(raw) : raw; }
+  async json(args, application = this.applicationSnapshot(), options) {
+    const verify = args[0] === 'auth' && args[1] === 'status' && args.includes('--verify');
+    const raw = await this.run(this.selectedArgs(args, application), verify ? { timeout: feishuVerifyTimeout, ...options } : options);
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  }
 
-  async status(application = this.applicationSnapshot()) {
+  bindingState(result, application, local = false) {
+    const metadata = { ...(result.appId ? { appId: result.appId } : {}), ...(result.identities?.bot?.appName ? { appName: String(result.identities.bot.appName).slice(0, 100) } : {}) };
+    const user = result.identities?.user, scopes = new Set((user?.scope ?? '').split(/[ ,]+/));
+    const authenticated = user?.available === true && (local || user?.verified === true);
+    const missingScopes = requiredScopes.filter(s => !optionalScopes.includes(s) && !scopes.has(s));
+    const accountMismatch = authenticated && application.ownerOpenId && user.openId !== application.ownerOpenId;
+    if (accountMismatch) return { ...metadata, bound: false, available: true, error: '个人授权账号与扫码绑定应用的账号不一致，请使用同一账号授权，或重新扫码登录并绑定新账号的应用' };
+    const bound = authenticated && missingScopes.length === 0;
+    return { ...metadata, bound, authenticated, importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
+  }
+
+  async unavailableVerification(application, code, allowDeferred, online) {
+    const reason = code === 'TIMEOUT' ? '飞书联网核验超时' : '飞书联网核验暂不可用';
+    if (allowDeferred) {
+      try {
+        const local = await this.json(['auth', 'status', '--json'], application, { timeout: feishuLocalStatusTimeout });
+        const user = local?.identities?.user;
+        const expectedApp = application.appId || online?.appId;
+        const expectedUser = application.ownerOpenId || online?.identities?.user?.openId;
+        const key = String(local?.dpopKeyStatus ?? '').toLowerCase();
+        if (local?.ok !== false && !(typeof local?.code === 'number' && local.code !== 0)
+            && typeof local?.appId === 'string' && /^cli_[A-Za-z0-9]+$/.test(local.appId) && (!expectedApp || local.appId === expectedApp)
+            && typeof user?.openId === 'string' && /^ou_[A-Za-z0-9]+$/.test(user.openId) && (!expectedUser || user.openId === expectedUser)
+            && user.status === 'ready' && user.available === true && user.tokenStatus === 'valid' && typeof user.scope === 'string'
+            && (!key || ['available', 'ready', 'present'].includes(key))
+            && classifyFeishuError({ message: `${user.message ?? ''} ${user.hint ?? ''}` }) !== 'LOCAL_KEY_UNAVAILABLE') {
+          const state = this.bindingState(local, application, true);
+          if (state.bound) return { ...state, verifyDeferred: true, notice: `${reason}，已按本机有效凭据继续。实际飞书操作仍需联网。` };
+        }
+      } catch { /* A local read failure is not proof of a binding. */ }
+    }
+    return { bound: false, available: false, code: code === 'TIMEOUT' ? 'FEISHU_CHECK_TIMEOUT' : 'FEISHU_CHECK_NETWORK_ERROR', error: `${reason}，暂时无法确认飞书授权；请检查网络后重试，未更改绑定。` };
+  }
+
+  async status(application = this.applicationSnapshot(), { allowDeferred = true } = {}) {
     try {
       const result = await this.json(['auth', 'status', '--json', '--verify'], application);
-      if (result?.ok === false || !result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) throw new Error('invalid auth status');
-      if (application?.mode === 'custom' && result.appId !== application.appId) {
+      if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0) || !result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) throw new Error('invalid auth status');
+      if (application.appId && result.appId !== application.appId) {
         if (!result.appId) throw new Error('invalid application identity');
         return { bound: false, available: true, code: 'APP_MISMATCH_OR_MISSING', appId: application.appId, error: 'Lark CLI 返回的应用与所选应用不一致，请重新配置，未使用默认应用代替' };
       }
-      const metadata = { ...(result.appId ? { appId: result.appId } : {}), ...(result.identities?.bot?.appName ? { appName: String(result.identities.bot.appName).slice(0, 100) } : {}) };
-      const user = result.identities?.user, scopes = new Set((user?.scope ?? '').split(/[ ,]+/));
-      // auth status exits 0 for a failed network verification or local token
-      // store read. Neither is evidence that this user needs a fresh QR.
-      if (['verify_failed', 'error'].includes(user?.status) || (result.identity === 'user' && !user?.status && result.verifyError)) {
-        return { ...metadata, bound: false, available: false, code: 'FEISHU_USER_CHECK_FAILED', error: '暂时无法核实飞书个人授权；请检查网络和本机凭据存储后重新检查，未更改绑定' };
+      const user = result.identities.user;
+      // Some CLI versions report network failure in a successful JSON response.
+      if (user?.status === 'verify_failed' || (result.identity === 'user' && !user?.status && result.verifyError)) {
+        const code = verificationTransportCode({ message: user?.message, cause: { message: result.verifyError } });
+        if (code) return this.unavailableVerification(application, code, allowDeferred, result);
       }
-      const authenticated = user?.available === true && user?.verified === true;
-      const missingScopes = requiredScopes.filter(s => !optionalScopes.includes(s) && !scopes.has(s));
-      const accountMismatch = authenticated && application.ownerOpenId && user.openId !== application.ownerOpenId;
-      if (accountMismatch) return { ...metadata, bound: false, available: true, error: '个人授权账号与扫码绑定应用的账号不一致，请使用同一账号授权，或重新扫码登录并绑定新账号的应用' };
-      const bound = authenticated && missingScopes.length === 0;
-      return { ...metadata, bound, authenticated, importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
+      if (['verify_failed', 'error'].includes(user?.status) || (result.identity === 'user' && !user?.status && result.verifyError)) {
+        return { appId: result.appId, bound: false, available: false, code: 'FEISHU_USER_CHECK_FAILED', error: '暂时无法核实飞书个人授权；请检查网络和本机凭据存储后重新检查，未更改绑定' };
+      }
+      return this.bindingState(result, application);
     } catch (error) {
       // A pristine official CLI exits 3 with this structured config error. It
       // needs application registration, not CLI repair or a profile fallback.
@@ -79,12 +115,14 @@ export class FeishuBinding {
           if (application?.mode === 'custom' && application.appId) return { bound: false, available: true, code: 'APP_MISMATCH_OR_MISSING', appId: application.appId, error: '未找到所选应用的本机配置；原应用未更换，请确认后重新配置' };
         }
       }
+      const transientCode = verificationTransportCode(error);
+      if (transientCode) return this.unavailableVerification(application, transientCode, allowDeferred);
       const code = error.code === 'ENOENT' ? 'LARK_CLI_NOT_FOUND' : classifyFeishuError(error);
       return { bound: false, available: false, code, error: code === 'LARK_CLI_NOT_FOUND' ? '未找到飞书 CLI，请先检查飞书环境并安装或修复 CLI' : '无法检查飞书授权，请查看连接日志后重试；不要将此错误直接当作未安装 CLI' };
     }
   }
-  async requireBound(application = this.applicationSnapshot()) {
-    const state = await this.status(application);
+  async requireBound(application = this.applicationSnapshot(), options) {
+    const state = await this.status(application, options);
     // An abandoned application-registration QR must not block work that already
     // has a valid user token. Only report it when the binding is really absent.
     if (state.bound) return state;
@@ -133,7 +171,8 @@ export class FeishuBinding {
     const flow = this.flow;
     this.completing = (async () => {
       try { await this.json(['auth', 'login', '--device-code', flow.deviceCode, '--json'], flow.application); } catch { throw new ServiceError(409, '尚未完成授权或确认超时，请确认扫码账号有当前应用的使用权限；其他企业的账号请先更换对应应用再扫码'); }
-      const state = await this.requireBound(flow.application);
+      // Confirming a newly authorized identity still requires online proof.
+      const state = await this.requireBound(flow.application, { allowDeferred: false });
       if (flow.appId && state.appId !== flow.appId) throw new ServiceError(409, '授权应用已发生变化，请重新扫码，未完成绑定'); recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id}); this.clear(); return state;
     })().finally(() => { this.completing = null; }); return this.completing;
   }

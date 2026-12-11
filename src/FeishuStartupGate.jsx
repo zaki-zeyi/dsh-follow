@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BindingDialog, OnDemandBinding } from './ReleaseFeishuBinding.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
+import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs';
 
 async function request(path, options = {}) {
   const response = await fetch(`/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(25000), ...options });
@@ -14,7 +15,7 @@ async function readConfig() {
   return config;
 }
 async function readIdentity() {
-  const binding = await request('feishu-binding');
+  const binding = await request('feishu-binding', { signal: AbortSignal.timeout(feishuStatusRequestTimeout) });
   if (typeof binding?.bound !== 'boolean' || (binding.bound && (binding.available === false || binding.authenticated === false))) throw new Error('无法确认飞书绑定状态');
   return binding;
 }
@@ -44,7 +45,11 @@ export function FeishuStartupGate({ workspace }) {
       if (!current(id)) return;
       const binding = mode.cloudOnly ? await readIdentity() : null;
       if (!current(id)) return;
-      if (mode.cloudOnly && !binding.bound) { setAccess(guest); return; }
+      if (mode.cloudOnly && !binding.bound) {
+        setAccess(guest);
+        if (['FEISHU_CHECK_TIMEOUT', 'FEISHU_CHECK_NETWORK_ERROR'].includes(binding.code)) setStartupError(binding.error);
+        return;
+      }
       const config = mode.cloudOnly ? await readConfig() : mode;
       if (!current(id)) return;
       if (differs(scopeFields, mode, config)) throw new Error('工作台配置在验证期间已更改，请重新检查绑定');

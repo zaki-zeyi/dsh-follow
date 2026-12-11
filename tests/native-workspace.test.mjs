@@ -5,7 +5,42 @@ import {fixture} from './helpers.mjs';
 import {mockHost} from './fixtures/fake-native-host.mjs';
 import {NativeSessions} from '../server/native-sessions.mjs';
 const task=n=>({id:'task-'+n,prompt:'Test research',direction:'测试',sources:'web'});
-function setup(){const f=fixture(),host=mockHost(),workRoot=resolve(f.dir,'sessions'),sessions=new NativeSessions(f.store,host,{workRoot});return{...f,host,workRoot,sessions,async finish(){sessions.close();await f.close();}};}
+function setup(host = mockHost()){const f=fixture(),workRoot=resolve(f.dir,'sessions'),sessions=new NativeSessions(f.store,host,{workRoot});return{...f,host,workRoot,sessions,async finish(){sessions.close();await f.close();}};}
+
+// Model host deletion without deleting the directory or the sessions' own cwd records.
+function mutableWorkspaceHost() {
+ const host = mockHost(), workspaces = new Map();
+ const registrationPaths = [], attemptedWorkspaceIds = [], allocatedSessionIds = [];
+ host.workspaceRegistry = {
+  get: id => workspaces.get(id),
+  delete: id => workspaces.delete(id),
+  async create(path, title) {
+   registrationPaths.push(path);
+   const existing = [...workspaces.values()].find(w => w.path === path);
+   if (existing) return existing;
+   const workspace = {
+    id: `workspace-${registrationPaths.length}`, path, title, sessionIds: [],
+    async attachSession(id) {
+     assert.equal(host.sessionCwds.get(id), path);
+     this.sessionIds.push(id);
+    },
+   };
+   workspaces.set(workspace.id, workspace);
+   return workspace;
+  },
+ };
+ host.sessionController.create = async ({ workspaceId, agentPreset }) => {
+  attemptedWorkspaceIds.push(workspaceId);
+  const workspace = workspaces.get(workspaceId);
+  if (!workspace) throw Object.assign(Error('workspace not found'), { code: 'workspace/not-found', details: { workspaceId } });
+  const sessionId = `session-${allocatedSessionIds.length + 1}`;
+  allocatedSessionIds.push(sessionId);
+  host.sessionCwds.set(sessionId, workspace.path);
+  await workspace.attachSession(sessionId);
+  return { sessionId, agentPreset };
+ };
+ return { host, registrationPaths, attemptedWorkspaceIds, allocatedSessionIds };
+}
 test('回归：并行会话创建显式传workspaceId并真正归入唯一插件工作区',async()=>{
  const f=setup();try{const metas=await Promise.all([1,2,3].map(n=>f.sessions.create(task(n))));const groups=f.host.workspaceRegistry.list();assert.equal(groups.length,1);assert.equal(groups[0].title,'dsh-follow');assert.equal(groups[0].sessionIds.length,3);assert.ok(metas.every(v=>v.workspaceId===groups[0].id));assert.ok(f.host.calls.filter(v=>v.kind==='create').every(v=>v.workspaceId===groups[0].id&&v.cwd===undefined));}finally{await f.finish();}
 });
@@ -45,4 +80,89 @@ test('PRD4549 更名失败不新建替代工作区或丢失历史，下次可重
   await assert.rejects(f.sessions.workspace(),/disk failure/);assert.equal(f.host.created,0);assert.equal(f.host.workspaceRegistry.list().length,1);
   w.setTitle=rename;assert.equal((await f.sessions.workspace()).id,w.id);assert.equal(w.title,'dsh-follow');
  }finally{await f.finish();}
+});
+
+test('active plugin recovers a deleted workspace once for concurrent tasks without replacing retained sessions', async () => {
+ const { host, registrationPaths, attemptedWorkspaceIds, allocatedSessionIds } = mutableWorkspaceHost();
+ const f = setup(host);
+ try {
+  const first = await f.sessions.create(task(1));
+  const oldWorkspace = host.workspaceRegistry.get(first.workspaceId);
+  host.workspaceRegistry.delete(oldWorkspace.id);
+
+  const metas = await Promise.all([f.sessions.create(task(2)), f.sessions.create(task(3))]);
+  const replacement = host.workspaceRegistry.get(metas[0].workspaceId);
+  assert.notEqual(replacement.id, oldWorkspace.id);
+  assert.deepEqual(registrationPaths, [oldWorkspace.path, oldWorkspace.path]);
+  assert.equal(replacement.title, 'dsh-follow');
+  assert.deepEqual(attemptedWorkspaceIds, [oldWorkspace.id, replacement.id, replacement.id]);
+  assert.deepEqual(f.store.setting('native-workspace'), { id: replacement.id, path: oldWorkspace.path, title: 'dsh-follow' });
+  assert.deepEqual(new Set(replacement.sessionIds), new Set(metas.map(meta => meta.sessionId)));
+
+  const retained = await f.sessions.create({ ...task(1), terminalId: first.id });
+  assert.equal(retained.sessionId, first.sessionId);
+  assert.equal(retained.workspaceId, replacement.id);
+  assert.ok(replacement.sessionIds.includes(first.sessionId));
+  assert.equal(allocatedSessionIds.length, 3);
+ } finally { await f.finish(); }
+});
+
+test('session creation retries once if its workspace disappears after validation', async () => {
+ const { host, registrationPaths, attemptedWorkspaceIds, allocatedSessionIds } = mutableWorkspaceHost();
+ const f = setup(host);
+ try {
+  const oldWorkspace = await f.sessions.workspace();
+  const create = host.sessionController.create;
+  let existingReplacement;
+  host.sessionController.create = async request => {
+   if (request.workspaceId === oldWorkspace.id) {
+    host.workspaceRegistry.delete(oldWorkspace.id);
+    existingReplacement = await host.workspaceRegistry.create(oldWorkspace.path, 'dsh-follow');
+   }
+   return create(request);
+  };
+
+  const created = await f.sessions.create(task(1));
+  assert.equal(created.workspaceId, existingReplacement.id);
+  assert.deepEqual(attemptedWorkspaceIds, [oldWorkspace.id, existingReplacement.id]);
+  assert.deepEqual(allocatedSessionIds, [created.sessionId]);
+  assert.deepEqual(registrationPaths, [oldWorkspace.path, oldWorkspace.path, oldWorkspace.path]);
+ } finally { await f.finish(); }
+});
+
+test('repeated workspace deletion during creation does not cause an unbounded retry', async () => {
+ const { host, attemptedWorkspaceIds, allocatedSessionIds } = mutableWorkspaceHost();
+ const f = setup(host);
+ try {
+  const create = host.sessionController.create;
+  host.sessionController.create = request => {
+   host.workspaceRegistry.delete(request.workspaceId);
+   return create(request);
+  };
+  await assert.rejects(f.sessions.createHostSession(), { code: 'workspace/not-found' });
+  assert.equal(attemptedWorkspaceIds.length, 2);
+  assert.notEqual(attemptedWorkspaceIds[1], attemptedWorkspaceIds[0]);
+  assert.equal(allocatedSessionIds.length, 0);
+
+  host.sessionController.create = create;
+  const created = await f.sessions.createHostSession();
+  assert.deepEqual(allocatedSessionIds, [created.sessionId]);
+ } finally { await f.finish(); }
+});
+
+test('failure after the host allocates a session is not retried even if the workspace was deleted', async () => {
+ const { host, registrationPaths, attemptedWorkspaceIds, allocatedSessionIds } = mutableWorkspaceHost();
+ const f = setup(host);
+ try {
+  const create = host.sessionController.create;
+  host.sessionController.create = async request => {
+   const { sessionId } = await create(request);
+   host.workspaceRegistry.delete(request.workspaceId);
+   throw Object.assign(Error('attach failed'), { code: 'session/workspace-attach-failed', details: { workspaceId: request.workspaceId, sessionId } });
+  };
+  await assert.rejects(f.sessions.createHostSession(), { code: 'session/workspace-attach-failed' });
+  assert.equal(attemptedWorkspaceIds.length, 1);
+  assert.equal(allocatedSessionIds.length, 1);
+  assert.equal(registrationPaths.length, 1);
+ } finally { await f.finish(); }
 });
