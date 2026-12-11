@@ -39,7 +39,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify native DSH Discover and fixed-Git host updates
+      - name: Verify native DSH fixed-Git host updates
         shell: bash
         env:
           DSH_CLI_PATH: ${{ runner.temp }}/dsh-cli/node_modules/@deepseek-ai/dsh/lib/bin.js

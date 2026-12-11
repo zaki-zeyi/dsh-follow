@@ -4,10 +4,12 @@ import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { executionPrompt, parseReport } from '../report.mjs';
 import { newId } from '../store.mjs';
+import { RESEARCH_TIMEOUT_MS } from '../product.mjs';
 
 // Public Harness SDK stdio protocol. No shell interpolation or private runtime imports.
 export class HarnessResearcher {
   constructor(config = {}) { this.config = config; }
+  get timeoutMs() { return this.config.timeoutMs ?? RESEARCH_TIMEOUT_MS; }
   async run(task, { emit, session, checkpoint, signal }) {
     const c = this.config;
     const home = resolve(c.home ?? './data/harness');
@@ -52,7 +54,7 @@ export class HarnessResearcher {
       const init = await rpc('initialize', { cwd, provider: c.provider ?? 'deepseek-official', model: c.model ?? 'deepseek-v4-flash' });
       if (init?.serverInfo?.name !== 'deepseek-harness-sdk-runtime') throw new Error('连接的进程不是受支持的 Harness SDK runtime');
       await rpc('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text: executionPrompt(task) }] });
-      await rpc('session/wait', { sessionId }, c.timeoutMs ?? 600000);
+      await rpc('session/wait', { sessionId }, this.timeoutMs);
       if (!final) throw new Error('Harness 未返回报告；请检查运行时版本、搜索工具和模型配置');
       return parseReport(final);
     } finally {

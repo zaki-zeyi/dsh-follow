@@ -9,6 +9,8 @@ import { cloudPrompt, waitCloudDelivery, RESEARCH_TIMEOUT_MS } from './cloud-res
 import { ServiceError } from './service.mjs';
 import { prepareLarkAgent } from './lark-agent-files.mjs';
 
+const workspaceTitle = 'dsh-follow';
+
 // The host owns model credentials, tools, message history and Agent lifetime.
 export class NativeSessions {
   constructor(store, host, { workRoot, pollMs = 200, paused = false } = {}) {
@@ -24,12 +26,12 @@ export class NativeSessions {
       this.workspacePromise = (async () => {
         if (!this.host.workspaceRegistry?.create) throw new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话');
         const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
-        const workspace = await this.host.workspaceRegistry.create(path, 'dsh-industry-research');
+        const workspace = await this.host.workspaceRegistry.create(path, workspaceTitle);
         // create() reuses the canonical path without changing an existing title.
         // Rename the same host record so upgrades retain its ID and sessions.
-        if (workspace.title !== 'dsh-industry-research') {
+        if (workspace.title !== workspaceTitle) {
           if (!workspace.setTitle) throw new ServiceError(503, '宿主不支持工作区更名，请更新 DSH 后重试');
-          await workspace.setTitle('dsh-industry-research');
+          await workspace.setTitle(workspaceTitle);
         }
         this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title });
         return workspace;
@@ -204,7 +206,7 @@ export class NativeResearcher {
       onPromptAccepted?.();
       if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs });
       const start = Date.now(); let previous, invalid, report;
-      while (Date.now() - start < this.timeoutMs) {
+      while (Date.now() - start <= this.timeoutMs) {
         signal.throwIfAborted();
         if (existsSync(meta.reportPath)) {
           const text = readFileSync(meta.reportPath, 'utf8');

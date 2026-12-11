@@ -10,7 +10,7 @@ import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, materialSourceNames } from '../server/material-directory-names.mjs';
 import { BriefingReportCards, Briefings, briefingActionLabel } from './Briefings.jsx';
-import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
@@ -506,7 +506,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="research-modal-title">
       <header><span><Sparkles size={18}/> {scheduled ? '定时任务' : '新一轮调研'}</span><button disabled={editingDisabled} aria-label="关闭调研配置" onClick={onClose}><X size={20}/></button></header>
       <h2 id="research-modal-title">{scheduled ? briefingActionLabel(kind) : START_COMPANY_TRACKING}</h2>
-      <p>选择研究范围，已有资料将自动去重合并。单次调研超过 30 分钟未完成时标记失败，已完成文档保留。</p>
+      <p>选择研究范围，已有资料将自动去重合并。单次调研超过 {RESEARCH_TIMEOUT_MINUTES} 分钟未完成时标记失败，已完成文档保留。</p>
       {!scheduled && <p>在 DSH 提交本次调研时，尚未设置的公司日报和周报将自动启用（北京时间每天 10:00、每周五 10:00）。已有计划不变。</p>}
       <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs || !companyCatalog} className="industry-form-fields">
         {scheduled&&<>

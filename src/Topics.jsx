@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
 import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
+import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
@@ -545,7 +546,7 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
    <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="topic-modal-title">
      <header><span>主题追踪</span><button disabled={Boolean(busy)} aria-label="关闭主题配置" onClick={onClose}>×</button></header>
      <h2 id="topic-modal-title">{scheduled?'设置主题追踪日报':task?'生成主题总报':'启动主题追踪'}</h2>
-     <p>报告内容围绕调研方向与其他要求展开。超过 30 分钟未完成标记失败，保留已完成内容。</p>
+     <p>报告内容围绕调研方向与其他要求展开。超过 {RESEARCH_TIMEOUT_MINUTES} 分钟未完成标记失败，保留已完成内容。</p>
       {!scheduled&&!task&&<p>新主题默认开启每天 {DEFAULT_TOPIC_DAILY_TIME}（北京时间）的日报，已有主题的设置不变。</p>}
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">

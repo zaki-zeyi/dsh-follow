@@ -114,11 +114,29 @@ test('AC-IND-10 刷新与交付并发时保留新公司和新状态',async()=>{
  }finally{await f.close();}
 });
 
-test('AC-IND-11 旧10分钟超时但30分钟内有效交付可恢复；真正超时或用户中断不能恢复',async()=>{
- const f=await setup();try{const a=await f.service.createAuthorized(companyTaskInput(input));await until(()=>f.service.require(a.id).status==='ready');const t=f.service.require(a.id),meta=f.service.store.terminal(t.terminalId);
- const receipt={requestId:meta.deliveryRequestId,status:'published',folderToken:'rootFolder',libraryFolderToken:'libraryFolder',manifestUrl:url('ManifestDoc'),url:url('HoumoDoc'),companies:input.companies.map(name=>({...company(name),updatedAt:'2026-11-02T19:41:58+08:00'}))};
- t.status='failed';t.error='等待飞书报告交付超时';t.runs.at(-1).status='failed';meta.activity='waiting_input';meta.lastTurnReason='completed';meta.lastTurnCompletedAt=new Date(Date.parse(t.runs.at(-1).startedAt)+12*60000).toISOString();f.service.store.saveTerminal(meta);f.service.store.save(t);
- f.service.recordAgentDelivery(t.id,meta.id,receipt);assert.equal(f.service.require(t.id).status,'ready');assert.equal(f.service.require(t.id).error,null);
- for(const status of ['failed','interrupted']){const current=f.service.require(t.id);current.status=status;current.error='等待飞书报告交付超时';f.service.store.save(current);meta.lastTurnCompletedAt=new Date(Date.parse(current.runs.at(-1).startedAt)+31*60000).toISOString();f.service.store.saveTerminal(meta);f.service.recordAgentDelivery(t.id,meta.id,receipt);assert.equal(f.service.require(t.id).status,status);}
- }finally{await f.close();}
+test('AC-IND-11 旧版超时但 60 分钟内有有效交付可恢复；真正超时或用户中断不能恢复', async () => {
+ const f = await setup();
+ try {
+   const a = await f.service.createAuthorized(companyTaskInput(input));
+   await until(() => f.service.require(a.id).status === 'ready');
+   const meta = f.service.store.terminal(f.service.require(a.id).terminalId);
+   const receipt = { requestId: meta.deliveryRequestId, status: 'published', folderToken: 'rootFolder', libraryFolderToken: 'libraryFolder', manifestUrl: url('ManifestDoc'), url: url('HoumoDoc'), companies: input.companies.map(name => ({ ...company(name), updatedAt: '2026-11-02T19:41:58+08:00' })) };
+   for (const [status, error, elapsedMs, expected] of [
+     ['failed', '等待飞书报告交付超时', 12 * 60_000, 'ready'],
+     ['failed', '调研超过 30 分钟仍未完成飞书交付，任务失败', 45 * 60_000, 'ready'],
+     ['failed', '调研超过 60 分钟仍未完成飞书交付，任务失败', 60 * 60_000, 'ready'],
+     ['failed', '调研超过 60 分钟仍未完成飞书交付，任务失败', 60 * 60_000 + 1, 'failed'],
+     ['interrupted', '等待飞书报告交付超时', 45 * 60_000, 'interrupted'],
+   ]) {
+     const task = f.service.require(a.id), run = task.runs.at(-1);
+     Object.assign(task, { status, error });
+     run.status = status;
+     f.service.store.save(task);
+     Object.assign(meta, { activity: 'waiting_input', lastTurnReason: 'completed', lastTurnCompletedAt: new Date(Date.parse(run.startedAt) + elapsedMs).toISOString() });
+     f.service.store.saveTerminal(meta);
+     f.service.recordAgentDelivery(task.id, meta.id, receipt);
+     assert.equal(f.service.require(task.id).status, expected);
+     assert.equal(f.service.require(task.id).error, expected === 'ready' ? null : error);
+   }
+ } finally { await f.close(); }
 });

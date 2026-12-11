@@ -1,6 +1,6 @@
 {
   "name": "dsh-follow",
-  "version": "0.13.87",
+  "version": "0.13.89",
   "private": true,
   "repository": {
     "type": "git",
@@ -84,5 +84,5 @@
     "docs"
   ],
   "main": "./plugin/index.mjs",
-  "description": "信息追踪平台：公司全量信息、专题追踪、日报周报、友商分析与宿主原生会话"
+  "description": "【全网资讯追踪平台/调研工作台】：一句话设定主题，每日追踪全网动态。微信飞书自动推送，结构化聚合信息情报库（主题库、公司库）。"
 }

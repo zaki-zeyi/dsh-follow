@@ -49,6 +49,7 @@ test('正常在途保存时其他任务排队，完成确认后交接而不报�
 test('原生Retry可在失败后的新turn重新申请锁；旧turn、取消任务不能恢复写权限',async()=>{
  const f=fixture(),t=f.tasks.get('a'),a=f.input('a'),meta=f.metas.get(a.terminalId);
  await f.writes.acquire('a',a.requestId);
+ f.writes.now=()=>Date.parse('2026-11-17T00:02:00Z');
  t.nativeSession=true;t.status='failed';t.runs=[{status:'failed',terminalId:a.terminalId,sessionId:'session',failedTurnSequence:1,endedAt:'2026-11-17T00:00:00Z'}];
  Object.assign(meta,{agent:'dsh-native',taskId:'a',sessionId:'session',turnSequence:1,lastTurnStartedAt:'2026-11-16T23:00:00Z'});f.service.active.delete('a');f.writes.release('a');
  await assert.rejects(f.writes.acquire('a',a.requestId),/已失效/);
@@ -56,6 +57,24 @@ test('原生Retry可在失败后的新turn重新申请锁；旧turn、取消任�
  await f.writes.acquire('a',a.requestId);const op=f.writes.operation('a',{...a,action:'begin'});f.writes.operation('a',{...a,...op,action:'finish'});
  assert.ok([...f.settings.entries()].filter(([key])=>key.startsWith('cloud-write-pending:')).every(([,value])=>value===null),'原生重试的连续保存步骤之间不应被误判为旧会话待结束');
  t.status='interrupted';assert.throws(()=>f.writes.operation('a',{...a,action:'begin'}),/权限已失效/);
+});
+
+test('宿主原生重试在 60 分钟内可提交，超时后不能开启写入，已在途操作可收尾', async () => {
+ const f = guardedFixture(), task = f.tasks.get('a'), input = f.input('a'), meta = f.metas.get(input.terminalId);
+ const startedAt = Date.parse('2026-11-17T00:01:00Z');
+ let now = startedAt + 60 * 60_000;
+ f.writes.now = () => now;
+ f.service.active.delete('a');
+ Object.assign(task, { nativeSession: true, status: 'failed', runs: [{ status: 'failed', terminalId: input.terminalId,
+   sessionId: 'session', failedTurnSequence: 1, endedAt: '2026-11-17T00:00:00Z' }] });
+ Object.assign(meta, { agent: 'dsh-native', sessionId: 'session', turnSequence: 2, lastTurnStartedAt: new Date(startedAt).toISOString() });
+ const { leaseId } = await f.writes.acquire('a', input.requestId);
+ const operation = f.writes.operation('a', { ...input, action: 'begin', leaseId });
+ now++;
+ assert.equal(f.writes.writer(task), null);
+ await assert.rejects(f.writes.acquire('a', input.requestId), /轮次已失效/);
+ assert.throws(() => f.writes.operation('a', { ...input, action: 'begin', leaseId }), /权限已失效/);
+ assert.deepEqual(f.writes.operation('a', { ...input, ...operation, action: 'finish' }), { ok: true });
 });
 
 test('真实CLI子进程写入前校验权限、保留stdin，失败轮次不能执行；重试配置独立',async()=>{
@@ -135,6 +154,7 @@ test('正常的长写命令不算空闲，超过TTL后仍可继续同轮保存',
 
 test('同绑定原生Retry必须重新获取新turn的锁；旧lease不能开始写入',async()=>{
  const f=guardedFixture(),t=f.tasks.get('a'),a=f.input('a'),meta=f.metas.get(a.terminalId);
+ f.writes.now=()=>Date.parse('2026-11-17T00:02:00Z');
  Object.assign(meta,{agent:'dsh-native',taskId:'a',sessionId:'session',turnSequence:1,lastTurnStartedAt:'2026-11-16T23:00:00Z',writeGuard:{leasePath:'required'}});
  const old=await f.writes.acquire('a',a.requestId);
  Object.assign(t,{nativeSession:true,status:'failed',runs:[{status:'failed',terminalId:a.terminalId,sessionId:'session',failedTurnSequence:1,endedAt:'2026-11-17T00:00:00Z'}]});

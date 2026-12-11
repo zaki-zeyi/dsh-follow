@@ -30,15 +30,20 @@ async function failedBriefing() {
     async close() { await runtime.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
-test('日报失败后原生 DSH 重试完成，同步任务/执行记录/列表详情并发出 state，回执重复不重复完成', async () => {
+test('日报失败后原生 DSH 重试 45 分钟交付，同步任务与列表状态且不重复完成', async () => {
   const f = await failedBriefing();
   try {
     let notices = 0; f.service.notifications = { send: async () => { notices++; }, close: async () => {} };
     const events = []; f.service.bus.on(f.task.id, event => events.push(event));
     f.service.cloudWrites.locks.set('old-task-lock', { owner: f.task.id, waiters: [] });
     f.service.cloudWrites.locks.set('unrelated-lock', { owner: 'other-task', waiters: [] });
+    const beforeRetry = f.service.require(f.task.id);
+    beforeRetry.runs.at(-1).endedAt = new Date(Date.now() - 46 * 60_000).toISOString();
+    f.service.store.save(beforeRetry);
     f.host.emit(f.meta.sessionId, 'turn/start');
     const started = f.service.nativeSessions.get(f.meta.id);
+    started.lastTurnStartedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    f.service.store.saveTerminal(started);
     assert.equal(started.lastTurnCompletedAt, null);
     assert.equal(started.lastTurnReason, null);
     f.write(f.receipt); f.service.nativeSessions.observeDeliveries();
@@ -117,8 +122,8 @@ for (const boundary of ['no-new-turn', 'old-receipt', 'wrong-request', 'wrong-fo
       if (boundary === 'cancelled') { const task = f.service.require(f.task.id); task.status = 'interrupted'; f.service.store.save(task); }
       if (boundary === 'overdue') {
         const task = f.service.require(f.task.id), meta = f.service.nativeSessions.get(f.meta.id);
-        task.runs.at(-1).endedAt = new Date(Date.now() - 32 * 60000).toISOString(); f.service.store.save(task);
-        meta.lastTurnStartedAt = new Date(Date.now() - 31 * 60000).toISOString(); f.service.store.saveTerminal(meta);
+        task.runs.at(-1).endedAt = new Date(Date.now() - 62 * 60_000).toISOString(); f.service.store.save(task);
+        meta.lastTurnStartedAt = new Date(Date.now() - 61 * 60_000).toISOString(); f.service.store.saveTerminal(meta);
       }
       if (boundary === 'missing-run') { const task = f.service.require(f.task.id); task.runs = []; f.service.store.save(task); }
       if (boundary === 'run-terminal-mismatch') { const task = f.service.require(f.task.id); task.runs.at(-1).terminalId = 'old-binding'; f.service.store.save(task); }
