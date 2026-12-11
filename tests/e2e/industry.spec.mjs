@@ -43,7 +43,8 @@ test('完整公司调研流程：默认配置、自定义持久化、可编辑Pr
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
   const companyGroup=dialog.getByRole('group',{name:'调研公司'}),sourceGroup=dialog.getByRole('group',{name:'数据源'});
-  await expect(dialog.getByText('0 家公司 · 5 个维度 · 1 个信源')).toBeVisible();
+  await expect(dialog.getByText(/超过 60 分钟未完成时标记失败/)).toBeVisible();
+   await expect(dialog.getByText('0 家公司 · 5 个维度 · 1 个信源')).toBeVisible();
   await expect(companyGroup.getByRole('checkbox')).toHaveCount(17);
   await expect(companyGroup.locator(':checked')).toHaveCount(0);
   await expect(sourceGroup.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();

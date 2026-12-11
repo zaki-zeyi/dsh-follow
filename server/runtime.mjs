@@ -28,6 +28,7 @@ import { mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync
 import { createHash } from 'node:crypto';
 import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection-trace.mjs';
 import { fileURLToPath } from 'node:url';
+import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
 export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported } = {}) {
@@ -54,7 +55,11 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const aiSettings = new AISettings(dataDir);
     terminals = new TerminalManager(store, { aiSettings, dshCommand: env.DSH_COMMAND, command: env.CODEX_COMMAND, workRoot: env.CODEX_WORK_ROOT ?? resolve(dataDir, 'codex'), model: env.CODEX_MODEL });
     if (mode === 'native') { if (!host?.sessionController || !host?.permissionPresets) throw new Error('原生会话模式需要在宿主 DSH 插件中运行'); nativeSessions = new NativeSessions(store, host, { workRoot: resolve(dataDir, 'sessions'), paused: true }); }
-    const researcher = mode === 'native' ? new NativeResearcher(nativeSessions, { legacy: new CodexTerminalResearcher(terminals) }) : mode === 'codex' ? new CodexTerminalResearcher(terminals, { timeoutMs: Number(env.CODEX_TIMEOUT_MS ?? 600000) }) : mode === 'demo' ? new DemoResearcher() : new HarnessResearcher({ command: env.HARNESS_COMMAND, args: env.HARNESS_ARGS ? JSON.parse(env.HARNESS_ARGS) : undefined, home: env.HARNESS_HOME, provider: env.HARNESS_PROVIDER, model: env.HARNESS_MODEL, timeoutMs: Number(env.HARNESS_TIMEOUT_MS ?? 600000) });
+    const researcher = mode === 'native' ? new NativeResearcher(nativeSessions, { legacy: new CodexTerminalResearcher(terminals) })
+      : mode === 'codex' ? new CodexTerminalResearcher(terminals, { timeoutMs: Number(env.CODEX_TIMEOUT_MS ?? RESEARCH_TIMEOUT_MS) })
+      : mode === 'demo' ? new DemoResearcher()
+      : new HarnessResearcher({ command: env.HARNESS_COMMAND, args: env.HARNESS_ARGS ? JSON.parse(env.HARNESS_ARGS) : undefined,
+        home: env.HARNESS_HOME, provider: env.HARNESS_PROVIDER, model: env.HARNESS_MODEL, timeoutMs: Number(env.HARNESS_TIMEOUT_MS ?? RESEARCH_TIMEOUT_MS) });
     const publisher = mode === 'demo' ? new DemoPublisher(store) : new AgentPublisher(store, terminals);
     service = new ResearchService(store, researcher, publisher, { mode });
     service.cloudOnly = mode === 'native'; service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store });

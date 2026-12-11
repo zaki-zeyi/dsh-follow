@@ -8,7 +8,7 @@ import { analysisInputSchema, analysisLibrary, mergeAnalysisDelivery, missingAna
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { folderSettings, folderCacheKey } from './feishu-folder.mjs';
-import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from './product.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from './product.mjs';
 import { internalFolderKey, internalMaterialMetadataSchema, normalizeInternalDelivery } from './internal-materials.mjs';
 import { newId } from './store.mjs';
 import { promptFor, reportSchema } from './report.mjs';
@@ -388,13 +388,13 @@ export class ResearchService {
           mergeCompanyDelivery(this.store, t, delivery);
         }
       } catch { return; }
-      // A legacy 10-minute timeout may have rejected a valid receipt containing
-      // source timestamps. Recover only a completed, matching delivery within
-      // the new 30-minute limit, never a cancelled or genuinely overdue run.
+      // An older deadline may have rejected a valid receipt. Recover only a
+      // completed, matching delivery within the current limit, never a cancelled
+      // or genuinely overdue run. Keep recognizing previously persisted errors.
       const elapsed = Date.parse(meta.lastTurnCompletedAt) - Date.parse(run?.startedAt);
-      if (!nativeRetryCompleted && !t.analysis && t.status === 'failed' && /超时|超过 30 分钟/.test(t.error ?? '') && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed' && elapsed >= 0 && elapsed <= RESEARCH_TIMEOUT_MS && delivery.status === 'published' && delivery.folderToken && (!t.industry || t.industry.companies.every(name => delivery.companies?.some(c => c.name === name)))) {
+      if (!nativeRetryCompleted && !t.analysis && t.status === 'failed' && /超时|^调研超过 \d+(?:\.\d+)? 分钟/.test(t.error ?? '') && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed' && elapsed >= 0 && elapsed <= RESEARCH_TIMEOUT_MS && delivery.status === 'published' && delivery.folderToken && (!t.industry || t.industry.companies.every(name => delivery.companies?.some(c => c.name === name)))) {
         t.status = 'ready'; t.error = null; run.status = 'completed'; run.endedAt = meta.lastTurnCompletedAt;
-        this.event(id, 'system', '已核对原会话有效交付，完成时间未超过 30 分钟，恢复完成状态；未重新调研。');
+        this.event(id, 'system', `已核对原会话有效交付，完成时间未超过 ${RESEARCH_TIMEOUT_MINUTES} 分钟，恢复完成状态；未重新调研。`);
       }
       if (nativeRetryCompleted) {
         t.status = 'ready'; t.stage = 'done'; t.error = null; t.publication = agentPublication(delivery);

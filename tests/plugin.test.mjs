@@ -158,11 +158,17 @@ test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更�
   assert.equal(component({subject: {kind: 'item', id: 'dsh-industry-research'}}), null);
 });
 
-test('DSH 用本地化展示名，不更换插件包名和标识', async () => {
+test('DSH 用本地化展示名，中文介绍与包清单的回退文案一致', () => {
   const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-follow/' + name)), 'utf8'));
-  assert.equal(packageFile('package.json').name, 'dsh-follow');
-  assert.equal(packageFile('locale/zh.json').meta.title, '资讯追踪平台');
-  assert.equal(packageFile('locale/en.json').meta.title, 'News tracking platform');
+  const manifest = packageFile('package.json');
+  const zh = packageFile('locale/zh.json').meta;
+  const en = packageFile('locale/en.json').meta;
+  assert.equal(manifest.name, 'dsh-follow');
+  assert.equal(zh.title, '资讯追踪平台');
+  assert.equal(en.title, 'News tracking platform');
+  assert.equal(zh.description, manifest.description);
+  assert.match(zh.description, /微信飞书自动推送/);
+  assert.match(en.description, /automatic WeChat and Feishu notifications/);
 });
 
 test('无端口配置安装后自动启动，不依赖开发项目目录或固定端口', async t => {

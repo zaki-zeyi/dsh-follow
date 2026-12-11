@@ -1,10 +1,11 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseReport } from '../report.mjs';
+import { RESEARCH_TIMEOUT_MS } from '../product.mjs';
 
 export class CodexTerminalResearcher {
   transport = 'pty';
-  constructor(terminals, { timeoutMs = 600000 } = {}) { this.terminals = terminals; this.timeoutMs = timeoutMs; }
+  constructor(terminals, { timeoutMs = RESEARCH_TIMEOUT_MS } = {}) { this.terminals = terminals; this.timeoutMs = timeoutMs; }
   async run(task, { signal, terminal, checkpoint }) {
     const prior = task.terminalId ? this.terminals.get(task.terminalId) : null;
     if (prior && (task.runs?.length ?? 0) > 1) { this.terminals.stop(prior.id); prior.status = 'interrupted'; this.terminals.store.saveTerminal(prior); }
@@ -13,7 +14,7 @@ export class CodexTerminalResearcher {
     const stop = () => this.terminals.stop(meta.id); signal.addEventListener('abort', stop, { once: true });
     const start = Date.now(); let previous = '', invalid;
     try {
-      while (Date.now() - start < this.timeoutMs) {
+      while (Date.now() - start <= this.timeoutMs) {
         signal.throwIfAborted();
         if (existsSync(meta.reportPath)) {
           const text = readFileSync(meta.reportPath, 'utf8');
