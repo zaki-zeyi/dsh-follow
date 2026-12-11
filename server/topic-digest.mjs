@@ -5,22 +5,14 @@ import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDat
 export { digestFileDate } from './topic-digest-archive.mjs';
 import { ServiceError } from './service-error.mjs';
 import { reportCitationLabel } from './report-format.mjs';
-import { prdReportRequirements } from './prd-prompt-blocks.mjs';
+import { digestPromptForRequirements } from './topic-digest-prompt.mjs';
+export { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { z } from 'zod';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
 const retryLimit = 3;
-// Keep the editable default verbatim. The native delivery adapter appends execution rules.
-export const defaultDigestPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。
-${prdReportRequirements}
-「报告格式：
-【总摘要（一级标题）】：一两句话总结所有主题。
-【主题1: XXX（一级标题）】：一句话总结。
-XXX主题具体摘要内容
-【主题原文链接】
-」`;
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
   FOLDER_LIST_INCOMPLETE:'飞书目录未读取完整，请检查连接后重试。',
@@ -220,17 +212,29 @@ export class TopicDigest {
 
   date() { return topicScheduleDate(new Date(this.now())); }
 
-  savedPrompt(scope) { return this.store.setting('topic-digest-prompt:' + scope)?.prompt; }
-
-  prompt(scope) { return this.savedPrompt(scope) ?? defaultDigestPrompt; }
+  settings(scope) {
+    const saved = this.store.setting('topic-digest-prompt:' + scope);
+    if (saved?.prompt !== undefined) return { prompt:saved.prompt, requirements:null };
+    const requirements = saved?.requirements ?? '';
+    return { prompt:digestPromptForRequirements(requirements), requirements };
+  }
 
   async setPrompt(scope, prompt) {
+    await this.saveSettings(scope, {prompt});
+    return {prompt};
+  }
+
+  setRequirements(scope, requirements) {
+    return this.saveSettings(scope, {requirements});
+  }
+
+  async saveSettings(scope, settings) {
     const context = this.context();
     if (context.scope !== scope || !context.root.folderToken) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     await this.service.binding.requireBound(context.app);
     this.assertCurrent(scope);
-    this.store.saveSetting('topic-digest-prompt:' + scope, { prompt });
-    return { prompt };
+    this.store.saveSetting('topic-digest-prompt:' + scope, settings);
+    return this.settings(scope);
   }
 
   retryable(scope, date = this.date()) {
@@ -358,11 +362,11 @@ export class TopicDigest {
         task = this.service.retry(prior.id, 'research');
         this.save(scope, date, { modelRetries:0, modelRetryAt:undefined });
       } else {
-        const savedPrompt = this.savedPrompt(scope);
-        // Only newly started default tasks use the new layout. Old readable
-        // drafts keep their layout; user overrides still supply a free-form intro.
-        const layout = prompt == null && savedPrompt == null ? { readable:true, numberedHeadings:true } : {};
-        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? savedPrompt ?? defaultDigestPrompt }, undefined,
+        const settings = this.settings(scope);
+        // The structured layout applies to the PRD template with or without
+        // additional requirements. Legacy full overrides keep their layout.
+        const layout = prompt == null && settings.requirements !== null ? { readable:true, numberedHeadings:true } : {};
+        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? settings.prompt }, undefined,
           { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...layout } });
       }
       return { date, status:'queued', task };

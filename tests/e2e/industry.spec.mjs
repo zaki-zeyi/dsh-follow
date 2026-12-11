@@ -38,7 +38,7 @@ test('侧栏 Star 链接只打开 GitHub 仓库并保留工作台', async ({page
   await expect(page.getByRole('heading', {name:'全量信息',exact:true})).toBeVisible();
 });
 
-test('完整公司调研流程：默认配置、自定义持久化、可编辑Prompt、文档卡片、冲突和历史',async({page,request})=>{
+test('完整公司调研流程：默认配置、自定义持久化、Prompt 预览、文档卡片、冲突和历史',async({page,request})=>{
  await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息',exact:true})).toBeVisible();
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
@@ -55,7 +55,7 @@ test('完整公司调研流程：默认配置、自定义持久化、可编辑Pr
  await dialog.getByRole('textbox',{name:'自定义数据源'}).fill('公司官方网站');await dialog.getByRole('group',{name:'数据源'}).getByRole('button',{name:'＋ 添加'}).click();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeChecked();
  await dialog.getByRole('button',{name:'关闭调研配置'}).click();await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeVisible();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).not.toBeChecked();
  await companyGroup.getByRole('button',{name:'全选',exact:true}).click();
- await dialog.getByRole('textbox',{name:'其他要求',exact:true}).fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await dialog.getByLabel('任务 Prompt',{exact:false}).fill('请调研选择的全部公司，保留来源与日期，呈现更新摘要。');await dialog.getByRole('button',{name:'启动',exact:true}).click();
+ await dialog.getByRole('textbox',{name:'其他要求',exact:true}).fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toBeEditable();await dialog.getByRole('button',{name:'启动',exact:true}).click();
  await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
  await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.company-monogram svg[aria-hidden="true"]')).toHaveCount(17);
  await expect(page.getByText('1 处信息冲突，请在文档中核对来源')).toBeVisible();await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
@@ -199,12 +199,12 @@ test('FR04 其他资料链接可生成逐字稿、展示文档和原始资料并
  await page.goto('/');await page.getByRole('button',{name:'其他资料'}).click();await expect(page.getByRole('heading',{name:'其他资料',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'导入和解析其他资料'}).click();const dialog=page.getByRole('dialog');await expect(dialog.getByRole('heading',{name:'其他资料'})).toBeVisible();
  await expect(dialog.getByLabel('其他资料目录',{exact:false})).toHaveCount(0);await dialog.getByLabel('网络链接').check();await dialog.getByLabel('网络资料链接').fill('https://example.com/interview.mp4');await dialog.getByLabel('其他要求').fill('核对融资日期');
- await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/核对融资日期/);await dialog.getByRole('button',{name:'启动'}).click();
+ await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toBeEditable();await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/核对融资日期/);await dialog.getByRole('button',{name:'启动'}).click();
  await expect(page.getByRole('heading',{name:'其他资料解析 · interview.mp4'})).toBeVisible({timeout:10000});await page.getByRole('button',{name:'← 返回工作台'}).click();
  const sourceTitle='后摩智能项之初：硅基算力会改变我们的生活吗？',list=page.locator('.industry-company').filter({hasText:sourceTitle});await expect(list).toContainText('已完成',{timeout:10000});await expect(list.locator('h2')).toHaveAttribute('title',sourceTitle);await expect(list.locator('h2')).toHaveCSS('-webkit-line-clamp','2');await expect(list.locator('.material-actions .material-action')).toHaveCount(3);await expect(list.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',/InternalTranscript/);await expect(list.getByRole('link',{name:'原始资料'})).toHaveAttribute('href',/FixtureSource/);await expect(list).toContainText('飞书机器人已通知');
  await page.screenshot({path:'artifacts/fr04-internal-card.png',fullPage:true});
  await expect(list.getByRole('link',{name:'会议纪要',exact:true})).toHaveAttribute('href',/InternalMinutes/);
- const api=await(await request.get('/api/internal-materials')).json();const task=api.items.find(item=>item.internal.source==='https://example.com/interview.mp4');expect(task.internal.sourceLabel).toBe(sourceTitle);expect(task.publication.sourceTitle).toBe(sourceTitle);expect(task.publication.sourceMaterialUrl).toContain('FixtureSource');expect(task.notification.status).toBe('sent');expect(task.internal.directoryName).toBe('其他资料');
+ const api=await(await request.get('/api/internal-materials')).json();const task=api.items.find(item=>item.internal.source==='https://example.com/interview.mp4');expect(task.internal.sourceLabel).toBe(sourceTitle);expect(task.publication.sourceTitle).toBe(sourceTitle);expect(task.publication.sourceMaterialUrl).toContain('FixtureSource');expect(task.notification.status).toBe('sent');expect(task.internal.directoryName).toBe('其他资料');expect(task.prompt).toContain('核对融资日期');
  await page.getByRole('button',{name:'导入和解析其他资料'}).click();await expect(page.getByRole('dialog').getByLabel('其他资料目录',{exact:false})).toHaveCount(0);await page.keyboard.press('Escape');
 });
 
