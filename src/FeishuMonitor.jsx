@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Download, RefreshCw, X } from 'lucide-react';
 import './feishu-monitor.css';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
+import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs';
 
 const phases = { directory_resolution: '目录唯一性检查', notification_preflight: '通知发送前检查', binding_validation: '绑定结果校验', app_registration: '应用扫码登记', credential_storage: '本机凭据保存', qr_generation: '二维码生成', identity_check: '身份及服务验证', authorization_start: '发起个人授权', authorization_confirm: '确认个人授权', bot_message: '机器人消息', cli_request: '飞书 CLI 调用', application: '应用配置', local_key: '本机登录密钥', user_authorization: '个人授权', document_permissions: '文档及云盘权限', account: '账号一致性', bot_identity: '机器人身份' };
 const codes = {
@@ -20,12 +21,15 @@ const codes = {
   SCOPE_MISSING: ['文档权限缺失', '补充下方列出的文档和云盘权限。'], ACCOUNT_MISMATCH: ['账号不一致', '使用扫码选择应用时的同一账号完成个人授权。'],
   BOT_NOT_READY: ['机器人身份未就绪', '检查应用机器人能力及凭据；身份正常不等于消息发送权限或接收范围已验证。'],
   CLI_CHECK_FAILED: ['连接检查失败', '查看同一时间的 CLI 调用日志，定位底层异常。'],
+  FEISHU_VERIFY_DEFERRED: ['联网核验延后，已按本机有效凭据继续', '此结果不代表飞书服务已恢复；实际飞书操作仍需联网。'],
+  FEISHU_CHECK_TIMEOUT: ['飞书联网核验超时', '本次暂时无法确认飞书授权；检查网络后重试。'],
+  FEISHU_CHECK_NETWORK_ERROR: ['飞书联网核验暂不可用', '本次暂时无法确认飞书授权；检查网络后重试。'],
   UNKNOWN_ERROR: ['未分类异常', '结合阶段、时间和关联编号检查本机 CLI 或飞书服务。'],
 };
-const events = { 'feishu.connection.started': '开始', 'feishu.connection.finished': '结束', 'feishu.connection.failed': '失败', 'feishu.monitor.check': '检测', 'feishu.notification.failed': '消息发送失败', 'feishu.notification.sent': '消息已发送' };
+const events = { 'feishu.connection.started': '开始', 'feishu.connection.finished': '结束', 'feishu.connection.failed': '失败', 'feishu.monitor.check': '检测', 'feishu.verify.deferred': '核验延后', 'feishu.notification.failed': '消息发送失败', 'feishu.notification.sent': '消息已发送' };
 const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value));
 async function request(path, options) {
-  const r = await fetch('/api/feishu-monitor/' + path, { ...options, signal: AbortSignal.timeout(20000) }), value = await r.json();
+  const r = await fetch('/api/feishu-monitor/' + path, { ...options, signal: AbortSignal.timeout(path === 'check' ? feishuStatusRequestTimeout : 20000) }), value = await r.json();
   if (!r.ok) throw new Error(value.error ?? '连接监测服务请求失败');
   return value;
 }

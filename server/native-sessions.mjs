@@ -22,21 +22,26 @@ export class NativeSessions {
   }
   get(id) { const meta = this.store.terminal(id); if (!meta || meta.agent !== 'dsh-native') throw new ServiceError(404, '宿主会话绑定不存在'); return meta; }
   async workspace() {
-    if (!this.workspacePromise) {
-      this.workspacePromise = (async () => {
-        if (!this.host.workspaceRegistry?.create) throw new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话');
-        const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
-        const workspace = await this.host.workspaceRegistry.create(path, workspaceTitle);
-        // create() reuses the canonical path without changing an existing title.
-        // Rename the same host record so upgrades retain its ID and sessions.
-        if (workspace.title !== workspaceTitle) {
-          if (!workspace.setTitle) throw new ServiceError(503, '宿主不支持工作区更名，请更新 DSH 后重试');
-          await workspace.setTitle(workspaceTitle);
-        }
-        this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title });
-        return workspace;
-      })().catch(error => { this.workspacePromise = null; throw error; });
-    }
+    const registry = this.host.workspaceRegistry;
+    if (!registry?.get || !registry?.create) throw new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话');
+    if (this.workspacePromise) return this.workspacePromise;
+    // The host can remove or replace a registration while the plugin stays loaded.
+    const cached = this.cachedWorkspace;
+    if (cached && registry.get(cached.id) === cached) return cached;
+    this.cachedWorkspace = null;
+    this.workspacePromise = (async () => {
+      const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
+      const workspace = await registry.create(path, workspaceTitle);
+      // create() reuses the canonical path without changing an existing title.
+      // Rename the same host record so upgrades retain its ID and sessions.
+      if (workspace.title !== workspaceTitle) {
+        if (!workspace.setTitle) throw new ServiceError(503, '宿主不支持工作区更名，请更新 DSH 后重试');
+        await workspace.setTitle(workspaceTitle);
+      }
+      this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title });
+      this.cachedWorkspace = workspace;
+      return workspace;
+    })().finally(() => { this.workspacePromise = null; });
     return this.workspacePromise;
   }
   async bindSession(sessionId) {
@@ -48,20 +53,30 @@ export class NativeSessions {
   ownsBoundSession(sessionId) { return this.boundSessionIds.has(sessionId); }
   async createHostSession(onCreated) {
     const workspace = await this.workspace();
-    const created = await this.host.sessionController.create({ workspaceId: workspace.id, agentPreset: 'standard' });
+    const create = workspaceId => this.host.sessionController.create({ workspaceId, agentPreset: 'standard' });
+    let created;
+    try {
+      created = await create(workspace.id);
+    } catch (error) {
+      // Only this failure is guaranteed to occur before the host creates a session.
+      if (error?.code !== 'workspace/not-found' || error.details?.workspaceId !== workspace.id) throw error;
+      const replacement = await this.workspace();
+      if (replacement.id === workspace.id) throw error;
+      created = await create(replacement.id);
+    }
     onCreated?.(created.sessionId);
-    await this.bindSession(created.sessionId);
-    return { ...created, workspaceId: workspace.id };
+    const bound = await this.bindSession(created.sessionId);
+    return { ...created, workspaceId: bound.id };
   }
   async reconcileWorkspace() {
-    const workspace = await this.workspace();
+    await this.workspace();
     const sessions = new Set(this.store.terminalList().filter(v => v.agent === 'dsh-native').map(v => v.sessionId));
     for(const plan of Object.values(this.store.setting('topic-schedules')??{}))if(plan.sessionId)sessions.add(plan.sessionId);
     const schedule = this.store.setting('briefing-schedule'); if (schedule?.sessionId) sessions.add(schedule.sessionId);
     const failures = [];
     for (const sessionId of sessions) {
       try {
-        await this.bindSession(sessionId);
+        const workspace = await this.bindSession(sessionId);
         for (const meta of this.store.terminalList().filter(v => v.agent === 'dsh-native' && v.sessionId === sessionId)) {
           meta.workspaceId = workspace.id; delete meta.workspaceBindingError; this.store.saveTerminal(meta);
         }
@@ -72,6 +87,7 @@ export class NativeSessions {
         }
       }
     }
+    const workspace = await this.workspace();
     this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title, unboundSessionIds: failures });
     return workspace;
   }
