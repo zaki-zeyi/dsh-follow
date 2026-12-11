@@ -202,7 +202,7 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   assert.equal(schedules.failures().length,0);
 });
 
-test('PRD 9159 the editable digest default expands the referenced report and source lines verbatim', () => {
+test('PRD 9159 the digest default expands the referenced report and source lines verbatim', () => {
   assert.equal(defaultDigestPrompt, digestDefaultPrompt);
 });
 
@@ -222,8 +222,9 @@ for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default d
   assert.match(executionPrompt, /不得修改飞书文档、创建目录或自行发消息/);
   assert.throws(() => digest.validateSubmission({report:'只交一段总述。'}, task), {status:400});
   // Settings edited while the task is in flight apply only to the next task.
-  await digest.setPrompt(f.scope, '下次任务使用不同的汇总提示。');
-  assert.equal(digest.prompt(f.scope), '下次任务使用不同的汇总提示。');
+  const requirements = '下次任务强调共同趋势。';
+  const settings = await digest.setRequirements(f.scope, requirements);
+  assert.deepEqual(settings, {prompt:defaultDigestPrompt + '\n\n【其他要求】\n' + requirements, requirements});
   assert.equal(f.store.get(task.id).prompt, defaultDigestPrompt);
   const payload = digest.validateSubmission({report:'两份日报都有更新。各有不同。\n首份成本 < 10。\n次份没有成本更新。'}, task);
   f.store.save({ ...task, status:'running', queuedSave:{ payload } });
@@ -273,7 +274,7 @@ for (const configured of ['stored override', 'one-off override', 'older queued t
   const digest = nativeDigest(f);
   if (configured === 'stored override') {
     await digest.setPrompt(f.scope, defaultDigestPrompt);
-    assert.equal(f.worker().prompt(f.scope), defaultDigestPrompt);
+    assert.deepEqual(f.worker().settings(f.scope), {prompt:defaultDigestPrompt, requirements:null});
   }
   const { task } = configured === 'one-off override'
     ? await digest.generate(f.scope, defaultDigestPrompt, null)

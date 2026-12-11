@@ -227,6 +227,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     assert.equal((await settings('outdated-scope', prompt)).status,409);
     assert.deepEqual(await (await settings(scope, prompt)).json(), {prompt});
     assert.equal((await card()).digestPrompt,prompt);
+    assert.equal((await card()).digestRequirements,null);
     assert.equal(host.created,0);
     const topicId = '33333333-3333-4333-8333-333333333333';
     const input = { topicId, question:'验证日报来源', sources:['测试来源'] };
@@ -251,8 +252,9 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       host.emit(request.sessionId, 'turn/start');
       if (prompts.length < 4) host.emit(request.sessionId, 'turn/end', {kind:'error'});
       else {
-        assert.deepEqual(await runClient(meta, {report:summary}), {accepted:true});
-        assert.deepEqual(await runClient(meta, {report:summary}), {accepted:true});
+        const report = current.topicDigest.readable ? summary + '\n核对原日报的摘要。' : summary;
+        assert.deepEqual(await runClient(meta, {report}), {accepted:true});
+        assert.deepEqual(await runClient(meta, {report}), {accepted:true});
         host.emit(request.sessionId, 'turn/end', {kind:'completed'});
       }
       return {accepted:true};
@@ -260,7 +262,14 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     await digest.tick();
     const failed = await until(() => store.list().find(candidate => candidate.topicDigest && candidate.status === 'failed' && !service.active.has(candidate.id)));
     assert.ok(prompts[0].text.startsWith(prompt));
-    assert.deepEqual(await (await settings(scope, '供下次自动汇总使用的新默认提示词。')).json(), {prompt:'供下次自动汇总使用的新默认提示词。'});
+    const requirements = '供下次自动汇总使用的新默认提示词。';
+    const configuredPrompt = defaultDigestPrompt + '\n\n【其他要求】\n' + requirements;
+    const saveRequirements = (scope, value) => request('/digest/settings', 'PUT', {scope, requirements:value});
+    assert.equal((await saveRequirements('outdated-scope', requirements)).status,409);
+    assert.equal((await saveRequirements(scope, 'x'.repeat(2001))).status,400);
+    assert.deepEqual(await (await saveRequirements(scope, '  ')).json(), {requirements:'',prompt:defaultDigestPrompt});
+    assert.deepEqual(await (await saveRequirements(scope, requirements)).json(), {requirements,prompt:configuredPrompt});
+    assert.equal((await card()).digestRequirements,requirements);
     assert.equal(host.created, 1);
     await digest.tick(); // persist the first retry deadline
     now += 16_000;
@@ -434,7 +443,8 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       const launched = await createDigest();
       assert.equal(launched.status,202);
       ({task:created} = await launched.json());
-      assert.equal(created.prompt,'供下次自动汇总使用的新默认提示词。');
+      assert.equal(created.prompt,configuredPrompt);
+      assert.equal(created.topicDigest.numberedHeadings,true);
       const rejoin = await createDigest();
       assert.equal(rejoin.status,200);
       assert.equal((await rejoin.json()).task.id,created.id);
