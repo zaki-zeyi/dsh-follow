@@ -108,6 +108,14 @@ export class NativeSessions {
     });
     const sessionId = created?.sessionId ?? retained;
     const workspace = await this.bindSession(sessionId);
+    if (created) {
+      // Set the host title before the first prompt and keep the user's title on resume.
+      try {
+        await this.host.sessionController.rename?.({ sessionId, title: task.direction });
+      } catch (error) {
+        this.store.runtimeLog('native.session.rename.failed', { taskId: task.id, code: error?.code ?? 'SESSION_RENAME_FAILED' }, 'warn');
+      }
+    }
     const resolved = await this.host.sessionController.resolveAgent(sessionId);
     if (!resolved.agent) throw new ServiceError(503, '无法恢复宿主 DSH 会话，历史记录已保留');
     if (!prior || prior.agent !== 'dsh-native') this.host.permissionPresets.set(resolved.agent.session, 'danger-full-access');

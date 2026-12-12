@@ -44,6 +44,39 @@ function mutableWorkspaceHost() {
 test('回归：并行会话创建显式传workspaceId并真正归入唯一插件工作区',async()=>{
  const f=setup();try{const metas=await Promise.all([1,2,3].map(n=>f.sessions.create(task(n))));const groups=f.host.workspaceRegistry.list();assert.equal(groups.length,1);assert.equal(groups[0].title,'dsh-follow');assert.equal(groups[0].sessionIds.length,3);assert.ok(metas.every(v=>v.workspaceId===groups[0].id));assert.ok(f.host.calls.filter(v=>v.kind==='create').every(v=>v.workspaceId===groups[0].id&&v.cwd===undefined));}finally{await f.finish();}
 });
+test('新建 DSH 会话使用任务主题，重试沿用原会话和用户标题', async () => {
+ const f = setup();
+ try {
+  const first = { ...task(1), direction: '主题日报 · 端侧模型 · 2026-12-12' };
+  const second = { ...task(2), direction: '友商分析 · 光羽芯辰×后摩智能' };
+  const original = await f.sessions.create(first);
+  const another = await f.sessions.create(second);
+  await f.host.sessionController.rename({ sessionId: original.sessionId, title: '用户改过的标题' });
+  const retry = await f.sessions.create({ ...first, terminalId: original.id });
+  assert.equal(retry.sessionId, original.sessionId);
+  assert.deepEqual(f.host.calls.filter(call => call.kind === 'rename'), [
+   { kind: 'rename', sessionId: original.sessionId, title: first.direction },
+   { kind: 'rename', sessionId: another.sessionId, title: second.direction },
+   { kind: 'rename', sessionId: original.sessionId, title: '用户改过的标题' },
+  ]);
+  assert.equal(f.host.created, 2);
+ } finally { await f.finish(); }
+});
+
+test('DSH 改名失败时原生会话继续可用并记录错误', async () => {
+ const host = mockHost();
+ host.sessionController.rename = async () => {
+  throw Object.assign(new Error('rename unavailable'), { code: 'gateway/internal' });
+ };
+ const f = setup(host);
+ try {
+  const meta = await f.sessions.create(task(1));
+  assert.equal(f.store.terminal(meta.id).sessionId, meta.sessionId);
+  assert.equal(f.host.created, 1);
+  assert.equal(f.store.runtimeLogs().find(row => row.event === 'native.session.rename.failed')?.details.taskId, 'task-1');
+ } finally { await f.finish(); }
+});
+
 test('回归：插件重载恢复已有未分组会话和定时会话，不重复创建也不执行任务',async()=>{
  const f=setup();let reloaded;try{const first=await f.sessions.create(task(1)),w=f.host.workspaceRegistry.list()[0];const schedule=await f.host.sessionController.create({cwd:w.path});f.store.saveSetting('briefing-schedule',{sessionId:schedule.sessionId});w.sessionIds=[];const count=f.host.created;f.sessions.close();reloaded=new NativeSessions(f.store,f.host,{workRoot:f.workRoot});await reloaded.reconcileWorkspace();assert.equal(f.host.created,count);assert.equal(f.host.workspaceRegistry.list().length,1);assert.ok(w.sessionIds.includes(first.sessionId));assert.ok(w.sessionIds.includes(schedule.sessionId));assert.equal(f.host.calls.filter(v=>v.kind==='prompt').length,0);assert.equal(f.store.terminal(first.id).workspaceId,w.id);const next=await reloaded.create({...task(1),terminalId:first.id});assert.equal(next.sessionId,first.sessionId);assert.equal(f.host.created,count);}finally{reloaded?.close();await f.finish();}
 });
