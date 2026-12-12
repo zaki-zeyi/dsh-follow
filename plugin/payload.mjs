@@ -37,8 +37,11 @@ export function apply(ctx, config = {}) {
     throw error;
   });
   function registerAuthenticatedRoute(path, handler) {
-    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler(req, res) {
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, auth: 'required', handler(req, res, peer) {
       res.setHeader('Cache-Control', 'no-store');
+      // Newer DSH web servers authenticate the request before calling the handler.
+      if (peer) return handler(req, res);
+      // Older DSH web servers leave authentication to the route.
       const admission = ctx.connection.admit(req);
       if ('rejection' in admission) {
         res.statusCode = admission.rejection;

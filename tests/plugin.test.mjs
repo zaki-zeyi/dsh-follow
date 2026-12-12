@@ -42,6 +42,39 @@ test('插件卸载注销路由并关闭自身服务，初始化期间卸载也�
     const next = await connectRuntime({ dataDir, port: 0, mode: 'demo' }); await next.close();
   }
 });
+test('插件路由接受新版宿主已验证的会话，并在旧版宿主上要求鉴权', async t => {
+  const routes = new Map();
+  const cleanups = [];
+  let fallbackCalls = 0;
+  let legacyAdmission = { rejection: 401 };
+  const ctx = {
+    effect(fn) { cleanups.push(fn()); },
+    webServer: { register(route) { routes.set(route.path, route); } },
+    connection: { admit() { fallbackCalls++; return legacyAdmission; } },
+  };
+  const dataDir = temp(t);
+  try {
+    await apply(ctx, { dataDir, mode: 'demo' });
+    const route = routes.get('/industry-research/status');
+    assert.equal(routes.size, 3);
+    for (const entry of routes.values()) assert.equal(entry.auth, 'required');
+    function request(peer) {
+      const res = { statusCode: 200, setHeader() {}, end(body) { this.body = body; } };
+      route.handler({}, res, peer);
+      return res;
+    }
+    assert.equal(JSON.parse(request({}).body).state, 'ready');
+    assert.equal(fallbackCalls, 0);
+    const rejected = request();
+    assert.equal(rejected.statusCode, 401);
+    assert.equal(rejected.body, undefined);
+    legacyAdmission = { peer: {} };
+    assert.equal(JSON.parse(request().body).state, 'ready');
+    assert.equal(fallbackCalls, 2);
+  } finally {
+    for (const cleanup of cleanups.reverse()) await cleanup?.();
+  }
+});
 test('DSH 直接启动已安装版本，忽略旧更新槽位并保留数据库与日志', async t => {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   for (const selection of ['active', 'pending']) await t.test(selection, async t => {
