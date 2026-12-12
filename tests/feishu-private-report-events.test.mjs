@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { FeishuPrivateReportEvents } from '../server/feishu-private-report-events.mjs';
+
+const eventKey = 'im.message.receive_v1';
+const marker = `[event] ready event_key=${eventKey}`;
+const pinned = { mode: 'custom', appId: 'cli_report1', profile: 'report-bot', ownerOpenId: 'ou_ownerA' };
+const intervalMs = 25;
+const event = content => ({ type: eventKey, content });
+const ndjson = content => `${JSON.stringify(event(content))}\n`;
+
+class FakeChild extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  signals = [];
+  exited = false;
+
+  constructor(exitOnEof = true) {
+    super();
+    if (exitOnEof) this.stdin.on('finish', () => this.exit());
+  }
+
+  ready() { this.stderr.write(`${marker}\n`); }
+  send(text) { this.stdout.write(ndjson(text)); }
+  kill(signal) { this.signals.push(signal); return true; }
+  exit() {
+    if (this.exited) return;
+    this.exited = true;
+    this.emit('exit', 0, null);
+    this.emit('close', 0, null);
+  }
+}
+
+function setup(t, { appId = pinned.appId, exitOnEof = true, spawnChild, onEvent } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [], launches = [], selections = [], received = [];
+  const state = { selected: { ...pinned } };
+  const binding = {
+    command: '/fake/lark-cli.mjs',
+    applicationSnapshot() {
+      if (state.selected instanceof Error) throw state.selected;
+      return state.selected;
+    },
+    selectedArgs(args, app) {
+      selections.push({ args, app });
+      return ['--profile', app.profile, ...args];
+    },
+  };
+  const listener = new FeishuPrivateReportEvents(binding, appId, onEvent ?? ((event, app) => received.push({ event, app })), {
+    intervalMs,
+    spawnChild: (...args) => {
+      launches.push(args);
+      const child = spawnChild ? spawnChild() : new FakeChild(exitOnEof);
+      children.push(child);
+      return child;
+    },
+  });
+  t.after(async () => {
+    for (const child of children) child.exit();
+    await listener.close();
+  });
+  return { listener, children, launches, selections, received, state, tick: (ms = intervalMs) => t.mock.timers.tick(ms) };
+}
+
+test('does not start without a valid explicit app pin', t => {
+  const { listener, launches, tick } = setup(t, { appId: '' });
+  listener.start();
+  tick(100);
+  assert.deepEqual(launches, []);
+});
+
+test('validates selected custom binding, pins the launch snapshot, and uses a piped no-shell launch', t => {
+  const { listener, launches, selections, state, tick } = setup(t);
+  state.selected = { ...pinned, mode: 'default' };
+  listener.start();
+  assert.equal(launches.length, 0);
+  for (const invalid of [
+    { appId: 'cli_report2' }, { appId: `${pinned.appId}\n` }, { profile: undefined }, { profile: '-- another' },
+    { profile: { toString: () => pinned.profile } }, { ownerOpenId: undefined }, { ownerOpenId: 'not-an-open-id' },
+  ]) {
+    state.selected = { ...pinned, ...invalid };
+    tick();
+    assert.equal(launches.length, 0);
+  }
+  state.selected = { ...pinned, unnecessarySecret: 'not passed to callback' };
+  tick();
+  listener.start();
+  const args = ['event', 'consume', eventKey, '--as', 'bot'];
+  assert.deepEqual(selections, [{ args, app: pinned }]);
+  assert(Object.isFrozen(selections[0].app));
+  assert.equal(launches.length, 1);
+  const [[command, argv, { env, ...options }]] = launches;
+  assert.equal(command, process.execPath);
+  assert.deepEqual(argv, ['/fake/lark-cli.mjs', '--profile', pinned.profile, ...args]);
+  assert.deepEqual(options, { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  assert.equal(env.LARKSUITE_CLI_NO_UPDATE_NOTIFIER, '1');
+  assert.equal(env.LARKSUITE_CLI_NO_SKILLS_NOTIFIER, '1');
+});
+
+test('requires the exact stderr ready line, bounds bytes on both pipes, and recovers at the next newline', t => {
+  const { listener, children, received } = setup(t);
+  listener.start();
+  const [child] = children;
+  child.stdout.write(`${marker}\n`); // The stdout marker is untrusted data.
+  child.stderr.write(`${marker} not-exact\n[event] ready event_key=im.message.other_v1\n`);
+  child.stderr.write(' '.repeat(100000));
+  child.ready(); // A ready-line suffix on an oversized diagnostic is not readiness.
+  child.send('too early');
+  const crossing = ndjson('started before ready');
+  child.stdout.write(crossing.slice(0, 20));
+  assert.deepEqual(received, []);
+
+  child.stderr.write(marker.slice(0, 12));
+  child.stderr.write(`${marker.slice(12)}\r\n`);
+  child.stdout.write(crossing.slice(20));
+  child.stdout.write(' '.repeat(100_000));
+  child.stdout.write(`${ndjson('oversized valid JSON')}not json\nnull\n[]\n42\n{}\n{"type":"other"}\n`);
+  child.stdout.write(Buffer.concat([Buffer.from(`{"type":"${eventKey}","content":"`), Buffer.from([0xff]), Buffer.from('"}\n')]));
+  assert.deepEqual(received, []);
+
+  const content = '查日报';
+  const bytes = Buffer.from(ndjson(content).replace('\n', '\r\n'));
+  const split = bytes.indexOf(Buffer.from(content)) + 1;
+  child.stdout.write(bytes.subarray(0, split));
+  assert.deepEqual(received, []);
+  child.stdout.write(bytes.subarray(split));
+  assert.deepEqual(received, [{ event: event(content), app: pinned }]);
+});
+
+test('fences each event against the current binding and waits for the old child to exit before replacing it', t => {
+  const { listener, children, received, state, tick } = setup(t, { exitOnEof: false });
+  listener.start();
+  const [old] = children;
+  old.ready();
+  old.send('old binding while current');
+  // Mutate the same object between timer ticks; the child must have its own copy.
+  state.selected.ownerOpenId = 'ou_ownerB';
+  old.send('old binding after change');
+  assert(old.stdin.writableEnded);
+  tick();
+  assert.equal(children.length, 1);
+  old.send('while waiting to exit');
+  old.exit();
+  old.send('after exit');
+  tick(intervalMs - 1);
+  assert.equal(children.length, 1);
+  tick(1);
+  const replacement = children[1];
+  replacement.send('replacement before ready');
+  replacement.ready();
+  old.send('stale after replacement is ready');
+  replacement.send('replacement while current');
+  assert.deepEqual(received, [
+    { event: event('old binding while current'), app: pinned },
+    { event: event('replacement while current'), app: state.selected },
+  ]);
+});
+
+test('a profile-only change also fences subsequent lines of the same stdout chunk', t => {
+  const seen = [];
+  const { listener, children, state } = setup(t, { onEvent(event) {
+    seen.push(event.content);
+    state.selected.profile = 'new-report-profile';
+  } });
+  listener.start();
+  const [child] = children;
+  child.ready();
+  child.stdout.write(ndjson('current profile') + ndjson('old profile'));
+  assert.deepEqual(seen, ['current profile']);
+  assert(child.stdin.writableEnded);
+});
+
+test('periodic checks retire an idle mismatched app and fail closed when selection cannot be read', t => {
+  const { listener, children, received, state, tick } = setup(t);
+  listener.start();
+  children[0].ready();
+  state.selected = { ...pinned, appId: 'cli_other1' };
+  tick();
+  assert(children[0].stdin.writableEnded);
+  children[0].exit();
+  tick(100);
+  assert.equal(children.length, 1);
+  state.selected = { ...pinned };
+  tick();
+  children[1].ready();
+  state.selected = new Error('snapshot unavailable');
+  children[1].send('fail closed');
+  assert(children[1].stdin.writableEnded);
+  assert.deepEqual(received, []);
+});
+
+test('backs off after launch throws, asynchronous spawn errors, and process exit', t => {
+  let calls = 0;
+  const { listener, children, launches, tick } = setup(t, { spawnChild() {
+    if (++calls === 1) throw new Error('launch failure');
+    return new FakeChild();
+  } });
+  listener.start();
+  assert.equal(launches.length, 1);
+  tick(intervalMs - 1);
+  assert.equal(launches.length, 1);
+  tick(1);
+  children[0].emit('error', new Error('async launch failure'));
+  tick(intervalMs - 1);
+  assert.equal(launches.length, 2);
+  tick(1);
+  children[1].exit();
+  tick(intervalMs - 1);
+  assert.equal(launches.length, 3);
+  tick(1);
+  assert.equal(launches.length, 4);
+});
+
+test('close requests stdin EOF, falls back to SIGTERM exactly once, and awaits exit', async t => {
+  const { listener, children, received, tick } = setup(t, { exitOnEof: false });
+  listener.start();
+  const [child] = children;
+  child.ready();
+  let closed = false;
+  const closing = listener.close().then(() => { closed = true; });
+  const alsoClosing = listener.close();
+  assert(child.stdin.writableEnded);
+  assert.deepEqual(child.signals, []);
+  child.send('during close');
+  tick(1000);
+  assert.deepEqual(child.signals, ['SIGTERM']);
+  await Promise.resolve();
+  assert.equal(closed, false);
+  child.exit();
+  await Promise.all([closing, alsoClosing]);
+  listener.start();
+  tick(2000);
+  assert.deepEqual(child.signals, ['SIGTERM']);
+  assert.equal(children.length, 1);
+  assert.deepEqual(received, []);
+});
+
+test('graceful EOF needs no signal, and callback errors do not escape the stream', async t => {
+  const seen = [];
+  const { listener, children, tick } = setup(t, { onEvent(event) {
+    seen.push(event.content);
+    if (event.content === 'sync') throw new Error('sync callback failure');
+    if (event.content === 'async') return Promise.reject(new Error('async callback failure'));
+  } });
+  listener.start();
+  const [child] = children;
+  child.ready();
+  child.stdout.write(ndjson('sync') + ndjson('async') + ndjson('next'));
+  assert.deepEqual(seen, ['sync', 'async', 'next']);
+  await listener.close();
+  tick(1000);
+  assert.deepEqual(child.signals, []);
+  assert.equal(children.length, 1);
+});

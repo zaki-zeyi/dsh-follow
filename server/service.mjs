@@ -13,6 +13,8 @@ import { internalFolderKey, internalMaterialMetadataSchema, normalizeInternalDel
 import { newId } from './store.mjs';
 import { promptFor, reportSchema } from './report.mjs';
 import { agentDeliverySchema, agentPublication } from './agent-delivery.mjs';
+import { hasReportNotification, isStandaloneReport } from './briefing-notifications.mjs';
+import { assertPrivateBriefingScope, verifyPrivateBriefingScope } from './feishu-private-reports.mjs';
 import { ServiceError } from './service-error.mjs';
 
 export const createSchema = z.object({ direction: z.string().trim().min(2, '调研方向至少填写两个字').max(200), sources: z.string().trim().min(1).max(2000).default('web'), prompt: z.string().trim().min(10).max(14000).optional(), topic: topicMetadata.optional(), industry: industryInputSchema.optional(), analysis: analysisInputSchema.optional(), briefing: briefingInput.extend({ window: z.object({start:z.string(),end:z.string(),display:z.string()}) }).optional(), internal: internalMaterialMetadataSchema.optional() }).refine(value => [value.topic,value.industry,value.analysis,value.briefing,value.internal].filter(Boolean).length <= 1, '任务不能同时包含公司调研和友商分析配置');
@@ -73,8 +75,17 @@ export class ResearchService {
     if (!task.feishuRoot.folderUrl) this.store.saveSetting(folderCacheKey(task.feishuRoot), { folderToken: delivery.folderToken });
   }
   async createAuthorized(input, key, metadata = {}) {
+    const reportApp = this.cloudOnly && isStandaloneReport(input) ? this.binding.applicationSnapshot?.() : undefined;
     const bound = this.cloudOnly ? await this.binding.requireBound() : null;
     if (this.cloudOnly && !(key && this.store.request(key))) await this.discoverDefaultFeishuRoot();
+    if (reportApp && bound?.openId) {
+      const selected = this.binding.applicationSnapshot?.();
+      if ((reportApp.appId && bound.appId && reportApp.appId !== bound.appId) || (reportApp.ownerOpenId && reportApp.ownerOpenId !== bound.openId)
+        || ['mode', 'appId', 'profile', 'ownerOpenId'].some(field => reportApp[field] !== selected?.[field])) {
+        throw new ServiceError(409, '飞书账号或应用已变化，请重新启动');
+      }
+      metadata = { ...metadata, reportNotificationOwner: bound };
+    }
     if (metadata.topicDigest && (this.topicDigest?.context().scope !== metadata.topicDigest.scope ||
       !bound?.openId || bound.openId !== metadata.digestOwner.openId || bound.appId !== metadata.digestOwner.appId)) {
       throw new ServiceError(409, '飞书账号或存储位置已变化，请重新打开汇总');
@@ -120,8 +131,9 @@ export class ResearchService {
       if (missing.length) throw new ServiceError(409, `以下公司尚无全量信息报告：${missing.join('、')}，请先更新全量信息`);
     }
     const task = { id, topic: data.topic, industry: data.industry, analysis: data.analysis, analysisSources: sourceLibrary, analysisIndex: data.analysis ? analysisLibrary(this.store, root, application) : undefined, briefing: data.briefing, internal: data.internal, ...(metadata.topicDigest ? { topicDigest: metadata.topicDigest } : {}), ...(metadata.scheduled ? { scheduled: metadata.scheduled } : {}), feishuApp: application, cloudOnly: Boolean(this.cloudOnly), feishuRoot: root, autoUpload: this.researcher.transport === 'dsh-native' && this.publisher.kind === 'agent', ai: this.researcher.transport === 'dsh-native' ? { agent: 'dsh-native', configuration: 'host' } : this.aiSettings?.snapshot() ?? { agent: 'codex' }, direction: data.direction, sources: data.sources, prompt: data.prompt ?? promptFor(data.direction, data.sources, root.rootName, root.folderUrl), mode: this.mode, terminalMode: this.researcher.transport === 'pty', nativeSession: this.researcher.transport === 'dsh-native', status: 'queued', stage: 'queued', createdAt: now, updatedAt: now, runs: [], reports: [], report: null, draft: '', error: null, publication: { ...(this.publisher.kind === 'agent' ? { owner: 'agent' } : {}), target: this.publisher.kind === 'agent' ? 'feishu' : this.publisher.kind ?? (this.mode === 'demo' ? 'demo' : 'feishu'), status: 'pending', documentId: null, url: null, writtenBlocks: 0 } };
-    if (task.topicDigest) {
-      const { openId, appId } = metadata.digestOwner;
+    const noticeOwner = task.topicDigest ? metadata.digestOwner : metadata.reportNotificationOwner;
+    if (noticeOwner) {
+      const { openId, appId } = noticeOwner;
       task.notificationRecipient = openId;
       task.notificationApp = { ...application, ...(appId ? { appId } : {}) };
     }
@@ -150,6 +162,7 @@ export class ResearchService {
     const t = this.require(id);
     try {
       if (stage === 'research') {
+        if (t.privateBriefingRetry) assertPrivateBriefingScope(this, t);
         const dispatchingRetry = t.nativeSession && Boolean(t.runs.length || t.nativeSessionId) &&
           Boolean(t.topicDigest || t.topic?.window || t.briefing?.kind === 'daily');
         t.status = 'running'; t.stage = dispatchingRetry ? 'dispatch' : 'research'; t.error = null;
@@ -179,7 +192,7 @@ export class ResearchService {
             this.topicDigest.assertSources(t);
             this.topicDigest.assertNativeIdle(priorTerminalId);
             this.topicDigest.assertNativeIdle(t.terminalId);
-          } : undefined,
+          } : t.privateBriefingRetry ? () => verifyPrivateBriefingScope(this, t) : undefined,
           onPromptAccepted: dispatchingRetry ? () => {
             const latest = this.require(id);
             if (latest.stage !== 'dispatch' || latest.status !== 'running' || latest.runs.at(-1)?.id !== run.id) return;
@@ -212,10 +225,10 @@ export class ResearchService {
             if (t.internal && !delivery.reportFolderToken) throw new Error('内部资料交付缺少【内部解析资料】目录');
           }
           t.publication = agentPublication(delivery); t.status = 'ready'; t.stage = 'done';
+          this.markReportNotificationPending(t);
           run.status = 'completed'; run.endedAt = new Date().toISOString(); this.save(t);
           this.cloudWrites.release(id);
-          if(t.briefing || t.topic?.window) await this.notifications?.send(id);
-          if(t.internal) await this.internalNotifications?.send(id);
+          await this.notifyReportCompletion(t);
           this.event(id, 'system', t.internal ? '内部资料解析文档已保存到飞书；原始资料链接与解析结果可在历史记录或 AI 会话中查看。' : '报告已保存到飞书，可从首页报告卡片打开；原生会话可继续对话。'); return;
         }
         t.stage = 'report'; this.save(t);
@@ -242,8 +255,9 @@ export class ResearchService {
       this.save(t); this.event(id, 'error', message);
     }
   }
-  retry(id, stage) {
+  retry(id, stage, { privateBriefing = false } = {}) {
     const t = this.require(id);
+    if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.topicDigest) {
       if (stage !== 'publish' && !t.queuedSave) this.topicDigest.prepareResearchRetry(t);
       else this.topicDigest.assertTask(t);
@@ -269,6 +283,8 @@ export class ResearchService {
       }
       const latest = this.aiSettings?.snapshot();
       if (latest && latest.agent === (t.ai?.agent ?? 'codex')) t.ai = latest;
+      if (privateBriefing) t.privateBriefingRetry = true;
+      else delete t.privateBriefingRetry;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
     this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '恢复原会话核对飞书交付，保留任务记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
@@ -297,6 +313,16 @@ export class ResearchService {
     }
     return this.require(id);
   }
+  markReportNotificationPending(t) {
+    if (isStandaloneReport(t) && t.publication.status === 'published' && t.publication.url && !t.notification) {
+      t.notification = { status: 'pending' };
+    }
+  }
+  async notifyReportCompletion(t) {
+    // Delivery is already committed. A failure to notify must not change report status.
+    if (hasReportNotification(t)) await this.notifications?.send(t.id).catch(() => {});
+    if (t.internal) await this.internalNotifications?.send(t.id).catch(() => {});
+  }
   completeQueuedSave(t, delivery) {
     this.rememberCloudFolder(t, delivery);
     rememberTopic(this, t, delivery);
@@ -306,6 +332,7 @@ export class ResearchService {
     t.publication = { ...agentPublication(delivery), owner: 'platform' };
     t.status = 'ready';
     t.stage = 'done';
+    this.markReportNotificationPending(t);
     const run = t.runs.at(-1);
     if (run) { run.status = 'completed'; run.endedAt = new Date().toISOString(); }
     this.save(t);
@@ -398,13 +425,13 @@ export class ResearchService {
       }
       if (nativeRetryCompleted) {
         t.status = 'ready'; t.stage = 'done'; t.error = null; t.publication = agentPublication(delivery);
+        this.markReportNotificationPending(t);
         t.runs.push({ id: newId(), startedAt: meta.lastTurnStartedAt, endedAt: meta.lastTurnCompletedAt, sessionId: meta.sessionId, terminalId,
           ...(t.feishuApp ? { feishuApp: t.feishuApp } : {}), status: 'completed' });
         this.save(t); this.event(id, 'agent-delivery', t.publication);
         this.event(id, 'system', '已核对原生会话重试后的有效交付，任务状态已同步完成；未重新调研。');
         this.cloudWrites.release(id);
-        if (t.briefing || t.topic?.window) void this.notifications?.send(id).catch(() => {});
-        if (t.internal) void this.internalNotifications?.send(id).catch(() => {});
+        void this.notifyReportCompletion(t);
         return;
       }
       if ((t.briefing || t.internal || t.topic?.window) && delivery.status === 'published') t.publication = agentPublication(delivery);
@@ -436,7 +463,11 @@ export class ResearchService {
     for (const t of this.store.list()) {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
-      if((t.briefing||t.internal||t.topic?.window)&&t.notification?.status==='sending'){t.notification={...t.notification,status:'failed',error:'服务重启，通知结果待核对；报告已保留，可重试通知。'};this.store.save(t);}
+      const recoverStandaloneNotice = isStandaloneReport(t) && ['pending', 'sending'].includes(t.notification?.status);
+      if (!recoverStandaloneNotice && (hasReportNotification(t) || t.internal) && t.notification?.status === 'sending') {
+        t.notification = { ...t.notification, status: 'failed', error: '服务重启，通知结果待核对；报告已保留，可重试通知。' };
+        this.store.save(t);
+      }
       if (t.status === 'running' && this.queuedSaves?.recover(t)) continue;
       if (t.status === 'queued') this.enqueue(t.id, 'research');
       else if (t.status === 'running' && t.topicDigest) {
@@ -449,7 +480,8 @@ export class ResearchService {
       else if (t.report && t.publication.owner === 'agent' && t.publication.requestId && t.publication.status === 'publishing') { t.publication.status = 'failed'; t.publication.error = '服务重启导致上传中断，报告已保留，请点击重试上传，由 Agent 先核对已有文档。'; this.save(t); }
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');
-      if (t.scheduled && (t.briefing || t.topic?.window) && t.status === 'ready' && t.publication?.status === 'published' && t.notification?.status !== 'sent') notificationsToRetry.push(t.id);
+      if (t.status === 'ready' && t.publication?.status === 'published' && t.notification?.status !== 'sent'
+        && (recoverStandaloneNotice || t.scheduled && (t.briefing || t.topic?.window))) notificationsToRetry.push(t.id);
     }
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
