@@ -35,16 +35,18 @@
 
 
 
-## 最新版本 · v0.13.95
+## 最新版本 · v0.13.96
 
-- 正式版本发布同版本 npm 包，通过 DSH 插件详情页更新。Git 索引停止同步。
+- DSH 新建 AI 会话以本次任务主题命名，反馈区新增客服微信二维码。
 
-[完整发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.96.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
-<img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
+| QQ 群 | 客服微信 |
+| --- | --- |
+| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
 
-扫码加入QQ群聊，反馈问题，交流建议和使用心得。
+加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
 
 
 ## 项目 PRD 链接
