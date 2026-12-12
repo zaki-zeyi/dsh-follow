@@ -9,10 +9,11 @@
 
 ## 安装和更新
 
-- **Git 安装**：在 DSH「插件 → 发现」中安装「资讯追踪平台」。需要固定版本时，使用 [GitHub Release](https://github.com/zaki-zeyi/dsh-follow/releases) 更新清单中的 Git 提交。
-- **本地安装**：从 GitHub Release 下载 ZIP，解压后在插件安装弹窗填写目录。旧 npm 或旧包名用户可按指引迁移并保留数据。 [安装说明](docs/plugin-install.md) · [迁移指引](docs/official-git-update.md#从旧安装迁移)
-- **更新**：在 DSH「插件 → 已安装 → 资讯追踪平台」查看并确认官方 Git 更新。
+**安装方法：**
+- **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
+- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。 Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
 
+ **更新方法：**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；
 ## 功能列表
 - **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，启动前可预览。**
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
@@ -34,16 +35,18 @@
 
 
 
-## 最新版本 · v0.13.97
+## 最新版本 · v0.13.98
 
-- 主题总报和友商分析完成后发送飞书通知；私聊试用为指定测试应用提供接收消息的授权入口，默认关闭。
+- 主题总报和友商分析完成后发送飞书通知；指定测试应用可试用私聊查日报和重试原任务，默认关闭。
 
-[完整发布说明](docs/release-0.13.97.md) · [v0.13.96 发布说明](docs/release-0.13.96.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
-<img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
+| QQ 群 | 客服微信 |
+| --- | --- |
+| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
 
-扫码加入QQ群聊，反馈问题，交流建议和使用心得。
+加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
 
 
 ## 项目 PRD 链接
@@ -55,6 +58,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.96](docs/release-0.13.96.md) DSH 新建 AI 会话以本次任务主题命名，反馈区新增客服微信二维码。
 - [0.13.87](docs/release-0.13.87.md)：两处侧栏使用新版放大镜鲸尾 Logo：DSH 入口仍为黑白，工作台顶部仍为蓝色。
 - [0.13.86](docs/release-0.13.86.md)：内置默认提示词直接展示 PRD 中被引用的原文。主题追踪未填写调研方向时不留空括号。
 - [0.13.85](docs/release-0.13.85.md)：公司追踪、公司日报与周报、友商分析、其他资料、主题追踪和主题日报的默认提示词采用 PRD 原文，不覆盖已保存的自定义提示词。

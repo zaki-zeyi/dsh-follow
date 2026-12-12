@@ -2,56 +2,56 @@
   "format": 1,
   "verifiedRelease": {
     "schema": "dsh-industry-research/release-mirror/v1",
-    "manifest": "{\n  \"schema\": \"dsh-industry-research/update/v1\",\n  \"name\": \"dsh-industry-research\",\n  \"version\": \"0.13.56\",\n  \"sourceCommit\": \"32b7e6cbf057d30124c5cd8a1d410f8d330b9d8f\",\n  \"installCommit\": \"619b171ce21bf05dbd50b8684730b6318ac92621\",\n  \"installTag\": \"plugin-install-v0.13.56\",\n  \"archiveName\": \"dsh-industry-research-0.13.56.tgz\",\n  \"archiveSize\": 21564696,\n  \"archiveSha256\": \"af81864a3310a127ce36f8d8b1511cd3811c9f31743ec72c9ad41425ca51a293\"\n}\n",
+    "manifest": "{\n  \"schema\": \"dsh-industry-research/update/v1\",\n  \"name\": \"dsh-follow\",\n  \"version\": \"0.13.94\",\n  \"sourceCommit\": \"34f1b4d962d7470ed4e0284b81dc55c4d7aa2b0c\",\n  \"installCommit\": \"a5ff5b7ccee4cbf278cafd78e48ca0589b307c33\",\n  \"installTag\": \"plugin-install-v0.13.94\",\n  \"archiveName\": \"dsh-follow-0.13.94.tgz\",\n  \"archiveSize\": 21748490,\n  \"archiveSha256\": \"2b6b7617efce0a57902b9c56218e257741e09b05a83268c648f7c5ff472e3947\"\n}\n",
     "release": {
-      "tag_name": "v0.13.56",
-      "target_commitish": "32b7e6cbf057d30124c5cd8a1d410f8d330b9d8f",
+      "tag_name": "v0.13.94",
+      "target_commitish": "34f1b4d962d7470ed4e0284b81dc55c4d7aa2b0c",
       "immutable": true,
       "draft": false,
       "prerelease": false,
-      "published_at": "2026-12-04T17:28:08Z",
+      "published_at": "2026-12-12T06:22:14Z",
       "assets": [
         {
-          "name": "dsh-industry-research-0.13.56.tgz",
-          "size": 21564696,
-          "digest": "sha256:af81864a3310a127ce36f8d8b1511cd3811c9f31743ec72c9ad41425ca51a293",
-          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.56/dsh-industry-research-0.13.56.tgz"
+          "name": "dsh-follow-0.13.94.tgz",
+          "size": 21748490,
+          "digest": "sha256:2b6b7617efce0a57902b9c56218e257741e09b05a83268c648f7c5ff472e3947",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-follow/releases/download/v0.13.94/dsh-follow-0.13.94.tgz"
         },
         {
           "name": "update-manifest.json",
-          "size": 445,
-          "digest": "sha256:7bf850815f1999b3bca57c5957c6087fdcadb9f3898514a9092c9f0fc591f56c",
-          "browser_download_url": "https://github.com/zaki-zeyi/dsh-industry-research/releases/download/v0.13.56/update-manifest.json"
+          "size": 423,
+          "digest": "sha256:c5fe63bc5e76f8f91cf85e38b859330f45c8f07c45aedac716b29d330479c8de",
+          "browser_download_url": "https://github.com/zaki-zeyi/dsh-follow/releases/download/v0.13.94/update-manifest.json"
         }
       ]
     }
   },
   "title": {
-    "zh": "信息追踪平台",
+    "zh": "资讯追踪平台",
     "en": "Information Tracking Platform"
   },
   "plugins": [
     {
-      "name": "dsh-industry-research",
+      "name": "dsh-follow",
       "title": {
-        "zh": "信息追踪平台",
+        "zh": "资讯追踪平台",
         "en": "Information Tracking Platform"
       },
       "description": {
-        "zh": "公司信息库、专题追踪与日报周报",
+        "zh": "公司信息库、主题追踪与日报周报",
         "en": "Company research, topic reports and scheduled digests"
       },
       "repository": {
-        "url": "https://github.com/zaki-zeyi/dsh-industry-research"
+        "url": "https://github.com/zaki-zeyi/dsh-follow"
       },
       "versions": [
         {
-          "version": "0.13.56",
-          "publishTimestamp": 1796405288,
+          "version": "0.13.94",
+          "publishTimestamp": 1797056534,
           "source": {
             "type": "git",
-            "url": "https://github.com/zaki-zeyi/dsh-industry-research",
-            "commit": "619b171ce21bf05dbd50b8684730b6318ac92621"
+            "url": "https://github.com/zaki-zeyi/dsh-follow",
+            "commit": "a5ff5b7ccee4cbf278cafd78e48ca0589b307c33"
           }
         }
       ]
