@@ -34,7 +34,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function setup(t, { appId = pinned.appId, exitOnEof = true, spawnChild, onEvent } = {}) {
+function setup(t, { exitOnEof = true, spawnChild, onEvent } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const children = [], launches = [], selections = [], received = [];
   const state = { selected: { ...pinned } };
@@ -49,7 +49,7 @@ function setup(t, { appId = pinned.appId, exitOnEof = true, spawnChild, onEvent 
       return ['--profile', app.profile, ...args];
     },
   };
-  const listener = new FeishuPrivateReportEvents(binding, appId, onEvent ?? ((event, app) => received.push({ event, app })), {
+  const listener = new FeishuPrivateReportEvents(binding, onEvent ?? ((event, app) => received.push({ event, app })), {
     intervalMs,
     spawnChild: (...args) => {
       launches.push(args);
@@ -65,20 +65,13 @@ function setup(t, { appId = pinned.appId, exitOnEof = true, spawnChild, onEvent 
   return { listener, children, launches, selections, received, state, tick: (ms = intervalMs) => t.mock.timers.tick(ms) };
 }
 
-test('does not start without a valid explicit app pin', t => {
-  const { listener, launches, tick } = setup(t, { appId: '' });
-  listener.start();
-  tick(100);
-  assert.deepEqual(launches, []);
-});
-
-test('validates selected custom binding, pins the launch snapshot, and uses a piped no-shell launch', t => {
+test('waits for QR registration, pins the new binding snapshot, and uses a piped no-shell launch', t => {
   const { listener, launches, selections, state, tick } = setup(t);
   state.selected = { ...pinned, mode: 'default' };
   listener.start();
   assert.equal(launches.length, 0);
   for (const invalid of [
-    { appId: 'cli_report2' }, { appId: `${pinned.appId}\n` }, { profile: undefined }, { profile: '-- another' },
+    { appId: 'invalid' }, { appId: `${pinned.appId}\n` }, { profile: undefined }, { profile: '-- another' },
     { profile: { toString: () => pinned.profile } }, { ownerOpenId: undefined }, { ownerOpenId: 'not-an-open-id' },
   ]) {
     state.selected = { ...pinned, ...invalid };
@@ -136,8 +129,8 @@ test('fences each event against the current binding and waits for the old child 
   const [old] = children;
   old.ready();
   old.send('old binding while current');
-  // Mutate the same object between timer ticks; the child must have its own copy.
-  state.selected.ownerOpenId = 'ou_ownerB';
+  // Swap to a different registered app between timer ticks, including its app-scoped owner.
+  state.selected = { mode: 'custom', appId: 'cli_report2', profile: 'second-report-bot', ownerOpenId: 'ou_ownerB' };
   old.send('old binding after change');
   assert(old.stdin.writableEnded);
   tick();
@@ -149,6 +142,8 @@ test('fences each event against the current binding and waits for the old child 
   assert.equal(children.length, 1);
   tick(1);
   const replacement = children[1];
+  assert.equal(children.length, 2);
+  assert.deepEqual(received, [{ event: event('old binding while current'), app: pinned }]);
   replacement.send('replacement before ready');
   replacement.ready();
   old.send('stale after replacement is ready');
@@ -173,11 +168,11 @@ test('a profile-only change also fences subsequent lines of the same stdout chun
   assert(child.stdin.writableEnded);
 });
 
-test('periodic checks retire an idle mismatched app and fail closed when selection cannot be read', t => {
+test('periodic checks retire an idle listener on unbinding and fail closed when selection cannot be read', t => {
   const { listener, children, received, state, tick } = setup(t);
   listener.start();
   children[0].ready();
-  state.selected = { ...pinned, appId: 'cli_other1' };
+  state.selected = { mode: 'default' };
   tick();
   assert(children[0].stdin.writableEnded);
   children[0].exit();

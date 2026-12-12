@@ -93,7 +93,7 @@ test('工作台完整侧栏使用单行短标题和两行导航留白', async ({
 test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', async ({ page }) => {
   const modelName = 'deepseek-v4.1-flash-1017';
   await page.route('**/api/feishu-binding', route => route.fulfill({
-    json: { available: true, bound: true, userName: '测试账号', appName: '测试行研应用' },
+    json: { available: true, bound: true, userName: '测试账号', appName: '测试行研应用', canRepairPrivateChat: true },
   }));
   await page.route('**/api/workbench-model', route => route.fulfill({
     json: { available: true, selection: { name: modelName } },
@@ -122,6 +122,7 @@ test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', as
   }
 
   expect(await modelLabel.evaluate(label => label.clientWidth)).toBeLessThan(fullModelWidth);
+  await expect(header.getByRole('button', { name: /管理飞书绑定/ })).toBeVisible();
   await expect(picker).toHaveAttribute('title', `当前工作台模型：${modelName}`);
   await header.getByRole('button', { name: '设置飞书根目录', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '设置飞书根目录', exact: true })).toBeVisible();

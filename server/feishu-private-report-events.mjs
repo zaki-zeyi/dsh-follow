@@ -1,13 +1,9 @@
 import { spawn } from 'node:child_process';
 import { larkLaunch } from './lark-launch.mjs';
+import { isRegisteredFeishuApplication, privateMessageEvent as eventKey } from './feishu-application.mjs';
 
-const eventKey = 'im.message.receive_v1';
 const readyLine = `[event] ready event_key=${eventKey}`;
-const appIdPattern = /^cli_[A-Za-z0-9]{5,100}$/;
-const profilePattern = /^[A-Za-z0-9_-]{1,80}$/;
-const ownerPattern = /^ou_[A-Za-z0-9_-]{1,120}$/;
 const gracefulExitMs = 1000;
-const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
 const sameBinding = (a, b) => a && b && a.appId === b.appId && a.profile === b.profile && a.ownerOpenId === b.ownerOpenId;
 
 // Keep only a fixed number of bytes, never scan/parse an oversized line's tail
@@ -49,7 +45,6 @@ function consumeLines(stream, maxBytes, accept, onLine) {
 
 export class FeishuPrivateReportEvents {
   #binding;
-  #appId;
   #onEvent;
   #spawnChild;
   #intervalMs;
@@ -60,9 +55,8 @@ export class FeishuPrivateReportEvents {
   #onStatus;
   #lastStatus;
 
-  constructor(binding, appId, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus } = {}) {
+  constructor(binding, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus } = {}) {
     this.#binding = binding;
-    this.#appId = valid(appId, appIdPattern) ? appId : null;
     this.#onEvent = onEvent;
     this.#spawnChild = spawnChild;
     this.#intervalMs = intervalMs;
@@ -76,7 +70,7 @@ export class FeishuPrivateReportEvents {
   }
 
   start() {
-    if (this.#started || this.#closed || !this.#appId) return;
+    if (this.#started || this.#closed) return;
     this.#started = true;
     this.#poll();
   }
@@ -94,8 +88,9 @@ export class FeishuPrivateReportEvents {
 
   #selected() {
     try {
-      const { mode, appId, profile, ownerOpenId } = this.#binding.applicationSnapshot() ?? {};
-      if (mode === 'custom' && appId === this.#appId && valid(profile, profilePattern) && valid(ownerOpenId, ownerPattern)) {
+      const app = this.#binding.applicationSnapshot();
+      if (isRegisteredFeishuApplication(app)) {
+        const { mode, appId, profile, ownerOpenId } = app;
         return { mode, appId, profile, ownerOpenId };
       }
     } catch { /* A snapshot read failure is not proof of a binding. */ }

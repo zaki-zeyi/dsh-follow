@@ -5,6 +5,10 @@ import { resolve } from 'node:path';
 import { ServiceError } from './service.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
 import { observeFlow, recordTrace } from './connection-trace.mjs';
+import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
+
+const privateMessageScope = 'im:message.p2p_msg:readonly';
+const privateMessageEvents = () => ({ items: { tenant: [privateMessageEvent] } });
 
 export function registrationUrl(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password && !u.port && ['open.feishu.cn', 'open.larksuite.com'].includes(u.hostname) && ['/page/cli', '/page/launcher'].includes(u.pathname) && Boolean(u.searchParams.get('user_code')); } catch { return false; }
@@ -19,7 +23,9 @@ function isTargetedUpdateUrl(value, appId) {
 }
 const active = flow => flow && ['initializing', 'awaiting_scan', 'saving'].includes(flow.status);
 export class FeishuRegistration {
-  constructor(binding, registerApp = async options => (await import('@larksuiteoapi/node-sdk')).registerApp(options)) { this.binding = binding; this.registerApp = registerApp; }
+  constructor(binding, registerApp = async options => (await import('@larksuiteoapi/node-sdk')).registerApp(options), { privateChat = false } = {}) {
+    this.binding = binding; this.registerApp = registerApp; this.privateChat = privateChat;
+  }
   get busy() { return Boolean(active(this.flow)); }
   snapshot() {
     const f = this.flow; if (!f) return { status: 'idle' };
@@ -31,12 +37,12 @@ export class FeishuRegistration {
     if (repairBot && repairPrivateReports) throw new ServiceError(400, '每次只能更新一类飞书应用权限');
     if (this.binding.configuring || this.binding.starting || this.binding.completing || this.flow?.status === 'saving') throw new ServiceError(409, '授权或应用配置正在处理中，请稍后再试');
     const selected = this.binding.applicationSnapshot();
-    if (repairPrivateReports && (selected.mode !== 'custom' || !/^cli_[A-Za-z0-9]{5,100}$/.test(selected.appId ?? '')
-      || selected.appId !== this.binding.privateReportsAppId || !selected.profile || !selected.ownerOpenId)) {
-      throw new ServiceError(409, '只允许更新当前已绑定且明确启用私聊试用的飞书应用');
+    if (repairPrivateReports && (!this.privateChat || !isRegisteredFeishuApplication(selected))) {
+      throw new ServiceError(409, '只允许为当前已扫码登记的飞书应用补充私聊权限');
     }
     if (this.busy && !refresh) {
-      if (Boolean(this.flow.repairPrivateReports) !== repairPrivateReports) throw new ServiceError(409, '另一个飞书授权正在等待扫码');
+      if (Boolean(this.flow.repairBot) !== (repairBot || repairPrivateReports)
+        || Boolean(this.flow.repairPrivateReports) !== repairPrivateReports) throw new ServiceError(409, '另一个飞书授权正在等待扫码');
       return this.snapshot();
     }
     if(repairBot && !/^cli_[A-Za-z0-9]{5,100}$/.test(selected.appId ?? ''))throw new ServiceError(409,'无法确认当前应用，请先绑定要修复的飞书应用');
@@ -53,6 +59,7 @@ export class FeishuRegistration {
   }
   async execute(f) {
     let qrWork;
+    const includePrivateChat = this.privateChat && !f.repairBot;
     try {
       const result = await this.registerApp({ source: 'dsh-industry-research', signal: f.controller.signal,
         ...(f.targetAppId ? {appId:f.targetAppId} : {}),
@@ -61,9 +68,14 @@ export class FeishuRegistration {
         // receive it. A targeted update must not include unrelated scopes.
         addons: f.repairPrivateReports ? {
           preset: false,
-          scopes: { tenant: ['im:message.p2p_msg:readonly'] },
-          events: { items: { tenant: ['im.message.receive_v1'] } },
-        } : { preset: false, scopes: { user: this.binding.scopes.filter(s => s !== 'offline_access'), tenant: ['im:message:send_as_bot'] } },
+          scopes: { tenant: [privateMessageScope] },
+          events: privateMessageEvents(),
+        } : {
+          preset: false,
+          scopes: { user: this.binding.scopes.filter(s => s !== 'offline_access'),
+            tenant: [...this.binding.tenantScopes, ...(includePrivateChat ? [privateMessageScope] : [])] },
+          ...(includePrivateChat ? { events: privateMessageEvents() } : {}),
+        },
         onQRCodeReady: info => {
           if (this.flow !== f || f.controller.signal.aborted) return;
           if (!registrationUrl(info.url) || !Number.isFinite(info.expireIn) || info.expireIn <= 0

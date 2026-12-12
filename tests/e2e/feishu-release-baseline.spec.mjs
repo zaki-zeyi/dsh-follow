@@ -52,3 +52,38 @@ test('release 连接界面：更换应用和重新绑定生成新流程，保存
   expect(JSON.stringify(telemetry)).not.toContain('SECRET');
   await page.screenshot({ path: 'artifacts/feishu-release-baseline.png', fullPage: true });
 });
+
+test('补充当前应用的 Agent 私聊权限不启动重新绑定或个人授权', async ({ page }) => {
+  const appId = 'cli_fixture123';
+  const binding = { bound: true, available: true, appId, appName: '验收机器人', userName: '验收用户', canRepairPrivateChat: true };
+  const posts = [], personalPosts = [];
+  let registration = { status: 'idle' };
+  await page.route('**/api/feishu-binding**', route => {
+    if (route.request().method() === 'POST') personalPosts.push(route.request().url());
+    return route.fulfill({ json: binding });
+  });
+  await page.route('**/api/feishu-registration**', route => {
+    if (new URL(route.request().url()).pathname.includes('/qr/')) return route.fulfill({ status: 204 });
+    if (route.request().method() === 'DELETE') registration = { status: 'idle' };
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      registration = body.repairPrivateReports
+        ? { status: 'awaiting_scan', appId, updatingApp: true, flowId: 'fixture', authorizationUrl: 'https://open.feishu.cn/page/launcher?user_code=fixture' }
+        : { status: 'initializing' };
+    }
+    return route.fulfill({ json: registration });
+  });
+  await page.goto('/');
+  await page.locator('.industry-top').getByRole('button', { name: /管理飞书绑定/ }).click();
+  const settings = page.getByRole('dialog', { name: '飞书绑定', exact: true });
+  await settings.getByRole('button', { name: '补充私聊权限', exact: true }).click();
+  const repair = page.getByRole('dialog', { name: '补充 Agent 私聊权限' });
+  await expect(repair.getByText(/用原绑定账号扫码/)).toBeVisible();
+  await expect(repair.getByRole('link', { name: '打开飞书应用绑定页' })).toBeVisible();
+  registration = { status: 'completed', appId };
+  await expect(settings.getByText('已绑定飞书：验收用户')).toBeVisible();
+  await expect(settings.getByText(/已提交私聊权限更新/)).toBeVisible();
+  expect(posts).toEqual([{ refresh: false, repairPrivateReports: true }]);
+  expect(personalPosts).toEqual([]);
+});
