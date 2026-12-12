@@ -60,11 +60,12 @@ test('修复机器人权限锁定当前应用，申请tenant消息权限，保�
   const f=fixture(),cli=applicationRunner(),sdk=registrationRunner();
   const app={mode:'custom',appId:'cli_repair123',profile:'research-repair',ownerOpenId:'ou_original'};
   f.store.saveSetting('feishu-application',app);cli.profiles.set(app.profile,{appId:app.appId,bound:true,openId:'ou_original',userName:'原账号'});
-  const binding=new FeishuBinding({store:f.store,run:cli.run,registerApp:sdk.registerApp});
+  const binding=new FeishuBinding({store:f.store,run:cli.run,registerApp:sdk.registerApp,privateChat:true});
   try {
     binding.registration.start({repairBot:true});
     assert.equal(sdk.pending[0].options.appId,app.appId);
     assert.deepEqual(sdk.pending[0].options.addons.scopes.tenant,['im:message:send_as_bot']);
+    assert.equal(sdk.pending[0].options.addons.events, undefined);
     sdk.approve(app.appId,'ou_appmanager');await binding.registration.work;
     assert.equal(binding.registration.snapshot().status,'completed');
     assert.equal(binding.applicationSnapshot().ownerOpenId,'ou_original');

@@ -7,6 +7,26 @@
   line-height: 1.3;
 }
 
+.industry-top .industry-top-actions > button.industry-binding-manage {
+  flex-shrink: 1;
+  align-items: flex-start;
+  gap: 0;
+  padding-block: 5px;
+}
+.industry-top .industry-binding-manage > * { max-width: 100%; }
+.industry-binding-compact-icon { display: none; }
+
+@container (max-width: 340px) {
+  .industry-top-actions:has(.industry-binding-manage) { --button-padding-inline: 2px; }
+  .industry-top .industry-top-actions > button.industry-binding-manage {
+    flex: 0 0 22px;
+    min-height: 30px;
+    align-items: center;
+  }
+  .industry-binding-manage > :is(strong, small) { display: none; }
+  .industry-binding-compact-icon { display: block; }
+}
+
 .industry-top .industry-binding-summary strong,
 .industry-top .industry-binding-summary small {
   overflow: hidden;

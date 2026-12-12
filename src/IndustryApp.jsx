@@ -14,7 +14,7 @@ import { DEFAULT_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from '../server/pr
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History } from 'lucide-react';
+import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History, Link2 } from 'lucide-react';
 import { DEFAULT_RESEARCH_SOURCE, industryPrompt } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
@@ -267,6 +267,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   }
   const pageIntro = tab === 'library' ? '追踪公司最新信息，自动聚合总库，长期沉淀信息库。' : tab === 'analysis' ? '定制比较方式，对比公司差距' : '每一次调研都有迹可循，随时回到原生会话继续探索。';
   const bindingLabel = binding?.bound ? `已绑定飞书：${binding.userName || '当前账号'}${binding.appName ? `，当前应用：${binding.appName}` : ''}` : undefined;
+  const bindingSummary = binding?.bound && <><strong>已绑定：{binding.userName || '当前账号'}</strong>{binding.appName && <small>{binding.appName}</small>}</>;
   const primaryLabel = tab === 'analysis' ? '新建友商分析' : START_COMPANY_TRACKING;
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   return <div className="industry-shell">
@@ -305,10 +306,11 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
       <div className="industry-top-actions">
         <WorkbenchModelPicker/>
         {binding?.bound ? <>
-          <span className="industry-binding-summary" role="status" aria-label={bindingLabel} title={bindingLabel}>
-            <strong>已绑定：{binding.userName || '当前账号'}</strong>
-            {binding.appName && <small>{binding.appName}</small>}
-          </span>
+          {binding.canRepairPrivateChat ? <button type="button" className="industry-binding-summary industry-binding-manage"
+            aria-label={`管理飞书绑定 · ${bindingLabel}`} title="管理飞书绑定" onClick={() => setModal('binding')}>
+            <Link2 className="industry-binding-compact-icon" size={14} aria-hidden="true"/>{bindingSummary}
+          </button>
+            : <span className="industry-binding-summary" role="status" aria-label={bindingLabel} title={bindingLabel}>{bindingSummary}</span>}
           <button onClick={() => setModal('binding-replace')}>更换应用</button>
           <button onClick={() => setModal('binding-rebind')}>重新绑定</button>
         </> : <button onClick={() => restricted ? requireFeishu('bind') : setModal('binding-bind')}>绑定飞书</button>}

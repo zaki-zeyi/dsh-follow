@@ -4,7 +4,7 @@ import { FeishuBinding } from '../server/feishu-binding.mjs';
 import { applicationRunner, registrationRunner } from './fixtures/fake-feishu-application.mjs';
 import { fixture } from './helpers.mjs';
 
-test('私聊试用只为已绑定的指定应用申请单聊权限及接收消息事件', async () => {
+test('补登记私聊权限固定当前扫码应用，且必须由原登记人确认', async () => {
   const f = fixture(), cli = applicationRunner();
   const app = { mode: 'custom', appId: 'cli_testreports', profile: 'research-test', ownerOpenId: 'ou_owner' };
   let wrongUrl = false;
@@ -14,13 +14,15 @@ test('私聊试用只为已绑定的指定应用申请单聊权限及接收消�
     url.searchParams.set('addons', 'encoded-test-addons');
     if (wrongUrl) url.searchParams.set('clientID', 'cli_otherapp');
   } });
-  const binding = new FeishuBinding({ store: f.store, privateReportsAppId: app.appId, run: cli.run, registerApp: sdk.registerApp });
+  const binding = new FeishuBinding({ store: f.store, privateChat: true, run: cli.run, registerApp: sdk.registerApp });
   cli.profiles.set(app.profile, { appId: app.appId, bound: true, openId: app.ownerOpenId });
   try {
-    f.store.saveSetting('feishu-application', { ...app, appId: 'cli_otherapp' });
-    assert.throws(() => binding.registration.start({ repairPrivateReports: true }), /只允许更新/);
+    f.store.saveSetting('feishu-application', { mode: 'custom', appId: app.appId, profile: app.profile });
+    assert.equal((await binding.status()).canRepairPrivateChat, undefined);
+    assert.throws(() => binding.registration.start({ repairPrivateReports: true }), /只允许为当前已扫码登记/);
     assert.equal(sdk.pending.length, 0);
     f.store.saveSetting('feishu-application', app);
+    assert.equal((await binding.status()).canRepairPrivateChat, true);
     wrongUrl = true;
     binding.registration.start({ repairPrivateReports: true });
     await binding.registration.work;
