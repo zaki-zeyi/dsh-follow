@@ -38,7 +38,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await expect(weeklySettings.getByLabel('每周')).toHaveValue('5');
   await expect(weeklySettings.getByRole('checkbox',{name:'全网',exact:true})).toBeChecked();
   const weeklyPrompt=weeklySettings.getByLabel('任务 Prompt',{exact:false});
-  await expect(weeklyPrompt).toHaveValue(/^帮我统计【\{\{时间范围\}\}】内,【调研公司】在【全网】/);
+  await expect(weeklyPrompt).toHaveValue(/^帮我统计【时间范围】内,【调研公司】在【全网】/);
   await expect(weeklyPrompt).toHaveValue(/【周报】目录中，名字为【公司追踪周报：XXXX\.XX\.XX日】/);
   await expect(weeklyPrompt).toHaveValue(/“本周无更新”的消息。否则向用户发送周报飞书文档链接。/);
   await expect(button(weeklySettings,'保存')).toBeDisabled();
@@ -83,7 +83,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await expect(page.getByRole('link',{name:'打开飞书日报'})).toBeVisible();
 });
 
-test('PRD9158 已保存的自定义提示词不会随预设措辞变化或仅修改时间而改写',async({page})=>{
+test('PRD9158 已有定时配置使用只读 PRD 模板和其他要求',async({page})=>{
   const custom='请核对 {{时间范围}} 的融资轮次，并保留原始资料链接。\n【报告内容要求】同【启动公司调研】';
   await page.route('**/api/briefings/schedule?kind=daily',route=>route.fulfill({json:{
     kind:'daily',available:true,enabled:false,time:'08:30',weekday:5,
@@ -97,12 +97,17 @@ test('PRD9158 已保存的自定义提示词不会随预设措辞变化或仅修
   await page.goto('/?view=library');
   await button(card(page,'日报'),'设置每日追踪').click();
   const dialog=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
-  await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(custom);
+  const preview = dialog.getByLabel('任务 Prompt',{exact:false});
+  await expect(preview).not.toBeEditable();
+  await expect(preview).not.toHaveValue(custom);
+  await dialog.getByRole('textbox',{name:'其他要求',exact:true}).fill('标注融资来源');
+  await expect(preview).toHaveValue(/【标注融资来源】/);
   await dialog.getByLabel('发送时间（北京时间）').fill('08:45');
   await button(dialog,'保存').click();
   await expect(dialog).toHaveCount(0);
   expect(saved.time).toBe('08:45');
-  expect(saved.research.prompt).toBe(custom);
+  expect(saved.research.requirements).toBe('标注融资来源');
+  expect(saved.research).not.toHaveProperty('prompt');
 });
 
 test('PRD7974 公司追踪启动前说明自动时间，调研已提交与计划登记失败分别展示',async({page,request})=>{

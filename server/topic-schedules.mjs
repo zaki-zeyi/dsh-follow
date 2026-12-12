@@ -2,7 +2,6 @@ import { saveHostSchedule, removeHostSchedule, scheduleFailure } from './host-sc
 import { z } from 'zod';
 import { ServiceError } from './service-error.mjs';
 import { topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleDate, topicScheduleRequestKey, topicStoragePlacement, topicDocumentKey, topicDailyDocumentKey, topicDeletionState, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER } from './topics.mjs';
-import { withTopicTotalMerge } from './topic-defaults.mjs';
 import { previousScheduleRun, scheduleTiming } from './briefings.mjs';
 import { topicMinuteWindow, topicRangeError, topicTimePattern, wholeDayTopicRange } from './topic-window.mjs';
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
@@ -24,7 +23,7 @@ export const topicScheduleInput=z.object({
   lookbackDays:z.number().int().positive().default(1),
   range:rangeInput.optional(),
   enabled:z.boolean().default(true),
-  research:topicInput,
+  research:topicInput.omit({prompt:true}),
 }).strict().superRefine((plan, ctx) => {
   const message = topicRangeError(plan.range ?? wholeDayTopicRange(plan.lookbackDays), plan.time);
   if (message) ctx.addIssue({ code: 'custom', path: ['range'], message });
@@ -37,8 +36,9 @@ export class TopicSchedules {
   get(id){
     const p=this.all()[this.scope()+':'+id]??{topicId:id,time:DEFAULT_TOPIC_DAILY_TIME,enabled:false};
     const storage=p.research?(topicStoragePlacement(this.service,id)??p.storage??{rootName:LEGACY_TOPIC_FOLDER,flat:false}):undefined;
+    const {prompt: _legacyPrompt, ...research} = p.research ?? {};
     return {...p,storage,lookbackDays:p.lookbackDays??1,range:p.range??wholeDayTopicRange(p.lookbackDays),
-      ...(p.research?.prompt&&!storage?.flat?{research:{...p.research,prompt:withTopicTotalMerge(p.research.prompt)}}:{}),
+      ...(p.research ? {research} : {}),
       ...(p.enabled?scheduleTiming({...p,kind:'daily'}):{nextRunAt:null}),available:Boolean(this.schedule)};
   }
   #enqueue(change){
@@ -92,7 +92,6 @@ export class TopicSchedules {
     if(!placement&&this.service.store.setting(topicDocumentKey(documentTask))?.url)
       throw Object.assign(new Error('请刷新专题列表以核对原目录'),{status:409});
     const storage=placement??{rootName:TOPIC_FOLDER,flat:false};
-    if(v.research.prompt&&!storage.flat)v.research.prompt=withTopicTotalMerge(v.research.prompt);
     topicMinuteWindow(new Date(), v.range ?? wholeDayTopicRange(v.lookbackDays));
     assertTopicAvailable(this.service,{topicId:id});
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});

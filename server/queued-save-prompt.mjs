@@ -53,9 +53,9 @@ export function queuedSavePrompt(task, meta) {
     }
     if (task.topic) instructions.push('专题事实省略 company，按有意义的章节指定 dimension。' + topicCitationRule);
   }
-  // The editable defaults are PRD text. Keep the protected execution details
+  // Defaults are PRD text. Keep the protected execution details
   // for those defaults without rewriting custom or pre-upgrade task prompts.
-  if (task.industry && task.industry.prompt === undefined && matchesDefault(task.prompt, industryPrompt(task.industry), prompt => prompt.slice(0, -prdReportRequirements.length - 1))) {
+  if (task.industry && task.industry.prompt === undefined && matchesDefault(task.prompt, industryPrompt(task.industry), prompt => prompt + '\n' + prdReportRequirements)) {
     instructions.push('全量信息按配置的维度合并到原位置，不新增“增量更新”章节。');
   }
   const briefing = task.briefing;
@@ -66,7 +66,7 @@ export function queuedSavePrompt(task, meta) {
     instructions.push('若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。');
   }
   const daily = task.topic?.window;
-  if (daily && task.topic.workflowVersion === 468 && task.topic.storageRoot === TOPIC_FOLDER && task.topic.prompt === undefined &&
+  if (daily && task.topic.workflowVersion === 468 && task.topic.prompt === undefined &&
     matchesDefault(task.prompt, topicDailyPrompt(task.topic, daily.display), previousTopicDaily)) {
     instructions.push('本期日报单独成文；如有总报，先只读核对既有事实。由平台将新事实按条目去重合并到已有总报，保留原文和人工内容，不把日报整篇追加到总报。');
   }

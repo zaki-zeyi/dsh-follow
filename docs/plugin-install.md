@@ -4,9 +4,9 @@
 
 ## 用户安装
 
-新包发布后，在 DSH「插件 → 添加插件」中输入 `dsh-follow` 安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
+新版本发布并同步索引后，在 DSH「插件 → 发现」中选择「资讯追踪平台」安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
 
-如需固定 Git 版本，从对应的 [GitHub Release](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 `update-manifest.json` 读取 `installCommit`，在「添加插件」填写 `https://github.com/zaki-zeyi/dsh-follow.git#<安装提交>`。Git 安装可继续使用，但不会通过「发现」收到今后的版本。
+如需固定 Git 版本，从对应的 [GitHub Release](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 `update-manifest.json` 读取 `installCommit`，在「添加插件」填写 `https://github.com/zaki-zeyi/dsh-follow.git#<安装提交>`。
 
 本地目录安装：从 GitHub Releases 下载所需版本的 `desktop.zip`，解压后在弹窗填写包含 `package.json` 的目录绝对路径。网页版填写服务所在机器上的路径。保留目录，按宿主提示启用或重新加载。ZIP 包含 Windows/macOS x64、arm64 的原生终端依赖。
 
@@ -27,9 +27,7 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 ## 从 DSH 插件页面安装与更新
 
-新版本只在 DSH「插件 → 已安装 → 资讯追踪平台」的 npm 插件详情页提供原地更新。更新前请让在途调研与保存先完成。若当前使用旧 npm 包 `@zaki-zeyi/dsh-industry-research`、Git 或本地包，见[迁移指引](official-git-update.md#从旧安装迁移)。工作台设置仅显示当前运行版本。
-
-[「发现」索引](../dsh-plugin-index.json)保留历史 Git 安装记录，不再发布新版本。
+DSH 通过[「发现」索引](../dsh-plugin-index.json)获取发布的固定 Git 安装提交。在「插件 → 已安装 → 资讯追踪平台」检查并确认更新。更新前请让在途调研与保存先完成。旧 npm 或旧 Git 包名用户可按[迁移指引](official-git-update.md#从旧安装迁移)保留数据。工作台设置显示当前运行版本。
 
 从 0.13.25 起，同一预构建 Git 安装包和 ZIP 解压目录可在 Linux 的 DSH 网页版启用行研工作台；调研使用宿主原生会话，不需要安装或编译插件的旧版 PTY。Windows/macOS 的原生终端依赖保留。正式包仍不内置 Linux 的旧版交互终端；旧终端任务可查看已有记录，但需要原 PTY 的继续执行、重试或上传不受支持。如果仍依赖这些旧任务，请保留已可用的 Linux 自行构建版本。
 
@@ -47,15 +45,16 @@ dsh plugin --profile <profile> add <tgz绝对路径>
 
 发布分支是源码镜像加验证产物；安装内容仍由安装清单的 `files` 决定。版本准备完成后的流程：
 
-1. Windows 和 macOS 分别运行构建、业务测试、浏览器测试，并使用 DSH 同版本 pnpm 从本次源码提交冷安装，验证所有运行依赖可解析且工作台可启动。两平台另用隔离的 DSH 宿主和固定 Git 提交验收安装兼容性、宿主更新失败恢复及重启后数据保留，不使用「发现」索引。
+1. Windows 和 macOS 分别运行构建、业务测试、浏览器测试，并使用 DSH 同版本 pnpm 从本次源码提交冷安装，验证所有运行依赖可解析且工作台可启动。两平台另用隔离的 DSH 宿主和固定 Git 提交验收安装兼容性、宿主更新失败恢复及重启后数据保留。
 2. 打包 ZIP/TGZ，校验独立安装、页面、生产依赖和 Windows/macOS 原生 PTY。Linux 网页端单独复验同样不含 Linux PTY 的安装包，确认 TGZ/ZIP 能启动，解压目录可由 DSH 宿主安装并在浏览器运行原生会话。
 3. 从通过验证的 Windows ZIP 恢复原目录，校验版本、源码提交和 SHA256。
 4. 把安装目录写成 release 分支的发布提交：父提交同时指向上一发布提交和产出该产物的源码提交，内容为源码目录叠加验证产物，使用普通 push 保留历史，不强制覆盖。
 5. 冷缓存安装显式带 #release 的公开 GitHub 链接，断言安装版本等于源码版本并运行安装包验收。
 6. 创建与源码提交绑定的版本标签和 GitHub Release，上传版本包、校验文件及来源清单。
-7. 正式 Release 发布后，`npm` 作业启动 [npm 打包、双平台验收和发布](npm-publishing.md)，并等待对应的 npm 运行完成。npm 发布使用该次 Release 的精确版本。发布流程不再运行 `index` 作业；不要重跑旧版本的索引作业。
+7. 从不可变 GitHub Release 验证更新清单和安装标签，并生成 `dsh-git-index` 工件。通过仅修改 `dsh-plugin-index.json` 的 PR 同步索引，再重跑检查。索引单独合入时沿用正式版本号。
 
-GitHub Release 的验收失败时不创建 Release，可在 Actions 重跑失败作业。若安装标签已发布但后续失败，先检查能否重试失败作业完成同一验证产物的发布；如需改动源码或重新构建，则递增补丁版本，经 PR 合入后重新发布，不覆盖已占用标签。若 Release 已成功而 npm 发布失败，按 [npm 补发说明](npm-publishing.md)重试对应版本。不同源码不得复用同名正式版本。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
+GitHub Release 验收失败时，修复后重跑失败作业。安装标签已发布而后续作业失败时，可重跑验证过的同一产物；源码有改动时，经 PR 使用新的补丁版本重新发布。仓库默认分支为 `main`，固定提交安装入口使用发布分支的预构建提交。
+
 
 `release` 与 `main` 共享历史。两种安装方式共用源码清单里的版本号和依赖列表。构建正式包时才添加 `bundledDependencies`，对应的全部生产依赖一并内置。发布校验会检查这项生成字段及其余清单内容，因此源码 Git 安装仍会解析依赖，正式安装包仍可离线安装。前端构建依赖列入 `devDependencies`，`files` 限制实际打包内容。
 

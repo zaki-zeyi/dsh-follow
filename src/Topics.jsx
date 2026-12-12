@@ -1,7 +1,7 @@
 import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
-import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
+import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
 import { digestPromptForRequirements } from '../server/topic-digest-prompt.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
@@ -15,8 +15,7 @@ const store=createTabStore({ selectExtra: value => ({
   digestDate: value?.digestDate ?? null,
   generation: value?.digestGeneration ?? null,
   digestArchivedTaskId: value?.digestArchivedTaskId ?? null,
-  digestPrompt: typeof value?.digestPrompt === 'string' ? value.digestPrompt : null,
-  digestRequirements: value?.digestRequirements === null ? null : value?.digestRequirements ?? '',
+  digestRequirements: typeof value?.digestPrompt === 'string' ? value.digestRequirements ?? '' : null,
   digestRetryable: value?.digestRetryable === true,
   digestCanCreate: value?.digestCanCreate === true,
 }) });
@@ -112,7 +111,7 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
    </button>
    <button className="primary" onClick={begin}>启动主题追踪</button>
  </div>}</div>{!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
-    generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestPrompt={state.extra?.digestPrompt} digestRequirements={state.extra?.digestRequirements}
+    generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestRequirements={state.extra?.digestRequirements}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
     historyButton={historyButton} onHistory={() => requireFeishu('digest-history', () => setHistoryKey(key))} onOpen={onOpen} onChanged={() => {
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
@@ -129,7 +128,7 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
    key={failure.date} failure={failure} pending={Boolean(batch?.pending)}
    onRetry={() => requireFeishu('topic-daily-retry', () => retryFailedDailies(failure))}/>)}{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={t.topic.window?.display??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&!topic.dailyDispatchFailures?.length&&<div className="industry-empty"><h3>暂无主题日报</h3><p>设置主题日报后，每期报告都会独立保留在这里。</p></div>}</>:<div className="industry-empty">{state.status==='ready'?'当前目录没有此主题，请返回主题列表。':'正在读取主题…'}</div>}
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
- {modal?.key===key&&<TopicModal task={modal.task} topics={items} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
+ {modal?.key===key&&<TopicModal task={modal.task} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
    store.reload(key,loaders,{supersede:true});
    if(!t){setAutoDailyNotice(null);return;}
@@ -245,10 +244,10 @@ function TopicDigestHistory({scope, onBack}) {
   </section>;
 }
 
-function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, loadError, digest, digestDate, generation, archivedTaskId, digestPrompt, digestRequirements, digestRetryable, digestCanCreate, scope,
+function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, loadError, digest, digestDate, generation, archivedTaskId, digestRequirements, digestRetryable, digestCanCreate, scope,
   historyButton, onHistory, onOpen, onChanged}) {
-  const [editingSettings, setEditingSettings] = useState(null);
-  const [settings, setSettings] = useState({prompt:digestPrompt, requirements:digestRequirements});
+  const [editingRequirements, setEditingRequirements] = useState(null);
+  const [savedRequirements, setSavedRequirements] = useState(digestRequirements ?? null);
   const [saved, setSaved] = useState(false);
   const [conversation, setConversation] = useState(null);
   const [startPending, setStartPending] = useState(false), [startError, setStartError] = useState('');
@@ -257,7 +256,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     live.current = true;
     return () => { live.current = false; };
   }, []);
-  useEffect(() => { setSettings({prompt:digestPrompt, requirements:digestRequirements}); }, [digestPrompt, digestRequirements]);
+  useEffect(() => { setSavedRequirements(digestRequirements ?? null); }, [digestRequirements]);
 
   // The document link is the latest archive, not necessarily the output of
   // the task shown here, even when the dates match.
@@ -301,10 +300,10 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
       if (canCreate) void startDigest();
       else setStartError(loadError || '当前无法生成新的汇总，请查看本期任务状态。');
     } else if (action === 'digest-prompt') {
-      if (scope && digestPrompt != null) setEditingSettings({prompt:digestPrompt, requirements:digestRequirements});
+      if (scope && digestRequirements != null) setEditingRequirements(digestRequirements);
       else setStartError(loadError || '未能读取当前汇总 Prompt，请刷新后重试。');
     }
-  }, [loaded, canCreate, digestPrompt, digestRequirements, scope, loadError]);
+  }, [loaded, canCreate, digestRequirements, scope, loadError]);
 
   async function openConversation() {
     if (!taskId || opening.current) return;
@@ -335,7 +334,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
       <button type="button" className="secondary" ref={historyButton} disabled={(!scope && !restricted) || startPending || request?.pending} onClick={onHistory}>
         历史汇总日报
       </button>
-      <button type="button" className="secondary topic-digest-settings" disabled={!restricted && (!scope || settings.prompt == null)} onClick={()=>requireFeishu('digest-prompt', () => {setSaved(false);setEditingSettings(settings);})}>
+      <button type="button" className="secondary topic-digest-settings" disabled={!restricted && (!scope || savedRequirements == null)} onClick={()=>requireFeishu('digest-prompt', () => {setSaved(false);setEditingRequirements(savedRequirements);})}>
         <Settings2 size={16} aria-hidden="true"/>设置汇总 Prompt
       </button>
       {taskId && <button type="button" className="secondary" title={archiveConversation} disabled={request?.pending} onClick={openConversation}>
@@ -354,18 +353,17 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     {saved && <p className="topic-digest-feedback" role="status">汇总设置已保存。</p>}
     {startError && <p className="topic-digest-feedback topic-digest-error" role="alert">{startError}</p>}
     {request?.error && <p className="topic-digest-feedback topic-digest-error" role="alert">{request.error}</p>}
-    {editingSettings && <TopicDigestModal scope={scope} initial={editingSettings} onClose={()=>setEditingSettings(null)}
-      onSaved={result=>{setSettings(result);setSaved(true);setEditingSettings(null);onChanged();}}/>}
+    {editingRequirements !== null && <TopicDigestModal scope={scope} initialRequirements={editingRequirements} onClose={()=>setEditingRequirements(null)}
+      onSaved={requirements=>{setSavedRequirements(requirements);setSaved(true);setEditingRequirements(null);onChanged();}}/>}
   </div>;
 }
 
-function TopicDigestModal({scope, initial, onClose, onSaved}) {
-  const [requirements, setRequirements] = useState(initial.requirements ?? '');
-  const [keepLegacy, setKeepLegacy] = useState(initial.requirements === null);
+function TopicDigestModal({scope, initialRequirements, onClose, onSaved}) {
+  const [requirements, setRequirements] = useState(initialRequirements);
   const [pending, setPending] = useState(false), [error, setError] = useState('');
   const dialog = useRef(null), requirementsField = useRef(null), inFlight = useRef(false), live = useRef(false);
-  const prompt = keepLegacy ? initial.prompt : digestPromptForRequirements(requirements);
-  const canSave = Boolean(scope && !keepLegacy && !pending);
+  const prompt = digestPromptForRequirements(requirements);
+  const canSave = Boolean(scope && !pending);
   useEffect(() => {
     live.current = true;
     const previous = document.activeElement;
@@ -397,7 +395,7 @@ function TopicDigestModal({scope, initial, onClose, onSaved}) {
     setError('');
     try {
       const result = await api('/topics/digest/settings', { method:'PUT', body:JSON.stringify({scope,requirements:requirements.trim()}) });
-      if (live.current) onSaved(result);
+      if (live.current) onSaved(result.requirements);
     } catch (error) {
       if (live.current) setError(error.message);
     } finally {
@@ -411,12 +409,10 @@ function TopicDigestModal({scope, initial, onClose, onSaved}) {
     <h2 id="topic-digest-title">设置汇总 Prompt</h2>
     <p id="topic-digest-settings-help">用于今后新建的汇总任务。保存不会启动汇总，现有任务重试时仍使用原 Prompt。</p>
     <form onSubmit={submit}>
-      {initial.requirements === null && <p>当前使用旧版完整 Prompt。填写其他要求或恢复默认后，保存将切换到新版模板。</p>}
       <label className="industry-field">其他要求
         <textarea ref={requirementsField} maxLength={2000} disabled={pending} value={requirements}
-          onChange={event=>{setRequirements(event.target.value);setKeepLegacy(false);}}/>
+          onChange={event=>setRequirements(event.target.value)}/>
       </label>
-      {keepLegacy && <button type="button" className="secondary" onClick={()=>{setKeepLegacy(false);requirementsField.current?.focus();}}>恢复默认</button>}
       <label className="industry-field">汇总 Prompt 预览
         <textarea className="industry-prompt" readOnly value={prompt}/>
       </label>
@@ -473,10 +469,10 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
  return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}{t.notification?.status==='sent'&&<p>飞书机器人已通知</p>}{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
-function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
+function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
  const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);
  const [question,setQuestion]=useState(task?.topic.question??''),[sources,setSources]=useState(task?.topic.sources??[DEFAULT_RESEARCH_SOURCE]);
- const [requirements,setRequirements]=useState(task?.topic.requirements??''),[prompt,setPrompt]=useState(task?.topic.prompt?normalizeTopicPrompt(task.topic.prompt):null);
+ const [requirements,setRequirements]=useState(task?.topic.requirements??'');
  const [time,setTime]=useState(DEFAULT_TOPIC_DAILY_TIME),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
  const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null),live=useRef(false);
  const schedulePath=scheduled?'/topics/'+task.topic.topicId+'/schedule':null;
@@ -490,8 +486,6 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
        setQuestion(plan.research.question);
        setSources(plan.research.sources);
        setRequirements(plan.research.requirements);
-       const flat=plan.storage?.flat??Boolean(task.topicPath&&!task.topicPath.folderName);
-       setPrompt(plan.research.prompt?(flat?normalizeTopicPrompt(plan.research.prompt):withTopicTotalMerge(plan.research.prompt)):null);
      }else if(!task?.topic.sources?.length){
        setSources(p.sources.includes(DEFAULT_RESEARCH_SOURCE)?[DEFAULT_RESEARCH_SOURCE]:[]);
      }
@@ -511,23 +505,16 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
    return()=>{loading=false;live.current=false;document.removeEventListener('keydown',key);previous?.focus();};
  },[]);
  const research={question,sources,requirements};
- const matches=task?[task]:topics.filter(item=>item.topic.question===question.trim());
- const path=matches.length===1?matches[0].topicPath:null;
- const rootName=matches.length?path?.rootName??null:TOPIC_FOLDER;
- const flat=Boolean(path&&!path.folderName);
- const usesPrdDefault=rootName===TOPIC_FOLDER&&!flat;
- const rangePreview=scheduled&&usesPrdDefault&&!topicRangeError(range,time)?topicRangePreview(range):undefined;
- const generated=scheduled?topicDailyPrompt(research,rangePreview,rootName,flat):topicPrompt(research,rootName,false,flat);
- const canEditPrompt = scheduled || Boolean(task);
+ const rangePreview = scheduled && !topicRangeError(range,time) ? topicRangePreview(range) : undefined;
+ const generated = scheduled ? topicDailyPrompt(research,rangePreview) : topicPrompt(research);
  const available=savedPlan?.available;
  const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
- const change=setter=>v=>{setter(v);setPrompt(null);};
  async function changeSource(value, method){
    try{
      const saved=await api('/industry/preference-options/sources',{method,body:JSON.stringify({name:value})});
      if(!live.current)return false;
      setPrefs(saved);
-     change(setSources)(old=>method==='POST'?[...new Set([...old,value])]:old.filter(source=>source!==value));
+     setSources(old=>method==='POST'?[...new Set([...old,value])]:old.filter(source=>source!==value));
      return true;
    }catch(e){if(live.current)setError(e.message);return false;}
  }
@@ -544,11 +531,9 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
    if(lock.current||!canSubmit)return;
    const windowError=scheduled?topicRangeError(range,time):'';
    if(windowError){setError(windowError);return;}
-   // Keep built-in schedules as defaults so each run can render its actual date range.
-   const payload={...research,prompt:prompt??(usesPrdDefault?undefined:generated)};
    return mutate('save',()=>api(schedulePath??'/topics',{
      method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true'}:{})},
-     body:JSON.stringify(scheduled?{time,range,enabled:true,research:payload}:task?{...payload,topicId:task.topic.topicId}:payload),
+     body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research),
    }));
  }
  function stop(){
@@ -563,15 +548,15 @@ function TopicModal({task,topics,scheduled=false,scope,onClose,onSaved}){
       {!scheduled&&!task&&<p>新主题默认开启每天 {DEFAULT_TOPIC_DAILY_TIME}（北京时间）的日报，已有主题的设置不变。</p>}
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
-         <label className="industry-field">调研方向<textarea aria-label="调研方向" placeholder="如：最新大模型发布、最新 AI 行业政策" required minLength={2} maxLength={200} value={question} onChange={e=>change(setQuestion)(e.target.value)}/></label>
-         {prefs&&<ChoiceGroup title="数据源" values={prefs.sources} legacy={savedPlan?.research?.sources??task?.topic.sources??[]} selected={sources} onChange={change(setSources)} onAdd={value=>changeSource(value,'POST')} onRemove={value=>changeSource(value,'DELETE')}/>}
-         <label className="industry-field">其他要求<textarea aria-label="其他要求" placeholder="如：用表格呈现参数量、榜单排名和发布日期" maxLength={2000} value={requirements} onChange={e=>change(setRequirements)(e.target.value)}/></label>
+         <label className="industry-field">调研方向<textarea aria-label="调研方向" placeholder="如：最新大模型发布、最新 AI 行业政策" required minLength={2} maxLength={200} value={question} onChange={e=>setQuestion(e.target.value)}/></label>
+         {prefs&&<ChoiceGroup title="数据源" values={prefs.sources} legacy={savedPlan?.research?.sources??task?.topic.sources??[]} selected={sources} onChange={setSources} onAdd={value=>changeSource(value,'POST')} onRemove={value=>changeSource(value,'DELETE')}/>}
+         <label className="industry-field">其他要求<textarea aria-label="其他要求" placeholder="如：用表格呈现参数量、榜单排名和发布日期" maxLength={2000} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
          {scheduled&&<>
            <label className="industry-field">发送时间（北京时间）<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label>
            <TopicRangeFields range={range} onChange={setRange}/>
            {savedPlan&&!available&&<p role="alert">当前宿主未启用官方 Schedule 服务，请启用后设置主题日报。</p>}
          </>}
-         <label className="industry-field">任务 Prompt（{canEditPrompt ? '可直接编辑' : '预览'}）<textarea className="industry-prompt" readOnly={!canEditPrompt} required={canEditPrompt} minLength={10} maxLength={14000} value={prompt??generated} onChange={e=>setPrompt(e.target.value)}/></label>
+         <label className="industry-field">任务 Prompt（预览）<textarea className="industry-prompt" readOnly value={generated}/></label>
        </fieldset>
        {error&&<p className="industry-error" role="alert">{error}</p>}
        {savedPlan?.enabled&&<p>关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。</p>}
@@ -611,7 +596,7 @@ function TopicRangeFields({range,onChange}){
         <input type="time" step="60" required value={range.endTime} onChange={e=>change('endTime',e.target.value)}/>
       </label>
     </div>
-    <p className="card-meta">任务 Prompt 的 {'{{时间范围}}'} 会在每次执行时替换。</p>
+    <p className="card-meta">每次执行时按当天的发送日期计算调研时间范围。</p>
   </fieldset>;
 }
 
