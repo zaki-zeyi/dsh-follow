@@ -112,10 +112,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
 
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
-    if (service.privateReportsAppId) {
-      const askAgent = env.DSH_FOLLOW_FEISHU_DM_AGENT === '1'
-        ? (text, date, options) => askFeishuPrivateAgent(host, text, date, options) : undefined;
-      privateReports = new FeishuPrivateReports(service, { askAgent });
+    if (privateReportsAppId && env.DSH_FOLLOW_FEISHU_DM_AGENT === '1') {
+      privateReports = new FeishuPrivateReports(service, {
+        askAgent: (text, date, options) => askFeishuPrivateAgent(host, text, date, options),
+      });
       privateReportEvents = new FeishuPrivateReportEvents(service.binding, privateReportsAppId,
         (event, app) => privateReports.handle(event, app), {
           onStatus: status => store.runtimeLog('feishu.private_reports.listener', { status }, status === 'connection_failed' ? 'warn' : 'info'),

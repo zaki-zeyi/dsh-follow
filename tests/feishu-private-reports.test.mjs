@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FeishuPrivateReports } from '../server/feishu-private-reports.mjs';
@@ -17,8 +17,8 @@ const day = '2026-12-11';
 const document = name => `https://example.feishu.cn/docx/${name}`;
 const command = (content, props) => ({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
   sender_id: 'ou_bound', message_type: 'text', message_id: 'om_' + randomUUID(), create_time: String(now), content, ...props });
-function setup(askAgent) {
-  const f = fixture(), out = [], state = { app, root, openId: app.ownerOpenId, verifyDeferred: false };
+function setup(askAgent = async () => '{"action":"reply","text":"你好"}') {
+  const f = fixture(), out = [], state = { app, root, now, openId: app.ownerOpenId, verifyDeferred: false };
   f.service.cloudOnly = true;
   f.service.privateReportsAppId = app.appId;
   f.service.binding = {
@@ -36,7 +36,7 @@ function setup(askAgent) {
   f.service.feishuSettings = () => state.root;
   f.service.nativeSessions = { ownsBoundSession: session => session === 'session-original' };
   f.service.drain = () => {};
-  const handler = new FeishuPrivateReports(f.service, { now: () => now, askAgent });
+  const handler = new FeishuPrivateReports(f.service, { now: () => state.now, askAgent });
   return { ...f, state, out, handler, async close() { await handler.close(); await f.close(); } };
 }
 function report(f, { date = day, name = 'Daily', kind = 'daily', ...overrides } = {}) {
@@ -54,8 +54,8 @@ function report(f, { date = day, name = 'Daily', kind = 'daily', ...overrides } 
   return task;
 }
 
-test('私聊只返回归属可证的公司日报链接，使用北京时间发送日，不泄露任务或其他账号', async () => {
-  const f = setup();
+test('Agent 选择的日报只返回归属可证的链接，使用北京时间发送日', async () => {
+  const f = setup(async text => JSON.stringify({ action: 'read_daily', ...(text.includes('前天') ? { date: '2026-12-10' } : {}) }));
   try {
     report(f, { name: 'Old', date: '2026-12-10' });
     report(f, { name: 'New', publication: { status: 'published', target: 'feishu', url: document('New') + '?secret=fixture' } });
@@ -67,18 +67,19 @@ test('私聊只返回归属可证的公司日报链接，使用北京时间发�
     report(f, { publication: { status: 'published', target: 'feishu', url: 'https://example.invalid/docx/External' } });
     f.store.saveSetting(documentResourceKey(root, app, document('Deleted')), 'pending-deletion');
     f.store.saveSetting('pending-deletion', { status: 'deleting' });
-    await f.handler.handle(command('查日报'), app);
+    await f.handler.handle(command('麻烦发我最近的公司追踪日报'), app);
     assert.equal(f.out[0].text, `公司追踪日报 · 2026-12-11\n${document('New')}\n\n公司追踪日报 · 2026-12-10\n${document('Old')}`);
-    await f.handler.handle(command('查日报 2026-12-10'), app);
+    await f.handler.handle(command('我只要前天的那份公司日报'), app);
     assert.match(f.out[1].text, /Old$/);
     assert.equal(f.service.queue.length, 0);
   } finally { await f.close(); }
 });
 
-test('未知、群聊、他人、旧消息、编辑消息和换绑期间不答复或执行', async () => {
-  const f = setup();
+test('群聊、他人、旧消息、编辑消息和换绑期间不提交 Agent 或答复', async () => {
+  let calls = 0;
+  const f = setup(async () => { calls++; });
   try {
-    for (const event of [command('启动任务'), command('重试日报 2026-02-31'), command('查日报', { chat_type: 'group' }),
+    for (const event of [command('查日报', { chat_type: 'group' }),
       command('查日报', { sender_id: 'ou_other' }), command('查日报', { sender_type: 'bot' }),
       command('查日报', { create_time: String(now - 301_000) }), command('查日报', { update_time: String(now + 1) })]) {
       await f.handler.handle(event, app);
@@ -88,26 +89,41 @@ test('未知、群聊、他人、旧消息、编辑消息和换绑期间不答�
     f.state.verifyDeferred = false;
     f.state.authGate = () => { f.state.root = { folderToken: 'New' }; };
     await f.handler.handle(command('查日报'), app);
+    assert.equal(calls, 0);
     assert.deepEqual(f.out, []);
     assert.equal(f.service.queue.length, 0);
   } finally { await f.close(); }
 });
 
-test('只重试失败的原会话，同一消息跨处理器去重，绑定变化时不向原会话下发', async () => {
-  const f = setup();
+test('Agent 请求及确认后只重试失败的原会话，拒绝错误确认、重复投递和重复使用', async () => {
+  const askAgent = async text => JSON.stringify(text.includes('上一次周报')
+    ? { action: 'request_retry', kind: 'weekly', date: day } : { action: 'confirm_retry' });
+  const f = setup(askAgent);
   try {
     const task = report(f, { status: 'failed', kind: 'weekly', publication: { status: 'failed' }, prompt: '只复用原来保存的要求' });
-    const message = command(`重试周报 ${day}`);
+    const message = command('麻烦把昨天发送失败的上一次周报再跑一遍');
     await f.handler.handle(message, app);
-    assert.match(f.out[0].text, /已提交/);
+    assert.match(f.out[0].text, /2026-12-11 的公司周报/);
+    const code = f.out[0].text.match(/确认码 (\d{6})/)[1];
+    assert.equal(f.service.queue.length, 0);
+    await f.handler.handle(command(`不要执行 ${code}`), app);
+    assert.match(f.out[1].text, /未执行/);
+    assert.equal(f.service.queue.length, 0);
+    const confirm = command(code);
+    await f.handler.handle(confirm, app);
+    assert.match(f.out[2].text, /已提交/);
     assert.deepEqual(f.service.queue, [{ id: task.id, stage: 'research' }]);
     assert.equal(f.store.get(task.id).nativeSessionId, task.nativeSessionId);
     assert.equal(f.store.get(task.id).prompt, task.prompt);
     assert.equal(f.store.get(task.id).privateBriefingRetry, true);
-    const resumed = new FeishuPrivateReports(f.service, { now: () => now });
+    const resumed = new FeishuPrivateReports(f.service, { now: () => now, askAgent });
     await resumed.handle(message, app);
+    await resumed.handle(confirm, app);
     await resumed.close();
-    assert.equal(f.out.length, 1);
+    assert.equal(f.out.length, 3);
+    await f.handler.handle(command(code), app);
+    assert.match(f.out[3].text, /没有可确认/);
+    assert.equal(f.service.queue.length, 1);
     const next = f.service.queue.shift();
     let starts = 0;
     f.service.researcher.run = async () => { starts++; };
@@ -118,15 +134,15 @@ test('只重试失败的原会话，同一消息跨处理器去重，绑定变�
   } finally { await f.close(); }
 });
 
-test('原会话丢失、日期有歧义、草稿属于其他账号时不提交重试', async () => {
-  const f = setup();
+test('原会话丢失、日期有歧义、草稿属于其他账号时不生成确认码', async () => {
+  const f = setup(async date => JSON.stringify({ action: 'request_retry', kind: 'daily', date }));
   try {
     const defaults = { status: 'failed', publication: { status: 'failed' } };
     report(f, { ...defaults, date: '2026-12-08', nativeSessionId: 'session-missing' });
     report(f, defaults); report(f, defaults);
     f.service.queuedSaves = { async close() {}, retry() { assert.fail('不应恢复其他账号草稿'); } };
     report(f, { ...defaults, date: '2026-12-09', queuedSave: { appId: app.appId, ownerOpenId: 'ou_other' } });
-    for (const date of ['2026-12-08', '2026-12-09', day]) await f.handler.handle(command(`重试日报 ${date}`), app);
+    for (const date of ['2026-12-08', '2026-12-09', day]) await f.handler.handle(command(date), app);
     assert.equal(f.service.queue.length, 0);
     assert.equal(f.out.length, 3);
     assert.ok(f.out.every(reply => reply.text.includes('请到工作台')));
@@ -156,14 +172,16 @@ test('Agent 接收自然语言与日报查询，只返回本账号的已有链�
   } finally { await f.close(); }
 });
 
-test('Agent 忽略未授权入站，无法重试原任务，失败详情不回传', async () => {
-  let calls = 0;
-  const f = setup(async () => {
-    if (++calls === 1) return JSON.stringify({ action: 'retry', kind: 'daily', date: day });
-    throw new Error('internal error credential fixture');
+test('旧命令也由 Agent 判断，拒绝任何绕过确认的模型输出且不回传失败详情', async () => {
+  const inputs = [];
+  const f = setup(async text => {
+    inputs.push(text);
+    if (inputs.length === 1) return JSON.stringify({ action: 'retry', kind: 'daily', date: day });
+    if (inputs.length === 2) throw new Error('internal error credential fixture');
+    return JSON.stringify({ action: 'reply', text: '没有执行操作。' });
   });
   try {
-    const task = report(f, { status: 'failed', publication: { status: 'failed' } });
+    report(f, { status: 'failed', publication: { status: 'failed' } });
     for (const props of [{ chat_type: 'group' }, { sender_id: 'ou_other' }, { message_type: 'image' },
       { create_time: String(now - 301_000) }, { update_time: String(now + 1) }, { content: 'a'.repeat(4001) }]) {
       await f.handler.handle(command('能帮我看看这个吗？', props), app);
@@ -171,15 +189,52 @@ test('Agent 忽略未授权入站，无法重试原任务，失败详情不回�
     f.state.openId = 'ou_other';
     await f.handler.handle(command('你好'), app);
     f.state.openId = app.ownerOpenId;
-    assert.equal(calls, 0);
-    await f.handler.handle(command('要不帮我把昨天失败的再跑一遍？'), app);
-    await f.handler.handle(command('你好'), app);
+    assert.deepEqual(inputs, []);
+    const texts = ['要不帮我把昨天失败的再跑一遍？', '你好', `重试日报 ${day}`];
+    for (const text of texts) await f.handler.handle(command(text), app);
     assert.equal(f.service.queue.length, 0);
-    assert.equal(calls, 2);
-    assert.deepEqual(f.out.map(reply => reply.text), Array(2).fill('暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。'));
-    await f.handler.handle(command(`重试日报 ${day}`), app);
-    assert.equal(f.service.queue[0].id, task.id);
-    assert.equal(calls, 2);
+    assert.deepEqual(inputs, texts);
+    assert.deepEqual(f.out.map(reply => reply.text), [
+      ...Array(2).fill('暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。'), '没有执行操作。',
+    ]);
+  } finally { await f.close(); }
+});
+
+test('确认时复核原目录、期限、任务轮次和唯一性', async t => {
+  for (const [name, invalidate] of [
+    ['过期', f => { f.state.now += 121_000; }],
+    ['目录变化', f => { f.state.root = { folderToken: 'Changed' }; }],
+    ['任务轮次变化', (f, task) => { f.store.save({ ...task, terminalId: randomUUID() }); }],
+    ['出现同日同类任务', f => { report(f, { status: 'failed', publication: { status: 'failed' } }); }],
+  ]) await t.test(name, async () => {
+    const f = setup(async text => text === '把昨天那份失败日报重跑一下'
+      ? JSON.stringify({ action: 'request_retry', kind: 'daily', date: day }) : '{"action":"confirm_retry"}');
+    try {
+      const task = report(f, { status: 'failed', publication: { status: 'failed' } });
+      await f.handler.handle(command('把昨天那份失败日报重跑一下'), app);
+      const code = f.out[0].text.match(/确认码 (\d{6})/)[1];
+      invalidate(f, task);
+      await f.handler.handle(command(code, { create_time: String(f.state.now) }), app);
+      assert.equal(f.service.queue.length, 0);
+      assert.doesNotMatch(f.out[1].text, /已提交/);
+    } finally { await f.close(); }
+  });
+});
+
+test('及时送达的确认不会因等待 Agent 回复耗时而过期', async () => {
+  const f = setup(async text => {
+    if (text === '再跑一下昨天失败的日报') return JSON.stringify({ action: 'request_retry', kind: 'daily', date: day });
+    f.state.now += 31_000;
+    return '{"action":"confirm_retry"}';
+  });
+  try {
+    const task = report(f, { status: 'failed', publication: { status: 'failed' } });
+    await f.handler.handle(command('再跑一下昨天失败的日报'), app);
+    const code = f.out[0].text.match(/确认码 (\d{6})/)[1];
+    f.state.now += 90_000;
+    await f.handler.handle(command(code, { create_time: String(f.state.now) }), app);
+    assert.deepEqual(f.service.queue, [{ id: task.id, stage: 'research' }]);
+    assert.match(f.out[1].text, /已提交/);
   } finally { await f.close(); }
 });
 
@@ -221,39 +276,15 @@ test('运行时关闭会停止 Agent 且不处理排队消息', async () => {
   } finally { resolve(); await f.close(); }
 });
 
-test('原生服务通过已选测试应用的事件子进程接收私聊，使用同一应用回信', async () => {
+test('仅固定测试应用不启动私聊监听，也不退回命令模式', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'private-report-runtime-'));
-  const eventFile = join(dir, 'fixture-event.json'), binary = join(dir, 'fixture-cli.mjs');
-  writeFileSync(binary, `import { existsSync, readFileSync } from 'node:fs';
-    if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(['--profile', app.profile, 'event', 'consume', 'im.message.receive_v1', '--as', 'bot']))}) process.exit(2);
-    process.stdin.on('end', () => process.exit(0));
-    process.stdin.resume();
-    console.error('[event] ready event_key=im.message.receive_v1');
-    const tick = setInterval(() => {
-      if (!existsSync(${JSON.stringify(eventFile)})) return;
-      console.log(readFileSync(${JSON.stringify(eventFile)}, 'utf8'));
-      clearInterval(tick);
-    }, 20);`);
-  const replies = [];
-  const binding = {
-    command: binary, applicationSnapshot: () => app, selectedArgs: args => ['--profile', app.profile, ...args],
-    async requireBound() { return { appId: app.appId, openId: app.ownerOpenId }; },
-    async json(args, application) { assert.deepEqual(application, app); replies.push(args); return { ok: true }; },
-    close() {},
-  };
-  let runtime;
+  let starts = 0, runtime;
+  const binding = { applicationSnapshot: () => app, selectedArgs() { starts++; throw new Error('unexpected listener'); }, close() {} };
   try {
     runtime = await startRuntime({ env: { RESEARCH_MODE: 'native', DSH_FOLLOW_FEISHU_DM_APP_ID: app.appId },
       port: 0, dataDir: dir, host: mockHost(), binding });
-    runtime.service.setFeishuSettings({ folderUrl: 'https://example.feishu.cn/drive/folder/Root' });
-    report({ store: runtime.service.store }, { name: 'FixtureDaily' });
-    await until(() => runtime.service.store.runtimeLogs({ feishu: true })
-      .some(row => row.event === 'feishu.private_reports.listener' && row.details.status === 'ready'));
-    writeFileSync(eventFile, JSON.stringify(command('查日报', { create_time: String(Date.now()) })));
-    await until(() => replies.length > 0);
-    assert.equal(replies.length, 1);
-    assert.deepEqual(replies[0].slice(0, 6), ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId]);
-    assert.match(replies[0][7], /FixtureDaily$/);
+    assert.equal(starts, 0);
+    assert.ok(!runtime.service.store.runtimeLogs({ feishu: true }).some(row => row.event === 'feishu.private_reports.listener'));
   } finally {
     await runtime?.close();
     rmSync(dir, { recursive: true, force: true });
