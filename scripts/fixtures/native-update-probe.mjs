@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { dshBrowserCookie } from './dsh-browser-auth.mjs';
 
 // Test-only Cordis probe. Verify fixed Git installs directly through the host.
-export const inject = ['pluginManager', 'webServer', 'hmr'];
+export const inject = ['pluginManager', 'webServer', 'connection', 'hmr'];
 const preferencesPath = '/api/industry/preferences';
 const preferences = { dimensions: ['Native update acceptance'], sources: ['芯东西'] };
 
@@ -15,12 +16,14 @@ async function json(url, init) {
 }
 
 export function apply(ctx, { result, phase, profile, base, target, rejected, name }) {
-  const { pluginManager } = ctx;
+  const { pluginManager, connection, webServer } = ctx;
+  const origin = webServer.getOrigin();
+  let cookie;
   const ready = async version => {
     const deadline = Date.now() + 45_000;
     let status, error;
     while (Date.now() < deadline) {
-      try { status = await json(`${ctx.webServer.getOrigin()}/industry-research/status`); } catch (caught) { error = caught; }
+      try { status = await json(`${origin}/industry-research/status`, { headers: { cookie } }); } catch (caught) { error = caught; }
       if (status?.state === 'error') throw new Error(status.message);
       if (status?.state === 'ready' && status.version === version) break;
       await delay(200);
@@ -32,6 +35,24 @@ export function apply(ctx, { result, phase, profile, base, target, rejected, nam
     assert.equal(health.ready, true);
     return status.url;
   };
+  const verifyAdmission = async () => {
+    for (const path of ['status', 'theme.css', 'session']) {
+      const url = `${origin}/industry-research/${path}`;
+      for (const { headers, code } of [
+        { headers: {}, code: 401 },
+        { headers: { cookie, origin: 'https://untrusted.invalid' }, code: 403 },
+      ]) {
+        const response = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
+        assert.equal(response.status, code, `${path} must reject before running its handler`);
+        assert.equal(await response.text(), '');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+      }
+    }
+    const style = await fetch(`${origin}/industry-research/theme.css`, { headers: { cookie }, signal: AbortSignal.timeout(5_000) });
+    assert.equal(style.status, 200);
+    assert.match(style.headers.get('content-type'), /^text\/css/);
+    assert.ok((await style.text()).trim());
+  };
   const installed = async ({ version, spec }) => {
     const installedManifest = JSON.parse(readFileSync(resolve(profile, 'node_modules', name, 'package.json')));
     const saved = JSON.parse(readFileSync(resolve(profile, 'package.json')));
@@ -40,8 +61,10 @@ export function apply(ctx, { result, phase, profile, base, target, rejected, nam
     return ready(version);
   };
   async function run() {
+    cookie = await dshBrowserCookie(connection.authenticatedUrl(origin));
     if (phase === 'restart') {
       const url = await installed(target);
+      await verifyAdmission();
       assert.deepEqual(await json(url + preferencesPath), preferences, 'Persisted workbench data survives a restart');
       return { target: target.version, source: target.spec };
     }

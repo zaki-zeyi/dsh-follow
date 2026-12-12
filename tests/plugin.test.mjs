@@ -26,7 +26,7 @@ test('dsh 插件启动服务、复用同库服务，借用者退出不关闭原�
 test('插件卸载注销路由并关闭自身服务，初始化期间卸载也不泄漏服务', async t => {
   for (const early of [false, true]) {
     const cleanups = []; let route;
-    const ctx = { effect(fn) { cleanups.push(fn()); }, webServer: { register(value) { if (value.path === '/industry-research/status') route = value; return () => { if (route === value) route = null; }; } } };
+    const ctx = { effect(fn) { cleanups.push(fn()); }, connection: { admit: () => ({ peer: {} }) }, webServer: { register(value) { if (value.path === '/industry-research/status') route = value; return () => { if (route === value) route = null; }; } } };
     const dataDir = temp(t);
     const loaded = apply(ctx, { dataDir, port: 0, mode: 'demo' });
     const status = () => { let body; route.handler({}, { setHeader() {}, end(value) { body = JSON.parse(value); } }); return body; };
@@ -48,6 +48,7 @@ test('DSH 直接启动已安装版本，忽略旧更新槽位并保留数据库�
     const cleanups = [], routes = new Map();
     const ctx = {
       effect(fn) { cleanups.push(fn()); },
+      connection: { admit: () => ({ peer: {} }) },
       webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } },
       plugin() { assert.fail('The installed plugin must not mount a slot child'); },
       get(key) { assert.notEqual(key, 'pluginManager'); },

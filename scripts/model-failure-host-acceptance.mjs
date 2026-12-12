@@ -11,6 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {chromium} from '@playwright/test';
 import {requiredScopes} from '../server/feishu-binding.mjs';
+import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url)),dir=mkdtempSync(resolve(tmpdir(),'model-failure-host-'));
 const packageRoot=process.argv.includes('--package-root')?resolve(process.argv[process.argv.indexOf('--package-root')+1]):root;
 const packageName=JSON.parse(readFileSync(resolve(packageRoot,'package.json'),'utf8')).name;
@@ -75,7 +76,8 @@ child.stdout.on('data',x=>{log=(log+x).slice(-20000);});child.stderr.on('data',x
 async function until(fn,timeout=60000){const deadline=Date.now()+timeout;while(Date.now()<deadline){if(handlerError)throw handlerError;const v=await fn();if(v)return v;if(child.exitCode!==null)throw new Error('DSH宿主退出');await new Promise(r=>setTimeout(r,200));}throw new Error('模型异常验收等待超时');}
 async function json(path,body){const response=await fetch(workbench+path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await response.json();assert.ok(response.ok,JSON.stringify(data));return data;}
 try{
-  const status=await until(async()=>{try{const s=await(await fetch(`http://127.0.0.1:${port}/industry-research/status`)).json();if(s.state==='error')throw new Error(s.message);return s.state==='ready'&&s;}catch(e){if(e instanceof TypeError||e instanceof SyntaxError)return;throw e;}});workbench=status.url;
+  const headers = { cookie: await dshBrowserCookie(await until(() => dshLaunchUrl(log))) };
+  const status=await until(async()=>{try{const s=await(await fetch(`http://127.0.0.1:${port}/industry-research/status`, { headers })).json();if(s.state==='error')throw new Error(s.message);return s.state==='ready'&&s;}catch(e){if(e instanceof TypeError||e instanceof SyntaxError)return;throw e;}});workbench=status.url;
   const response=await fetch(workbench+'/api/feishu-settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({rootName:'验收根目录',folderUrl:'https://example.feishu.cn/drive/folder/'+cloud.rootToken})});assert.equal(response.status,200);
   await(await fetch(workbench+'/api/industry/library?refresh=true')).json();
   browser=await chromium.launch({headless:true});page=await browser.newPage();await page.goto(workbench);await page.getByRole('tab',{name:'历史 AI 任务'}).click();
