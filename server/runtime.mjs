@@ -8,6 +8,8 @@ import { InternalMaterialNotifications } from './internal-notifications.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
+import { FeishuPrivateReports } from './feishu-private-reports.mjs';
+import { FeishuPrivateReportEvents } from './feishu-private-report-events.mjs';
 import { FeishuDirectories } from './feishu-directories.mjs';
 import { QueuedSaves } from './queued-saves.mjs';
 import { QueuedSaveDocuments } from './queued-save-documents.mjs';
@@ -44,7 +46,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   }
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
-  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels;
+  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents;
+  const stopPrivateReports = () => Promise.allSettled([privateReports?.close(), privateReportEvents?.close()]);
   const release = () => { try { unlinkSync(lock); } catch {} };
   try {
     await new Promise((done, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', done); });
@@ -63,6 +66,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const publisher = mode === 'demo' ? new DemoPublisher(store) : new AgentPublisher(store, terminals);
     service = new ResearchService(store, researcher, publisher, { mode });
     service.cloudOnly = mode === 'native'; service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store });
+    const privateReportsAppId = env.DSH_FOLLOW_FEISHU_DM_APP_ID;
+    if (nativeSessions && /^cli_[A-Za-z0-9]{5,100}$/.test(privateReportsAppId ?? '')) service.privateReportsAppId = privateReportsAppId;
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Injected bindings belong to offline hosts/tests. Production native runs
@@ -103,12 +108,20 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
 
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
+    if (service.privateReportsAppId) {
+      privateReports = new FeishuPrivateReports(service);
+      privateReportEvents = new FeishuPrivateReportEvents(service.binding, privateReportsAppId,
+        (event, app) => privateReports.handle(event, app), {
+          onStatus: status => store.runtimeLog('feishu.private_reports.listener', { status }, status === 'connection_failed' ? 'warn' : 'info'),
+        });
+      privateReportEvents.start();
+    }
   } catch (error) {
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
-    server.close(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
+    server.close(); await stopPrivateReports(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }
   let closing;
   return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
-    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateReports(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

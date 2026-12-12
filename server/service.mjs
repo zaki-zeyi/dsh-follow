@@ -14,6 +14,7 @@ import { newId } from './store.mjs';
 import { promptFor, reportSchema } from './report.mjs';
 import { agentDeliverySchema, agentPublication } from './agent-delivery.mjs';
 import { hasReportNotification, isStandaloneReport } from './briefing-notifications.mjs';
+import { assertPrivateBriefingScope, verifyPrivateBriefingScope } from './feishu-private-reports.mjs';
 import { ServiceError } from './service-error.mjs';
 
 export const createSchema = z.object({ direction: z.string().trim().min(2, '调研方向至少填写两个字').max(200), sources: z.string().trim().min(1).max(2000).default('web'), prompt: z.string().trim().min(10).max(14000).optional(), topic: topicMetadata.optional(), industry: industryInputSchema.optional(), analysis: analysisInputSchema.optional(), briefing: briefingInput.extend({ window: z.object({start:z.string(),end:z.string(),display:z.string()}) }).optional(), internal: internalMaterialMetadataSchema.optional() }).refine(value => [value.topic,value.industry,value.analysis,value.briefing,value.internal].filter(Boolean).length <= 1, '任务不能同时包含公司调研和友商分析配置');
@@ -161,6 +162,7 @@ export class ResearchService {
     const t = this.require(id);
     try {
       if (stage === 'research') {
+        if (t.privateBriefingRetry) assertPrivateBriefingScope(this, t);
         const dispatchingRetry = t.nativeSession && Boolean(t.runs.length || t.nativeSessionId) &&
           Boolean(t.topicDigest || t.topic?.window || t.briefing?.kind === 'daily');
         t.status = 'running'; t.stage = dispatchingRetry ? 'dispatch' : 'research'; t.error = null;
@@ -190,7 +192,7 @@ export class ResearchService {
             this.topicDigest.assertSources(t);
             this.topicDigest.assertNativeIdle(priorTerminalId);
             this.topicDigest.assertNativeIdle(t.terminalId);
-          } : undefined,
+          } : t.privateBriefingRetry ? () => verifyPrivateBriefingScope(this, t) : undefined,
           onPromptAccepted: dispatchingRetry ? () => {
             const latest = this.require(id);
             if (latest.stage !== 'dispatch' || latest.status !== 'running' || latest.runs.at(-1)?.id !== run.id) return;
@@ -253,8 +255,9 @@ export class ResearchService {
       this.save(t); this.event(id, 'error', message);
     }
   }
-  retry(id, stage) {
+  retry(id, stage, { privateBriefing = false } = {}) {
     const t = this.require(id);
+    if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.topicDigest) {
       if (stage !== 'publish' && !t.queuedSave) this.topicDigest.prepareResearchRetry(t);
       else this.topicDigest.assertTask(t);
@@ -280,6 +283,8 @@ export class ResearchService {
       }
       const latest = this.aiSettings?.snapshot();
       if (latest && latest.agent === (t.ai?.agent ?? 'codex')) t.ai = latest;
+      if (privateBriefing) t.privateBriefingRetry = true;
+      else delete t.privateBriefingRetry;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
     this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '恢复原会话核对飞书交付，保留任务记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
