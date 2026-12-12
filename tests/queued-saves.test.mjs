@@ -184,7 +184,7 @@ test('PRD 6497 queued topic saves keep confirmed history and name new totals in 
   assert.doesNotMatch(flatPrompt,/report 为完整 Markdown 正文/);
 });
 
-test('PRD 6282 automatic and manual digest creation share readiness, saved prompt and the retry session', async () => {
+test('PRD 6282 digest creation shares readiness, fixed template and the retry session', async () => {
   const dataDir = mkdtempSync(resolve(tmpdir(), 'digest-native-'));
   const fixture = cliFixture(), host = mockHost(), notices = [];
   const appId = 'cli_digest';
@@ -218,16 +218,15 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     const request = (path, method, body) => fetch(topicsApi + path, { method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
     const generate = prompt => request('/digest', 'POST', {scope,prompt});
     const createDigest = (scopeArg = scope) => request('/digest/start', 'POST', {scope:scopeArg});
-    const settings = (scope, prompt) => request('/digest/settings', 'PUT', {scope,prompt});
     const retry = () => request('/retry-failed-dailies', 'POST', {scope});
     const card = async () => (await fetch(topicsApi)).json();
     const prompt = '请先比较两项结论，再聚合全部专题日报摘要。';
     assert.equal((await card()).digestPrompt, defaultDigestPrompt);
     assert.equal((await createDigest('other-scope')).status,409);
-    assert.equal((await settings('outdated-scope', prompt)).status,409);
-    assert.deepEqual(await (await settings(scope, prompt)).json(), {prompt});
-    assert.equal((await card()).digestPrompt,prompt);
-    assert.equal((await card()).digestRequirements,null);
+    assert.equal((await request('/digest/settings', 'PUT', {scope,prompt})).status,400);
+    const initialSettings = await card();
+    assert.equal(initialSettings.digestPrompt,defaultDigestPrompt);
+    assert.equal(initialSettings.digestRequirements,'');
     assert.equal(host.created,0);
     const topicId = '33333333-3333-4333-8333-333333333333';
     const input = { topicId, question:'验证日报来源', sources:['测试来源'] };
@@ -259,7 +258,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       }
       return {accepted:true};
     };
-    await digest.tick();
+    assert.equal((await generate(prompt)).status,202);
     const failed = await until(() => store.list().find(candidate => candidate.topicDigest && candidate.status === 'failed' && !service.active.has(candidate.id)));
     assert.ok(prompts[0].text.startsWith(prompt));
     const requirements = '供下次自动汇总使用的新默认提示词。';

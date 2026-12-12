@@ -211,7 +211,11 @@ for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default d
   f.record(await f.trigger(0), 'First', '## 摘要\n- 首份摘要。\n- 进一步说明。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const digest = nativeDigest(f);
-  if (launch === 'automatic') await digest.tick();
+  if (launch === 'automatic') {
+    f.store.saveSetting('topic-digest-prompt:' + f.scope, {prompt:'旧版保存的完整自定义 Prompt'});
+    assert.deepEqual(digest.settings(f.scope), {prompt:defaultDigestPrompt, requirements:''});
+    await digest.tick();
+  }
   else await digest.startManual(f.scope);
   const task = f.store.get(digest.manualStatus(f.scope).taskId);
   assert.equal(task.prompt, defaultDigestPrompt);
@@ -267,15 +271,11 @@ test('an already-queued default draft keeps its previous layout through an uncer
   assert.equal(f.control.notices.length, 1);
 });
 
-for (const configured of ['stored override', 'one-off override', 'older queued task']) test(`digest keeps the intro renderer for ${configured}`, async t => {
+for (const configured of ['one-off override', 'older queued task']) test(`digest keeps the intro renderer for ${configured}`, async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const digest = nativeDigest(f);
-  if (configured === 'stored override') {
-    await digest.setPrompt(f.scope, defaultDigestPrompt);
-    assert.deepEqual(f.worker().settings(f.scope), {prompt:defaultDigestPrompt, requirements:null});
-  }
   const { task } = configured === 'one-off override'
     ? await digest.generate(f.scope, defaultDigestPrompt, null)
     : await f.service.topicDigest.startManual(f.scope);

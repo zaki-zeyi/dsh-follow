@@ -446,9 +446,9 @@ test('PRD9279 保存汇总其他要求并预览，兼容旧配置与现有任务
   await settings.click();
   await expect(extra).toBeFocused();
   await expect(preview).not.toBeEditable();
-  await expect(preview).toHaveValue(legacyPrompt);
-  await expect(save).toBeDisabled();
-  await dialog.getByRole('button', {name:'恢复默认'}).click();
+  await expect(dialog.getByRole('button', {name:'恢复默认',exact:true})).toHaveCount(0);
+  await expect(extra).toHaveValue('');
+  await expect(save).toBeEnabled();
   await expect(preview).toHaveValue(digestDefaultPrompt);
   await expect(dialog.getByRole('button', {name:'启动',exact:true})).toHaveCount(0);
   await extra.fill('不保存此草稿');
@@ -457,7 +457,7 @@ test('PRD9279 保存汇总其他要求并预览，兼容旧配置与现有任务
   await expect(settings).toBeFocused();
   expect(mutations).toEqual([]);
   await settings.click();
-  await expect(preview).toHaveValue(legacyPrompt);
+  await expect(preview).toHaveValue(digestDefaultPrompt);
   await extra.fill(requirements);
   await expect(preview).toHaveValue(prompt);
   const listUrl = page.url();

@@ -213,27 +213,16 @@ export class TopicDigest {
   date() { return topicScheduleDate(new Date(this.now())); }
 
   settings(scope) {
-    const saved = this.store.setting('topic-digest-prompt:' + scope);
-    if (saved?.prompt !== undefined) return { prompt:saved.prompt, requirements:null };
-    const requirements = saved?.requirements ?? '';
+    const requirements = this.store.setting('topic-digest-prompt:' + scope)?.requirements ?? '';
     return { prompt:digestPromptForRequirements(requirements), requirements };
   }
 
-  async setPrompt(scope, prompt) {
-    await this.saveSettings(scope, {prompt});
-    return {prompt};
-  }
-
-  setRequirements(scope, requirements) {
-    return this.saveSettings(scope, {requirements});
-  }
-
-  async saveSettings(scope, settings) {
+  async setRequirements(scope, requirements) {
     const context = this.context();
     if (context.scope !== scope || !context.root.folderToken) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     await this.service.binding.requireBound(context.app);
     this.assertCurrent(scope);
-    this.store.saveSetting('topic-digest-prompt:' + scope, settings);
+    this.store.saveSetting('topic-digest-prompt:' + scope, {requirements});
     return this.settings(scope);
   }
 
@@ -363,9 +352,8 @@ export class TopicDigest {
         this.save(scope, date, { modelRetries:0, modelRetryAt:undefined });
       } else {
         const settings = this.settings(scope);
-        // The structured layout applies to the PRD template with or without
-        // additional requirements. Legacy full overrides keep their layout.
-        const layout = prompt == null && settings.requirements !== null ? { readable:true, numberedHeadings:true } : {};
+        // One-off prompts from the legacy endpoint keep the free-form layout.
+        const layout = prompt == null ? { readable:true, numberedHeadings:true } : {};
         task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? settings.prompt }, undefined,
           { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...layout } });
       }
