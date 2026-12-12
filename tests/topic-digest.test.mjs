@@ -55,7 +55,7 @@ function fixture(t) {
       async list() { return []; },
       async folder(_, parent, name) {
         control.paths.push([parent, name]);
-        return name === '专题追踪' ? 'TopicsFolder' : 'DigestFolder';
+        return name === '主题追踪' ? 'TopicsFolder' : 'DigestFolder';
       },
     },
     require: id => store.get(id),
@@ -211,7 +211,11 @@ for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default d
   f.record(await f.trigger(0), 'First', '## 摘要\n- 首份摘要。\n- 进一步说明。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const digest = nativeDigest(f);
-  if (launch === 'automatic') await digest.tick();
+  if (launch === 'automatic') {
+    f.store.saveSetting('topic-digest-prompt:' + f.scope, {prompt:'旧版保存的完整自定义 Prompt'});
+    assert.deepEqual(digest.settings(f.scope), {prompt:defaultDigestPrompt, requirements:''});
+    await digest.tick();
+  }
   else await digest.startManual(f.scope);
   const task = f.store.get(digest.manualStatus(f.scope).taskId);
   assert.equal(task.prompt, defaultDigestPrompt);
@@ -237,28 +241,34 @@ for (const launch of ['automatic', 'manual']) test(`PRD 8152 ${launch} default d
   assert.equal(f.control.creates.length, 1);
   assert.equal(f.control.creates[0].content, [
     '<h1>总摘要</h1><p>两份日报都有更新。各有不同。</p>',
-    '<h1>专题 1：测试成本 &amp; 供应</h1><p>首份成本 &lt; 10。</p><p>首份摘要。</p><p>进一步说明。</p>',
-    `<p><a href="${reportUrl('First')}">专题原文链接-20261126</a></p>`,
-    '<h1>专题 2：测试替代路线</h1><p>次份没有成本更新。</p><p>次份摘要。</p>',
-    `<p><a href="${reportUrl('Second')}">专题原文链接-20261126</a></p>`,
+    '<h1>主题1: 测试成本 &amp; 供应</h1><p>首份成本 &lt; 10。</p><p>首份摘要。</p><p>进一步说明。</p>',
+    `<p><a href="${reportUrl('First')}">主题原文链接</a></p>`,
+    '<h1>主题2: 测试替代路线</h1><p>次份没有成本更新。</p><p>次份摘要。</p>',
+    `<p><a href="${reportUrl('Second')}">主题原文链接</a></p>`,
   ].join(''));
   assert.equal(f.control.notices.length, 1);
 });
 
-test('an already-queued default draft keeps its previous layout through an uncertain write', async t => {
+for (const numbered of [false, true]) test(`an already-queued draft keeps its ${numbered ? 'numbered' : 'unnumbered'} layout through an uncertain write`, async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const digest = nativeDigest(f);
   const { task } = await digest.startManual(f.scope);
-  delete task.topicDigest.numberedHeadings; // Existing 0.13.61 tasks have only the readable flag.
+  delete task.topicDigest.layoutVersion;
+  if (!numbered) delete task.topicDigest.numberedHeadings;
   const payload = {report:'两份日报已完成。\n首份成本下降。\n次份无变化。'};
   f.store.save({ ...task, status:'running', queuedSave:{ payload } });
   f.control.loseCreateReply = true;
   await digest.tick();
   const [{content}] = f.control.creates;
-  assert.match(content, /^<h2>总体摘要<\/h2><p>两份日报已完成。<\/p><h2>测试成本 &amp; 供应<\/h2><p>一句话要点：首份成本下降。<\/p><h3>详细摘要<\/h3>/);
-  assert.doesNotMatch(content, /<h1>/);
+  if (numbered) {
+    assert.match(content, /^<h1>总摘要<\/h1><p>两份日报已完成。<\/p><h1>专题 1：测试成本 &amp; 供应<\/h1>/);
+    assert.match(content, /专题原文链接-20261126/);
+  } else {
+    assert.match(content, /^<h2>总体摘要<\/h2><p>两份日报已完成。<\/p><h2>测试成本 &amp; 供应<\/h2><p>一句话要点：首份成本下降。<\/p><h3>详细摘要<\/h3>/);
+    assert.doesNotMatch(content, /<h1>/);
+  }
   assert.equal(f.control.notices.length, 0);
   f.control.now += 16_000;
   await f.worker().tick();
@@ -267,15 +277,11 @@ test('an already-queued default draft keeps its previous layout through an uncer
   assert.equal(f.control.notices.length, 1);
 });
 
-for (const configured of ['stored override', 'one-off override', 'older queued task']) test(`digest keeps the intro renderer for ${configured}`, async t => {
+for (const configured of ['one-off override', 'older queued task']) test(`digest keeps the intro renderer for ${configured}`, async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n首份摘要。');
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const digest = nativeDigest(f);
-  if (configured === 'stored override') {
-    await digest.setPrompt(f.scope, defaultDigestPrompt);
-    assert.deepEqual(f.worker().settings(f.scope), {prompt:defaultDigestPrompt, requirements:null});
-  }
   const { task } = configured === 'one-off override'
     ? await digest.generate(f.scope, defaultDigestPrompt, null)
     : await f.service.topicDigest.startManual(f.scope);
@@ -309,7 +315,7 @@ test('PRD 6004 waits for later slots and failed reports, then writes all summari
   assert.equal((await f.trigger(1)).id, second.id); // same schedule slot
   f.record(second, 'Second', '## 摘要\n本日无更新。');
   await Promise.all([f.service.topicDigest.tick(), f.service.topicDigest.tick()]);
-  assert.deepEqual(f.control.paths, [['Root', '专题追踪'], ['TopicsFolder', '汇总日报']]);
+  assert.deepEqual(f.control.paths, [['Root', '主题追踪'], ['TopicsFolder', '汇总日报']]);
   assert.equal(f.control.creates.length, 1);
   const [{ folder, name, content }] = f.control.creates;
   assert.equal(folder, 'DigestFolder');
@@ -334,14 +340,14 @@ for (const conflict of [false, true]) test(`PRD 6497 checks the legacy digest ar
   f.record(await f.trigger(1), 'Second', '## 摘要\n次份摘要。');
   const worker = nativeDigest(f);
   const { task } = await worker.startManual(f.scope);
-  assert.match(nativePrompt(task), /专题追踪 \/ 汇总日报/);
+  assert.match(nativePrompt(task), /主题追踪 \/ 汇总日报/);
   f.store.save({ ...task, status:'running', queuedSave:{ payload:{ report:'总摘要\n首份结论\n次份结论' } } });
   // The legacy document appears after preflight, while the model is working.
   const legacyUrl = reportUrl('LegacyDigest');
   const folder = (name, token) => ({ type:'folder', name, token });
   const report = url => ({ type:'docx', name:`汇总日报 · ${DATE}`, url });
   const listings = {
-    Root:[folder('专题调研', 'OldTopics'), folder('专题追踪', 'NewTopics')],
+    Root:[folder('专题追踪', 'OldTopics'), folder('主题追踪', 'NewTopics')],
     OldTopics:[folder('汇总日报', 'OldArchive')], NewTopics:[folder('汇总日报', 'NewArchive')],
     OldArchive:[report(legacyUrl)], NewArchive:conflict ? [report(digestUrl)] : [],
   };
@@ -619,7 +625,7 @@ test('PRD 7466 reads current, legacy and same-scope summary archives without wri
   const digest = (date, url) => doc(`汇总日报 · ${date}`, url);
   const newest = reportUrl('Newest') + '?from=archive';
   const listings = {
-    Root:[folder('专题调研', 'LegacyTopics'), folder('专题追踪', 'CurrentTopics'), folder('专题调研库', 'FlatTopics')],
+    Root:[folder('专题调研', 'LegacyTopics'), folder('主题追踪', 'CurrentTopics'), folder('专题调研库', 'FlatTopics')],
     CurrentTopics:[folder('汇总日报', 'CurrentArchive'), folder('芯片专题', 'IndividualTopic')],
     LegacyTopics:[folder('汇总日报', 'LegacyArchive'), folder('汇总日报', 'LegacyTopicNamedLikeArchive'),
       {type:'shortcut', name:'汇总日报', shortcut_info:{target_type:'folder',target_token:'CurrentArchive'}}],

@@ -171,12 +171,12 @@ test('PRD 6497 queued topic saves keep confirmed history and name new totals in 
   const task = (rootName, publication) => ({
     ...topicTask(research, when, 1, {rootName}), id:'task-' + rootName, feishuRoot:root, feishuApp:app, publication,
   });
-  const fresh = task('专题追踪', {topicFolderToken:'NewTopic', topicDailyFolderToken:'NewDaily'});
+  const fresh = task('主题追踪', {topicFolderToken:'NewTopic', topicDailyFolderToken:'NewDaily'});
   const legacy = task('专题调研', {topicFolderToken:'OldTopic', topicDailyFolderToken:'OldDaily', topicTotalUrl:url('oldTotal')});
   const flat = task('专题调研库', {reportFolderToken:'FlatArchive', url:url('flatTotal')});
   const jobs = candidate => queue.plan(candidate,{facts:[]});
   assert.deepEqual(jobs(fresh).map(job => [job.role,job.parent,job.url]), [['topicTotal','NewTopic',undefined],['report','NewDaily',undefined]]);
-  assert.equal(jobs(fresh)[0].title,'测试历史专题专题追踪总报');
+  assert.equal(jobs(fresh)[0].title,'测试历史专题主题追踪总报');
   assert.deepEqual(jobs(legacy).map(job => [job.role,job.parent,job.url]), [['topicTotal','OldTopic',url('oldTotal')],['report','OldDaily',undefined]]);
   assert.deepEqual(jobs(flat).map(job => [job.role,job.parent,job.url]), [['topicTotal','FlatArchive',url('flatTotal')]]);
   const flatPrompt = queuedSavePrompt(flat,{queuedSavePath:'save.mjs',queuedSaveConfig:'save.json'});
@@ -184,7 +184,7 @@ test('PRD 6497 queued topic saves keep confirmed history and name new totals in 
   assert.doesNotMatch(flatPrompt,/report 为完整 Markdown 正文/);
 });
 
-test('PRD 6282 automatic and manual digest creation share readiness, saved prompt and the retry session', async () => {
+test('PRD 6282 digest creation shares readiness, fixed template and the retry session', async () => {
   const dataDir = mkdtempSync(resolve(tmpdir(), 'digest-native-'));
   const fixture = cliFixture(), host = mockHost(), notices = [];
   const appId = 'cli_digest';
@@ -198,12 +198,12 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       return {ok:true};
     } };
   const directories = { async folder(_, parent, name) {
-    if (parent === root.folderToken && name === '专题追踪') return 'topics-folder';
+    if (parent === root.folderToken && name === '主题追踪') return 'topics-folder';
     if (parent === 'topics-folder' && name === '汇总日报') return 'digest-folder';
     throw new Error('unexpected folder');
   }, async list(_, parent) {
     if (directoryReadError) throw directoryReadError;
-    if (parent === root.folderToken) return [{type:'folder',name:'专题追踪',token:'topics-folder'}];
+    if (parent === root.folderToken) return [{type:'folder',name:'主题追踪',token:'topics-folder'}];
     if (parent === 'topics-folder') return [{type:'folder',name:'汇总日报',token:'digest-folder'}];
     return fixture.adapter.files(app, parent);
   } };
@@ -218,16 +218,15 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
     const request = (path, method, body) => fetch(topicsApi + path, { method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
     const generate = prompt => request('/digest', 'POST', {scope,prompt});
     const createDigest = (scopeArg = scope) => request('/digest/start', 'POST', {scope:scopeArg});
-    const settings = (scope, prompt) => request('/digest/settings', 'PUT', {scope,prompt});
     const retry = () => request('/retry-failed-dailies', 'POST', {scope});
     const card = async () => (await fetch(topicsApi)).json();
     const prompt = '请先比较两项结论，再聚合全部专题日报摘要。';
     assert.equal((await card()).digestPrompt, defaultDigestPrompt);
     assert.equal((await createDigest('other-scope')).status,409);
-    assert.equal((await settings('outdated-scope', prompt)).status,409);
-    assert.deepEqual(await (await settings(scope, prompt)).json(), {prompt});
-    assert.equal((await card()).digestPrompt,prompt);
-    assert.equal((await card()).digestRequirements,null);
+    assert.equal((await request('/digest/settings', 'PUT', {scope,prompt})).status,400);
+    const initialSettings = await card();
+    assert.equal(initialSettings.digestPrompt,defaultDigestPrompt);
+    assert.equal(initialSettings.digestRequirements,'');
     assert.equal(host.created,0);
     const topicId = '33333333-3333-4333-8333-333333333333';
     const input = { topicId, question:'验证日报来源', sources:['测试来源'] };
@@ -259,7 +258,7 @@ test('PRD 6282 automatic and manual digest creation share readiness, saved promp
       }
       return {accepted:true};
     };
-    await digest.tick();
+    assert.equal((await generate(prompt)).status,202);
     const failed = await until(() => store.list().find(candidate => candidate.topicDigest && candidate.status === 'failed' && !service.active.has(candidate.id)));
     assert.ok(prompts[0].text.startsWith(prompt));
     const requirements = '供下次自动汇总使用的新默认提示词。';

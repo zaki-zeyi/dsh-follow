@@ -19,16 +19,16 @@ test('FR02 北京时间完整自然日：跨年、闰月、UTC日界、前七个
  const daily=briefingTask(input,new Date('2026-12-31T16:00:00Z'));
  assert.equal(daily.direction,'公司追踪日报：2027.01.01日');
  assert.match(briefingCloudPrompt(daily,{}),/来源名-YYYYMMDD/);
- assert.match(briefingTask({...input,kind:'weekly'},new Date('2026-12-31T16:00:00Z')).direction,/^周报 · /);
+ assert.match(briefingTask({...input,kind:'weekly'},new Date('2026-12-31T16:00:00Z')).direction,/^公司追踪周报：/);
  assert.throws(()=>briefingTask({...input,kind:'research'}));assert.throws(()=>briefingTask({...input,companies:[]}));
 });
 test('PRD9159 日报默认提示词展开 PRD 引用，周报只替换报告周期',()=>{
- const daily = `帮我统计【{{时间范围}}】内,【后摩智能、光羽芯辰】在【全网、公司官网】的【融资、技术路线】的相关动态，并满足【保留来源】，保存到飞书云盘根目录的【公司追踪】的【日报】目录中，名字为【公司追踪日报：XXXX.XX.XX日】。同时自动去重合并保存到飞书云盘根目录的【全量信息】的对应公司的资料中。并呈现本次更新摘要。
+ const daily = `帮我统计【时间范围】内,【后摩智能、光羽芯辰】在【全网、公司官网】的【融资、技术路线】的相关动态，并满足【保留来源】，保存到飞书云盘根目录的【公司追踪】的【日报】目录中，名字为【公司追踪日报：XXXX.XX.XX日】。同时自动去重合并保存到飞书云盘根目录的【全量信息】的对应公司的资料中。并呈现本次更新摘要。
 ${reportRequirements}
 ${libraryMergeBlock}
 【消息提醒】：所有追踪公司无更新时需由飞书机器人发送“本日无更新”的消息。否则向用户发送日报飞书文档链接。每次完成报告后发送消息。`;
  const options = {companies:['后摩智能','光羽芯辰'],dimensions:['融资','技术路线'],sources:['全网','公司官网'],requirements:'保留来源'};
- const preview = {display:'{{时间范围}}'};
+ const preview = {display:'时间范围'};
  assert.equal(briefingPrompt({...options,kind:'daily'},preview),daily);
  assert.equal(briefingPrompt({...options,kind:'weekly'},preview),daily.replaceAll('日报','周报').replace('本日无更新','本周无更新'));
  assert.match(briefingPrompt({...options,kind:'weekly',requirements:'保留日报记录'},preview),/【保留日报记录】/);
@@ -38,7 +38,7 @@ test('PRD9158 新默认任务使用当期标题和范围，既有显式提示词
  const date = new Date('2027-01-01T01:00:00Z');
  for (const [kind, range, title, noUpdates] of [
    ['daily','2026-12-31 00:00 至 2026-12-31 23:59（北京时间）','公司追踪日报：2027.01.01日','本日无更新'],
-   ['weekly','2026-12-25 00:00 至 2026-12-31 23:59（北京时间）','周报 · 2026-12-25 00:00 至 2026-12-31 23:59（北京时间）','本周无更新'],
+   ['weekly','2026-12-25 00:00 至 2026-12-31 23:59（北京时间）','公司追踪周报：2027.01.01日','本周无更新'],
  ]) {
    const current = briefingTask({...input,kind},date);
    assert.equal(current.direction,title);
@@ -200,15 +200,15 @@ test('PRD512 日报自动增量同步全量信息库，重复调研复用公司�
  }finally{await f.close();}
 });
 
-test('最新PRD 日报/周报定时配置分别保存，启停互不影响，自定义Prompt按当期解析',async()=>{
+test('最新PRD 日报/周报定时配置分别保存，启停互不影响，默认 Prompt 按当期解析',async()=>{
  const f=await setup();try{const schedules=f.service.briefingSchedules;
- await schedules.save({kind:'daily',time:'09:15',enabled:true,research:{companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],requirements:'日报要求',prompt:'统计 {{时间范围}} 动态并更新全量信息库。'}});
+ await schedules.save({kind:'daily',time:'09:15',enabled:true,research:{companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],requirements:'日报要求'}});
  const dailyId=schedules.get().records.daily.id;
  await schedules.save({kind:'weekly',time:'10:30',weekday:5,enabled:true,research:{companies:['光羽芯辰'],dimensions:['技术'],sources:['芯东西'],requirements:'周报要求'}});
  assert.equal(schedules.get().records.daily.id,dailyId);assert.equal(schedules.get('daily').research.requirements,'日报要求');assert.equal(schedules.get('weekly').research.companies[0],'光羽芯辰');
  await schedules.save({kind:'weekly',time:'10:30',weekday:5,enabled:false,research:schedules.get('weekly').research});
  assert.equal(schedules.get('daily').enabled,true);assert.equal(f.records.size,1);
- const t=await schedules.trigger('daily');assert.ok(!t.prompt.includes('{{时间范围}}'));await until(()=>f.service.require(t.id).status==='ready');
+ const t=await schedules.trigger('daily');assert.ok(!t.prompt.includes('{{时间范围}}'));assert.match(t.prompt,/【日报要求】/);await until(()=>f.service.require(t.id).status==='ready');
  }finally{await f.close();}
 });
 test('最新PRD 机器人按任务绑定身份通知，无更新/报告链接，失败独立重试且不重复调研',async()=>{

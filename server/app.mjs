@@ -185,15 +185,12 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.put('/api/topics/digest/settings', async (req, res, next) => {
     try {
-      const scopeInput = z.string().min(1).max(4000);
-      const settings = z.union([
-        z.object({scope:scopeInput, requirements:z.string().trim().max(2000)}).strict(),
-        z.object({scope:scopeInput, prompt:z.string().trim().min(10).max(14000)}).strict(),
-      ]).parse(req.body);
+      const {scope, requirements} = z.object({
+        scope:z.string().min(1).max(4000),
+        requirements:z.string().trim().max(2000),
+      }).strict().parse(req.body);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中设置日报汇总');
-      const {scope} = settings;
-      res.json('requirements' in settings ? await service.topicDigest.setRequirements(scope, settings.requirements)
-        : await service.topicDigest.setPrompt(scope, settings.prompt));
+      res.json(await service.topicDigest.setRequirements(scope, requirements));
     } catch (error) { next(error); }
   });
   app.post('/api/topics/digest', async (req, res, next) => {

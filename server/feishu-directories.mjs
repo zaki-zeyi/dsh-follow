@@ -1,4 +1,4 @@
-import { TOPIC_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
+import { TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
 import { createHash } from 'node:crypto';
 import { runLark } from './lark-cli.mjs';
@@ -252,7 +252,7 @@ export class FeishuDirectories {
         task.topicLibrary=store.saveSetting(key,{...previous,rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken});
         if(!topicTotalDocument(store,task).url){
           let url;
-          if(rootName===TOPIC_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
+          if(rootName===TOPIC_FOLDER||rootName===LEGACY_TRACKING_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
           else {
             const totals=(await this.list(app,folderToken)).filter(f=>['doc','docx','wiki'].includes(typeOf(f)));
             if(totals.length>1)throw failure('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档；未新建总报');

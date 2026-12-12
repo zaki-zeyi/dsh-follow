@@ -29,17 +29,17 @@ test('PRD9159 主题追踪与日报默认 Prompt 逐字展开引用，并代入�
  const daily=range=>`帮我在【${range}】对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。\n${libraryMergeBlock}\n${reportRequirements}`;
  assert.equal(topicPrompt(research),total);
  assert.equal(topicTask(research).prompt,total);
- assert.equal(topicDailyPrompt(research),daily('{{时间范围}}'));
+ assert.equal(topicDailyPrompt(research),daily('调研时间范围'));
  const run=topicTask(research,'2026-12-01T02:00:00Z',{startDaysAgo:1,startTime:'18:30',endDaysAgo:0,endTime:'08:45'});
  assert.equal(run.prompt,daily('2026-11-30 18:30 至 2026-12-01 08:45（北京时间，结束时间不含）'));
  assert.equal(run.topic.prompt,undefined);
- assert.equal(run.topic.storageRoot,'专题追踪');
+ assert.equal(run.topic.storageRoot,'主题追踪');
  assert.equal(run.topic.totalMergeRequired,true);
  const fields=text=>text.replace('【推理芯片】','【调研方向】').replace('【全网、公司官网】','【数据源】').replace('【列出发布时间】','【无】');
  for(const blank of ['', ' \n\t ']) {
   const empty={question:blank,sources:[],requirements:blank};
   assert.equal(topicPrompt(empty),fields(total));
-  assert.equal(topicDailyPrompt(empty),fields(daily('{{时间范围}}')));
+  assert.equal(topicDailyPrompt(empty),fields(daily('调研时间范围')));
  }
  const runtimePrompt=cloudPrompt({...run,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
  assert.ok(runtimePrompt.startsWith(run.prompt));
@@ -123,11 +123,11 @@ test('FR05 每专题独立官方日报、幂等、重启补发及目录切换隔
  const service={store:{setting:k=>values.get(k),saveSetting:(k,v)=>values.set(k,v),request:k=>requests.get(k),runtimeLog(){}},feishuSettings:()=>root,binding:{applicationSnapshot:()=>({appId:'app'}),requireBound:async()=>({})},nativeSessions:{createHostSession:async()=>({sessionId:'session'}),bindSession:async()=>{}},briefingSchedules:{endpointFile:'/tmp/endpoint'},createAuthorized:async(t,key)=>{const task={...t,id:String(created.length)};created.push(task);requests.set(key,{task_id:task.id});return task;},require:id=>created.find(t=>t.id===id)};
  const host={sessionController:{resolveAgent:async()=>({agent:{session:{}}})},permissionPresets:{set(){}},schedule:{create:async(s,v)=>{const r={id:String(records.size),...v};records.set(r.id,r);return r;},delete:async({id})=>records.delete(id)}};
  const schedules=new TopicSchedules(service,host);
- await schedules.save(id,{time:'09:00',lookbackDays:3,enabled:true,research:{...input,prompt:'调研 {{时间范围}} 内的最新进展。报告按照【调研问题】【调研结论】【调研依据】组织，特别关注算力成本。'}});
+ await schedules.save(id,{time:'09:00',lookbackDays:3,enabled:true,research:{...input,requirements:'特别关注算力成本'}});
  assert.equal([...records.values()][0].daily.time_zone,'Asia/Shanghai');assert.match([...records.values()][0].prompt,/scope/);
  const scope=schedules.scope();const plan=values.get('topic-schedules')[scope+':'+id];plan.activatedAt='2026-11-13T00:00:00Z';
  await schedules.catchUpMissed(Date.parse('2026-11-15T02:00:00Z'));await schedules.catchUpMissed(Date.parse('2026-11-15T02:00:00Z'));
- assert.equal(created.length,1);assert.match(created[0].prompt,/2026-11-12 00:00 至 2026-11-15 00:00/);assert.equal(created[0].topic.topicId,id);assert.doesNotMatch(created[0].prompt,/【调研问题】【调研结论】【调研依据】/);assert.match(created[0].prompt,/特别关注算力成本/);assert.doesNotMatch(schedules.get(id).research.prompt,/【调研问题】【调研结论】【调研依据】/);
+ assert.equal(created.length,1);assert.match(created[0].prompt,/2026-11-12 00:00 至 2026-11-15 00:00/);assert.equal(created[0].topic.topicId,id);assert.doesNotMatch(created[0].prompt,/【调研问题】【调研结论】【调研依据】/);assert.match(created[0].prompt,/特别关注算力成本/);assert.equal(schedules.get(id).research.prompt,undefined);
  assert.equal(schedules.get(id).lookbackDays,3);
  assert.deepEqual(schedules.get(id).range,wholeDayTopicRange(3));
  assert.equal(created[0].topic.window.start,'2026-11-11T16:00:00.000Z');
@@ -220,7 +220,7 @@ test('PRD6497 旧定时任务及补发沿用原专题和根目录，不改变报
  values.set('topic-schedules',{[scope+':'+id]:{scope,topicId:id,enabled:true,time:'09:00',research:input,activatedAt:'2026-11-12T00:00:00Z'}});
  const date=Date.parse('2026-11-15T01:00:00Z');
  const run=await schedules.trigger(id,{scope,scheduledFor:date});
- assert.equal(run.topic.topicId,id);assert.equal(run.topic.storageRoot,'专题调研');assert.match(run.prompt,/飞书云盘【专题调研】/);
+ assert.equal(run.topic.topicId,id);assert.equal(run.topic.storageRoot,'专题调研');assert.equal(run.prompt,topicDailyPrompt(input,run.topic.window.display));
  assert.equal(topicFolderKey(run),topicFolderKey(legacy));assert.equal((await schedules.trigger(id,{scope,scheduledFor:date})).id,run.id);assert.equal(tasks.length,2);
  assert.equal(run.scheduled.scheduledFor,'2026-11-15T01:00:00.000Z');
 });
@@ -240,13 +240,14 @@ test('PRD9158 日报启动失败重试使用原调研 Prompt、原时段及原�
   research:{...input,prompt:'只研究 {{时间范围}} 内的信息，保留原来的算力要求。'}};
  values.set('topic-schedules',{[key]:plan});
  const original=structuredClone(plan);
- assert.match(schedules.get(id).research.prompt,/保留原来的算力要求/);
+ assert.equal(schedules.get(id).research.prompt,undefined);
  assert.deepEqual(values.get('topic-schedules')[key],original);
  await assert.rejects(schedules.trigger(id,{scope,scheduledFor:Date.parse('2026-11-15T02:00:00Z')}),/temporary failure/);
  values.set('topic-schedules',{[key]:{...plan,research:input,range:wholeDayTopicRange(2)}});
  const retried=await schedules.retryFailure(scope,id,'2026-11-15');
  assert.equal(retried.id,'retried');
- assert.match(retried.prompt,/保留原来的算力要求/);
+ assert.match(retried.prompt,/【给出来源】/);
+ assert.doesNotMatch(retried.prompt,/保留原来的算力要求/);
  assert.doesNotMatch(retried.prompt,/\{\{时间范围\}\}/);
  assert.deepEqual(attempts[0],attempts[1]);
 });
@@ -315,7 +316,7 @@ test('PRD6497 同名新旧专题在列表中独立，显式选择保留目录和
    const response=await post({...input,question,topicId},key),submitted=await response.json();
    assert.equal(response.status,202,JSON.stringify(submitted));assert.equal(submitted.topic.topicId,topicId);assert.equal(submitted.topic.storageRoot,card.topicPath.rootName);
   }
-  const create=await post({...input,question:'独立新专题'},'new-topic');assert.equal(create.status,202);assert.equal((await create.json()).topic.storageRoot,'专题追踪');
+  const create=await post({...input,question:'独立新专题'},'new-topic');assert.equal(create.status,202);assert.equal((await create.json()).topic.storageRoot,'主题追踪');
   const cached=await read();assert.deepEqual(cached.find(card=>card.topic.topicId===id).topicPath,old.topicPath);
  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });
@@ -599,17 +600,17 @@ test('PRD6497 只有新建报告才使用默认标题；保留历史总报的实
  const research={question:'推理产业',sources:['官网']};
  const render=task=>cloudPrompt({...task,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
  const prompt=render(topicTask(research));
- assert.match(prompt,/推理产业专题追踪总报/);
+ assert.match(prompt,/推理产业主题追踪总报/);
  assert.match(prompt,/已有报告一律按保存锁返回的链接复用，只更新内容，保留实际标题和位置/);
  assert.match(prompt,/禁止改名、搬迁/);assert.doesNotMatch(prompt,/原地重命名|将其移动到当前专题目录/);
  const daily=render(topicTask(research,'2026-11-16T01:00:00Z'));
- assert.match(daily,/唯一【推理产业专题追踪总报】/);
+ assert.match(daily,/唯一【推理产业主题追踪总报】/);
  const old=topicTask({...research,topicId:id},undefined,undefined,{rootName:'专题调研',replay:true});
  const oldText=render({...old,topicDocument:{url:'https://example.feishu.cn/docx/Original'}});
  assert.match(oldText,/【专题调研】/);assert.match(oldText,/原位置更新该链接/);
  assert.match(oldText,/\/docx\/Original/);assert.doesNotMatch(oldText,/原地重命名|将其移动到当前专题目录/);
- for(const fallback of [topicPrompt(research,null),topicDailyPrompt(research,undefined,null)]){
-  assert.match(fallback,/该专题原有的位置/);assert.match(fallback,/已有文档保留原标题和位置/);
-  assert.doesNotMatch(fallback,/飞书云盘【专题(?:追踪|调研)】/);
- }
+ const legacy = topicTask(research, undefined, undefined, {rootName:'专题追踪'});
+ assert.equal(legacy.prompt, topicPrompt(research));
+ assert.match(render(legacy), /推理产业专题追踪总报/);
+ assert.equal(legacy.topic.storageRoot, '专题追踪');
 });
