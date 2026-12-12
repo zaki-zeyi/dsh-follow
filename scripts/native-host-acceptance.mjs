@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
+import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packageIndex = process.argv.indexOf('--package-root');
 const packageRoot = packageIndex < 0 ? root : resolve(process.argv[packageIndex + 1]);
@@ -149,7 +150,9 @@ let log = ''; child.stdout.on('data', x => { log = (log + x).slice(-12000); }); 
 const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
 try {
-  const status = await until(async () => { try { const s = await (await fetch(`${hostURL}/industry-research/status`)).json(); if (s.state === 'error') throw new Error(s.message); return s.state === 'ready' && s; } catch (e) { if (e.message.includes('fetch failed') || e instanceof SyntaxError) return; throw e; } });
+  const launchURL = await until(() => dshLaunchUrl(log));
+  const headers = { cookie: await dshBrowserCookie(launchURL) };
+  const status = await until(async () => { try { const s = await (await fetch(`${hostURL}/industry-research/status`, { headers })).json(); if (s.state === 'error') throw new Error(s.message); return s.state === 'ready' && s; } catch (e) { if (e.message.includes('fetch failed') || e instanceof SyntaxError) return; throw e; } });
   const config = await (await fetch(`${status.url}/api/config`)).json();
   assert.equal(config.nativeSessionAvailable, true);
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
@@ -159,7 +162,7 @@ try {
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true }); const bindingMeta = JSON.parse(db.prepare('SELECT body FROM terminals WHERE id=?').get(task.terminalId).body); db.close(); assert.equal(bindingMeta.agentPreset, 'standard', '宿主默认其他模式时，新调研仍明确采用标准模式');
   assert.equal(task.feishuApp.appId, 'cli_nativeCustom123'); assert.match(task.feishuApp.profile, /^research-/); assert.ok(readFileSync(bindingMeta.promptPath, 'utf8').includes('--profile ' + task.feishuApp.profile)); assert.ok(!JSON.stringify(task).includes('fake-acceptance-secret'));
   assert.equal(task.nativeSession, true); assert.equal(task.terminalMode, false); assert.equal(task.report, null); assert.equal(task.draft, ''); assert.equal(task.cloudOnly, true); assert.ok(task.nativeSessionId);
-  const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`)).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
+  const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`, { headers })).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
   const research={companies:['后摩智能'],dimensions:['技术路线'],sources:['芯东西'],requirements:''};
   const daily=await (await fetch(status.url+'/api/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...research,kind:'daily'})})).json();
   const deliveredDaily = await until(async()=>{const t=(await(await fetch(status.url+'/api/tasks/'+daily.id)).json()).task;if(t.status==='failed')throw new Error(t.error);if(t.notification?.status==='failed')throw new Error(t.notification.error);return t.status==='ready'&&t.notification?.status==='sent'&&t;});
@@ -203,7 +206,6 @@ try {
 
   if (process.argv.includes('--browser')) {
     browser = await chromium.launch({ headless: true }); page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    const launchURL = /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+)/.exec(log)?.[1] ?? hostURL;
     let blockStartup = true; await page.route('**/industry-research/status', route => blockStartup ? new Promise(() => {}) : route.continue());
     await page.goto(launchURL);
     const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true }); try { await preview.waitFor({ state: 'visible', timeout: 5000 }); await preview.click(); } catch {}

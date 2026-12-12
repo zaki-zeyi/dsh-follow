@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { requiredScopes } from '../server/feishu-binding.mjs';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
+import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs';
 
 assert.ok(process.env.DSH_CLI_PATH, 'Set DSH_CLI_PATH to the installed @deepseek-ai/dsh@0.2.2-rc.5 lib/bin.js');
 const cli = resolve(process.env.DSH_CLI_PATH);
@@ -229,9 +230,11 @@ try {
   childClosed = new Promise(done => child.once('close', done));
   child.on('error', error => { childError = error; });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log = (log + chunk).slice(-24000); });
-  hostURL = await until('the isolated DSH URL', () => /dsh web: (http:\/\/127\.0\.0\.1:\d+)/.exec(log)?.[1]);
+  const launchURL = await until('the isolated DSH launch URL', () => dshLaunchUrl(log));
+  hostURL = new URL(launchURL).origin;
+  const headers = { cookie: await dshBrowserCookie(launchURL) };
   const ready = await until('the workbench plugin', async () => {
-    const state = await json(hostURL + '/industry-research/status');
+    const state = await json(hostURL + '/industry-research/status', { headers });
     if (state.state === 'error') throw new Error(state.message);
     return state.state === 'ready' && state;
   });
