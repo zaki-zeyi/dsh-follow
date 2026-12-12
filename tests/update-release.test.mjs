@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { newerVersion, verifyRelease } from '../scripts/release-validation.mjs';
-import { createDshPluginIndex } from '../scripts/write-dsh-plugin-index.mjs';
 
 const version = '1.1.0', source = 'a'.repeat(40), installer = 'b'.repeat(40);
 const base = `https://github.com/zaki-zeyi/dsh-follow/releases/download/v${version}/`;
@@ -45,7 +44,7 @@ test('release publishing rejects a different source, wrong URL, or mismatched ar
   }
 });
 
-test('the Discover index points to its verified Git installation', () => {
+test('the historical Discover index points to its last verified Git installation', () => {
   const index = JSON.parse(readFileSync(new URL('../dsh-plugin-index.json', import.meta.url), 'utf8'));
   assert.equal(index.format, 1);
   const { schema, manifest: bytes, release } = index.verifiedRelease;
@@ -57,16 +56,6 @@ test('the Discover index points to its verified Git installation', () => {
   assert.equal(entry.name, manifest.name);
   assert.deepEqual(entry.versions, [{ version: manifest.version, publishTimestamp: Date.parse(release.published_at) / 1000,
     source: { type: 'git', url: repository, commit: manifest.installCommit } }]);
-});
-
-test('Discover indexes the current package name and only the verified installer tag', () => {
-  const { release, bytes, manifest } = fixture('dsh-follow');
-  const tag = { ref: `refs/tags/${manifest.installTag}`, object: { type: 'commit', sha: installer } };
-  const index = createDshPluginIndex(release, bytes, tag);
-  const [entry] = index.plugins;
-  assert.equal(entry.name, 'dsh-follow');
-  assert.deepEqual(entry.versions[0].source, { type: 'git', url: 'https://github.com/zaki-zeyi/dsh-follow', commit: installer });
-  assert.throws(() => createDshPluginIndex(release, bytes, { ...tag, object: { type: 'commit', sha: source } }), /installer tag/);
 });
 
 test('npm publishing compares stable versions without moving latest backwards', () => {
