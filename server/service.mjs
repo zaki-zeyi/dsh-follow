@@ -131,6 +131,9 @@ export class ResearchService {
       if (missing.length) throw new ServiceError(409, `以下公司尚无全量信息报告：${missing.join('、')}，请先更新全量信息`);
     }
     const task = { id, topic: data.topic, industry: data.industry, analysis: data.analysis, analysisSources: sourceLibrary, analysisIndex: data.analysis ? analysisLibrary(this.store, root, application) : undefined, briefing: data.briefing, internal: data.internal, ...(metadata.topicDigest ? { topicDigest: metadata.topicDigest } : {}), ...(metadata.scheduled ? { scheduled: metadata.scheduled } : {}), feishuApp: application, cloudOnly: Boolean(this.cloudOnly), feishuRoot: root, autoUpload: this.researcher.transport === 'dsh-native' && this.publisher.kind === 'agent', ai: this.researcher.transport === 'dsh-native' ? { agent: 'dsh-native', configuration: 'host' } : this.aiSettings?.snapshot() ?? { agent: 'codex' }, direction: data.direction, sources: data.sources, prompt: data.prompt ?? promptFor(data.direction, data.sources, root.rootName, root.folderUrl), mode: this.mode, terminalMode: this.researcher.transport === 'pty', nativeSession: this.researcher.transport === 'dsh-native', status: 'queued', stage: 'queued', createdAt: now, updatedAt: now, runs: [], reports: [], report: null, draft: '', error: null, publication: { ...(this.publisher.kind === 'agent' ? { owner: 'agent' } : {}), target: this.publisher.kind === 'agent' ? 'feishu' : this.publisher.kind ?? (this.mode === 'demo' ? 'demo' : 'feishu'), status: 'pending', documentId: null, url: null, writtenBlocks: 0 } };
+    // Do not redirect an existing task to a WeChat account bound later.
+    const wechatGeneration = this.wechatBinding?.generation;
+    if (wechatGeneration) task.wechatGeneration = wechatGeneration;
     const noticeOwner = task.topicDigest ? metadata.digestOwner : metadata.reportNotificationOwner;
     if (noticeOwner) {
       const { openId, appId } = noticeOwner;
@@ -320,6 +323,7 @@ export class ResearchService {
   }
   async notifyReportCompletion(t) {
     // Delivery is already committed. A failure to notify must not change report status.
+    void this.wechatNotifications?.report(t).catch(() => {});
     if (hasReportNotification(t)) await this.notifications?.send(t.id).catch(() => {});
     if (t.internal) await this.internalNotifications?.send(t.id).catch(() => {});
   }
@@ -443,6 +447,7 @@ export class ResearchService {
     t.publication = publication; t.stage = delivery.status === 'published' ? 'done' : 'agent_delivery';
     this.save(t);
     this.event(id, 'agent-delivery', publication);
+    void this.wechatNotifications?.report(t).catch(() => {});
   }
   agentTerminalExited(id, terminalId) {
     if (this.closed) return;
@@ -485,5 +490,5 @@ export class ResearchService {
     }
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(); await Promise.allSettled([...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(); await Promise.allSettled([...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

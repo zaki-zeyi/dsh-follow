@@ -1,0 +1,232 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import qrcode from 'qrcode';
+import { ServiceError } from './service-error.mjs';
+import { createWeChatApi, trustedWeChatUrl, weChatBase } from './wechat-ilink.mjs';
+
+const qrLifetime = 5 * 60_000;
+const string = (value, max) => typeof value === 'string' && value.length <= max ? value.trim() : '';
+
+export class WeChatBinding {
+  #account;
+  #state = 'unbound';
+  #flow;
+  #listener;
+  #closed = false;
+  #jobs = new Set();
+  #lastDelivery;
+
+  constructor(dataDir, { api = createWeChatApi() } = {}) {
+    this.path = resolve(dataDir, 'wechat-binding.json');
+    this.api = api;
+    try {
+      const data = JSON.parse(readFileSync(this.path, 'utf8'));
+      if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
+      this.#account = { id: data.id, owner: data.owner, token: data.token, base: weChatBase(data.base),
+        cursor: string(data.cursor, 65_536), context: string(data.context, 8192) };
+      this.#startListener();
+    } catch (error) {
+      if (error.code !== 'ENOENT') this.#state = 'error';
+    }
+  }
+
+  get generation() { return this.#account?.id; }
+
+  status() {
+    const flow = this.#flow;
+    if (flow?.phase === 'verification' && Date.now() >= flow.deadline) this.#endFlow(flow, 'expired');
+    return {
+      state: this.#state,
+      ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
+      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.qr ? { qr: flow.qr } : {}) } } : {}),
+    };
+  }
+
+  #track(job) {
+    this.#jobs.add(job);
+    job.then(() => this.#jobs.delete(job), () => this.#jobs.delete(job));
+    return job;
+  }
+
+  async begin() {
+    this.status();
+    if (this.#closed || this.#state !== 'unbound') throw new ServiceError(409, '请先停用当前微信绑定');
+    const previous = this.#flow;
+    if (previous && !['failed', 'expired'].includes(previous.phase)) {
+      if (previous.phase) return this.status();
+      throw new ServiceError(409, '正在生成微信二维码，请稍后查看');
+    }
+    previous?.controller.abort();
+    const flow = { id: randomUUID(), controller: new AbortController(), deadline: Date.now() + qrLifetime };
+    this.#flow = flow;
+    try {
+      const response = await this.#track(this.api.begin(flow.controller.signal));
+      flow.controller.signal.throwIfAborted();
+      flow.ticket = string(response.qrcode, 4096);
+      if (!flow.ticket) throw new Error('Missing WeChat ticket');
+      const url = trustedWeChatUrl(response.qrcode_img_content);
+      if (url.href.length > 2048) throw new Error('Invalid WeChat QR payload');
+      flow.qr = await qrcode.toDataURL(url.href, { width: 256, margin: 2 });
+      flow.controller.signal.throwIfAborted();
+      flow.phase = 'waiting';
+      flow.base = weChatBase();
+      this.#track(this.#pollLogin(flow));
+    } catch {
+      if (this.#flow === flow) this.#endFlow(flow, 'failed');
+    }
+    return this.status();
+  }
+
+  verify(id, code) {
+    this.status();
+    const flow = this.#flow;
+    if (flow?.id !== id || flow.phase !== 'verification') throw new ServiceError(409, '微信扫码验证已失效');
+    flow.phase = 'scanned';
+    this.#track(this.#pollLogin(flow, code));
+    return this.status();
+  }
+
+  cancel(id) {
+    if (this.#flow?.id === id) {
+      this.#flow.controller.abort();
+      this.#flow = undefined;
+    }
+    return this.status();
+  }
+
+  #endFlow(flow, phase) {
+    flow.phase = phase;
+    delete flow.qr;
+    delete flow.ticket;
+  }
+
+  async #pollLogin(flow, code) {
+    const { signal } = flow.controller;
+    try {
+      while (!signal.aborted && Date.now() < flow.deadline) {
+        let result;
+        try {
+          result = await this.api.login({ base: flow.base, ticket: flow.ticket, code, signal });
+        } catch (error) {
+          if (error.name !== 'TimeoutError') throw error;
+          if (code) { flow.phase = 'verification'; return; }
+          continue;
+        }
+        signal.throwIfAborted();
+        code = undefined;
+        if (Date.now() >= flow.deadline || result.status === 'expired') break;
+        if (result.status === 'confirmed') {
+          const owner = string(result.ilink_user_id, 512), token = string(result.bot_token, 8192);
+          if (!owner || !token || !string(result.ilink_bot_id, 512)) throw new Error('Incomplete WeChat authorization');
+          const account = { id: randomUUID(), owner, token, base: weChatBase(result.baseurl || flow.base), cursor: '', context: '' };
+          this.#save(account);
+          this.#account = account;
+          this.#flow = undefined;
+          this.#startListener();
+          return;
+        }
+        if (result.status === 'need_verifycode') { flow.phase = 'verification'; return; }
+        if (result.status === 'scaned_but_redirect' && string(result.redirect_host, 2048)) flow.base = weChatBase(result.redirect_host);
+        else if (!['wait', 'scaned'].includes(result.status)) throw new Error('WeChat authorization not confirmed');
+        flow.phase = result.status === 'wait' ? 'waiting' : 'scanned';
+        await sleep(750, undefined, { signal });
+      }
+      if (!signal.aborted) this.#endFlow(flow, 'expired');
+    } catch {
+      if (!signal.aborted) this.#endFlow(flow, 'failed');
+    }
+  }
+
+  #save(account) {
+    const tmp = `${this.path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(account), { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, this.path);
+    } finally { rmSync(tmp, { force: true }); }
+  }
+
+  #startListener() {
+    const controller = new AbortController();
+    this.#listener = controller;
+    this.#state = this.#account.context ? 'offline' : 'waiting_message';
+    this.#track(this.#listen(this.#account, controller.signal));
+  }
+
+  async #listen(account, signal) {
+    let connected = false;
+    while (!signal.aborted) {
+      try {
+        if (!connected) {
+          await this.api.connect(account, signal);
+          signal.throwIfAborted();
+          connected = true;
+          this.#state = account.context ? 'ready' : 'waiting_message';
+        }
+        const result = await this.api.updates(account, signal);
+        signal.throwIfAborted();
+        const cursor = string(result.get_updates_buf, 65_536) || account.cursor;
+        let context = account.context;
+        // Use only private messages from the owner confirmed by the QR scan.
+        // No message content, route from an untrusted sender, or reply is retained.
+        for (const message of Array.isArray(result.msgs) ? result.msgs : []) {
+          if (message?.message_type === 1 && message.from_user_id === account.owner && !message.group_id) {
+            context = string(message.context_token, 8192) || context;
+          }
+        }
+        if (context !== account.context || cursor !== account.cursor) {
+          this.#save({ ...account, context, cursor });
+          Object.assign(account, { context, cursor });
+        }
+        this.#state = context ? 'ready' : 'waiting_message';
+        await sleep(750, undefined, { signal });
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error.expired) { this.#state = 'expired'; return; }
+        if (error.name === 'TimeoutError') continue;
+        this.#state = 'offline';
+        await sleep(5000, undefined, { signal }).catch(() => {});
+      }
+    }
+  }
+
+  unbind() {
+    rmSync(this.path, { force: true });
+    this.#listener?.abort();
+    this.#account = undefined;
+    this.#lastDelivery = undefined;
+    this.#state = 'unbound';
+    if (this.#flow) this.cancel(this.#flow.id);
+    return this.status();
+  }
+
+  canSend(generation) {
+    return !this.#closed && Boolean(generation) && this.generation === generation && this.#state === 'ready';
+  }
+
+  async send(generation, text) {
+    if (!this.canSend(generation)) return false;
+    const { signal } = this.#listener;
+    let sent = false;
+    try {
+      await this.#track(this.api.send(this.#account, text, signal));
+      sent = !signal.aborted;
+    } catch (error) {
+      if (!signal.aborted && error.expired) {
+        this.#state = 'expired';
+        this.#lastDelivery = 'failed';
+        this.#listener.abort();
+      }
+    }
+    if (!signal.aborted) this.#lastDelivery = sent ? 'sent' : 'failed';
+    return sent;
+  }
+
+  async close() {
+    this.#closed = true;
+    this.#listener?.abort();
+    this.#flow?.controller.abort();
+    await Promise.allSettled(this.#jobs);
+  }
+}

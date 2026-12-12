@@ -571,6 +571,8 @@ export class TopicDigest {
       if (task?.status === 'interrupted' && !url && !day.intent) continue;
       this.publishing = key;
       try {
+        const wechatGeneration = task?.wechatGeneration ?? (!task && !day.intent && !day.creating ? this.service.wechatBinding?.generation : undefined);
+        const existingUrl = url;
         if (!url && day.intent) {
           url = await this.reconcileCreated(context, date, day.intent, task);
           this.save(scope, date, { url, destination, creating:undefined, intent:undefined });
@@ -601,6 +603,7 @@ export class TopicDigest {
           this.save(scope, date, { url, destination, creating:undefined, intent:undefined });
         }
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
+        if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url).catch(() => {});
         await this.notify(context, date, url, destination);
         this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {
