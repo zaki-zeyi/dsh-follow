@@ -2,6 +2,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable, taskDocumentDeletion } from './document-deletion-state.mjs';
 import { ServiceError } from './service-error.mjs';
+import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
 
 const recentFor = 5 * 60_000;
 const maxClaims = 512;
@@ -12,15 +13,13 @@ const reportNames = { daily: '日报', weekly: '周报' };
 const agentUnavailable = '暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。';
 const appFields = ['mode', 'appId', 'profile', 'ownerOpenId'];
 const sameApp = (a, b) => Boolean(a && b && appFields.every(key => a[key] === b[key]));
-const explicitApp = app => app?.mode === 'custom' && /^cli_[A-Za-z0-9]{5,100}$/.test(app.appId)
-  && /^[A-Za-z0-9_-]{1,80}$/.test(app.profile) && /^ou_[A-Za-z0-9_-]{1,120}$/.test(app.ownerOpenId);
 
 function validDate(date) {
   const ms = Date.parse(date);
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date;
 }
 function privateText(event, app, now) {
-  if (event?.type !== 'im.message.receive_v1' || event.chat_type !== 'p2p' || event.sender_type !== 'user'
+  if (event?.type !== privateMessageEvent || event.chat_type !== 'p2p' || event.sender_type !== 'user'
     || event.sender_id !== app.ownerOpenId || event.message_type !== 'text' || !/^om_[A-Za-z0-9_-]{1,120}$/.test(event.message_id)
     || !/^\d{13}$/.test(event.create_time) || (event.update_time && event.update_time !== event.create_time)) return null;
   const age = now - Number(event.create_time);
@@ -58,7 +57,7 @@ function belongsTo(task, app, root) {
 }
 export function assertPrivateBriefingScope(service, task) {
   const app = service.binding.applicationSnapshot();
-  if (!explicitApp(app) || app.appId !== service.privateReportsAppId || !belongsTo(task, app, service.feishuSettings(app).folderToken)) {
+  if (!isRegisteredFeishuApplication(app) || !belongsTo(task, app, service.feishuSettings(app).folderToken)) {
     throw new ServiceError(409, '本次私聊重试的飞书账号、应用或根目录已变化');
   }
   assertDocumentAvailable(service, task);
@@ -92,7 +91,7 @@ export class FeishuPrivateReports {
   }
 
   handle(event, application) {
-    if (this.stop.signal.aborted || !explicitApp(application) || application.appId !== this.service.privateReportsAppId) return;
+    if (this.stop.signal.aborted || !isRegisteredFeishuApplication(application)) return;
     const receivedAt = this.now();
     if (!privateText(event, application, receivedAt)) return;
     const key = requestKey(application, event.message_id);
