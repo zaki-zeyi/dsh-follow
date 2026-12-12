@@ -16,8 +16,10 @@ export const requiredScopes = ['auth:user.id:read', 'contact:user.basic_profile:
 export const optionalScopes = ['space:document:retrieve','space:document:delete'];
 export const requiredTenantScopes = ['im:message:send_as_bot'];
 export class FeishuBinding {
-  constructor({ command, run, store, registerApp, inspectCLI, installCLI } = {}) {
-    this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes; this.registration = new FeishuRegistration(this, registerApp);
+  constructor({ command, run, store, registerApp, inspectCLI, installCLI, privateReportsAppId } = {}) {
+    this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes;
+    this.privateReportsAppId = privateReportsAppId;
+    this.registration = new FeishuRegistration(this, registerApp);
     this.command = command ?? 'lark-cli'; // Resolve the user bin at launch time, including after install.
     this.inspectCLI = inspectCLI ?? (!run ? () => inspectLarkCli(this.command) : undefined);
     if (this.inspectCLI) this.ensureCLI = createBindingCliPreflight(this.command, this.inspectCLI, installCLI);

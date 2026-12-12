@@ -6,7 +6,7 @@ import { PRODUCT_NAME } from '../server/product.mjs';
 export const name = 'dsh-industry-research';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Retain the existing storage namespace and health protocol for upgrades.
-export const inject = ['webServer', 'connection', 'sessionController', 'permissionPresets', 'workspaceRegistry'];
+export const inject = ['webServer', 'connection', 'sessionController', 'permissionPresets', 'workspaceRegistry', 'agents', 'agentDefaultModel', 'sessionTitle'];
 export async function connectRuntime(config = {}, host) {
   const dataDir = resolve(config.dataDir ?? resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'industry-research'));
   const port = config.port ?? 0;

@@ -49,6 +49,7 @@ test('FR05 专题追踪创建、提示预览、续聊、独立日报与页签隔
  await page.getByRole('button',{name:'← 返回工作台'}).click();
  await expect(page.getByRole('link',{name:'打开总报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await expect(page.locator('.topic-report-card .task-status')).toHaveText('已完成');
+  await expect(page.locator('.topic-report-card').getByText('飞书机器人已通知')).toBeVisible();
   const scheduled=page.getByText('主题日报 · 每天 10:00（北京时间）',{exact:true});
   await expect(scheduled).toBeVisible();
   await testInfo.attach('新专题的默认日报已启用',{body:await scheduled.screenshot(),contentType:'image/png'});

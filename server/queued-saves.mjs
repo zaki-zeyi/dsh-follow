@@ -606,8 +606,7 @@ export class QueuedSaves {
       this.service.completeQueuedSave(task, delivery);
       this.scheduleDraftCleanup(task, jobs);
     });
-    if (task.briefing || task.topic?.window) void this.service.notifications?.send(task.id).catch(() => {});
-    if (task.internal) void this.service.internalNotifications?.send(task.id).catch(() => {});
+    void this.service.notifyReportCompletion(task);
   }
 
   fail(task, message) {

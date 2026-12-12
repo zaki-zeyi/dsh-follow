@@ -19,10 +19,18 @@ const requirements = '使用框图对比公司营收增长趋势';
 const sourceCompany = name => ({ name, url: url(name === '后摩智能' ? 'HoumoSource' : 'OtherSource'), updatedAt: '2026-11-03T12:00:00+08:00', dimensions: ['主营业务及产品', '技术路线'], conflicts: 0, added: 3 });
 
 async function setup({ omitReport = false, reportCompanies } = {}) {
-  const dir = mkdtempSync(resolve(tmpdir(), 'analysis-ac-')), host = mockHost(), prompts = [];
+  const dir = mkdtempSync(resolve(tmpdir(), 'analysis-ac-')), host = mockHost(), prompts = [], notifications = [];
   const binding = {
-    requireBound: async () => {},
+    requireBound: async () => ({ openId: 'ou_analysis', appId: 'cli_analysis' }),
     applicationSnapshot: () => ({ mode: 'default' }),
+    async json(args) {
+      if (args[0] === 'auth') return { appId: 'cli_analysis', identities: {
+        user: { openId: 'ou_analysis', available: true, verified: true }, bot: { available: true, verified: true },
+      } };
+      assert.deepEqual(args.slice(0, 5), ['im', '+messages-send', '--as', 'bot', '--user-id']);
+      notifications.push({ recipient: args[5], message: args[7], key: args[9] });
+      return { ok: true };
+    },
     registration: { snapshot: () => ({ status: 'idle' }) },
     close() {},
   };
@@ -54,6 +62,7 @@ async function setup({ omitReport = false, reportCompanies } = {}) {
     ...runtime,
     host,
     prompts,
+    notifications,
     root,
     async close() { await runtime.close(); rmSync(dir, { recursive: true, force: true }); },
   };
@@ -111,6 +120,8 @@ test('AC-AN-02 只使用全量信息来源，生成报告元信息并复用友�
     assert.equal(task.report, null);
     assert.match(task.analysisReport.url, /\/docx\/AnalysisReport/);
     assert.equal(task.analysisReport.taskId, a.id);
+    await until(() => f.service.require(a.id).notification?.status === 'sent');
+    assert.deepEqual(f.notifications, [{ recipient: 'ou_analysis', message: `友商分析已完成\n${task.analysisReport.url}`, key: a.id }]);
     assert.match(f.prompts[0], /HoumoSource/);
     assert.match(f.prompts[0], /OtherSource/);
     assert.match(f.prompts[0], /资料不足/);
@@ -149,6 +160,7 @@ test('AC-AN-03 无全量信息报告时拒绝启动，缺失报告回执时失�
     await until(() => invalid.service.require(task.id).status === 'failed');
     assert.match(invalid.service.require(task.id).error, /友商分析未交付报告元信息/);
     assert.equal(analysisLibrary(invalid.service.store, invalid.root, invalid.service.binding.applicationSnapshot()).reports.length, 0);
+    assert.deepEqual(invalid.notifications, [], '未验证报告没有通知');
   } finally {
     await invalid.close();
   }
