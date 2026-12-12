@@ -65,9 +65,12 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         home: env.HARNESS_HOME, provider: env.HARNESS_PROVIDER, model: env.HARNESS_MODEL, timeoutMs: Number(env.HARNESS_TIMEOUT_MS ?? RESEARCH_TIMEOUT_MS) });
     const publisher = mode === 'demo' ? new DemoPublisher(store) : new AgentPublisher(store, terminals);
     service = new ResearchService(store, researcher, publisher, { mode });
-    service.cloudOnly = mode === 'native'; service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store });
-    const privateReportsAppId = env.DSH_FOLLOW_FEISHU_DM_APP_ID;
-    if (nativeSessions && /^cli_[A-Za-z0-9]{5,100}$/.test(privateReportsAppId ?? '')) service.privateReportsAppId = privateReportsAppId;
+    service.cloudOnly = mode === 'native';
+    const requestedPrivateReportsApp = env.DSH_FOLLOW_FEISHU_DM_APP_ID;
+    const privateReportsAppId = nativeSessions && /^cli_[A-Za-z0-9]{5,100}$/.test(requestedPrivateReportsApp ?? '')
+      ? requestedPrivateReportsApp : undefined;
+    service.privateReportsAppId = privateReportsAppId;
+    service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateReportsAppId });
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Injected bindings belong to offline hosts/tests. Production native runs

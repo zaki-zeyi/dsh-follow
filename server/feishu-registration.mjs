@@ -9,6 +9,14 @@ import { observeFlow, recordTrace } from './connection-trace.mjs';
 export function registrationUrl(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password && !u.port && ['open.feishu.cn', 'open.larksuite.com'].includes(u.hostname) && ['/page/cli', '/page/launcher'].includes(u.pathname) && Boolean(u.searchParams.get('user_code')); } catch { return false; }
 }
+function isTargetedUpdateUrl(value, appId) {
+  if (!registrationUrl(value)) return false;
+  const url = new URL(value), params = url.searchParams;
+  const exactly = (name, expected) => params.getAll(name).length === 1 && params.get(name) === expected;
+  return url.hostname === 'open.feishu.cn' && url.pathname === '/page/launcher'
+    && exactly('clientID', appId) && exactly('tp', 'sdk') && !params.has('createOnly')
+    && params.getAll('addons').length === 1 && Boolean(params.get('addons')?.trim());
+}
 const active = flow => flow && ['initializing', 'awaiting_scan', 'saving'].includes(flow.status);
 export class FeishuRegistration {
   constructor(binding, registerApp = async options => (await import('@larksuiteoapi/node-sdk')).registerApp(options)) { this.binding = binding; this.registerApp = registerApp; }
@@ -18,15 +26,26 @@ export class FeishuRegistration {
     if (active(f) && f.expires <= Date.now()) { f.controller.abort(); f.status = 'expired'; f.error = '二维码已过期，请重新扫码登录并选择应用'; }
     return { flowId: f.id, status: f.status, ...(f.failureCode ? { failureCode: f.failureCode } : {}), ...(f.repairBot ? {updatingApp:true,appId:f.targetAppId} : {}), ...(f.url ? { authorizationUrl: f.url } : {}), expiresAt: new Date(f.expires).toISOString(), ...(f.appId ? { appId: f.appId } : {}), ...(f.error ? { error: f.error } : {}) };
   }
-  start({ refresh = false, repairBot = false } = {}) {
+  start({ refresh = false, repairBot = false, repairPrivateReports = false } = {}) {
     if (!this.binding.store) throw new ServiceError(503, '当前服务未启用飞书绑定配置');
+    if (repairBot && repairPrivateReports) throw new ServiceError(400, '每次只能更新一类飞书应用权限');
     if (this.binding.configuring || this.binding.starting || this.binding.completing || this.flow?.status === 'saving') throw new ServiceError(409, '授权或应用配置正在处理中，请稍后再试');
-    if (this.busy && !refresh) return this.snapshot();
     const selected = this.binding.applicationSnapshot();
+    if (repairPrivateReports && (selected.mode !== 'custom' || !/^cli_[A-Za-z0-9]{5,100}$/.test(selected.appId ?? '')
+      || selected.appId !== this.binding.privateReportsAppId || !selected.profile || !selected.ownerOpenId)) {
+      throw new ServiceError(409, '只允许更新当前已绑定且明确启用私聊试用的飞书应用');
+    }
+    if (this.busy && !refresh) {
+      if (Boolean(this.flow.repairPrivateReports) !== repairPrivateReports) throw new ServiceError(409, '另一个飞书授权正在等待扫码');
+      return this.snapshot();
+    }
     if(repairBot && !/^cli_[A-Za-z0-9]{5,100}$/.test(selected.appId ?? ''))throw new ServiceError(409,'无法确认当前应用，请先绑定要修复的飞书应用');
     this.cancel(); this.binding.clear();
     const f = { id: randomUUID(), status: 'initializing', controller: new AbortController(), expires: Date.now() + 600000, directory: mkdtempSync(resolve(tmpdir(), 'research-feishu-app-')) };
-    if(repairBot){f.repairBot=true;f.targetAppId=selected.appId;f.ownerOpenId=selected.ownerOpenId;}
+    if (repairBot || repairPrivateReports) {
+      f.repairBot = true; f.repairPrivateReports = repairPrivateReports;
+      f.targetAppId = selected.appId; f.ownerOpenId = selected.ownerOpenId;
+    }
     f.qrPath = resolve(f.directory, 'qrcode.png'); this.flow = f;
     observeFlow(this.binding.store, f);
     f.timer = setTimeout(() => { if (active(f)) { f.controller.abort(); f.status = 'expired'; f.error = '二维码已过期，请重新扫码登录并选择应用'; } }, 600000); f.timer.unref?.();
@@ -37,12 +56,18 @@ export class FeishuRegistration {
     try {
       const result = await this.registerApp({ source: 'dsh-industry-research', signal: f.controller.signal,
         ...(f.targetAppId ? {appId:f.targetAppId} : {}),
-        appPreset: { name: '{user}的行研工作台', desc: '调研报告创建与保存' },
-        // Include only the business scopes needed by the existing personal delivery flow.
-        addons: { preset: false, scopes: { user: this.binding.scopes.filter(s => s !== 'offline_access'),tenant:['im:message:send_as_bot'] } },
+        ...(!f.repairPrivateReports ? { appPreset: { name: '{user}的行研工作台', desc: '调研报告创建与保存' } } : {}),
+        // As in dsh-im, an event is requested separately from the permission to
+        // receive it. A targeted update must not include unrelated scopes.
+        addons: f.repairPrivateReports ? {
+          preset: false,
+          scopes: { tenant: ['im:message.p2p_msg:readonly'] },
+          events: { items: { tenant: ['im.message.receive_v1'] } },
+        } : { preset: false, scopes: { user: this.binding.scopes.filter(s => s !== 'offline_access'), tenant: ['im:message:send_as_bot'] } },
         onQRCodeReady: info => {
           if (this.flow !== f || f.controller.signal.aborted) return;
-          if (!registrationUrl(info.url) || !Number.isFinite(info.expireIn) || info.expireIn <= 0) throw new Error('invalid verification response');
+          if (!registrationUrl(info.url) || !Number.isFinite(info.expireIn) || info.expireIn <= 0
+            || (f.repairPrivateReports && !isTargetedUpdateUrl(info.url, f.targetAppId))) throw new Error('invalid verification response');
           f.url = info.url; f.expires = Date.now() + Math.min(info.expireIn, 600) * 1000;
           // The first screen renders the image as soon as awaiting_scan is visible.
           // Do not publish that state while the CLI is still writing the PNG.
@@ -61,9 +86,16 @@ export class FeishuRegistration {
         } });
       if (this.flow !== f || f.controller.signal.aborted) return;
       if (!f.url || !qrWork || !/^cli_[A-Za-z0-9]{5,100}$/.test(result.client_id ?? '') || typeof result.client_secret !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(result.client_secret) || !/^ou_[A-Za-z0-9_-]+$/.test(result.user_info?.open_id ?? '') || (result.user_info?.tenant_brand && result.user_info.tenant_brand !== 'feishu')) throw new Error('invalid app result');
-      if(f.repairBot && result.client_id!==f.targetAppId)throw new Error('unexpected repair application');
+      if (f.repairBot && result.client_id !== f.targetAppId) throw new Error('unexpected repair application');
+      if (f.repairPrivateReports && result.user_info.open_id !== f.ownerOpenId) throw new Error('unexpected private report owner');
       await qrWork;
       if (this.flow !== f || f.controller.signal.aborted || f.expires <= Date.now()) return;
+      if (f.repairPrivateReports) {
+        // This flow provisions the event only; keep the existing profile and login.
+        f.appId = f.targetAppId; f.status = 'completed';
+        this.binding.clear();
+        return;
+      }
       f.status = 'saving'; this.binding.configuring = true;
       try {
         const profile = await saveFeishuProfile(this.binding, result.client_id, result.client_secret);

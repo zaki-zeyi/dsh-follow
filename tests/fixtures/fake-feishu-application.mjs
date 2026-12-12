@@ -20,7 +20,7 @@ export function applicationRunner({defaultBound=true,defaultUserName='默认用�
  return {run,calls,profiles,setQrFailure(v){qrFailure=v;},setFail(v){fail=v;},setMismatch(v){mismatch=v;}};
 }
 
-export function registrationRunner() {
+export function registrationRunner({ customizeUrl } = {}) {
  const pending=[];let serial=0;
- return {pending,registerApp:async options=>{const id=++serial,url=new URL('https://open.feishu.cn/page/cli');url.searchParams.set('user_code','fixture-'+id);if(options.appId)url.searchParams.set('clientID',options.appId);options.onQRCodeReady({url:url.toString(),expireIn:600});return new Promise((resolve,reject)=>{const request={options,resolve,reject};pending.push(request);options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('cancelled'),{code:'abort'})),{once:true});});},approve(appId=null,openId='ou_scanned'){const request=pending.at(-1),clientId=appId??request.options.appId??'cli_scanned123';request.resolve({client_id:clientId,client_secret:'fixture-secret',user_info:{open_id:openId,tenant_brand:'feishu'}});}};
+ return {pending,registerApp:async options=>{const id=++serial,url=new URL('https://open.feishu.cn/page/cli');url.searchParams.set('user_code','fixture-'+id);if(options.appId)url.searchParams.set('clientID',options.appId);customizeUrl?.(url, options);options.onQRCodeReady({url:url.toString(),expireIn:600});return new Promise((resolve,reject)=>{const request={options,resolve,reject};pending.push(request);options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('cancelled'),{code:'abort'})),{once:true});});},approve(appId=null,openId='ou_scanned'){const request=pending.at(-1),clientId=appId??request.options.appId??'cli_scanned123';request.resolve({client_id:clientId,client_secret:'fixture-secret',user_info:{open_id:openId,tenant_brand:'feishu'}});}};
 }

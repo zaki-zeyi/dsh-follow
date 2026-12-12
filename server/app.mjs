@@ -431,7 +431,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/feishu-application', async (_req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.applicationInfo()); } catch(e) { next(e); } });
   app.put('/api/feishu-application', async (req, res, next) => { try { requireIdleBinding(service,'切换飞书应用'); res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.configureApplication(req.body)); } catch(e) { next(e); } });
   app.get('/api/feishu-registration', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(service.binding.registration.snapshot()); });
-  app.post('/api/feishu-registration', async (req, res, next) => { try { const input = z.object({ refresh: z.boolean().optional(), repairBot: z.boolean().optional() }).strict().parse(req.body ?? {}); requireIdleBinding(service);
+  app.post('/api/feishu-registration', async (req, res, next) => { try {
+    const input = z.object({ refresh: z.boolean().optional(), repairBot: z.boolean().optional(), repairPrivateReports: z.boolean().optional() }).strict().parse(req.body ?? {}); requireIdleBinding(service);
     await bindingCliPreflight();
     // Recheck after the asynchronous probe, since another operation may have
     // begun while it was running. This cannot bypass the existing idle guard.
