@@ -22,6 +22,10 @@ export function mockHost({ failFirst = false, noReport = false, defaultPreset = 
     permissionPresets: { set(session, name) { permissions.push({ sessionId: session.id, name }); } },
     sessionController: {
       async create({ cwd, workspaceId, agentPreset }) { const selected = agentPreset ?? defaultPreset, sessionId = `native-session-${++created}`; if(cwd!==undefined&&workspaceId!==undefined)throw new Error('workspaceId and cwd are exclusive');const workspace=workspaceId?workspaces.get(workspaceId):null;if(workspaceId&&!workspace)throw new Error('workspace not found');sessionCwds.set(sessionId,workspace?.path??cwd);if(workspace)await workspace.attachSession(sessionId);calls.push({ kind: 'create', cwd, workspaceId, agentPreset }); modes.set(sessionId, selected); return { sessionId, agentPreset: selected }; },
+      async rename({ sessionId, title }) {
+        calls.push({ kind: 'rename', sessionId, title });
+        return { title };
+      },
       async resolveAgent(id) { return { agent: { session: { id } } }; },
       async prompt(request) {
         calls.push({ kind: 'prompt', ...request }); prompts++; host.emit(request.sessionId, 'turn/start');
