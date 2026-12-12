@@ -345,7 +345,17 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.status(202).json(await service.topicSchedules.trigger(id,body));
     } catch (error) { next(error); }
   });
-  app.post('/api/topics/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);assertTopicAvailable(service,t.topic,t.feishuRoot,t.feishuApp);if(!t.topic?.window||t.status!=='ready')throw new ServiceError(409,'专题日报尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
+  app.post('/api/topics/:id/notify',async(req,res,next)=>{
+    try {
+      const task = service.require(req.params.id);
+      if (!task.topic || task.status !== 'ready' || (!task.topic.window && task.notification?.status !== 'failed')) {
+        throw new ServiceError(409, '当前没有可重试的主题报告通知');
+      }
+      assertTopicAvailable(service, task.topic, task.feishuRoot, task.feishuApp);
+      await service.notifications.send(task.id, { currentUser: Boolean(task.topic.window) });
+      res.json(service.require(task.id));
+    } catch (error) { next(error); }
+  });
   app.get('/api/briefings', async (req,res,next) => { try {
     const kind=z.enum(['daily','weekly']).optional().parse(req.query.kind),kinds=kind?[kind]:['daily','weekly'];
     const root=service.feishuSettings(),account=service.binding?.applicationSnapshot?.(),scope=documentScope(root,account);

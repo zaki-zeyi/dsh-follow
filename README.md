@@ -34,11 +34,11 @@
 
 
 
-## 最新版本 · v0.13.94
+## 最新版本 · v0.13.95
 
-- 默认 Prompt 按飞书 PRD 原文生成，定时追踪和汇总均提供只读预览，可在「其他要求」补充需求，正式版本通过 GitHub Release 和 DSH Git 索引提供。
+- 新生成的主题总报和友商分析完成后发送飞书通知，主题总报通知失败可单独重试。
 
-[完整发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
