@@ -42,6 +42,20 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.use(express.json({ limit: '32kb' }));
   app.use(traceMiddleware(service.store));
+  app.use('/api/wechat', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.get('/api/wechat', (_req, res) => res.json(service.wechatBinding?.status() ?? { state: 'unavailable' }));
+  function wechatMutation(method, path, schema, action) {
+    app[method](path, async (req, res, next) => { try {
+      if (!service.wechatBinding) throw new ServiceError(404, '当前运行模式不支持微信推送');
+      if (!req.is('application/json')) throw new ServiceError(415, '微信绑定操作必须使用 JSON');
+      res.json(await action(service.wechatBinding, schema.parse(req.body)));
+    } catch (error) { next(error); } });
+  }
+  const empty = z.object({}).strict(), flowId = z.object({ id: z.uuid() }).strict();
+  wechatMutation('post', '/api/wechat/bind', empty, binding => binding.begin());
+  wechatMutation('post', '/api/wechat/verify', flowId.extend({ code: z.string().regex(/^\d{4,8}$/) }), (binding, { id, code }) => binding.verify(id, code));
+  wechatMutation('post', '/api/wechat/cancel', flowId, (binding, { id }) => binding.cancel(id));
+  wechatMutation('delete', '/api/wechat', empty, binding => binding.unbind());
   app.get('/api/feishu-cli', async (_req, res, next) => { try {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await (service.binding?.inspectCLI && !cliRun ? service.binding.inspectCLI() : inspectLarkCli(service.binding?.command, { run: cliRun })));

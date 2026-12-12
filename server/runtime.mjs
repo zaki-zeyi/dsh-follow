@@ -5,6 +5,8 @@ import { TopicSchedules } from './topic-schedules.mjs';
 import { TopicDigest } from './topic-digest.mjs';
 import {BriefingNotifications} from './briefing-notifications.mjs';
 import { InternalMaterialNotifications } from './internal-notifications.mjs';
+import { WeChatBinding } from './wechat-binding.mjs';
+import { WeChatNotifications } from './wechat-notifications.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
@@ -34,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
-export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported } = {}) {
+export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported, wechatApi } = {}) {
   dataDir = resolve(dataDir);
   mkdirSync(dataDir, { recursive: true });
   const lock = resolve(dataDir, '.runtime.lock');
@@ -92,6 +94,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.topicDeletions = new TopicDeletions(service,{publicationRun});
     service.notifications = new BriefingNotifications(service);
     service.internalNotifications = new InternalMaterialNotifications(service);
+    if (nativeSessions) {
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi });
+      service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);
+    }
     service.internalReconciliation = new InternalReconciliation(service);
     service.documentDeletions = new DocumentDeletions(service,{publicationRun});
     if (nativeSessions) {
