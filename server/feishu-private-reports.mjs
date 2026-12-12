@@ -5,6 +5,8 @@ import { ServiceError } from './service-error.mjs';
 
 const recentFor = 5 * 60_000;
 const maxClaims = 512;
+const maxPending = 5;
+const agentUnavailable = '暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。';
 const appFields = ['mode', 'appId', 'profile', 'ownerOpenId'];
 const sameApp = (a, b) => Boolean(a && b && appFields.every(key => a[key] === b[key]));
 const explicitApp = app => app?.mode === 'custom' && /^cli_[A-Za-z0-9]{5,100}$/.test(app.appId)
@@ -14,22 +16,40 @@ function validDate(date) {
   const ms = Date.parse(date);
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date;
 }
-function readCommand(event, app, now) {
+function privateText(event, app, now) {
   if (event?.type !== 'im.message.receive_v1' || event.chat_type !== 'p2p' || event.sender_type !== 'user'
     || event.sender_id !== app.ownerOpenId || event.message_type !== 'text' || !/^om_[A-Za-z0-9_-]{1,120}$/.test(event.message_id)
     || !/^\d{13}$/.test(event.create_time) || (event.update_time && event.update_time !== event.create_time)) return null;
   const age = now - Number(event.create_time);
-  if (age < -10_000 || age > recentFor || typeof event.content !== 'string' || event.content.length > 40) return null;
-  const text = event.content.trim();
-  if (text === '查日报') return { action: 'read', kind: 'daily' };
+  if (age < -10_000 || age > recentFor || typeof event.content !== 'string' || event.content.length > 4000 || event.content.includes('\0')) return null;
+  return event.content.trim() || null;
+}
+function explicitCommand(text, agentEnabled) {
+  if (!agentEnabled && text === '查日报') return { action: 'read', kind: 'daily' };
   const match = /^(查日报|重试日报|重试周报) (\d{4}-\d{2}-\d{2})$/.exec(text);
-  if (!match || !validDate(match[2])) return null;
+  if (!match || !validDate(match[2]) || (agentEnabled && match[1] === '查日报')) return null;
   return { action: match[1] === '查日报' ? 'read' : 'retry', kind: match[1] === '重试周报' ? 'weekly' : 'daily', date: match[2] };
 }
-function briefingDate(task) {
-  const date = new Date(Date.parse(task.briefing.window?.end) + 8 * 3600_000);
+function agentDecision(output) {
+  if (typeof output !== 'string' || output.length > 10_000) return null;
+  let value;
+  try { value = JSON.parse(output); } catch { return null; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (value.action === 'read_daily' && (keys.length === 1 || (keys.length === 2 && typeof value.date === 'string' && validDate(value.date)))) {
+    return { action: 'read', kind: 'daily', date: value.date };
+  }
+  if (value.action === 'reply' && keys.length === 2 && typeof value.text === 'string' && !value.text.includes('\0')) {
+    const text = value.text.trim();
+    if (text && text.length <= 4000) return { action: 'reply', text };
+  }
+  return null;
+}
+function beijingDate(ms) {
+  const date = new Date(ms + 8 * 3600_000);
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
 }
+const briefingDate = task => beijingDate(Date.parse(task.briefing.window?.end));
 function belongsTo(task, app, root) {
   return Boolean(root && task.briefing && task.cloudOnly && task.nativeSession && sameApp(task.feishuApp, app)
     && task.feishuRoot?.folderToken === root && task.runs?.length && task.runs.every(run => sameApp(run.feishuApp, app)));
@@ -63,39 +83,63 @@ function requestKey(app, id) {
 }
 
 export class FeishuPrivateReports {
-  constructor(service, { now = Date.now } = {}) { this.service = service; this.now = now; }
-
-  handle(event, application) {
-    // Keep an upper bound on concurrent verification and ignore unrelated messages.
-    if (this.closed || this.active || !explicitApp(application) || application.appId !== this.service.privateReportsAppId
-      || !readCommand(event, application, this.now())) return;
-    this.active = this.process(event, application).catch(() => {
-      this.service.store.runtimeLog('feishu.private_reports.failed', { phase: 'command' }, 'warn');
-    }).finally(() => { this.active = null; });
-    return this.active;
+  constructor(service, { now = Date.now, askAgent } = {}) {
+    this.service = service; this.now = now; this.askAgent = askAgent;
+    this.pending = new Set(); this.stop = new AbortController();
   }
 
-  async process(event, app) {
+  handle(event, application) {
+    if (this.stop.signal.aborted || !explicitApp(application) || application.appId !== this.service.privateReportsAppId) return;
+    const text = privateText(event, application, this.now());
+    if (!text || (!this.askAgent && !explicitCommand(text, false))) return;
+    const key = requestKey(application, event.message_id);
+    if (this.pending.has(key) || this.pending.size >= maxPending) return;
+    this.pending.add(key);
+    // Keep model work serial, retaining a small queue for normal rapid messages.
+    const work = Promise.resolve(this.active).then(() => this.process(event, application, key)).catch(() => {
+      this.service.store.runtimeLog('feishu.private_reports.failed', { phase: 'command' }, 'warn');
+    }).finally(() => { this.pending.delete(key); });
+    this.active = work;
+    return work;
+  }
+
+  async process(event, app, key) {
     const service = this.service;
-    if (!sameApp(app, service.binding.applicationSnapshot())) return;
+    if (this.stop.signal.aborted || !privateText(event, app, this.now()) || !sameApp(app, service.binding.applicationSnapshot())) return;
     const root = service.feishuSettings(app).folderToken;
+    const current = () => !this.stop.signal.aborted && sameApp(app, service.binding.applicationSnapshot())
+      && root === service.feishuSettings(app).folderToken;
     const identity = await service.binding.requireBound(app, { allowDeferred: false });
-    if (this.closed || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId
-      || !sameApp(app, service.binding.applicationSnapshot()) || root !== service.feishuSettings(app).folderToken) return;
-    const now = this.now(), command = readCommand(event, app, now);
-    if (!command) return;
-    const key = requestKey(app, event.message_id);
-    if (!this.claim(key, now)) return;
-    // Only use tasks recorded by this instance with an explicit owner, root and
-    // same-identity run history. Imported links and legacy unscoped tasks stay local.
-    const matches = root ? service.store.list().filter(task => task.briefing?.kind === command.kind && belongsTo(task, app, root)
-      && !taskDocumentDeletion(service.store, task) && (!command.date || briefingDate(task) === command.date)) : [];
-    const text = !root ? '工作台尚未确认飞书根目录。请在工作台设置目录后再试。'
-      : command.action === 'read' ? this.list(matches) : this.retry(matches);
-    if (this.closed || !sameApp(app, service.binding.applicationSnapshot()) || root !== service.feishuSettings(app).folderToken) return;
+    if (!current() || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId) return;
+    const now = this.now(), input = privateText(event, app, now);
+    if (!input || !this.claim(key, now)) return;
+    // A model may choose a read or reply, but never a workbench mutation. The
+    // existing explicit, dated retry command still carries user authorization.
+    let decision = explicitCommand(input, Boolean(this.askAgent));
+    if (!decision) {
+      try { decision = agentDecision(await this.askAgent(input, beijingDate(now), { signal: this.stop.signal })); }
+      catch { /* Never send or log the model's raw errors. */ }
+      if (!current()) return;
+      if (!decision) {
+        service.store.runtimeLog('feishu.private_reports.failed', { phase: 'agent' }, 'warn');
+        decision = { action: 'reply', text: agentUnavailable };
+      }
+    }
+    if (!current()) return;
+    const text = decision.action === 'reply' ? decision.text : this.reportReply(decision, app, root);
+    if (!current()) return;
     const result = await service.binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
       '--text', text, '--idempotency-key', key], app);
     if (result?.ok !== true) throw new Error('private report reply not confirmed');
+  }
+
+  reportReply(command, app, root) {
+    if (!root) return '工作台尚未确认飞书根目录。请在工作台设置目录后再试。';
+    // Only use tasks recorded by this instance with an explicit owner, root and
+    // same-identity run history. Imported links and legacy unscoped tasks stay local.
+    const matches = this.service.store.list().filter(task => task.briefing?.kind === command.kind && belongsTo(task, app, root)
+      && !taskDocumentDeletion(this.service.store, task) && (!command.date || briefingDate(task) === command.date));
+    return command.action === 'read' ? this.list(matches) : this.retry(matches);
   }
 
   claim(key, now) {
@@ -135,5 +179,5 @@ export class FeishuPrivateReports {
     } catch { return '未提交重试，请到工作台检查原任务状态。'; }
   }
 
-  async close() { this.closed = true; await this.active; }
+  async close() { this.stop.abort(); await this.active; }
 }

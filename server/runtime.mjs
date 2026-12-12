@@ -9,6 +9,7 @@ import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
 import { FeishuPrivateReports } from './feishu-private-reports.mjs';
+import { askFeishuPrivateAgent } from './feishu-private-agent.mjs';
 import { FeishuPrivateReportEvents } from './feishu-private-report-events.mjs';
 import { FeishuDirectories } from './feishu-directories.mjs';
 import { QueuedSaves } from './queued-saves.mjs';
@@ -112,7 +113,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
     if (service.privateReportsAppId) {
-      privateReports = new FeishuPrivateReports(service);
+      const askAgent = env.DSH_FOLLOW_FEISHU_DM_AGENT === '1'
+        ? (text, date, options) => askFeishuPrivateAgent(host, text, date, options) : undefined;
+      privateReports = new FeishuPrivateReports(service, { askAgent });
       privateReportEvents = new FeishuPrivateReportEvents(service.binding, privateReportsAppId,
         (event, app) => privateReports.handle(event, app), {
           onStatus: status => store.runtimeLog('feishu.private_reports.listener', { status }, status === 'connection_failed' ? 'warn' : 'info'),

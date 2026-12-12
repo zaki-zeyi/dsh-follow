@@ -17,7 +17,7 @@ const day = '2026-12-11';
 const document = name => `https://example.feishu.cn/docx/${name}`;
 const command = (content, props) => ({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
   sender_id: 'ou_bound', message_type: 'text', message_id: 'om_' + randomUUID(), create_time: String(now), content, ...props });
-function setup() {
+function setup(askAgent) {
   const f = fixture(), out = [], state = { app, root, openId: app.ownerOpenId, verifyDeferred: false };
   f.service.cloudOnly = true;
   f.service.privateReportsAppId = app.appId;
@@ -36,7 +36,7 @@ function setup() {
   f.service.feishuSettings = () => state.root;
   f.service.nativeSessions = { ownsBoundSession: session => session === 'session-original' };
   f.service.drain = () => {};
-  const handler = new FeishuPrivateReports(f.service, { now: () => now });
+  const handler = new FeishuPrivateReports(f.service, { now: () => now, askAgent });
   return { ...f, state, out, handler, async close() { await handler.close(); await f.close(); } };
 }
 function report(f, { date = day, name = 'Daily', kind = 'daily', ...overrides } = {}) {
@@ -131,6 +131,94 @@ test('原会话丢失、日期有歧义、草稿属于其他账号时不提交�
     assert.equal(f.out.length, 3);
     assert.ok(f.out.every(reply => reply.text.includes('请到工作台')));
   } finally { await f.close(); }
+});
+
+test('Agent 接收自然语言与日报查询，只返回本账号的已有链接且不接触报告数据', async () => {
+  const inputs = [];
+  const f = setup(async (text, date) => {
+    inputs.push([text, date]);
+    return JSON.stringify(text.includes('日报') ? { action: 'read_daily', date: day } : { action: 'reply', text: '可以。我来帮你梳理这段话。' });
+  });
+  try {
+    f.state.root = {};
+    const request = command('能帮我梳理一下写项目计划的步骤吗？');
+    await Promise.all([f.handler.handle(request, app), f.handler.handle(request, app)]);
+    await f.handler.handle(request, app);
+    assert.deepEqual(inputs, [[request.content, '2026-12-12']]);
+    assert.equal(f.out[0].text, '可以。我来帮你梳理这段话。');
+    f.state.root = root;
+    report(f, { name: 'FixtureDaily' });
+    report(f, { name: 'PrivateElsewhere', feishuRoot: { folderToken: 'Elsewhere' } });
+    await f.handler.handle(command('能把昨天发的公司追踪日报发我吗？'), app);
+    assert.match(f.out[1].text, /FixtureDaily$/);
+    assert.equal(inputs.length, 2);
+    assert.ok(!JSON.stringify(inputs).includes('FixtureDaily'));
+  } finally { await f.close(); }
+});
+
+test('Agent 忽略未授权入站，无法重试原任务，失败详情不回传', async () => {
+  let calls = 0;
+  const f = setup(async () => {
+    if (++calls === 1) return JSON.stringify({ action: 'retry', kind: 'daily', date: day });
+    throw new Error('internal error credential fixture');
+  });
+  try {
+    const task = report(f, { status: 'failed', publication: { status: 'failed' } });
+    for (const props of [{ chat_type: 'group' }, { sender_id: 'ou_other' }, { message_type: 'image' },
+      { create_time: String(now - 301_000) }, { update_time: String(now + 1) }, { content: 'a'.repeat(4001) }]) {
+      await f.handler.handle(command('能帮我看看这个吗？', props), app);
+    }
+    f.state.openId = 'ou_other';
+    await f.handler.handle(command('你好'), app);
+    f.state.openId = app.ownerOpenId;
+    assert.equal(calls, 0);
+    await f.handler.handle(command('要不帮我把昨天失败的再跑一遍？'), app);
+    await f.handler.handle(command('你好'), app);
+    assert.equal(f.service.queue.length, 0);
+    assert.equal(calls, 2);
+    assert.deepEqual(f.out.map(reply => reply.text), Array(2).fill('暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。'));
+    await f.handler.handle(command(`重试日报 ${day}`), app);
+    assert.equal(f.service.queue[0].id, task.id);
+    assert.equal(calls, 2);
+  } finally { await f.close(); }
+});
+
+test('Agent 查询期间更换目录，不返回新旧目录的报告链接', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  let started = false;
+  const f = setup(async () => { started = true; await promise; return '{"action":"read_daily"}'; });
+  try {
+    report(f, { name: 'OldRootReport' });
+    const work = f.handler.handle(command('发我最近那份公司追踪日报'), app);
+    await until(() => started);
+    f.state.root = { folderToken: 'Replacement' };
+    report(f, { name: 'NewRootReport', feishuRoot: f.state.root });
+    resolve();
+    await work;
+    assert.deepEqual(f.out, []);
+  } finally { resolve(); await f.close(); }
+});
+
+test('运行时关闭会停止 Agent 且不处理排队消息', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  let calls = 0, stop;
+  const f = setup(async (_text, _date, { signal }) => {
+    calls++; stop = signal;
+    await promise;
+    return '{"action":"reply","text":"你好"}';
+  });
+  try {
+    const first = f.handler.handle(command('第一条问题'), app);
+    await until(() => calls === 1);
+    const second = f.handler.handle(command('第二条问题'), app);
+    f.state.app = { ...app, ownerOpenId: 'ou_other' };
+    const closing = f.handler.close();
+    assert.ok(stop.aborted);
+    resolve();
+    await Promise.all([first, second, closing]);
+    assert.equal(calls, 1);
+    assert.deepEqual(f.out, []);
+  } finally { resolve(); await f.close(); }
 });
 
 test('原生服务通过已选测试应用的事件子进程接收私聊，使用同一应用回信', async () => {

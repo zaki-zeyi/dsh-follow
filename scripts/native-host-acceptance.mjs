@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
+import { Store } from '../server/store.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
 import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -50,6 +51,20 @@ if (installDirectory) {
 let retryAttempts = 0;
 let modelCalls = 0, browser, page, followUpObserved = false, parallelGate=null,releaseParallel;const parallelSeen=new Set();
 const fakeLark = resolve(dir, 'fake-lark.cjs');
+const privateChat = process.argv.includes('--feishu-private-agent');
+const privateEvent = resolve(dir, 'fake-private-event.json'), privateReply = resolve(dir, 'fake-private-reply.txt');
+const privateApp = { mode: 'custom', appId: 'cli_nativePrivate', profile: 'fixture-private', ownerOpenId: 'ou_nativefixture' };
+const privateQuestion = '能帮我列一个读书会讨论提纲吗？';
+const privateAnswer = '先介绍主题，再讨论关键观点，最后总结。';
+const privateCwdFixture = 'private-cwd-fixture', privateInstructionFixture = 'PRIVATE_HOST_INSTRUCTIONS_FIXTURE';
+let privateInput;
+if (privateChat) {
+  mkdirSync(resolve(dir, privateCwdFixture));
+  writeFileSync(resolve(dir, 'AGENTS.md'), privateInstructionFixture);
+  const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+  try { db.saveSetting('feishu-application', privateApp); } finally { db.close(); }
+  writeFileSync(resolve(dir, 'fake-lark-profiles.json'), JSON.stringify({ [privateApp.profile]: privateApp.appId }));
+}
 const cloudDir = resolve(dir, 'fake-cloud');
 mkdirSync(cloudDir);
 writeFileSync(fakeLark, `#!/usr/bin/env node
@@ -64,7 +79,13 @@ const save=doc=>{const name=path.join(cloud,doc.document_id+'.json');fs.writeFil
 const body=()=>fs.readFileSync(0,'utf8');
 const fromUrl=name=>read(arg(name).split('/').at(-1));
 const markdown=xml=>xml.replace(/<[^>]*>/g,'').replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&apos;',"'").replaceAll('&amp;','&');
-if(args.includes('+create')){
+if(args.includes('consume')){
+  if(JSON.stringify(args)!==${JSON.stringify(JSON.stringify(['--profile', privateApp.profile, 'event', 'consume', 'im.message.receive_v1', '--as', 'bot']))})process.exit(1);
+  process.stdin.on('end',()=>process.exit(0));process.stdin.resume();
+  console.error('[event] ready event_key=im.message.receive_v1');
+  const eventFile=${JSON.stringify(privateEvent)};
+  const tick=setInterval(()=>{if(fs.existsSync(eventFile)){console.log(fs.readFileSync(eventFile,'utf8'));clearInterval(tick);}},20);
+}else if(args.includes('+create')){
  const id=crypto.randomUUID(),doc={document_id:id,revision_id:1,content:args.includes('--content')?body():'',title:arg('--title'),parent:args.includes('--parent-token')?arg('--parent-token'):''};
  save(doc);value({document:{url:docUrl(id)}});
 }else if(args.includes('+fetch')){
@@ -86,7 +107,14 @@ if(args.includes('+create')){
  value({files:[...files,...docs.map(doc=>({name:doc.title,token:doc.document_id,type:'docx',url:docUrl(doc.document_id)}))],has_more:false});
 }else if(args[0]==='profile'){
  process.stdin.resume();process.stdin.on('end',()=>{profiles[args[args.indexOf('--name')+1]]=args[args.indexOf('--app-id')+1];fs.writeFileSync(file,JSON.stringify(profiles));console.log('saved');});
-}else if(args.includes('+messages-send')){if(args[args.indexOf('--as')+1]!=='bot'||args[args.indexOf('--user-id')+1]!=='ou_nativefixture')process.exit(1);console.log(JSON.stringify({ok:true,data:{message_id:'om_fixture'}}));}else{
+}else if(args.includes('+messages-send')){
+  if(arg('--as')!=='bot'||arg('--user-id')!=='ou_nativefixture')process.exit(1);
+  if(arg('--profile')===${JSON.stringify(privateApp.profile)}){
+    if(!args.includes('--idempotency-key'))process.exit(1);
+    fs.writeFileSync(${JSON.stringify(privateReply)},arg('--text'));
+  }
+  console.log(JSON.stringify({ok:true,data:{message_id:'om_fixture'}}));
+}else{
  const profile=args[0]==='--profile'?args[1]:null;
   console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
 }
@@ -125,11 +153,14 @@ const model = createServer(async (req, res) => {
       }
     }
   }
+  const privateTurn = input.includes(privateQuestion);
+  if (privateTurn) privateInput = body;
+  const answer = privateTurn ? JSON.stringify({ action: 'reply', text: privateAnswer }) : '报告已按要求交付，等待用户后续要求。';
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: 'deepseek-flash', content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
     ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '报告已按要求交付，等待用户后续要求。' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer } }],
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
     ['message_stop', { type: 'message_stop' }],
@@ -141,11 +172,12 @@ writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
   { insert: [{ id: 'schedule', name: '@deepseek-ai/dsh-schedule' }] },
   { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench') } },
   { id: 'agent-preset-registry', config: { default: 'cordis' } },
+  ...(privateChat ? [{ id: 'working-directory', config: { defaultDirectory: resolve(dir, privateCwdFixture) } }] : []),
   { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-flash' } },
   { id: 'llm-deepseek-account', disabled: true },
   { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_NATIVE_ACCEPTANCE_KEY' } },
 ]));
-const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], { env: { ...process.env, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], { env: { ...process.env, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32), DSH_FOLLOW_FEISHU_DM_APP_ID: privateChat ? privateApp.appId : '', DSH_FOLLOW_FEISHU_DM_AGENT: privateChat ? '1' : '' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; child.stdout.on('data', x => { log = (log + x).slice(-12000); }); child.stderr.on('data', x => { log = (log + x).slice(-12000); });
 const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
@@ -156,6 +188,20 @@ try {
   const config = await (await fetch(`${status.url}/api/config`)).json();
   assert.equal(config.nativeSessionAvailable, true);
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
+  if (privateChat) {
+    writeFileSync(privateEvent, JSON.stringify({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
+      sender_id: privateApp.ownerOpenId, message_type: 'text', message_id: 'om_native_private_fixture', create_time: String(Date.now()), content: privateQuestion }));
+    await until(() => existsSync(privateReply) && readFileSync(privateReply, 'utf8'));
+    assert.equal(readFileSync(privateReply, 'utf8'), privateAnswer);
+    assert.ok(privateInput && !privateInput.tools?.length, 'Feishu model request must not expose any tools');
+    assert.match(JSON.stringify(privateInput.system), /飞书私聊助手/);
+    const modelRequest = JSON.stringify(privateInput);
+    for (const privateValue of [privateApp.ownerOpenId, privateCwdFixture, privateInstructionFixture]) {
+      assert.ok(!modelRequest.includes(privateValue), `private model request included ${privateValue}`);
+    }
+    assert.equal(config.nativeWorkspace.sessionIds.length, 0);
+    console.log('PASS: isolated Feishu private message → real DSH Agent with no tools → bot reply');
+  }
   const configured = await fetch(`${status.url}/api/feishu-application`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'custom', appId: 'cli_nativeCustom123', appSecret: 'fake-acceptance-secret' }) }); assert.equal(configured.status, 200); assert.ok(!(await configured.text()).includes('fake-acceptance-secret'));
   const response = await fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) }); assert.equal(response.status, 202); const created = await response.json();
   const task = await until(async () => { const t = (await (await fetch(`${status.url}/api/tasks/${created.id}`)).json()).task; if (t.status === 'failed') throw new Error(t.error); return t.status === 'ready' && t.publication.status === 'published' && t; });
