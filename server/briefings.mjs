@@ -8,13 +8,12 @@ import { cliFor } from './feishu-application.mjs';
 import { withLibraryMergeRules } from './library-merge-prompt.mjs';
 import { withReportFormat } from './report-format.mjs';
 export const briefingInput = industryInputSchema.extend({ kind: z.enum(['daily', 'weekly']) });
-export const labelFor = kind => kind === 'daily' ? '日报' : '周报';
-export {reportWindow,briefingPrompt} from './briefing-prompt.mjs';
-import {reportWindow,briefingPrompt} from './briefing-prompt.mjs';
+export {labelFor,reportWindow,briefingPrompt} from './briefing-prompt.mjs';
+import {labelFor,reportWindow,briefingPrompt,briefingTitle} from './briefing-prompt.mjs';
 export function briefingTask(input, now) {
   const v = briefingInput.parse(input), window = reportWindow(v.kind, now);
   const reportDate = new Date(Date.parse(window.end) + 8 * 3600000).toISOString().slice(0, 10).replaceAll('-', '.');
-  const direction = v.kind === 'daily' ? `公司追踪日报：${reportDate}日` : `${labelFor(v.kind)} · ${window.display}`;
+  const direction = briefingTitle(v.kind, reportDate);
   return { direction, sources: v.sources.join('、'), prompt: v.prompt?.replaceAll('{{时间范围}}',window.display) ?? briefingPrompt(v,window,direction), briefing: { ...v, window } };
 }
 export const briefingKey = task => `briefing:${task.briefing.kind}:${libraryNamespaceKey(task.feishuRoot,task.feishuApp)}`;
@@ -41,8 +40,9 @@ export function briefingCloudPrompt(task, meta) {
 }
 const defaultTime = '10:00';
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-export const scheduleInput = z.object({ daily: clock, weekly: clock, weekday: z.number().int().min(1).max(7), enabled: z.boolean(), research: industryInputSchema }).strict();
-export const singleScheduleInput = z.object({kind:z.enum(['daily','weekly']),time:clock,weekday:z.number().int().min(1).max(7).default(5),enabled:z.boolean(),research:industryInputSchema}).strict();
+const scheduledResearch = industryInputSchema.omit({prompt:true});
+export const scheduleInput = z.object({ daily: clock, weekly: clock, weekday: z.number().int().min(1).max(7), enabled: z.boolean(), research: scheduledResearch }).strict();
+export const singleScheduleInput = z.object({kind:z.enum(['daily','weekly']),time:clock,weekday:z.number().int().min(1).max(7).default(5),enabled:z.boolean(),research:scheduledResearch}).strict();
 export function scheduleTiming(plan, now = Date.now()) {
   const [hour, minute] = plan.time.split(':').map(Number);
   const shanghai = new Date(now + 8 * 3600000);
@@ -79,8 +79,8 @@ export class BriefingSchedules {
     const legacyResearch={companies:DEFAULT_COMPANIES,...options,requirements:''};
     const plans=Object.fromEntries(['daily','weekly'].map(k=>{
       const plan={kind:k,time:saved[k]??defaultTime,weekday:saved.weekday??5,enabled:saved.enabled??false,...saved.plans?.[k]};
-      plan.research??=saved.research??(plan.enabled?legacyResearch:research);
-      if(plan.research.prompt)plan.research={...plan.research,prompt:withLibraryMergeRules(plan.research.prompt)};
+      const {prompt: _legacyPrompt, ...configuration} = plan.research ?? saved.research ?? (plan.enabled ? legacyResearch : research);
+      plan.research = configuration;
       const timing=plan.enabled?scheduleTiming(plan):{nextRunAt:null,todayTimePassed:false};
       return [k,{...plan,...timing}];
     }));

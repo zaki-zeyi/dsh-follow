@@ -171,12 +171,12 @@ test('PRD 6497 queued topic saves keep confirmed history and name new totals in 
   const task = (rootName, publication) => ({
     ...topicTask(research, when, 1, {rootName}), id:'task-' + rootName, feishuRoot:root, feishuApp:app, publication,
   });
-  const fresh = task('专题追踪', {topicFolderToken:'NewTopic', topicDailyFolderToken:'NewDaily'});
+  const fresh = task('主题追踪', {topicFolderToken:'NewTopic', topicDailyFolderToken:'NewDaily'});
   const legacy = task('专题调研', {topicFolderToken:'OldTopic', topicDailyFolderToken:'OldDaily', topicTotalUrl:url('oldTotal')});
   const flat = task('专题调研库', {reportFolderToken:'FlatArchive', url:url('flatTotal')});
   const jobs = candidate => queue.plan(candidate,{facts:[]});
   assert.deepEqual(jobs(fresh).map(job => [job.role,job.parent,job.url]), [['topicTotal','NewTopic',undefined],['report','NewDaily',undefined]]);
-  assert.equal(jobs(fresh)[0].title,'测试历史专题专题追踪总报');
+  assert.equal(jobs(fresh)[0].title,'测试历史专题主题追踪总报');
   assert.deepEqual(jobs(legacy).map(job => [job.role,job.parent,job.url]), [['topicTotal','OldTopic',url('oldTotal')],['report','OldDaily',undefined]]);
   assert.deepEqual(jobs(flat).map(job => [job.role,job.parent,job.url]), [['topicTotal','FlatArchive',url('flatTotal')]]);
   const flatPrompt = queuedSavePrompt(flat,{queuedSavePath:'save.mjs',queuedSaveConfig:'save.json'});
@@ -198,12 +198,12 @@ test('PRD 6282 digest creation shares readiness, fixed template and the retry se
       return {ok:true};
     } };
   const directories = { async folder(_, parent, name) {
-    if (parent === root.folderToken && name === '专题追踪') return 'topics-folder';
+    if (parent === root.folderToken && name === '主题追踪') return 'topics-folder';
     if (parent === 'topics-folder' && name === '汇总日报') return 'digest-folder';
     throw new Error('unexpected folder');
   }, async list(_, parent) {
     if (directoryReadError) throw directoryReadError;
-    if (parent === root.folderToken) return [{type:'folder',name:'专题追踪',token:'topics-folder'}];
+    if (parent === root.folderToken) return [{type:'folder',name:'主题追踪',token:'topics-folder'}];
     if (parent === 'topics-folder') return [{type:'folder',name:'汇总日报',token:'digest-folder'}];
     return fixture.adapter.files(app, parent);
   } };

@@ -8,7 +8,7 @@ import { reportCitationLabel } from './report-format.mjs';
 import { digestPromptForRequirements } from './topic-digest-prompt.mjs';
 export { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { z } from 'zod';
-import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
+import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
@@ -346,6 +346,7 @@ export class TopicDigest {
           prior.prompt = prompt;
           delete prior.topicDigest.readable;
           delete prior.topicDigest.numberedHeadings;
+          delete prior.topicDigest.layoutVersion;
           this.store.save(prior);
         }
         task = this.service.retry(prior.id, 'research');
@@ -353,7 +354,7 @@ export class TopicDigest {
       } else {
         const settings = this.settings(scope);
         // One-off prompts from the legacy endpoint keep the free-form layout.
-        const layout = prompt == null ? { readable:true, numberedHeadings:true } : {};
+        const layout = prompt == null ? { readable:true, numberedHeadings:true, layoutVersion:2 } : {};
         task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? settings.prompt }, undefined,
           { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...layout } });
       }
@@ -659,7 +660,7 @@ export class TopicDigest {
     return { openId: bound.openId, appId: bound.appId };
   }
 
-  async publish(context, date, day, tasks, synthesis, { readable, numberedHeadings } = {}) {
+  async publish(context, date, day, tasks, synthesis, { readable, numberedHeadings, layoutVersion } = {}) {
     const { app, root, scope } = context, { directories } = this.service;
     await this.requireSourceOwner(context, tasks);
     if (!day.creating) {
@@ -700,6 +701,7 @@ export class TopicDigest {
       texts.push(text);
     };
     const useNumberedHeadings = readable && numberedHeadings;
+    const prdLayout = useNumberedHeadings && layoutVersion === 2;
     if (readable) {
       if (useNumberedHeadings) add('h1', '总摘要');
       else add('h2', '总体摘要');
@@ -707,7 +709,7 @@ export class TopicDigest {
     } else for (const line of synthesisLines) add('p', line);
     for (const [index, {title, paragraphs, source}] of sections.entries()) {
       if (useNumberedHeadings) {
-        add('h1', `专题 ${index + 1}：${title}`);
+        add('h1', prdLayout ? `主题${index + 1}: ${title}` : `专题 ${index + 1}：${title}`);
         add('p', synthesisLines[index + 1]);
       } else {
         add('h2', title);
@@ -717,7 +719,7 @@ export class TopicDigest {
         }
       }
       for (const line of paragraphs) add('p', line);
-      const label = reportCitationLabel(useNumberedHeadings ? '专题原文链接' : '专题日报', date);
+      const label = prdLayout ? '主题原文链接' : reportCitationLabel(useNumberedHeadings ? '专题原文链接' : '专题日报', date);
       blocks.push(`<p><a href="${escapeXml(source)}">${label}</a></p>`);
     }
     if (!url) {

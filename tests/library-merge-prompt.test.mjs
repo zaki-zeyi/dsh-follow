@@ -60,7 +60,7 @@ test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用
   }
   assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【全量信息】对应的公司资料中/);
   assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
-  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要\n${reportRequirements}`;
+  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要`;
   assert.equal(industryPrompt(input), expected);
   assert.equal(companyTaskInput(input).prompt, expected);
   assert.equal(companyTaskInput({...input,prompt:'自定义：只补融资并保留来源链接。'}).prompt, '自定义：只补融资并保留来源链接。');
@@ -85,14 +85,14 @@ test('PRD4821 原文默认提示和原生保存约束分开，旧任务与自定
   assert.match(exec({internal,prompt:text}), /不把逐字稿或会议纪要整体追加/);
 });
 
-test('PRD9159 原生重试保留 v0.13.85 默认 Prompt 快照和执行约束', () => {
+test('原生重试保留旧版默认 Prompt 快照和执行约束', () => {
   const research = { companies:['后摩智能'], dimensions:['融资'], sources:['公司官网'], requirements:'保留人工备注' };
   const now = new Date('2026-11-07T02:00:00Z');
   const oldReportReferences = '【报告内容要求】同【启动公司调研】\n【信息来源显示格式】同【启动公司追踪】';
   const internal = { source:'https://example.feishu.cn/docx/Source', requirements:'核对数字' };
   const topic = topicTask({ question:'推理芯片', sources:['公司官网'], requirements:'列出发布时间' }, now);
   const cases = [
-    ['company', companyTaskInput(research), prompt => prompt.replace(`\n${reportRequirements}`, ''),
+    ['company', companyTaskInput(research), prompt => prompt + '\n' + reportRequirements,
       '全量信息按配置的维度合并到原位置，不新增“增量更新”章节。'],
     ...['daily','weekly'].map(kind => [kind, briefingTask({ ...research, kind }, now),
       prompt => prompt.replace(reportRequirements, oldReportReferences),
@@ -154,14 +154,16 @@ test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求
   assert.doesNotMatch(queued(task), /由平台将新事实按条目去重合并到已有总报/);
 });
 
-test('PRD4821 旧日报周报配置读出时补齐规则，不改保存数据或自动化时间', () => {
+test('PRD4821 旧定时配置不覆盖默认模板，保留其他要求、启停和时间', () => {
   const oldPrompt='重点研究最近产品性能，区间 {{时间范围}}。';
-  const research={companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],prompt:oldPrompt};
+  const research={companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],requirements:'保留原始证据',prompt:oldPrompt};
   const saved={plans:{daily:{kind:'daily',time:'10:10',enabled:true,research},weekly:{kind:'weekly',time:'11:20',weekday:5,enabled:false,research}}};
   const service={store:{setting:()=>saved}};
   const schedules=new BriefingSchedules(service,{},'http://localhost');
   for(const kind of ['daily','weekly']){
-    const plan=schedules.get(kind);check(plan.research.prompt);assert.ok(plan.research.prompt.includes(oldPrompt));
+    const plan=schedules.get(kind);
+    assert.equal(plan.research.prompt, undefined);
+    assert.match(briefingTask({...plan.research,kind}).prompt, /【保留原始证据】/);
     assert.equal(plan.time,saved.plans[kind].time);assert.equal(plan.enabled,saved.plans[kind].enabled);
     assert.equal(saved.plans[kind].research.prompt,oldPrompt);
   }
