@@ -9,10 +9,11 @@
 
 ## 安装和更新
 
-- **Git 安装**：在 DSH「插件 → 发现」中安装「资讯追踪平台」。需要固定版本时，使用 [GitHub Release](https://github.com/zaki-zeyi/dsh-follow/releases) 更新清单中的 Git 提交。
-- **本地安装**：从 GitHub Release 下载 ZIP，解压后在插件安装弹窗填写目录。旧 npm 或旧包名用户可按指引迁移并保留数据。 [安装说明](docs/plugin-install.md) · [迁移指引](docs/official-git-update.md#从旧安装迁移)
-- **更新**：在 DSH「插件 → 已安装 → 资讯追踪平台」查看并确认官方 Git 更新。
+**安装方法：**
+- **npm 安装（推荐）**：新包发布后，在 DSH「插件 → 添加插件」输入 `dsh-follow`，按提示安装并启用。已安装旧版 `@zaki-zeyi/dsh-industry-research` 的用户请先看[迁移指引](docs/official-git-update.md#从旧安装迁移)。
+- **Git 和本地安装**：可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，操作及运行环境见[安装与发布说明](docs/plugin-install.md)。 Git 或本地安装用户可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据并改用 npm。
 
+ **更新方法：**：通过 npm 安装后，在 DSH「插件 → 已安装 → 资讯追踪平台」详情页确认更新，工作台左栏标题下的黄色新版提示也可打开该页；
 ## 功能列表
 - **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，启动前可预览。**
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
@@ -34,11 +35,11 @@
 
 
 
-## 最新版本 · v0.13.94
+## 最新版本 · v0.13.95
 
-- 默认 Prompt 按飞书 PRD 原文生成，定时追踪和汇总均提供只读预览，可在「其他要求」补充需求，正式版本通过 GitHub Release 和 DSH Git 索引提供。
+- 正式版本发布同版本 npm 包，通过 DSH 插件详情页更新。Git 索引停止同步。
 
-[完整发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码">
