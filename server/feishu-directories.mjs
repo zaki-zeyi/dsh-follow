@@ -54,10 +54,9 @@ export class FeishuDirectories {
     if (listing.truncated) throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录未读取完整，无法确认同名目录是否存在；未创建文件夹');
     return listing.files;
   }
-  // Resolve an unconfigured root before the task snapshots its storage scope.
-  // Do not mutate Drive or change a user-selected name/link here.
-  async findDefaultRoot(app) {
-    const names = [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME];
+  // Resolve an existing root in the selected application's authorized Drive.
+  async findDefaultRoot(app, configuredName) {
+    const names = configuredName ? [configuredName] : [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME];
     const files = await this.list(app, '');
     for (const rootName of names) {
       const cached = this.store.setting(keyFor('', rootName, app));

@@ -13,9 +13,10 @@ import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
 import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs';
 
-assert.ok(process.env.DSH_CLI_PATH, 'Set DSH_CLI_PATH to the installed @deepseek-ai/dsh@0.2.2-rc.5 lib/bin.js');
+assert.ok(process.env.DSH_CLI_PATH, 'Set DSH_CLI_PATH to the installed @deepseek-ai/dsh lib/bin.js');
 const cli = resolve(process.env.DSH_CLI_PATH);
-assert.equal(JSON.parse(readFileSync(resolve(dirname(cli), '../package.json'), 'utf8')).version, '0.2.2-rc.5');
+const cliVersion = JSON.parse(readFileSync(resolve(dirname(cli), '../package.json'), 'utf8')).version;
+assert.ok(['0.2.2-rc.5', '0.3.0-rc.1'].includes(cliVersion), `Unsupported acceptance host ${cliVersion}`);
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name);
 const provider = 'deepseek-official';
@@ -32,12 +33,12 @@ const firstReleased = Promise.withResolvers();
 const firstToolId = 'tool_' + randomUUID();
 const workbenchCalls = new Map();
 const activeContinuations = [], unrelatedCalls = [];
-let child, childClosed, childError, handlerError, log = '', hostURL, workbenchURL;
+let child, childClosed, childError, handlerError, log = '', hostURL, hostCookie, workbenchURL;
 
-function sse(res, model, tool = false) {
+function sse(res, model, tool) {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
-  const block = tool ? { type: 'tool_use', id: firstToolId, name: 'working_directory', input: {} } : { type: 'text', text: '' };
-  const delta = tool ? { type: 'input_json_delta', partial_json: '{}' } : { type: 'text_delta', text: '验收模型已完成。' };
+  const block = tool ? { type: 'tool_use', id: firstToolId, name: tool.name, input: {} } : { type: 'text', text: '' };
+  const delta = tool ? { type: 'input_json_delta', partial_json: JSON.stringify(tool.input) } : { type: 'text_delta', text: '验收模型已完成。' };
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'fixture_' + randomUUID(), type: 'message', role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
     ['content_block_start', { type: 'content_block_start', index: 0, content_block: block }],
@@ -88,8 +89,11 @@ const model = createServer(async (req, res) => {
           // to prove the next provider call of the active turn keeps its original model and effort.
           await firstReleased.promise;
           assert.equal(res.destroyed, false, 'changing the setting must not abort the active model call');
-          assert.ok(body.tools.some(tool => tool.name === 'working_directory'));
-          return sse(res, body.model, true);
+          const tool = cliVersion === '0.3.0-rc.1'
+            ? { name: 'read', input: { file_path: promptPath, limit: 1 } }
+            : { name: 'working_directory', input: {} };
+          assert.ok(body.tools.some(item => item.name === tool.name), `DSH ${cliVersion} must expose ${tool.name}`);
+          return sse(res, body.model, tool);
         }
         await submitSave(prompt);
       }
@@ -139,9 +143,13 @@ if (args.includes('+create')) {
 } else if (args.includes('files') && args.includes('list')) {
   const parent = args.includes('--folder-token') ? arg('--folder-token') : '';
   const folders = parent === '' ? [{name:${JSON.stringify(DEFAULT_FEISHU_ROOT_NAME)},type:'folder',token:'fixtureRoot123'}]
-    : parent === 'fixtureRoot123' ? [{name:'全量信息库',type:'folder',token:'fixtureLibrary123'}] : [];
-  const docs = fs.readdirSync(cloud).filter(name => name.endsWith('.json')).map(name => read(name.slice(0,-5))).filter(doc => doc.parent === parent);
-  value({files:[...folders,...docs.map(doc => ({name:doc.title,token:doc.document_id,type:'docx',url:docURL(doc.document_id)}))],has_more:false});
+    : parent === 'fixtureRoot123' ? [{name:'全量信息库',type:'folder',token:'fixtureLibrary123'},{name:'主题追踪',type:'folder',token:'fixtureTopics123'}]
+    : parent === 'fixtureTopics123' ? [{name:'既有追踪',type:'folder',token:'fixtureTopic123'}] : [];
+  if (parent === 'fixtureTopic123') value({files:[{name:'既有追踪总报',type:'docx',url:docURL('fixtureTotal123')}],has_more:false});
+  else {
+    const docs = fs.readdirSync(cloud).filter(name => name.endsWith('.json')).map(name => read(name.slice(0,-5))).filter(doc => doc.parent === parent);
+    value({files:[...folders,...docs.map(doc => ({name:doc.title,token:doc.document_id,type:'docx',url:docURL(doc.document_id)}))],has_more:false});
+  }
 } else if (args.includes('auth')) {
   console.log(JSON.stringify({appId:'cli_fixtureModel123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_fixturemodel',userName:'验收',scope:${JSON.stringify(requiredScopes.join(' '))}}}}));
 } else {
@@ -163,14 +171,15 @@ export function apply(ctx, { cwd, token, marker }) {
       rows.push(event.data.reason.kind); turns.set(session.id, rows);
     }
   });
-  ctx.effect(() => ctx.webServer.register({ kind:'exact',path:${JSON.stringify(probePath)}, async handler(req,res) {
+  ctx.effect(() => ctx.webServer.register({ kind:'exact',path:${JSON.stringify(probePath)}, auth:'required', async handler(req,res) {
     if (req.headers['x-acceptance-token'] !== token) return res.writeHead(404).end();
     res.setHeader('content-type','application/json');
     try {
       const controller = ctx.sessionController;
       if (req.method === 'GET') {
         const id = new URL(req.url, 'http://127.0.0.1').searchParams.get('sessionId');
-        const { default: selection } = await controller.modelCatalog();
+        const models = ctx.get('modelController');
+        const { default: selection } = await (models ? models.catalog() : controller.modelCatalog());
         return res.end(JSON.stringify({ selection, turns: turns.get(id) ?? [], requestHeader: requestHeaders.get(id) }));
       }
       if (req.method !== 'POST') return res.writeHead(405).end();
@@ -205,7 +214,7 @@ async function json(url, { method = 'GET', body, headers = {}, status = 200 } = 
 }
 const api = (path, options) => json(workbenchURL + path, options);
 const hostProbe = (id, method = 'GET') => json(hostURL + probePath + (id ? '?sessionId=' + encodeURIComponent(id) : ''),
-  { method, headers: {'x-acceptance-token': token} });
+  { method, headers: {cookie: hostCookie, 'x-acceptance-token': token} });
 const assertGlobal = ({ selection }) => assert.deepEqual(selection, { provider, model: defaultModel, reasoningEffort: globalEffort });
 const requestHeader = (model, reasoningEffort, defaulted = false) => ({ provider, model, reasoningEffort, defaulted });
 const providerCall = (model, effort, sessionId) => ({ model, effort, sessionId });
@@ -232,7 +241,8 @@ try {
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log = (log + chunk).slice(-24000); });
   const launchURL = await until('the isolated DSH launch URL', () => dshLaunchUrl(log));
   hostURL = new URL(launchURL).origin;
-  const headers = { cookie: await dshBrowserCookie(launchURL) };
+  hostCookie = await dshBrowserCookie(launchURL);
+  const headers = { cookie: hostCookie };
   const ready = await until('the workbench plugin', async () => {
     const state = await json(hostURL + '/industry-research/status', { headers });
     if (state.state === 'error') throw new Error(state.message);
@@ -240,6 +250,15 @@ try {
   });
   assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+$/);
   workbenchURL = ready.url;
+
+  // A linkless root name must resolve before any task creates a fresh one.
+  await api('/api/feishu-settings', { method: 'PUT', body: { rootName: DEFAULT_FEISHU_ROOT_NAME } });
+  const before = await api('/api/config');
+  assert.equal(before.feishuRoot.folderToken, undefined);
+  const after = await api('/api/config?resolveRootFor=' + encodeURIComponent(before.documentScope));
+  assert.equal(after.feishuRoot.folderToken, 'fixtureRoot123');
+  const topics = await api('/api/topics?refresh=true');
+  assert.equal(topics.items[0]?.totalReport?.publication.url, 'https://example.feishu.cn/docx/fixtureTotal123');
 
   const initial = await api('/api/workbench-model?catalog=true');
   assert.equal(initial.available, true);
@@ -327,7 +346,7 @@ try {
   assert.deepEqual(unrelatedCalls, [providerCall(defaultModel, globalEffort, other.sessionId)]);
   assertGlobal(unrelated);
   assertSelection(await api('/api/workbench-model'), nextModel);
-  console.log(`PASS: ${firstModel}/${firstEffort} stayed fixed through the active tool turn; ${nextModel}/default (${providerEffort}) retried and published in the same session; unrelated DSH default stayed ${defaultModel}/${globalEffort}`);
+  console.log(`PASS DSH ${cliVersion}: Existing topic report restored; ${firstModel}/${firstEffort} stayed fixed through the active tool turn; ${nextModel}/default (${providerEffort}) retried and published in the same session; unrelated DSH default stayed ${defaultModel}/${globalEffort}`);
 } catch (error) {
   console.error(log.slice(-6000).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]'));
   throw handlerError ?? error;

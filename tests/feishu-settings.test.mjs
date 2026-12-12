@@ -96,6 +96,34 @@ test('没有既有根目录才按新默认名称创建；查询失败不创建�
   } finally { await denied.close(); }
 });
 
+test('已绑定工作台重新发现同名根目录，保留用户目录配置及应用边界', async t => {
+  const f = defaultRootFixture([
+    { name: LEGACY_FEISHU_ROOT_NAME, type: 'folder', token: 'OtherRoot' },
+    { name: '历史研究', type: 'folder', token: 'ExistingRoot' },
+  ]);
+  const oldAccount = f.service.binding.applicationSnapshot;
+  let application = oldAccount();
+  f.service.binding.applicationSnapshot = () => application;
+  f.service.setFeishuSettings({ rootName: '历史研究' });
+  const server = createApp(f.service).listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await f.close(); });
+  f.service.binding.requireBound = async expected => assert.equal(expected, application);
+  const config = `http://127.0.0.1:${server.address().port}/api/config`;
+  const initial = await (await fetch(config)).json();
+  assert.equal(initial.feishuRoot.folderToken, undefined);
+  assert.equal(f.calls.length, 0);
+  const resolveConfig = () => fetch(config + '?resolveRootFor=' + encodeURIComponent(initial.documentScope));
+  const recovered = await (await resolveConfig()).json();
+  assert.equal(recovered.feishuRoot.folderToken, 'ExistingRoot');
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.store.setting('feishu'), { rootName: '历史研究' });
+  application = { mode: 'custom', appId: 'another-app', profile: 'another-profile' };
+  assert.equal((await resolveConfig()).status, 409);
+  assert.equal(f.service.feishuSettings().folderToken, undefined);
+  assert.equal(f.calls.length, 1);
+});
+
 test('PRD1915 文件夹链接解析、安全校验、持久化与任务目录快照', async () => {
   const f = fixture(); try {
     for (const folderUrl of ['http://a.feishu.cn/drive/folder/token', 'https://evil.example/drive/folder/token', 'https://a.feishu.cn.evil.example/drive/folder/token', 'https://user:password@a.feishu.cn/drive/folder/token', 'https://a.feishu.cn/docx/token', 'https://a.feishu.cn/wiki/token', 'https://a.feishu.cn:8443/drive/folder/token', 'https://a.feishu.cn/drive/folder/a%2fb']) assert.throws(() => f.service.setFeishuSettings({ rootName: '目录', folderUrl }));

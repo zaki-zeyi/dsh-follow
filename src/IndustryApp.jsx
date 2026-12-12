@@ -324,6 +324,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     </header>
     {restricted && <p className="industry-preview-note">无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
+    {config.feishuRootError && <div className="industry-demo" role="alert">读取飞书根目录失败。{config.feishuRootError} <button className="secondary" onClick={() => onCheck({ previousView: { tab, query, filter } })}>重新读取目录</button></div>}
     {binding?.verifyDeferred && <div className="industry-demo" role="status">{binding.notice}</div>}
     {startupError && <div className="industry-error" role="alert">{startupError}<button onClick={onCheck}>重新检查绑定</button></div>}
     {restricted && taskIdPattern.test(linkedTask) && <div className="industry-demo">此链接指向工作台中的 AI 会话。<button onClick={() => requireFeishu('task-link')}>查看 AI 会话</button></div>}

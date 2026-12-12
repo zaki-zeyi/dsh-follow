@@ -43,17 +43,18 @@ export class ResearchService {
     return cached?.folderToken ? { ...settings, folderToken: cached.folderToken } : settings;
   }
   setFeishuSettings(input) { this.store.saveSetting('feishu', folderSettings(input)); return this.feishuSettings(); }
-  async discoverDefaultFeishuRoot() {
-    if (!this.directories?.findDefaultRoot || this.store.setting('feishu')) return;
-    const app = this.binding.applicationSnapshot();
+  async discoverFeishuRoot(app = this.binding?.applicationSnapshot?.()) {
+    if (!this.directories?.findDefaultRoot) return;
+    const configured = this.store.setting('feishu');
     const settings = this.feishuSettings(app);
-    if (settings.folderToken || settings.rootName !== DEFAULT_FEISHU_ROOT_NAME || this.store.setting(folderCacheKey(settings))?.owner) return;
-    const root = await this.directories.findDefaultRoot(app);
+    if (settings.folderToken || this.store.setting(folderCacheKey(settings))?.owner) return;
+    const root = await this.directories.findDefaultRoot(app, configured?.rootName);
     const currentApp = this.binding.applicationSnapshot();
-    if (['appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field])) {
-      throw new ServiceError(409, '飞书账号或应用已变化，请重新启动');
+    if (['mode', 'appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field]) ||
+        JSON.stringify(configured) !== JSON.stringify(this.store.setting('feishu'))) {
+      throw new ServiceError(409, '飞书账号、应用或根目录已变化，请重新读取');
     }
-    if (root && !this.store.setting('feishu') && !this.feishuSettings(app).folderToken) {
+    if (root && !this.feishuSettings(app).folderToken) {
       this.store.saveSetting(folderCacheKey({ ...settings, rootName: root.rootName }), { folderToken: root.folderToken });
     }
   }
@@ -77,7 +78,7 @@ export class ResearchService {
   async createAuthorized(input, key, metadata = {}) {
     const reportApp = this.cloudOnly && isStandaloneReport(input) ? this.binding.applicationSnapshot?.() : undefined;
     const bound = this.cloudOnly ? await this.binding.requireBound() : null;
-    if (this.cloudOnly && !(key && this.store.request(key))) await this.discoverDefaultFeishuRoot();
+    if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot();
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
       if ((reportApp.appId && bound.appId && reportApp.appId !== bound.appId) || (reportApp.ownerOpenId && reportApp.ownerOpenId !== bound.openId)

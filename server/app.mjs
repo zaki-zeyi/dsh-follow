@@ -138,6 +138,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   } catch (e) { next(e); } });
   const publicationSync = createScopedSync();
   const indexSync = createScopedSync({ ttlMs: 0 });
+  const rootSync = createScopedSync({ ttlMs: 0 });
   const internalDirectory = () => configuredMaterialDirectory(service.store);
   // One remote read per scope: a running scan is shared, and a result cached
   // less than 60s ago is reused unless the caller forces a refresh.
@@ -244,7 +245,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         const app=JSON.stringify(service.binding.applicationSnapshot());
         bound=await service.binding.requireBound();
         if(scope()!==currentScope)throw changed();
-        try{await service.discoverDefaultFeishuRoot();}
+        try{await service.discoverFeishuRoot();}
         catch{/* Normal task authorization decides whether this read can be retried. */}
         if(service.store.setting('feishu')||JSON.stringify(service.binding.applicationSnapshot())!==app)throw changed();
         currentScope=scope();
@@ -482,7 +483,48 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       });
     }
   });
-  app.get('/api/config', (_req, res) => res.json({ mode: service.mode, documentScope:documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), nativeWorkspace: service.nativeSessions?.workspaceState?.() ?? null, cloudOnly: Boolean(service.cloudOnly), topicSelectionScope:JSON.stringify([service.binding?.applicationSnapshot?.(),service.feishuSettings().folderUrl??service.feishuSettings().rootName]), topicScope:topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.()), analysisAvailable: Boolean(service.cloudOnly), terminalAvailable: Boolean(service.terminals), nativeSessionAvailable: Boolean(service.nativeSessions), transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null, publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true, feishuTarget: service.feishuSettings().folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${service.feishuSettings().rootName}`, feishuRoot: service.feishuSettings(), internalDirectoryName: internalDirectory(), publicationScope: libraryKey(service.feishuSettings(), service.binding?.applicationSnapshot?.())+':'+(service.feishuSettings().folderToken??'') }));
+  app.get('/api/config', async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const application = service.binding?.applicationSnapshot?.();
+      const initialRoot = service.feishuSettings(application);
+      const initialScope = documentScope(initialRoot, application);
+      let feishuRootError;
+      if (req.query.resolveRootFor !== undefined) {
+        if (req.query.resolveRootFor !== initialScope) throw new ServiceError(409, '飞书账号或根目录已变化，请重新检查绑定');
+        if (service.cloudOnly && service.directories?.findDefaultRoot && !initialRoot.folderToken) {
+          const currentScope = () => documentScope(service.feishuSettings(), service.binding?.applicationSnapshot?.());
+          try {
+            await rootSync.run(initialScope, { force: true }, () => null, async () => {
+              await service.binding.requireBound(application, { allowDeferred: false });
+              if (currentScope() !== initialScope) throw new ServiceError(409, '飞书账号或根目录已变化，请重新检查绑定');
+              await service.discoverFeishuRoot(application);
+            });
+          } catch (error) {
+            if (currentScope() !== initialScope) throw error;
+            feishuRootError = libraryReadError(error).message;
+          }
+        }
+      }
+      const account = service.binding?.applicationSnapshot?.();
+      if (req.query.resolveRootFor !== undefined && documentScope(initialRoot, account) !== initialScope) {
+        throw new ServiceError(409, '飞书账号已变化，请重新检查绑定');
+      }
+      const root = service.feishuSettings(account);
+      res.json({
+        mode: service.mode, documentScope: documentScope(root, account),
+        nativeWorkspace: service.nativeSessions?.workspaceState?.() ?? null,
+        cloudOnly: Boolean(service.cloudOnly), topicSelectionScope: JSON.stringify([account, root.folderUrl ?? root.rootName]),
+        topicScope: topicScope(root, account), analysisAvailable: Boolean(service.cloudOnly),
+        terminalAvailable: Boolean(service.terminals), nativeSessionAvailable: Boolean(service.nativeSessions),
+        transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null,
+        publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true,
+        feishuTarget: root.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${root.rootName}`,
+        feishuRoot: root, feishuRootError, internalDirectoryName: internalDirectory(),
+        publicationScope: libraryKey(root, account) + ':' + (root.folderToken ?? ''),
+      });
+    } catch (error) { next(error); }
+  });
   app.get('/api/tasks/:id/agent-qr', (req, res, next) => { try {
     const t = service.require(req.params.id);
     if (t.publication.status !== 'awaiting_authorization' || !t.terminalId || !service.terminals) throw new ServiceError(404, '当前没有待扫描的授权二维码');

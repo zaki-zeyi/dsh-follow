@@ -131,9 +131,18 @@ test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', as
 
 test('全量信息空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
   let feishuRoot = null;
-  await page.route('**/api/config', async route => {
+  let discoverRoot = false;
+  let discoveryScope;
+  await page.route('**/api/config*', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), feishuRoot } });
+    const config = await response.json();
+    const expectedScope = new URL(route.request().url()).searchParams.get('resolveRootFor');
+    if (discoverRoot && expectedScope) {
+      discoveryScope = expectedScope;
+      await route.fulfill({ response, json: { ...config, documentScope: 'resolved', feishuRoot: { ...feishuRoot, folderToken: 'ExistingRoot' } } });
+      return;
+    }
+    await route.fulfill({ response, json: { ...config, feishuRoot } });
   });
   await page.route('**/api/industry/library*', route => route.fulfill({ json: { companies: [] } }));
   await page.goto('/?view=library');
@@ -154,6 +163,10 @@ test('全量信息空状态可启动公司追踪，飞书根目录优先使用�
   await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
   await openRootSettings();
   await expect(rootSettings.getByLabel('根目录名字')).toHaveValue('行研工作台');
+  discoverRoot = true;
+  await page.reload();
+  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
+  expect(discoveryScope).toBeTruthy();
 });
 
 test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息中', async ({ page }) => {

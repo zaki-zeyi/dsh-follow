@@ -19,9 +19,18 @@ function catalogModel({ id, name, reasoning }) {
   } };
 }
 
+function modelCatalogReader(host) {
+  const controller = host?.get?.('modelController');
+  if (typeof controller?.catalog === 'function') return () => controller.catalog();
+  const sessions = host?.sessionController;
+  if (typeof sessions?.modelCatalog === 'function') return () => sessions.modelCatalog();
+}
+
 // Resolve the running host's own compatibility helper, not a vendored version.
 // Earlier hosts have a catalog but their model setter also changes the global default.
 export async function supportsWorkbenchModels(host) {
+  // DSH 0.3 exposes the same catalog through the settings model controller.
+  if (typeof host?.get?.('modelController')?.catalog === 'function') return true;
   if (typeof host?.sessionController?.modelCatalog !== 'function') return false;
   try {
     const anchor = host.get('profileContext')?.installAnchor;
@@ -39,9 +48,9 @@ export class WorkbenchModels {
   #turns = new WeakMap();
   constructor(store, host, ownsSession, enabled) {
     this.store = store;
-    this.host = host;
     this.ownsSession = ownsSession;
-    this.enabled = enabled && typeof host.sessionController?.modelCatalog === 'function';
+    this.readCatalog = enabled ? modelCatalogReader(host) : undefined;
+    this.enabled = Boolean(this.readCatalog);
     this.dispose = this.enabled ? [
       host.on('session/event', (session, event) => {
         if (event.type === 'turn/start' && this.ownsSession(String(session.id))) {
@@ -60,7 +69,7 @@ export class WorkbenchModels {
   async catalog() {
     if (!this.enabled) throw new ServiceError(503, '当前 DSH 版本不支持工作台单独选择模型');
     try {
-      const { groups, failures } = await this.host.sessionController.modelCatalog();
+      const { groups, failures } = await this.readCatalog();
       return {
         groups: groups.map(group => ({ id: group.id, name: group.name, models: group.models.map(catalogModel) })).filter(group => group.models.length),
         partial: failures.length > 0,

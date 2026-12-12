@@ -19,7 +19,6 @@
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书连接和资讯推送](docs/feishu-auth-recovery.md)：绑定飞书，机器人信息推送。
-- [微信绑定与推送](docs/workbench-features.md#微信绑定与推送)：从工作台顶部扫码，在微信里与 DSH Agent 私聊并接收报告标题和链接。
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
 - [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
@@ -36,11 +35,11 @@
 
 
 
-## 最新版本 · v0.13.104
+## 最新版本 · v0.13.106
 
-- 工作台支持顶部扫码绑定微信、私聊 DSH Agent 和推送已归档报告的标题与链接。
+- 恢复新版 DSH 的工作台模型选择，以及更换飞书应用后可访问的主题与历史报告。
 
-[完整发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |
@@ -59,6 +58,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.104](docs/release-0.13.104.md) 工作台支持顶部扫码绑定微信、私聊 DSH Agent 和推送已归档报告的标题与链接。
 - [0.13.103](docs/release-0.13.103.md) 修复 DSH 桌面版 0.3.0-rc.1 打开资讯追踪平台时的「调研服务连接失败」。
 - [0.13.102](docs/release-0.13.102.md) 扫码绑定飞书后，可直接私聊所绑定的机器人，与 DSH Agent 问答、查日报或申请重试失败报告。旧应用缺少权限时，可在「飞书绑定」中为当前应用补充私聊权限，不必重新绑定。
 - [0.13.96](docs/release-0.13.96.md) DSH 新建 AI 会话以本次任务主题命名，反馈区新增客服微信二维码。

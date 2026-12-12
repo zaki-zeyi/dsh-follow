@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { WorkbenchModels, supportsWorkbenchModels } from '../server/workbench-models.mjs';
 
-function setup(t, enabled = true) {
+function setup(t, enabled = true, settingsController = false) {
   const bus = new EventEmitter(), settings = new Map(), writes = [], logs = [];
   const store = {
     setting: key => settings.get(key) ?? null,
@@ -22,15 +22,32 @@ function setup(t, enabled = true) {
     selectModel() { assert.fail('must not update DSH defaults'); },
   };
   const host = { sessionController: controller, on: (event, handler) => { bus.on(event, handler); return () => bus.off(event, handler); } };
+  if (settingsController) {
+    const { modelCatalog: catalog } = controller;
+    delete controller.modelCatalog;
+    host.get = key => key === 'modelController' ? { catalog } : undefined;
+  }
   const models = new WorkbenchModels(store, host, id => id !== 'ordinary', enabled);
   t.after(() => models.close());
   const agent = id => ({ session: { id }, model: { select: value => writes.push([id, value]) } });
   const start = (owner, turn) => bus.emit('session/event', owner.session, { type: 'turn/start', data: { turn } });
   const claim = (owner, turn) => bus.emit('agent/inbox/claimed', { agent: owner, turn });
-  return { models, controller, logs, writes, agent, start, claim };
+  return { models, host, controller, logs, writes, agent, start, claim };
 }
 
 const flash = { provider: 'test', model: 'flash' }, pro = { provider: 'test', model: 'pro' };
+
+test('DSH 0.3 reads the settings model catalog and applies only the workbench session selection', async t => {
+  const { models, host, agent, start, claim, writes } = setup(t, true, true);
+  assert.equal(await supportsWorkbenchModels(host), true);
+  assert.deepEqual(await models.save(pro), { available: true, selection: { ...pro, name: 'Pro' } });
+  const owned = agent('owned'), ordinary = agent('ordinary');
+  for (const session of [owned, ordinary]) {
+    start(session, 1);
+    claim(session, 1);
+  }
+  assert.deepEqual(writes, [['owned', pro]]);
+});
 
 test('offers only model names and IDs from the native catalog; rejects unknown and unsupported routes', async t => {
   const { models, controller } = setup(t);
