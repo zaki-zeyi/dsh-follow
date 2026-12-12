@@ -6,7 +6,7 @@ import { PRODUCT_NAME } from '../server/product.mjs';
 export const name = 'dsh-industry-research';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Retain the existing storage namespace and health protocol for upgrades.
-export const inject = ['webServer', 'sessionController', 'permissionPresets', 'workspaceRegistry'];
+export const inject = ['webServer', 'connection', 'sessionController', 'permissionPresets', 'workspaceRegistry'];
 export async function connectRuntime(config = {}, host) {
   const dataDir = resolve(config.dataDir ?? resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'industry-research'));
   const port = config.port ?? 0;
@@ -36,14 +36,28 @@ export function apply(ctx, config = {}) {
     status = { state: 'error', message: error.message, version };
     throw error;
   });
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/industry-research/status', handler(_req, res) {
+  function registerAuthenticatedRoute(path, handler) {
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler(req, res) {
+      res.setHeader('Cache-Control', 'no-store');
+      const admission = ctx.connection.admit(req);
+      if ('rejection' in admission) {
+        res.statusCode = admission.rejection;
+        res.end();
+        return;
+      }
+      return handler(req, res);
+    } }));
+  }
+  registerAuthenticatedRoute('/industry-research/status', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
     res.end(JSON.stringify(status));
-  } }));
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/industry-research/theme.css', handler(_req, res) { res.setHeader('Content-Type', 'text/css; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(readFileSync(new URL('./workbench-theme.css', import.meta.url), 'utf8')); } }));
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/industry-research/session', handler(req, res) {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store');
+  });
+  registerAuthenticatedRoute('/industry-research/theme.css', (_req, res) => {
+    res.setHeader('Content-Type', 'text/css; charset=utf-8');
+    res.end(readFileSync(new URL('./workbench-theme.css', import.meta.url), 'utf8'));
+  });
+  registerAuthenticatedRoute('/industry-research/session', (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       const id = new URL(req.url, 'http://localhost').searchParams.get('taskId');
       if (!/^[a-f0-9-]{36}$/.test(id ?? '')) throw new Error('任务标识无效');
@@ -51,7 +65,7 @@ export function apply(ctx, config = {}) {
       if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
       res.end(JSON.stringify({ taskId: id, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, status: task.status, createdAt: task.createdAt, sources: task.sources, runCount: task.runs.length }));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
-  } }));
+  });
   ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await runtime?.close(); });
   return ready;
 }
