@@ -19,7 +19,7 @@
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书连接和资讯推送](docs/feishu-auth-recovery.md)：绑定飞书，机器人信息推送。
-- [微信推送](docs/release-0.13.101.md)：扫码绑定个人微信，报告归档后推送标题和链接。
+- [微信推送](docs/release-0.13.103.md)：扫码绑定个人微信，报告归档后推送标题和链接。
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
 - [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
@@ -36,11 +36,11 @@
 
 
 
-## 最新版本 · v0.13.101
+## 最新版本 · v0.13.103
 
 - 工作台设置可扫码绑定个人微信，激活后接收新报告的标题和链接；飞书归档和推送照常使用。
 
-[完整发布说明](docs/release-0.13.101.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |

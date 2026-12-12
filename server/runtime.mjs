@@ -69,11 +69,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const publisher = mode === 'demo' ? new DemoPublisher(store) : new AgentPublisher(store, terminals);
     service = new ResearchService(store, researcher, publisher, { mode });
     service.cloudOnly = mode === 'native';
-    const requestedPrivateReportsApp = env.DSH_FOLLOW_FEISHU_DM_APP_ID;
-    const privateReportsAppId = nativeSessions && /^cli_[A-Za-z0-9]{5,100}$/.test(requestedPrivateReportsApp ?? '')
-      ? requestedPrivateReportsApp : undefined;
-    service.privateReportsAppId = privateReportsAppId;
-    service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateReportsAppId });
+    service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateChat: Boolean(nativeSessions) });
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Injected bindings belong to offline hosts/tests. Production native runs
@@ -118,11 +114,11 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
 
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
-    if (privateReportsAppId && env.DSH_FOLLOW_FEISHU_DM_AGENT === '1') {
+    if (nativeSessions) {
       privateReports = new FeishuPrivateReports(service, {
         askAgent: (text, date, options) => askFeishuPrivateAgent(host, text, date, options),
       });
-      privateReportEvents = new FeishuPrivateReportEvents(service.binding, privateReportsAppId,
+      privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
           onStatus: status => store.runtimeLog('feishu.private_reports.listener', { status }, status === 'connection_failed' ? 'warn' : 'info'),
         });

@@ -20,16 +20,15 @@ const command = (content, props) => ({ type: 'im.message.receive_v1', chat_type:
 function setup(askAgent = async () => '{"action":"reply","text":"你好"}') {
   const f = fixture(), out = [], state = { app, root, now, openId: app.ownerOpenId, verifyDeferred: false };
   f.service.cloudOnly = true;
-  f.service.privateReportsAppId = app.appId;
   f.service.binding = {
     applicationSnapshot: () => state.app,
     async requireBound(expected, options) {
-      assert.deepEqual(expected, app); assert.deepEqual(options, { allowDeferred: false });
+      assert.deepEqual(expected, state.app); assert.deepEqual(options, { allowDeferred: false });
       await state.authGate?.();
       return { appId: state.app.appId, openId: state.openId, verifyDeferred: state.verifyDeferred };
     },
     async json(args, expected) {
-      assert.deepEqual(expected, app); assert.deepEqual(args.slice(0, 6), ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId]);
+      assert.deepEqual(expected, state.app); assert.deepEqual(args.slice(0, 6), ['im', '+messages-send', '--as', 'bot', '--user-id', state.app.ownerOpenId]);
       out.push({ text: args[7], key: args[9] }); return { ok: true };
     },
   };
@@ -276,17 +275,45 @@ test('运行时关闭会停止 Agent 且不处理排队消息', async () => {
   } finally { resolve(); await f.close(); }
 });
 
-test('仅固定测试应用不启动私聊监听，也不退回命令模式', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'private-report-runtime-'));
-  let starts = 0, runtime;
-  const binding = { applicationSnapshot: () => app, selectedArgs() { starts++; throw new Error('unexpected listener'); }, close() {} };
+test('更换扫码应用后新绑定能聊天，旧消息和旧应用的报告不会串入', async () => {
+  const finish = Promise.withResolvers();
+  let entered = false;
+  const f = setup(async text => {
+    if (text === '旧应用的问题') { entered = true; await finish.promise; }
+    return '{"action":"read_daily"}';
+  });
   try {
-    runtime = await startRuntime({ env: { RESEARCH_MODE: 'native', DSH_FOLLOW_FEISHU_DM_APP_ID: app.appId },
-      port: 0, dataDir: dir, host: mockHost(), binding });
-    assert.equal(starts, 0);
-    assert.ok(!runtime.service.store.runtimeLogs({ feishu: true }).some(row => row.event === 'feishu.private_reports.listener'));
-  } finally {
-    await runtime?.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
+    report(f, { name: 'OldAppReport' });
+    const running = f.handler.handle(command('旧应用的问题'), app);
+    await until(() => entered);
+    const replacement = { ...app, appId: 'cli_replacement', profile: 'replacement', ownerOpenId: 'ou_new' };
+    f.state.app = replacement;
+    f.state.openId = replacement.ownerOpenId;
+    finish.resolve();
+    await running;
+    await f.handler.handle(command('迟到的原应用消息'), app);
+    await f.handler.handle(command('新应用查日报', { sender_id: replacement.ownerOpenId }), replacement);
+    assert.deepEqual(f.out.map(({ text }) => text), ['未找到当前工作台、目录和飞书账号下的已发布公司日报。']);
+  } finally { finish.resolve(); await f.close(); }
+});
+
+test('原生宿主无需试用环境变量即可监听，独立模式不启动私聊', async t => {
+  for (const mode of ['native', 'demo']) await t.test(mode, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'private-report-runtime-'));
+    const launches = [];
+    let runtime;
+    const binding = { applicationSnapshot: () => app, selectedArgs(args, selected) {
+      launches.push({ args, selected });
+      throw new Error('fixture: do not spawn a real CLI');
+    }, close() {} };
+    try {
+      runtime = await startRuntime({ env: { RESEARCH_MODE: mode }, port: 0, dataDir: dir, host: mockHost(), binding });
+      assert.deepEqual(launches, mode === 'native'
+        ? [{ args: ['event', 'consume', 'im.message.receive_v1', '--as', 'bot'], selected: app }]
+        : []);
+    } finally {
+      await runtime?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

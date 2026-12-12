@@ -6,7 +6,7 @@ import { FeishuBinding } from '../server/feishu-binding.mjs';
 import { registrationUrl } from '../server/feishu-registration.mjs';
 import { applicationRunner, registrationRunner } from './fixtures/fake-feishu-application.mjs';
 import { createApp } from '../server/app.mjs';
-function setup(){const f=fixture(),cli=applicationRunner(),sdk=registrationRunner(),binding=new FeishuBinding({store:f.store,run:cli.run,registerApp:sdk.registerApp});f.service.binding=binding;return {...f,cli,sdk,binding,reg:binding.registration,async close(){binding.close();await f.close();}};}
+function setup({ privateChat = false } = {}){const f=fixture(),cli=applicationRunner(),sdk=registrationRunner(),binding=new FeishuBinding({store:f.store,run:cli.run,registerApp:sdk.registerApp,privateChat});f.service.binding=binding;return {...f,cli,sdk,binding,reg:binding.registration,async close(){binding.close();await f.close();}};}
 
 test('重复App ID冲突后更新原profile，保留默认选择和唯一配置',async()=>{
  const f=setup();try{
@@ -38,8 +38,8 @@ test('重复App ID更新后CLI返回错误应用时拒绝绑定和调研，不�
  }finally{await f.close();}
 });
 
-test('扫码应用登记与个人授权分阶段，凭据仅stdin，不修改默认应用',async()=>{
- const f=setup();try{
+test('扫码登记申请私聊权限及事件，个人授权仍独立，凭据仅stdin',async()=>{
+ const f=setup({privateChat:true});try{
   const flow=f.reg.start();assert.equal(flow.status,'initializing');assert.deepEqual(f.reg.start(),flow);assert.equal(f.sdk.pending.length,1);
   await until(()=>f.reg.snapshot().status==='awaiting_scan');
   assert.ok(f.reg.qr(flow.flowId).length>0,'二维码可读取后才能显示扫码步骤');
@@ -47,7 +47,8 @@ test('扫码应用登记与个人授权分阶段，凭据仅stdin，不修改默
   assert.equal(opts.appId,undefined);assert.equal(opts.addons.preset,false);
   for(const scope of ['space:document:retrieve','docs:document.media:upload','docs:document.media:download','drive:file:upload','drive:file:download'])assert.ok(opts.addons.scopes.user.includes(scope));
   assert.ok(!opts.addons.scopes.user.includes('search:docs:read'));assert.ok(!opts.addons.scopes.user.includes('offline_access'));
-  assert.deepEqual(opts.addons.scopes.tenant,['im:message:send_as_bot']);
+  assert.deepEqual(opts.addons.scopes.tenant,['im:message:send_as_bot','im:message.p2p_msg:readonly']);
+  assert.deepEqual(opts.addons.events,{ items:{ tenant:['im.message.receive_v1'] } });
   // An unused registration QR does not revoke an already verified user token.
   assert.equal((await f.binding.requireBound()).bound,true);
   await assert.rejects(f.binding.configureApplication({mode:'default'}),e=>e.status===409);
@@ -65,8 +66,19 @@ test('修复机器人权限固定当前appId，普通绑定允许重新选择应
  const f=setup();try{f.store.saveSetting('feishu-application',{mode:'custom',appId:'cli_existing123',profile:'research-existing',ownerOpenId:'ou_scanned'});const repair=f.reg.start({repairBot:true});assert.equal(repair.updatingApp,true);assert.equal(f.sdk.pending.at(-1).options.appId,'cli_existing123');f.reg.cancel();f.reg.start();assert.equal(f.sdk.pending.at(-1).options.appId,undefined);}finally{await f.close();}
 });
 
-test('重新选择当前应用时更新原profile凭据且不新增配置',async()=>{
- const f=setup();try{const app={mode:'custom',appId:'cli_existing123',profile:'research-existing'};f.store.saveSetting('feishu-application',app);f.cli.profiles.set(app.profile,{appId:app.appId,bound:false,openId:'ou_scanned'});f.reg.start();f.sdk.approve(app.appId);await f.reg.work;assert.equal(f.reg.snapshot().status,'completed');assert.equal(f.binding.applicationSnapshot().profile,app.profile);assert.equal(f.cli.profiles.size,1);assert.equal(f.cli.calls.filter(c=>c.args[0]==='config').length,1);assert.ok(!f.cli.calls.some(c=>c.args[0]==='profile'&&c.args[1]==='add'));}finally{await f.close();}
+test('旧版应用重新绑定时补申请私聊权限，复用现有 profile',async()=>{
+ const f=setup({privateChat:true});try{
+  const app={mode:'custom',appId:'cli_existing123',profile:'research-existing',ownerOpenId:'ou_scanned'};
+  f.store.saveSetting('feishu-application',app);f.cli.profiles.set(app.profile,{appId:app.appId,bound:true,openId:app.ownerOpenId});
+  f.reg.start();
+  const { addons } = f.sdk.pending.at(-1).options;
+  assert.ok(addons.scopes.tenant.includes('im:message.p2p_msg:readonly'));
+  assert.deepEqual(addons.events.items.tenant,['im.message.receive_v1']);
+  f.sdk.approve(app.appId);await f.reg.work;
+  assert.equal(f.reg.snapshot().status,'completed');assert.deepEqual(f.binding.applicationSnapshot(),app);
+  assert.equal(f.cli.profiles.size,1);assert.equal(f.cli.calls.filter(c=>c.args[0]==='config').length,1);
+  assert.ok(!f.cli.calls.some(c=>c.args[0]==='profile'&&c.args[1]==='add'));
+ }finally{await f.close();}
 });
 
 test('选择其他已存在应用只更新对应profile，保留无关应用凭据',async()=>{
