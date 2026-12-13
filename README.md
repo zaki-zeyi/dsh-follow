@@ -35,11 +35,11 @@
 
 
 
-## 最新版本 · v0.13.114
+## 最新版本 · v0.13.115
 
-- DSH 工作区中的原生「微信会话」和微信机器人共享文字对话，可在两端继续提问。
+- 修复 DSH 0.3 中调研任务的「AI 会话详情」不显示历史消息的问题；不必重跑任务。
 
-[完整发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |

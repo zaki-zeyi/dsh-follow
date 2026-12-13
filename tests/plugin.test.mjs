@@ -228,7 +228,7 @@ function embeddedClientFixture({ wait } = {}) {
   const window = { location: { origin: 'http://127.0.0.1:3090', protocol: 'http:' }, __ModuleLoader__: { load(value) { loaded = value; } }, addEventListener(name, fn) { if (name === 'message') receive = fn; }, removeEventListener() {} };
   runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window, Intl, fetch: async path => { fetches++; assert.ok(path.startsWith('/industry-research/session?taskId=')); return { ok: true, json: async () => ({ taskId, sessionId: 'host-native-session', direction: '测试方向', reportReady: true }) }; }, AbortController });
   const rows = [], client = loaded.factory(() => React);
-  client.apply({ sessions: { retain(id, options) { retained.push({ id, source: options.source }); return { sessionId: id, ready: wait ?? Promise.resolve(), release() { released.push(id); } }; } }, slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
+  client.apply({ sessions: { retain(id, options) { retained.push({ id, source: options.source, conversation: options.facets?.conversation }); return { sessionId: id, ready: wait ?? Promise.resolve(), release() { released.push(id); } }; } }, slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
   const panel = rows.find(x => x.options.name === 'main').component;
   const render = () => { position = 0; effects.length = 0; return panel({ SessionProvider() {}, renderSlot(name) { return name === 'industry-research.session' ? 'native-conversation-factory' : null; } }); };
   workbenchFrame(render()).props.ref.current = { contentWindow: frameWindow }; const dispose = effects[1]();
@@ -239,7 +239,8 @@ function embeddedClientFixture({ wait } = {}) {
 test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释放引用而不关闭宿主会话', async () => {
   const f = embeddedClientFixture(), data = { type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'embed-1' };
   await f.send(data, 'https://evil.example'); await f.send(data, undefined, {}); assert.equal(f.fetches, 0);
-  await f.send(data); assert.equal(f.retained.length, 1); assert.equal(f.retained[0].id, 'host-native-session');
+  await f.send(data);
+  assert.deepEqual(f.retained, [{ id: 'host-native-session', source: 'industry-research', conversation: true }]);
   const tree = f.render(), iframe = workbenchFrame(tree), conversation = tree.children.find(child => child?.type === 'section');
   assert.equal(iframe.props.style.display, 'none');
   assert.equal(iframe.props.title, '资讯追踪平台');

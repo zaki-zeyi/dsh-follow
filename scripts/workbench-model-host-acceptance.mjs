@@ -1,5 +1,6 @@
 // Real DSH model and reasoning selection, with disposable profile/data and loopback-only model and Feishu fixtures.
 import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -333,6 +334,27 @@ try {
   assert.deepEqual(retryTurn.turns, ['completed', 'completed']);
   // A low payload alone could come from an explicit override. The native header must mark it as adapter-defaulted.
   assert.deepEqual(retryTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
+
+  // Open through the workbench first: a native Workspace reference would
+  // already retain the conversation and could mask a missing embedded subscription.
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(launchURL);
+    const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true });
+    if (await preview.waitFor({ timeout: 5000 }).then(() => true, () => false)) await preview.click();
+    await page.getByRole('button', { name: '资讯追踪平台', exact: true }).click({ timeout: 25000 });
+    const workbench = page.frameLocator('iframe[title="资讯追踪平台"]');
+    await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
+    await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
+    await workbench.locator('#task-card-' + created.id).getByRole('button', { name: /继续会话/ }).click();
+    const detail = page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true });
+    await detail.getByText('验收模型已完成。', { exact: true }).first().waitFor({ timeout: 15000 });
+    assert.equal(await detail.locator('[data-conversation-content]').getAttribute('data-conversation-session'), active.nativeSessionId);
+    console.log(`PASS DSH ${cliVersion}: workbench task detail replays a prior message before any native Workspace opening`);
+  } finally {
+    await browser.close();
+  }
 
   const other = await hostProbe(undefined, 'POST');
   assert.equal(other.accepted, true);

@@ -149,7 +149,8 @@ const client = {
             const response = await fetch(`/industry-research/session?taskId=${encodeURIComponent(message.taskId)}`), binding = await response.json();
             if (!response.ok || binding.taskId !== message.taskId || !binding.sessionId) throw new Error(binding.error ?? '会话绑定无效');
             if (disposed || turn !== revision.current) return;
-            acquired = hostContext.sessions.retain(binding.sessionId, { source: 'industry-research' }); lease.value = acquired; await acquired.ready;
+            // Embedded sessions need to opt in to transcript delivery on DSH 0.3.
+            acquired = hostContext.sessions.retain(binding.sessionId, { source: 'industry-research', facets: { conversation: true } }); lease.value = acquired; await acquired.ready;
             if (disposed || turn !== revision.current) { disposeLease(lease); return; }
             release(); pending.current = null; reference.current = lease;
             lastTask = message.taskId; setConversation({ ...binding, reference: acquired }); reply({ ok: true });
