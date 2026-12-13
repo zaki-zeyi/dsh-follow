@@ -132,8 +132,21 @@ export class FeishuPrivateReports {
         channelId: JSON.stringify(appFields.map(field => app[field])), messageKey: 'feishu:' + key };
       actionReply = await this.workbench?.confirm?.(context);
       if (actionReply === undefined && current()) {
-        const output = await this.askAgent(input, beijingDate(now), { signal, app, root, isCurrent: current, workbench: Boolean(this.workbench) });
-        if (current()) actionReply = await this.workbench?.reply(output, context);
+        const resolveCommand = async (command, turnSignal) => {
+          if (!current()) return;
+          const combined = AbortSignal.any([signal, turnSignal]);
+          actionReply = await this.workbench?.reply(command, { ...context, signal: combined });
+          if (actionReply === undefined && current() && !combined.aborted) {
+            const intent = agentDecision(command);
+            actionReply = !intent ? agentUnavailable : intent.action === 'reply' ? intent.text
+              : this.reportReply(intent, app, root, input, receivedAt);
+          }
+          return actionReply;
+        };
+        const output = await this.askAgent(input, beijingDate(now), {
+          signal, app, root, isCurrent: current, workbench: Boolean(this.workbench), resolveCommand,
+        });
+        if (actionReply === undefined && current()) actionReply = await this.workbench?.reply(output, context);
         if (actionReply === undefined) decision = agentDecision(output);
       }
       if (actionReply !== undefined) decision = { action: 'reply', text: actionReply };

@@ -78,12 +78,12 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
 
   return {
     pinCurrent,
-    async ask(text, { scope, isCurrent, signal, context }) {
+    async ask(text, { scope, isCurrent, signal, context, resolveCommand }) {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
       const stillCurrent = () => !stop.aborted && scope === activeScope() && isCurrent();
       const agent = await open(scope, stillCurrent, stop);
       const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] };
-      const revoke = preset.markInput(agent, input, { isCurrent: stillCurrent, context });
+      const revoke = preset.markInput(agent, input, { isCurrent: stillCurrent, context, resolveCommand });
       try {
         const answer = await followNativeImTurn(host, agent, input, stop);
         if (!stillCurrent()) throw new Error(`${label} session binding changed`);

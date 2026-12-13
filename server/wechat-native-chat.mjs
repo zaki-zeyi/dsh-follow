@@ -16,8 +16,8 @@ export async function createWeChatNativeChat(host, service) {
     activeScope: () => service.wechatBinding?.generation });
   return {
     pinCurrent: native.pinCurrent,
-    ask(text, { signal, generation, isCurrent, date }) {
-      return native.ask(text, { signal, scope: generation, isCurrent, context: date });
+    ask(text, { signal, generation, isCurrent, date, resolveCommand }) {
+      return native.ask(text, { signal, scope: generation, isCurrent, resolveCommand, context: date });
     },
     close: native.close,
   };

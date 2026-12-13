@@ -9,6 +9,7 @@ import { WeChatBinding } from './wechat-binding.mjs';
 import { WeChatNotifications } from './wechat-notifications.mjs';
 import { askWeChatAgent } from './wechat-chat.mjs';
 import { createWeChatNativeChat } from './wechat-native-chat.mjs';
+import { imCommand } from './im-visible-reply.mjs';
 import { createWorkbenchActions } from './im-workbench-actions.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
@@ -117,9 +118,16 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         const context = { signal, isCurrent, input: text, channel: 'wechat', channelId: generation, messageKey: `wechat:${generation}:${messageId}` };
         const confirmed = await imActions.confirm(context);
         if (confirmed !== undefined) return confirmed;
-        const output = await askWeChat(text, { ...options, date, isCurrent });
-        const reply = await imActions.reply(output, context);
-        return reply ?? output;
+        let resolved;
+        const resolveCommand = async (command, turnSignal) => {
+          const result = await imActions.reply(command, { ...context, signal: AbortSignal.any([signal, turnSignal]) });
+          resolved = result ?? '未能识别工作台操作，请重新描述。';
+          return resolved;
+        };
+        const output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand });
+        if (resolved !== undefined) return resolved;
+        const command = imCommand(output);
+        return command === undefined ? output : command ? resolveCommand(command, signal) : '未能识别工作台操作，请重新描述。';
       } });
       await Promise.all([feishuChat?.pinCurrent(), wechatChat?.pinCurrent()]);
       service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);

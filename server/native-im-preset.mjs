@@ -1,3 +1,4 @@
+import { visibleReplyStream } from './im-visible-reply.mjs';
 import { randomUUID } from 'node:crypto';
 
 const reject = () => ({ kind: 'reject' });
@@ -87,7 +88,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     || !ctx.agents?.list || typeof ctx.on !== 'function') throw new Error(denial);
   const states = new WeakMap();
   const live = new Set();
-  let revision, enabled = false, unregister, stopCreated, stopFallback, logWatcher;
+  let revision, enabled = false, unregister, stopCreated, stopFallback, stopStream, logWatcher;
   let logExclusionActive = false;
   const hasLogService = () => ctx.get?.('sessionLogDeepSeek') !== undefined;
 
@@ -237,6 +238,23 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     // Never admit work under this preset without our prepublication setup.
     stopFallback = ctx.on('agent/pre-step', ({ agent }, next) =>
       relevant(agent) && !states.has(agent) ? Promise.resolve(reject()) : next(), { prepend: true });
+    stopStream = ctx.on('llm/stream', (request, next) => {
+      if (!isSessionId(request.sessionId)) return next();
+      const agent = ctx.agents.get(request.sessionId);
+      const state = states.get(agent);
+      if (!state) return next();
+      const claim = state.claim;
+      const message = request.messages?.at(-1);
+      const resolve = async (command, signal) => {
+        const mark = claim?.mark;
+        if (!enabled || !mark || claim.count !== 1 || state.claim !== claim || state.marks.get(claim.id) !== mark
+          || message?.id !== claim.id || bridgeText(message) !== mark.text || !mark.isCurrent() || !mark.resolveCommand) return;
+        assertBound(agent, request.sessionId);
+        mark.reply ??= Promise.resolve(mark.resolveCommand(command, signal));
+        return mark.reply;
+      };
+      return visibleReplyStream(next(), resolve, request.signal);
+    }, { global: true, prepend: true });
     // Both supported Host versions serially await agent/created before any
     // queued work is released, on fresh creation and every cold resume.
     stopCreated = ctx.on('agent/created', async ({ agent }) => {
@@ -258,6 +276,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     for (const agent of ctx.agents.list()) if (relevant(agent)) install(agent);
     enabled = true;
   } catch (error) {
+    stopStream?.();
     stopCreated?.();
     stopFallback?.();
     await Promise.allSettled([unregister?.(), logWatcher?.dispose()]);
@@ -266,14 +285,14 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
 
   return {
     assertAgent,
-    markInput(agent, input, { isCurrent, context } = {}) {
+    markInput(agent, input, { isCurrent, context, resolveCommand } = {}) {
       const state = assertBound(agent, agent.id);
       const text = bridgeText(input);
       if (text === undefined || typeof isCurrent !== 'function' || isCurrent() !== true
         || !validContext(context) || state.marks.has(input.id)) throw new Error(denial);
       discardUnverified(agent, state.marks);
       const { id } = input;
-      const mark = { text, isCurrent, context };
+      const mark = { text, isCurrent, context, resolveCommand };
       state.marks.set(id, mark);
       return () => {
         if (state.marks.get(id) !== mark) return;
@@ -289,6 +308,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
         states.get(agent)?.marks.clear();
         agent.cancel({ kind: 'disposed' }, { keepInbox: true });
       }
+      stopStream?.();
       stopCreated?.();
       stopFallback?.();
       await unregister?.();

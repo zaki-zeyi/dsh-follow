@@ -253,6 +253,10 @@ const model = createServer(async (req, res) => {
   if (wechatTurn) wechatInputs.push(body);
   const workbenchAction = actionCases.get(nativeText(lastUserMessage ?? {}));
   if (workbenchAction) {
+    const history = dialogueOf(body).filter(([role]) => role === 'assistant').map(([, text]) => text).join('\n');
+    assert.doesNotMatch(history, /"action":\s*"workbench"/, 'native history must never show workbench commands');
+    if (nativeText(lastUserMessage) === trackingQuery) assert.match(history, /已保存公司日报计划，每天 09:25/);
+    if (nativeText(lastUserMessage) === taskQuery.user) assert.match(history, /任务 ID：/);
     for (const op of ['list_reports', 'list_tracking', 'delete_document', 'start_analysis', 'import_material', 'list_tasks'])
       assert.ok(JSON.stringify(body.system).includes(op));
     assert.ok(!body.tools?.length);

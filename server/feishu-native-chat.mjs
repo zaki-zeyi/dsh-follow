@@ -33,10 +33,10 @@ export async function createFeishuNativeChat(host, service) {
   const native = await createNativeImChat(host, { nativeSessions, store, setting: 'feishu-native-session', activeScope, definition });
   return {
     pinCurrent: native.pinCurrent,
-    ask(text, date, { signal, app, root, isCurrent }) {
+    ask(text, date, { signal, app, root, isCurrent, resolveCommand }) {
       // Actual confirmation digits stay with the original Feishu dispatcher.
       return native.ask(/^\d{6}$/.test(text) ? '（已输入飞书确认码）' : text,
-        { signal, scope: scopeOf(app, root), isCurrent, context: date });
+        { signal, scope: scopeOf(app, root), isCurrent, resolveCommand, context: date });
     },
     close: native.close,
   };
