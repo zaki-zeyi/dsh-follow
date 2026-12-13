@@ -35,11 +35,11 @@
 
 
 
-## 最新版本 · v0.13.107
+## 最新版本 · v0.13.108
 
-- 同一飞书账号和应用重新绑定后，自动恢复可核实的主题日报计划。
+- 专题日报一键重试支持当天已到计划时间、尚未启动的日报。
 
-[完整发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |

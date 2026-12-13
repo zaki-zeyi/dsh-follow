@@ -17,6 +17,7 @@ const store=createTabStore({ selectExtra: value => ({
   digestArchivedTaskId: value?.digestArchivedTaskId ?? null,
   digestRequirements: typeof value?.digestPrompt === 'string' ? value.digestRequirements ?? '' : null,
   digestRetryable: value?.digestRetryable === true,
+  missingDailyCount: value?.missingDailyCount ?? 0,
   digestCanCreate: value?.digestCanCreate === true,
 }) });
 const digestIsActive = generation => ['preparing', 'start_failed', 'queued', 'running', 'waiting', 'retrying',
@@ -72,7 +73,7 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
  const hasFailedDaily = items.some(group => !group.deletion &&
    (group.dailyReports?.some(isFailedTopicDaily) || group.dailyDispatchFailures?.length));
  const digestRetryable = state.extra?.digestRetryable;
- const canRetry = Boolean(config?.topicScope && (hasFailedDaily || digestRetryable));
+ const canRetry = Boolean(config?.topicScope && (hasFailedDaily || state.extra?.missingDailyCount || digestRetryable));
  const batch = batchRetry?.key === key ? batchRetry : null;
 
  async function retryFailedDailies(failure) {

@@ -685,6 +685,26 @@ test('仅汇总失败可从顶部重试，等待宿主接收时可打开本期�
   expect(mutations).toEqual([['POST','/api/topics/retry-failed-dailies']]);
 });
 
+test('没有失败记录时也可一键重试当天漏启动的日报', async ({page}) => {
+  const scope = (await (await page.request.get('/api/config')).json()).topicScope;
+  let attempts = 0;
+  await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{
+    items:[], missingDailyCount:attempts ? 0 : 1,
+  }}));
+  await page.route('**/api/topics/retry-failed-dailies', route => {
+    expect(route.request().postDataJSON()).toEqual({scope});
+    attempts++;
+    return route.fulfill({status:202,json:{accepted:1,rejected:[],digestRetry:null}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  const retry = page.getByRole('button',{name:'日报一键重试',exact:true});
+  await retry.click();
+  await expect(page.locator('.topic-batch-result')).toContainText('已提交 1 份主题日报重试');
+  await expect(retry).toBeDisabled();
+  expect(attempts).toBe(1);
+});
+
 for (const digestWaiting of [false, true]) test(`专题列表一键重试显示部分提交结果${digestWaiting ? '和汇总等待状态' : ''}`, async ({page}) => {
  const scope = (await (await page.request.get('/api/config')).json()).topicScope;
  const topic = {topicId:'66666666-6666-4666-8666-666666666666',question:'日报一键重试验收',workflowVersion:468};

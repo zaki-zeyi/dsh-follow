@@ -182,9 +182,48 @@ export class TopicSchedules {
     this.#assertScope(scope);
     const failure = this.failures(scope).find(item => item.topicId === id && item.date === date);
     if (!failure) return null;
-    return this.trigger(id,{scope,scheduledFor:Date.parse(failure.scheduledFor)});
+    return this.trigger(id,{scope,scheduledFor:Date.parse(failure.scheduledFor),manualRetry:true});
   }
-  async trigger(id, {scope=this.scope(), scheduledFor} = {}) {
+  missingToday(cards, scope = this.scope(), now = this.service.topicDigest?.now?.() ?? Date.now()) {
+    if (scope !== this.scope()) return [];
+    const date = topicScheduleDate(new Date(now));
+    const plans = this.all();
+    const failures = this.#failures(scope);
+    const missing = [];
+    for (const card of cards) {
+      const id = card.topic.topicId;
+      const plan = plans[scope+':'+id];
+      if (card.deletion || !plan?.enabled || Date.parse(plan.activatedAt) > now) continue;
+      const scheduledFor = Date.parse(date + 'T' + plan.time + ':00+08:00');
+      if (!Number.isFinite(scheduledFor) || scheduledFor > now) continue;
+      const input = this.#input({...plan, range:plan.range??wholeDayTopicRange(plan.lookbackDays)},scheduledFor);
+      if (card.dailyReports.some(report => {
+        const window = report.topic.window;
+        if (!report.scheduled?.scheduledFor && window.reportDate) return window.reportDate === input.topic.window.reportDate;
+        // Legacy titles encode the research window, whose end is the delivery day.
+        const at = Date.parse(report.scheduled?.scheduledFor ?? window.end);
+        return Number.isFinite(at) && topicScheduleDate(new Date(at)) === date;
+      })) continue;
+      const key = topicScheduleRequestKey(scope,id,date);
+      if (!failures[key] && !this.#previousRequest(plan,date) && this.#missing(key,{input})) {
+        missing.push({topicId:id, title:card.topic.question, scheduledFor, date});
+      }
+    }
+    return missing;
+  }
+  async retryMissingToday(scope, candidate) {
+    this.#assertScope(scope);
+    const {topicId, scheduledFor, date} = candidate;
+    const now = this.service.topicDigest?.now?.() ?? Date.now();
+    const plan = this.get(topicId);
+    if (!plan.enabled || date !== topicScheduleDate(new Date(now)) || scheduledFor > now ||
+        scheduledFor !== Date.parse(date + 'T' + plan.time + ':00+08:00')) return null;
+    const input = this.#input(plan,scheduledFor);
+    const key = topicScheduleRequestKey(scope,topicId,date);
+    if (this.#previousRequest(this.all()[scope+':'+topicId],date) || !this.#missing(key,{input})) return null;
+    return this.trigger(topicId,{scope,scheduledFor,manualRetry:true});
+  }
+  async trigger(id, {scope=this.scope(), scheduledFor, manualRetry=false} = {}) {
     const activeScope = this.scope();
     const plans = this.all();
     if (scope !== activeScope) {
@@ -202,7 +241,7 @@ export class TopicSchedules {
     if (!plan.enabled) throw new ServiceError(409, '专题日报未启用');
     scheduledFor = new Date(scheduledFor ?? Date.now()).getTime();
     const saved = plans[scope+':'+id];
-    if (saved?.legacyTrigger && scheduledFor < Date.parse(saved.activatedAt)) {
+    if (!manualRetry && saved?.legacyTrigger && scheduledFor < Date.parse(saved.activatedAt)) {
       throw new ServiceError(409, '该定时时段早于日报计划恢复时间');
     }
     const date = new Date(scheduledFor), day = topicScheduleDate(date);

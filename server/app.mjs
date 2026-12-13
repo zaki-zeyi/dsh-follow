@@ -167,7 +167,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const remote=await readPublications('topic',{refresh:req.query.refresh==='true',force:req.query.force==='true'});
     if (scope !== currentScope()) throw new ServiceError(409, '读取期间飞书账号或存储位置已变化，请重新刷新');
     const failures = service.topicSchedules?.failures?.(scope) ?? [];
-    const items = topicCards(service,remote.items).map(group => ({
+    const cards = topicCards(service,remote.items);
+    const items = cards.map(group => ({
       ...group,
       dailyDispatchFailures: group.deletion ? [] : failures.filter(failure => failure.topicId === group.topic.topicId),
     }));
@@ -177,6 +178,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const digestGeneration = service.topicDigest?.manualStatus(scope) ?? null;
     const digestSettings = service.topicDigest?.settings(scope) ?? {prompt:defaultDigestPrompt, requirements:''};
     res.json({...remote,items,digest,digestGeneration,digestDate:service.topicDigest?.date() ?? topicScheduleDate(new Date()),
+      missingDailyCount:service.topicSchedules?.missingToday?.(cards,scope).length ?? 0,
       digestPrompt:digestSettings.prompt, digestRequirements:digestSettings.requirements,
       digestRetryable:service.topicDigest?.retryable(scope) ?? false,
       digestCanCreate:service.topicDigest?.canCreate(scope, digest) ?? false,
@@ -304,11 +306,20 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       };
       checkScope();
       if (service.cloudOnly) await service.binding.requireBound();
-      const remote = await cloudPublications(service, 'topic');
+      let remote = await cloudPublications(service, 'topic');
       checkScope();
       if (service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
-      const candidates = topicCards(service, remote.items)
-        .filter(group => !group.deletion)
+      let cards = topicCards(service, remote.items);
+      if (service.cloudOnly && service.topicSchedules?.missingToday?.(cards,scope).length) {
+        remote = await syncPublications('topic', {force:true});
+        checkScope();
+        cards = topicCards(service, remote.items);
+      }
+      if (service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
+      const missing = service.topicSchedules?.missingToday?.(cards,scope) ?? [];
+      // Tell the digest about every slot before launching any of the reports.
+      for (const {date,topicId} of missing) service.topicDigest?.expect(scope,date,topicId);
+      const candidates = cards.filter(group => !group.deletion)
         .flatMap(group => group.dailyReports.filter(isFailedTopicDaily));
       const rejected = [];
       let accepted = 0;
@@ -330,6 +341,15 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
           if (submitted) accepted++;
         } catch (error) {
           rejected.push({id:failure.topicId+':'+failure.date,title:failure.title+' · '+failure.date,
+            error:error instanceof ServiceError ? error.message : '暂时无法提交，请稍后重试'});
+        }
+      }
+      for (const candidate of missing) {
+        if (service.closed || scope !== currentScope()) break;
+        try {
+          if (await service.topicSchedules.retryMissingToday(scope,candidate)) accepted++;
+        } catch (error) {
+          rejected.push({id:candidate.topicId+':'+candidate.date,title:candidate.title+' · '+candidate.date,
             error:error instanceof ServiceError ? error.message : '暂时无法提交，请稍后重试'});
         }
       }

@@ -150,6 +150,7 @@ test('a missed host callback is recovered while running and unblocks the digest 
 
 test('a pre-task failure is visible, survives restart, and can retry the original date once', async t => {
   const f = fixture(t);
+  f.control.now = slot('09:00');
   const {service,store,scope} = f;
   const id = IDs[0], scheduledFor = slot('08:00');
   const key = topicScheduleRequestKey(scope,id,DATE);
@@ -200,6 +201,50 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   assert.equal((await batch.json()).accepted,1);
   assert.ok(store.request(olderKey));
   assert.equal(schedules.failures().length,0);
+});
+
+test('一键重试补建当天漏启动的日报，沿用计划时段并跳过排队中的日报', async t => {
+  const f = fixture(t);
+  const {service,store,scope} = f;
+  t.mock.timers.enable({apis:['Date'],now:slot('12:00')});
+  const [missed,busy] = IDs;
+  const plans = service.topicSchedules.all();
+  const plan = plans[scope+':'+missed];
+  plan.activatedAt = new Date(slot('11:30')).toISOString();
+  plan.legacyTrigger = {scope:'previous-binding',topicId:missed};
+  store.saveSetting('topic-schedules',plans);
+  for (const snapshot of [plan,plans[scope+':'+busy]]) {
+    store.save({id:snapshot.topicId,createdAt:'2026-11-25T01:00:00Z',feishuRoot:service.feishuSettings(),
+      feishuApp:APP,status:'ready',topic:{...snapshot.research,topicId:snapshot.topicId,workflowVersion:468}});
+  }
+  const activeDaily = await f.trigger(1);
+  service.topicDigest.save(scope,DATE,{retryAt:slot('11:30')});
+  const server = createApp(service).listen(0,'127.0.0.1');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve=>server.close(resolve)); });
+  await new Promise(resolve=>server.once('listening',resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/topics';
+  const read = () => fetch(url).then(result=>result.json());
+  const retry = () => fetch(url+'/retry-failed-dailies',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope}),
+  });
+  const available = await read();
+  assert.equal(available.missingDailyCount,1);
+  assert.equal(available.digestRetryable,true);
+  await assert.rejects(service.topicSchedules.trigger(missed,{scope,scheduledFor:slot('08:00')}),/早于日报计划恢复时间/);
+  const results = await Promise.all([retry(),retry()]).then(responses=>Promise.all(responses.map(response=>response.json())));
+  assert.equal(results[0].accepted + results[1].accepted,1);
+  assert.deepEqual(results.map(result=>result.digestRetry).sort(),[null,'waiting']);
+  assert.ok(results.every(result=>result.rejected.length===0));
+  const newTask = store.get(store.request(topicScheduleRequestKey(scope,missed,DATE)).task_id);
+  assert.equal(newTask.scheduled.scheduledFor,new Date(slot('08:00')).toISOString());
+  assert.equal(newTask.topic.window.reportDate,'2026-11-25');
+  assert.equal(store.get(activeDaily.id).status,'queued');
+  assert.equal((await read()).missingDailyCount,0);
+  assert.deepEqual(service.topicDigest.roster(scope,DATE,service.topicDigest.days(scope)[DATE]),IDs);
+  assert.equal(service.topicDigest.readyTasks(scope,DATE,IDs),null);
+  f.record(newTask,'Recovered','内容一');
+  f.record(activeDaily,'Scheduled','内容二');
+  assert.equal(service.topicDigest.readyTasks(scope,DATE,IDs).length,2);
 });
 
 test('PRD 9159 the digest default expands the referenced report and source lines verbatim', () => {
