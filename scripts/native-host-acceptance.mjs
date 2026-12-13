@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, chmodSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, chmodSync, readdirSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,10 @@ const packageRoot = packageIndex < 0 ? root : resolve(process.argv[packageIndex 
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name ?? '');
 const installDirectory = process.argv.includes('--install-directory');
 const extraContext = process.argv.includes('--feishu-extra-context');
+const wechatExtraContext = process.argv.includes('--wechat-extra-context');
+const wechatBefore = process.argv.includes('--wechat-workspace-before');
+const wechatBrowser = wechatExtraContext || wechatBefore || process.argv.includes('--wechat-workspace-browser');
+const injectRequiredContext = extraContext || wechatExtraContext;
 const workspaceBefore = process.argv.includes('--feishu-workspace-before');
 // The original before mode is for releases that predate the shared session.
 // With the new fixture, before means the shared session exists but cannot run.
@@ -27,6 +31,8 @@ const legacyWorkspaceBefore = workspaceBefore && !extraContext;
 const workspaceBrowser = extraContext || workspaceBefore || process.argv.includes('--feishu-workspace-browser');
 const privateChat = workspaceBrowser || process.argv.includes('--feishu-private-agent');
 if (contextBefore && packageIndex < 0) throw new Error('Pass --package-root with the released baseline when capturing the required-context error');
+if (wechatExtraContext && wechatBefore) throw new Error('--wechat-extra-context requires the native WeChat candidate, not the legacy baseline');
+if (wechatBrowser && privateChat) throw new Error('Run the WeChat and Feishu private chat modes separately');
 const cli = process.env.DSH_CLI_PATH ?? (process.platform === 'win32' ? resolve(process.env.APPDATA, 'npm/node_modules/@deepseek-ai/dsh/lib/bin.js') : null);
 const hostCommand = cli ? process.execPath : process.env.DSH_COMMAND ?? 'dsh';
 const hostArgs = cli ? ['--expose-internals', cli] : [];
@@ -75,7 +81,7 @@ function assertNoSyntheticContext(input) {
     assert.ok(!serialized.includes(text), `private model request included the ${name} fixture marker`);
   }
 }
-if (extraContext) {
+if (injectRequiredContext) {
   writeFileSync(requiredContextPlugin, `import { writeFileSync } from 'node:fs';
 export const inject = ['systemPrompt'];
 export function apply(ctx) {
@@ -85,6 +91,20 @@ export function apply(ctx) {
   ctx.effect(() => { writeFileSync(${JSON.stringify(requiredContextReady)}, 'ready'); });
 }
 `);
+}
+const wechatEvidence = resolve(process.env.WECHAT_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts/wechat-native-workspace'));
+const wechatInputs = [], wechatQueue = [];
+const wechatFixture = resolve(dir, 'wechat-fixture.json');
+const queueFile = resolve(dir, 'wechat-inbound.json'), sendsFile = resolve(dir, 'wechat-outbound.jsonl');
+const phoneFirst = { user: '请记住，读书会定在周六上午。', assistant: '记下了：读书会定在周六上午。' };
+const phoneSecond = { user: '我刚才定在什么时间？', assistant: '你刚才定在周六上午。' };
+const wechatDesktop = { user: '把读书会改到周日下午，地点是海边图书馆。', assistant: '已改到周日下午，地点是海边图书馆。' };
+const phoneCross = { user: '现在读书会改为什么时间，在哪里？', assistant: '现在是周日下午，地点在海边图书馆。' };
+const phoneRebound = { user: '这次绑定有关于读书会的旧记录吗？', assistant: '这次绑定没有旧的读书会记录。' };
+if (wechatBrowser) {
+  writeFileSync(queueFile, '[]');
+  writeFileSync(sendsFile, '');
+  writeFileSync(wechatFixture, JSON.stringify({ queueFile, sendsFile }));
 }
 const privateEvent = resolve(dir, 'fake-private-event.json'), privateReply = resolve(dir, 'fake-private-reply.txt');
 const privateApp = { mode: 'custom', appId: 'cli_nativePrivate', profile: 'fixture-private', ownerOpenId: 'ou_nativefixture' };
@@ -96,9 +116,12 @@ const desktopAnswer = '已把第二项改为小组讨论，书名是《海边的
 const crossQuestion = '刚才在工作区记下的书名是什么？', crossAnswer = '《海边的图书馆》。';
 const privateCwdFixture = 'private-cwd-fixture', privateInstructionFixture = 'PRIVATE_HOST_INSTRUCTIONS_FIXTURE';
 const privateInputs = [];
-if (privateChat) {
+if (privateChat || wechatBrowser) {
   mkdirSync(resolve(dir, privateCwdFixture));
+  if (wechatBrowser) writeFileSync(resolve(dir, privateCwdFixture, 'AGENTS.md'), privateInstructionFixture);
   writeFileSync(resolve(dir, 'AGENTS.md'), privateInstructionFixture);
+}
+if (privateChat) {
   const db = new Store(resolve(dir, 'workbench/research.sqlite'));
   try { db.saveSetting('feishu-application', privateApp); } finally { db.close(); }
   writeFileSync(resolve(dir, 'fake-lark-profiles.json'), JSON.stringify({ [privateApp.profile]: privateApp.appId }));
@@ -196,11 +219,18 @@ const model = createServer(async (req, res) => {
       }
     }
   }
-  const lastUser = JSON.stringify(body.messages?.filter(message => message.role === 'user').at(-1) ?? {});
+  const lastUserMessage = body.messages?.findLast(message => message.role === 'user');
+  const lastUser = JSON.stringify(lastUserMessage ?? {});
   const privateAnswerText = [[privateQuestion, privateAnswer], [privateFollowup, privateFollowupAnswer],
     [desktopQuestion, desktopAnswer], [crossQuestion, crossAnswer]].find(([question]) => lastUser.includes(question))?.[1];
   if (privateAnswerText) privateInputs.push(body);
-  const answer = privateAnswerText ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
+  // The legacy private agent puts history and the latest question into one
+  // user message, in order. Match the latest known question, not its history.
+  const wechatTurn = wechatBrowser && [phoneFirst, phoneSecond, wechatDesktop, phoneCross, phoneRebound]
+    .map(turn => [lastUser.lastIndexOf(turn.user), turn]).sort(([a], [b]) => b - a).find(([index]) => index >= 0)?.[1];
+  if (wechatTurn) wechatInputs.push(body);
+  const answer = wechatTurn ? wechatTurn.assistant : privateAnswerText
+    ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
     : '报告已按要求交付，等待用户后续要求。';
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
@@ -216,30 +246,201 @@ const model = createServer(async (req, res) => {
 const probe = createServer(); await new Promise(r => probe.listen(0, '127.0.0.1', r)); const port = probe.address().port; await new Promise(r => probe.close(r));
 writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
   { insert: [{ id: 'schedule', name: '@deepseek-ai/dsh-schedule' },
-    ...(extraContext ? [{ id: 'required-context-fixture', name: requiredContextPlugin }] : [])] },
+    ...(injectRequiredContext ? [{ id: 'required-context-fixture', name: requiredContextPlugin }] : [])] },
   { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench') } },
   { id: 'agent-preset-registry', config: { default: 'cordis' } },
-  ...(privateChat ? [{ id: 'working-directory', config: { defaultDirectory: resolve(dir, privateCwdFixture) } }] : []),
+  ...(privateChat || wechatBrowser ? [{ id: 'working-directory', config: { defaultDirectory: resolve(dir, privateCwdFixture) } }] : []),
   { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-flash' } },
   { id: 'llm-deepseek-account', disabled: true },
   { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_NATIVE_ACCEPTANCE_KEY' } },
 ]));
+const wechatEnv = wechatBrowser ? {
+  DSH_NATIVE_WECHAT_FIXTURE: wechatFixture,
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${new URL('../tests/fixtures/native-wechat-ilink-preload.mjs', import.meta.url).href}`].filter(Boolean).join(' '),
+} : {};
 const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], {
-  ...(extraContext ? { cwd: dir } : {}),
-  env: { ...process.env, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
+  ...(injectRequiredContext ? { cwd: dir } : {}),
+  env: { ...process.env, ...wechatEnv, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let log = ''; child.stdout.on('data', x => { log = (log + x).slice(-12000); }); child.stderr.on('data', x => { log = (log + x).slice(-12000); });
 const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
+async function openNativeWorkspace(launchURL, workspace) {
+  browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light', locale: 'en-US' });
+  await page.goto(launchURL);
+  const preview = page.getByRole('button', { name: /^(Continue|继续)$/ });
+  if (await preview.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
+    await preview.click({ timeout: 10_000 });
+    await preview.waitFor({ state: 'hidden' });
+  }
+  const row = page.locator(`[data-row-key="workspace:${workspace.id}"]`);
+  await row.getByText(workspace.title, { exact: true }).waitFor({ timeout: 25000 });
+  if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
+  await row.and(page.locator('[aria-expanded="true"]')).waitFor();
+  await page.locator('[contenteditable="true"]').last().waitFor();
+  await page.mouse.move(1100, 800);
+}
+const nativeText = message => typeof message.content === 'string' ? message.content
+  : message.content?.filter(block => block.type === 'text').map(block => block.text).join('');
+const dialogueOf = input => input.messages.filter(({ role }) => role === 'user' || role === 'assistant')
+  .map(message => [message.role, nativeText(message)]);
+const dialogue = (...turns) => turns.flatMap(({ user, assistant }, index) => [
+  ['user', user], ...(index === turns.length - 1 ? [] : [['assistant', assistant]]),
+]);
+async function verifyWeChatWorkspace(launchURL, workbenchURL) {
+  const config = async () => (await (await fetch(`${workbenchURL}/api/config`)).json()).nativeWorkspace;
+  const binding = async (method = 'GET', path = '') => {
+    const response = await fetch(`${workbenchURL}/api/wechat${path}`, {
+      method, ...(method === 'GET' ? {} : { headers: { 'Content-Type': 'application/json' }, body: '{}' }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const bind = async () => {
+    assert.equal((await binding()).state, 'unbound');
+    await binding('POST', '/bind');
+    await until(async () => (await binding()).state === 'waiting_message');
+  };
+  const sends = () => readFileSync(sendsFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const expectedSends = [];
+  const sendPhone = async (turn, generation = 1) => {
+    const index = wechatQueue.length;
+    wechatQueue.push({ index, generation, user: turn.user });
+    writeFileSync(`${queueFile}.tmp`, JSON.stringify(wechatQueue));
+    renameSync(`${queueFile}.tmp`, queueFile);
+    expectedSends.push({ generation, route: `native-acceptance-context-${index}`, text: turn.assistant });
+    await until(() => sends().length >= expectedSends.length, 70_000);
+    assert.deepEqual(sends(), expectedSends, 'every reply must target the originating phone message');
+    assert.equal((await binding()).state, 'ready');
+  };
+  const workspace = await config();
+  const wechatIds = async () => (await config()).sessionIds.filter(id => id.startsWith('session-wechat-'));
+  assert.equal(workspace.title, 'dsh-follow');
+  assert.equal(realpathSync(workspace.path), realpathSync(resolve(dir, 'workbench/sessions/workspace')));
+  assert.deepEqual(workspace.sessionIds, []);
+  writeFileSync(resolve(workspace.path, 'AGENTS.md'), privateInstructionFixture);
+  await bind();
+  await sendPhone(phoneFirst);
+  await sendPhone(phoneSecond);
+  const afterPhone = await config();
+  assert.equal(afterPhone.id, workspace.id);
+  assert.equal(afterPhone.sessionIds.length, wechatBefore ? 0 : 1);
+  const [id] = afterPhone.sessionIds;
+  if (id) assert.match(id, /^session-wechat-/);
+
+  mkdirSync(wechatEvidence, { recursive: true });
+  await openNativeWorkspace(launchURL, afterPhone);
+  const namedRows = page.getByRole('treeitem').filter({ has: page.getByText('微信会话', { exact: true }) });
+  const rowFor = sessionId => page.locator(`[data-row-key="session:${sessionId}"]`);
+  if (!wechatBefore) await rowFor(id).getByText('微信会话', { exact: true }).waitFor();
+  assert.equal(await namedRows.count(), wechatBefore ? 0 : 1);
+  const screenshot = name => page.screenshot({ animations: 'disabled', path: resolve(wechatEvidence, `wechat-workspace-${name}.png`) });
+  await screenshot(wechatBefore ? 'before' : 'after');
+
+  let reboundId;
+  if (wechatBefore) {
+    const history = JSON.stringify(wechatInputs[1]?.messages);
+    for (const value of [phoneFirst.user, phoneFirst.assistant, phoneSecond.user]) assert.ok(history?.includes(value));
+  } else {
+    const oldRow = rowFor(id);
+    await oldRow.click();
+    await oldRow.and(page.locator('[aria-selected="true"]')).waitFor();
+    const visible = text => page.getByText(text, { exact: true }).waitFor();
+    for (const turn of [phoneFirst, phoneSecond]) for (const text of Object.values(turn)) await visible(text);
+    const composer = page.locator('[contenteditable="true"]').last();
+    await composer.fill(wechatDesktop.user);
+    await composer.press('Enter');
+    await visible(wechatDesktop.assistant);
+    assert.deepEqual(sends(), expectedSends, 'the desktop response must not be pushed to WeChat');
+    await sendPhone(phoneCross);
+    await visible(phoneCross.assistant);
+    assert.deepEqual(await wechatIds(), [id]);
+    assert.equal(await page.locator('iframe[title="资讯追踪平台"]').count(), 0, 'conversation must use DSH’s native chat');
+    await screenshot('conversation');
+
+    assert.equal((await binding('DELETE')).state, 'unbound');
+    assert.deepEqual(await wechatIds(), [id], 'unbind retains the old native history');
+    await bind();
+    await sendPhone(phoneRebound, 2);
+    const reboundIds = await wechatIds();
+    assert.equal(reboundIds.length, 2);
+    assert.ok(reboundIds.includes(id));
+    reboundId = reboundIds.find(value => value !== id);
+    assert.match(reboundId, /^session-wechat-/);
+    await rowFor(reboundId).getByText('微信会话', { exact: true }).waitFor();
+    assert.equal(await namedRows.count(), 2);
+    await rowFor(reboundId).click();
+    await visible(phoneRebound.assistant);
+    assert.equal(await page.getByText(phoneFirst.user, { exact: true }).count(), 0);
+    assert.equal(await page.getByText(wechatDesktop.user, { exact: true }).count(), 0);
+    for (const [index, turns] of [[phoneFirst], [phoneFirst, phoneSecond], [phoneFirst, phoneSecond, wechatDesktop],
+      [phoneFirst, phoneSecond, wechatDesktop, phoneCross], [phoneRebound]].entries()) {
+      assert.deepEqual(dialogueOf(wechatInputs[index]), dialogue(...turns));
+    }
+  }
+  assert.equal(wechatInputs.length, wechatBefore ? 2 : 5);
+  assert.equal(modelCalls, wechatInputs.length, 'unexpected requests went to the synthetic model');
+  for (const input of wechatInputs) {
+    if (wechatExtraContext) assertNoSyntheticContext(input);
+    assert.ok(!input.tools?.length, 'WeChat model request must not expose any tools');
+    if (!wechatBefore) assert.equal(input.dsh_session_log, undefined, 'WeChat model request must not upload raw native logs');
+    assert.match(JSON.stringify(input.system), wechatBefore ? /微信私聊助手/ : /微信会话助手/);
+    for (const privateValue of ['native-acceptance-owner', 'native-acceptance-token', 'native-acceptance-context-',
+      privateCwdFixture, privateInstructionFixture, resolve(dir, 'workbench')]) {
+      assert.ok(!JSON.stringify(input).includes(privateValue), `WeChat model request included ${privateValue}`);
+    }
+  }
+  assert.deepEqual(sends(), expectedSends);
+  const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
+  try {
+    for (const table of ['tasks', 'terminals', 'terminal_frames']) assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
+    const workbenchState = JSON.stringify(db.prepare('SELECT body FROM settings').all()) + readFileSync(resolve(dir, 'workbench/wechat-binding.json'), 'utf8');
+    for (const turn of [phoneFirst, phoneSecond, wechatDesktop, phoneCross, phoneRebound]) {
+      for (const value of Object.values(turn)) assert.ok(!workbenchState.includes(value), 'transcript must be native-only');
+    }
+  } finally { db.close(); }
+  const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
+  assert.equal(hostVersion.status, 0);
+  writeFileSync(resolve(wechatEvidence, `wechat-workspace-${wechatBefore ? 'before' : 'after'}.json`), JSON.stringify({
+    hostVersion: hostVersion.stdout.trim(), packageVersion: JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).version,
+    viewport: page.viewportSize(), colorScheme: 'light', workspace: workspace.title, expanded: true,
+    phoneSends: expectedSends, sessionIdsAfterTwoPhoneTurns: afterPhone.sessionIds,
+    ...(wechatBefore ? {} : { reboundId, modelDialogue: wechatInputs.map(dialogueOf) }),
+    noModelTools: true, noInjectedWorkbenchState: true, rawNativeLogUploaded: wechatInputs.some(input => input.dsh_session_log !== undefined),
+  }, null, 2) + '\n');
+  console.log(wechatBefore ? 'PASS: two phone replies; baseline has no native 微信会话 in expanded dsh-follow'
+    : 'PASS: one native 微信会话 shares phone and desktop turns; native-only history, source-only phone replies, isolated rebind');
+}
 try {
   const launchURL = await until(() => dshLaunchUrl(log));
   const headers = { cookie: await dshBrowserCookie(launchURL) };
   const status = await until(async () => { try { const s = await (await fetch(`${hostURL}/industry-research/status`, { headers })).json(); if (s.state === 'error') throw new Error(s.message); return s.state === 'ready' && s; } catch (e) { if (e.message.includes('fetch failed') || e instanceof SyntaxError) return; throw e; } });
-  if (extraContext) assert.ok(await until(() => existsSync(requiredContextReady), 10_000).catch(() => false), 'required-context fixture plugin did not start');
+  if (injectRequiredContext) assert.ok(await until(() => existsSync(requiredContextReady), 10_000).catch(() => false), 'required-context fixture plugin did not start');
   const config = await (await fetch(`${status.url}/api/config`)).json();
   assert.equal(config.nativeSessionAvailable, true);
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
+  if (wechatBrowser) await verifyWeChatWorkspace(launchURL, status.url);
+  else await verifyStandardHost(launchURL, status, headers);
+} catch (error) {
+  if (page) {
+    console.error((await page.locator('body').innerText()).slice(0, 2500));
+    if (!extraContext) {
+      const evidence = wechatBrowser ? wechatEvidence : resolve(root, 'artifacts');
+      mkdirSync(evidence, { recursive: true });
+      await page.screenshot({ path: resolve(evidence, wechatBefore ? 'native-host-baseline-error.png' : 'native-host-error.png') });
+    }
+  }
+  console.error(log.slice(-3500).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]'));
+  throw error;
+} finally {
+  await browser?.close(); child.kill('SIGTERM');
+  await Promise.race([new Promise(r => child.once('exit', r)), new Promise(r => setTimeout(r, 3000))]);
+  if (child.exitCode === null) child.kill('SIGKILL');
+  model.closeAllConnections(); await new Promise(r => model.close(r)); rmSync(dir, { recursive: true, force: true });
+}
+async function verifyStandardHost(launchURL, status, headers) {
   if (privateChat) {
     const sendPrivate = async (content, suffix) => {
       const temp = privateEvent + '.tmp';
@@ -279,16 +480,7 @@ try {
     if (workspaceBrowser) {
       const evidence = resolve(process.env.FEISHU_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts'));
       mkdirSync(evidence, { recursive: true });
-      browser = await chromium.launch({ headless: true });
-      page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light' });
-      await page.goto(launchURL);
-      const preview = page.getByRole('button', { name: /^(Continue|继续)$/ });
-      if (await preview.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
-        await preview.click({ timeout: 10_000 });
-        await preview.waitFor({ state: 'hidden' });
-      }
-      const row = page.locator(`[data-row-key="workspace:${current.nativeWorkspace.id}"]`);
-      await row.getByText(current.nativeWorkspace.title, { exact: true }).waitFor({ timeout: 25000 });
+      await openNativeWorkspace(launchURL, current.nativeWorkspace);
       const entry = page.getByText('飞书会话', { exact: true });
       if (legacyWorkspaceBefore) assert.equal(await entry.count(), 0);
       else await entry.waitFor();
@@ -427,5 +619,4 @@ try {
     console.log('PASS: 真实 DSH 工作台内嵌原生消息与输入框、绑定前置检查、飞书报告卡片、无本地报告/详情页、会话追问和返回首页通过');
   }
   console.log('PASS: 真实 DSH 宿主插件 → Session Controller → 本机模拟模型 → 飞书链接回执 → 原生会话绑定；未启动 TUI/PTY，未调用外部模型');
-} catch (error) { if (page) { console.error((await page.locator('body').innerText()).slice(0,2500)); if (!extraContext) { mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({path:resolve(root,'artifacts/native-host-error.png')}); } } console.error(log.slice(-3500).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]')); throw error; }
-finally { await browser?.close(); child.kill('SIGTERM'); await Promise.race([new Promise(r => child.once('exit', r)), new Promise(r => setTimeout(r, 3000))]); if (child.exitCode === null) child.kill('SIGKILL'); model.closeAllConnections(); await new Promise(r => model.close(r)); rmSync(dir, { recursive: true, force: true }); }
+}

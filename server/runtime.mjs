@@ -8,6 +8,7 @@ import { InternalMaterialNotifications } from './internal-notifications.mjs';
 import { WeChatBinding } from './wechat-binding.mjs';
 import { WeChatNotifications } from './wechat-notifications.mjs';
 import { askWeChatAgent } from './wechat-chat.mjs';
+import { createWeChatNativeChat } from './wechat-native-chat.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
@@ -51,10 +52,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   }
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
-  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat;
-  const stopPrivateReports = async () => {
-    await Promise.allSettled([privateReports?.close(), privateReportEvents?.close()]);
-    await Promise.allSettled([feishuChat?.close()]);
+  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat, wechatChat;
+  const stopPrivateChats = async () => {
+    await Promise.allSettled([privateReports?.close(), privateReportEvents?.close(), service?.wechatBinding?.close()]);
+    await Promise.allSettled([feishuChat?.close(), wechatChat?.close()]);
   };
   const release = () => { try { unlinkSync(lock); } catch {} };
   try {
@@ -95,10 +96,6 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.topicDeletions = new TopicDeletions(service,{publicationRun});
     service.notifications = new BriefingNotifications(service);
     service.internalNotifications = new InternalMaterialNotifications(service);
-    if (nativeSessions) {
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, askAgent: (text, options) => askWeChatAgent(host, text, options) });
-      service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);
-    }
     service.internalReconciliation = new InternalReconciliation(service);
     service.documentDeletions = new DocumentDeletions(service,{publicationRun});
     if (nativeSessions) {
@@ -106,7 +103,13 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       await nativeSessions.reconcileWorkspace();
       if (host.agentPresets?.presetForSession && host.sessionPersistence?.stat) {
         feishuChat = await createFeishuNativeChat(host, service);
+        wechatChat = await createWeChatNativeChat(host, service);
       }
+      // Loading a saved binding starts polling immediately, so install the
+      // workspace and admission guards before accepting a WeChat message.
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi,
+        askAgent: wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options)) });
+      service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
       workbenchModels = new WorkbenchModels(store, host, id => nativeSessions.ownsBoundSession(id), enabled);
       service.workbenchModels = workbenchModels;
@@ -134,10 +137,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     }
   } catch (error) {
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
-    server.close(); await stopPrivateReports(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
+    server.close(); await stopPrivateChats(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }
   let closing;
   return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
-    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateReports(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

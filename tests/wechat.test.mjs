@@ -102,7 +102,7 @@ test('only the QR owner can chat, with per-message routes and bounded private co
     message_id, message_type: 1, from_user_id, group_id, context_token: `context-${message_id}`,
     item_list: [{ type: 1, text_item: { text } }],
   });
-  let aborted = false;
+  let aborted = false, active;
   const binding = new WeChatBinding(path, {
     api: {
       begin: async () => initial, login: async () => confirmed, connect: async () => {},
@@ -110,8 +110,10 @@ test('only the QR owner can chat, with per-message routes and bounded private co
         msg(3, '你好'), msg(3, 'duplicate'), msg(4, '继续'), msg(5, 'stop')] }),
       send: async (account, text) => { replies.push([account.owner, account.context, text]); },
     },
-    async askAgent(text, { history, signal }) {
-      turns.push({ text, history });
+    async askAgent(text, { history, signal, generation, isCurrent }) {
+      turns.push({ text, history, generation });
+      if (!isCurrent()) assert.fail('only the live scanned generation can submit input');
+      active = isCurrent;
       if (text === 'stop') {
         await pause(60_000, undefined, { signal }).catch(() => { aborted = true; });
         return 'late reply';
@@ -122,7 +124,9 @@ test('only the QR owner can chat, with per-message routes and bounded private co
   try {
     await binding.begin();
     await until(() => turns.length === 3);
-    assert.deepEqual(turns, [
+    for (const turn of turns) assert.equal(turn.generation, binding.generation);
+    assert.equal(active(), true);
+    assert.deepEqual(turns.map(({ text, history }) => ({ text, history })), [
       { text: '你好', history: [] },
       { text: '继续', history: [{ user: '你好', reply: '回答：你好' }] },
       { text: 'stop', history: [{ user: '你好', reply: '回答：你好' }, { user: '继续', reply: '回答：继续' }] },
@@ -131,6 +135,7 @@ test('only the QR owner can chat, with per-message routes and bounded private co
     assert.equal(binding.status().lastDelivery, undefined);
     assert.doesNotMatch(readFileSync(join(path, 'wechat-binding.json'), 'utf8'), /你好|继续|stranger|duplicate/);
     binding.unbind();
+    assert.equal(active(), false);
   } finally { await binding.close(); }
   assert.equal(aborted, true);
   assert.equal(replies.length, 2);

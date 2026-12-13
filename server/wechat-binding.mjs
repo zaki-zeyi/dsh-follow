@@ -154,7 +154,9 @@ export class WeChatBinding {
     this.#listener = controller;
     const account = this.#account, { signal } = controller;
     this.#state = account.context ? 'offline' : 'waiting_message';
-    const chat = new WeChatChat(this.askAgent, (context, text) => this.#send(account, context, text, signal, false), signal);
+    const ask = this.askAgent && ((text, options) => this.askAgent(text, { ...options, generation: account.id,
+      isCurrent: () => this.#account === account && !signal.aborted }));
+    const chat = new WeChatChat(ask, (context, text) => this.#send(account, context, text, signal, false), signal);
     this.#track(this.#listen(account, signal, chat).finally(async () => {
       controller.abort();
       await chat.settle();

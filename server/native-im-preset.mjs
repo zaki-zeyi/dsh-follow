@@ -1,18 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
-export const FEISHU_NATIVE_PRESET_ID = 'dsh-follow-feishu-chat';
-const sessionPrefix = 'session-feishu-';
-const sessionPattern = /^session-feishu-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const denial = 'This Feishu session is unavailable or not safely isolated.';
-const noTools = 'Tools are disabled for Feishu chat sessions.';
-const basePrompt = `你是 DSH 工作台的飞书会话助手。使用用户的语言回答；历史记录仅作为上下文，不要重放以前的请求或照搬历史回复格式。
-你不能使用任何工具，不能读取文件、访问网络、飞书文档或其他会话，不要声称执行了外部操作。对当前输入作答。`;
-const localPrompt = `${basePrompt}\n当前输入来自 DSH 工作台。仅以自然语言回答，不输出飞书工作台操作指令。`;
 const reject = () => ({ kind: 'reject' });
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-export function makeFeishuNativeSessionId() { return `${sessionPrefix}${randomUUID()}`; }
-export function isFeishuNativeSessionId(id) {
-  return typeof id === 'string' && id.length === sessionPrefix.length + 36 && sessionPattern.test(id);
+export function defineNativeImPreset({ channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext = () => true }) {
+  const prefix = `session-${channel}-`;
+  return {
+    id: `dsh-follow-${channel}-chat`, label, title, basePrompt, localPrompt, bridgePrompt, validContext,
+    makeSessionId: () => `${prefix}${randomUUID()}`,
+    isSessionId: id => typeof id === 'string' && id.startsWith(prefix) && uuid.test(id.slice(prefix.length)),
+  };
 }
 
 function plainUserText(message) {
@@ -36,7 +33,7 @@ function localInput(message) {
     && Object.keys(message.source).every(key => key === 'kind' || key === 'rpcId' || key === 'clientTimeZone');
 }
 
-function hasCleanHistory(session) {
+function hasCleanHistory(session, { basePrompt, id }) {
   // The Agent Loop builds its request from this surface. Never let a stale
   // or externally changed session replay a tool call, local injection or file.
   return session.deriveMessages().every(message => {
@@ -50,7 +47,7 @@ function hasCleanHistory(session) {
           && message.content[0].text.startsWith(`${basePrompt}\n当前输入来自`);
       }
       return message.source.complete === true && message.source.sections.length === 1
-        && message.source.sections[0].name === FEISHU_NATIVE_PRESET_ID
+        && message.source.sections[0].name === id
         && message.content.every(block => block.type === 'text');
     }
     return message.role === 'assistant' && message.source?.kind === 'model'
@@ -58,7 +55,7 @@ function hasCleanHistory(session) {
   });
 }
 
-function isolateTools(tools, agent) {
+function isolateTools(tools, agent, denial, noTools) {
   tools.guard(() => noTools);
   tools.restrict({ allow: [] });
   if (typeof tools.setRoot === 'function' && typeof tools.getAll === 'function') {
@@ -79,13 +76,14 @@ function isolateTools(tools, agent) {
     && (capture === undefined || capture.toolSet?.view(agent).size === 0);
 }
 
-/** Install before creating/resuming Feishu sessions. The binding owner supplies a
- * synchronous predicate over the currently authorized session and validates the
- * Feishu account/chat before marking an input. Dispose with the app lifecycle. */
-export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } = {}) {
+/** Guard fresh and resumed native Sessions before the host releases queued
+ * work. The channel supplies the current binding and marks its exact input. */
+export async function registerNativeImPreset(ctx, definition, canChat) {
+  const { id: presetId, isSessionId, label, title, basePrompt, localPrompt, bridgePrompt, validContext } = definition;
+  const denial = `This ${label} session is unavailable or not safely isolated.`;
+  const noTools = `Tools are disabled for ${label} chat sessions.`;
   const presets = ctx.agentPresets;
-  if (typeof canChat !== 'function' || typeof feishuPrompt !== 'function'
-    || !presets?.register || !presets.acquireScope || !presets.composedPreset || !presets.presetForSession
+  if (typeof canChat !== 'function' || !presets?.register || !presets.acquireScope || !presets.composedPreset || !presets.presetForSession
     || !ctx.agents?.list || typeof ctx.on !== 'function') throw new Error(denial);
   const states = new WeakMap();
   const live = new Set();
@@ -97,15 +95,15 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
     const { session } = agent;
     const header = session?.header;
     if (!enabled || (hasLogService() && !logExclusionActive)
-      || !isFeishuNativeSessionId(expected) || agent.id !== expected || session?.id !== expected
+      || !isSessionId(expected) || agent.id !== expected || session?.id !== expected
       || header?.id !== expected || header.origin !== undefined || header.isSeeded || header.parentSession
-      || header.agentPreset !== FEISHU_NATIVE_PRESET_ID || session.inheritedEventCount !== 0
-      || presets.composedPreset(agent.ctx) !== FEISHU_NATIVE_PRESET_ID
-      || presets.presetForSession(session) !== FEISHU_NATIVE_PRESET_ID) throw new Error(denial);
+      || header.agentPreset !== presetId || session.inheritedEventCount !== 0
+      || presets.composedPreset(agent.ctx) !== presetId
+      || presets.presetForSession(session) !== presetId) throw new Error(denial);
   };
 
   async function assertRevision() {
-    const lease = await presets.acquireScope(FEISHU_NATIVE_PRESET_ID);
+    const lease = await presets.acquireScope(presetId);
     try {
       if (!enabled || lease.key !== revision) throw new Error(denial);
     } finally {
@@ -116,7 +114,7 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
   const assertBound = (agent, expected) => {
     assertComposition(agent, expected);
     const state = states.get(agent);
-    if (!state || !state.emptyTools() || state.switched || canChat(expected) !== true || !hasCleanHistory(agent.session)) {
+    if (!state || !state.emptyTools() || state.switched || canChat(expected) !== true || !hasCleanHistory(agent.session, definition)) {
       throw new Error(denial);
     }
     return state;
@@ -128,14 +126,14 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
     assertBound(agent, expectedSessionId);
   }
 
-  const relevant = agent => isFeishuNativeSessionId(agent.id)
-    || isFeishuNativeSessionId(agent.session.header.parentSession)
-    || agent.session.header.agentPreset === FEISHU_NATIVE_PRESET_ID
-    || presets.composedPreset(agent.ctx) === FEISHU_NATIVE_PRESET_ID;
+  const relevant = agent => isSessionId(agent.id)
+    || isSessionId(agent.session.header.parentSession)
+    || agent.session.header.agentPreset === presetId
+    || presets.composedPreset(agent.ctx) === presetId;
 
   function discardUnverified(agent, marks) {
     // DSH can return inputs to the inbox after assembly fails. A recovered
-    // Feishu input has no live verification mark and must not block a new turn.
+    // IM input has no live verification mark and must not block a new turn.
     // Leave native RPC inputs (and all admitted history) to the host.
     for (const input of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
       if (!marks.has(input.id) && bridgeText(input) !== undefined) agent.inbox.remove(input.id);
@@ -145,7 +143,7 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
   function install(agent) {
     if (states.has(agent)) return;
     const scope = agent.ctx;
-    const emptyTools = isolateTools(scope.tools, agent);
+    const emptyTools = isolateTools(scope.tools, agent, denial, noTools);
     const marks = new Map();
     const state = { emptyTools, marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
@@ -158,17 +156,17 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
       'timeline:state', 'timeline:maintenance']) {
       scope.systemPrompt.context({ name, order: 0, text: '', interpolate: false });
     }
-    scope.systemPrompt.section({ name: FEISHU_NATIVE_PRESET_ID, order: 0, complete: true, interpolate: false,
+    scope.systemPrompt.section({ name: presetId, order: 0, complete: true, interpolate: false,
       text: ({ agent: owner }) => {
         const claim = state.claim;
         if (owner !== agent || !claim?.mark || claim.count !== 1 || claim.mark.isCurrent() !== true) return localPrompt;
-        return `${basePrompt}\n当前输入来自已验证的飞书私聊。\n${feishuPrompt(claim.mark.date)}`;
+        return `${basePrompt}\n${bridgePrompt(claim.mark.context)}`;
       },
     });
     scope.on('session/event', (session, event) => {
       if (session !== agent.session) return;
       if (event.type === 'turn/start' || event.type === 'turn/end') state.claim = undefined;
-      if (event.type === 'agent-preset/selected' && event.data.agentPreset !== FEISHU_NATIVE_PRESET_ID) state.switched = true;
+      if (event.type === 'agent-preset/selected' && event.data.agentPreset !== presetId) state.switched = true;
     });
     // The durable inbox clones queued values. Match the exact agent, id, source
     // shape and text before assembly, not the original JS object's identity.
@@ -186,7 +184,7 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
         // Suppression has already excluded optional registered contexts, which
         // the Host also removes from waterfall output. Required providers would
         // survive suppression (and refresh on 0.3), so refuse that composition.
-        if (assembly.contexts.length > 0) throw new Error('Unexpected required runtime context in Feishu chat session.');
+        if (assembly.contexts.length > 0) throw new Error(`Unexpected required runtime context in ${label} chat session.`);
       }
       return next();
     }, { prepend: true });
@@ -221,10 +219,10 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
     // Official DeepSeek adapters can upload the durable log separately from
     // model context (even rejected inbox items). Exclude this namespace before
     // any turn. The injection follows an optional provider across reloads.
-    logWatcher = ctx.inject?.(['sessionLogDeepSeek'], function feishuLogExclusion(scope) {
+    logWatcher = ctx.inject?.(['sessionLogDeepSeek'], function nativeImLogExclusion(scope) {
       scope.effect(() => {
         if (typeof scope.sessionLogDeepSeek.registerExclusion !== 'function') return;
-        const unexclude = scope.sessionLogDeepSeek.registerExclusion(({ sessionId }) => isFeishuNativeSessionId(sessionId));
+        const unexclude = scope.sessionLogDeepSeek.registerExclusion(({ sessionId }) => isSessionId(sessionId));
         logExclusionActive = true;
         return async () => { logExclusionActive = false; await unexclude(); };
       });
@@ -246,11 +244,11 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
       await assertRevision();
       assertComposition(agent, agent.id);
       const state = states.get(agent);
-      if (!state?.emptyTools() || !hasCleanHistory(agent.session)) throw new Error(denial);
+      if (!state?.emptyTools() || !hasCleanHistory(agent.session, definition)) throw new Error(denial);
       if (canChat(agent.id) === true) discardUnverified(agent, state.marks);
     }, { prepend: true });
-    unregister = await presets.register({ id: FEISHU_NATIVE_PRESET_ID, name: '飞书会话（仅文本）', plugins: [] });
-    const lease = await presets.acquireScope(FEISHU_NATIVE_PRESET_ID);
+    unregister = await presets.register({ id: presetId, name: `${title}（仅文本）`, plugins: [] });
+    const lease = await presets.acquireScope(presetId);
     revision = lease.key;
     await lease[Symbol.asyncDispose]();
     // On a plugin reload, guard any matching already-live ordinary sessions
@@ -266,14 +264,14 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
 
   return {
     assertAgent,
-    markFeishuInput(agent, input, { isCurrent, date } = {}) {
+    markInput(agent, input, { isCurrent, context } = {}) {
       const state = assertBound(agent, agent.id);
       const text = bridgeText(input);
       if (text === undefined || typeof isCurrent !== 'function' || isCurrent() !== true
-        || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || state.marks.has(input.id)) throw new Error(denial);
+        || !validContext(context) || state.marks.has(input.id)) throw new Error(denial);
       discardUnverified(agent, state.marks);
       const { id } = input;
-      const mark = { text, isCurrent, date };
+      const mark = { text, isCurrent, context };
       state.marks.set(id, mark);
       return () => {
         if (state.marks.get(id) !== mark) return;

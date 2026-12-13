@@ -19,6 +19,8 @@ npm run plugin:pack
 
 `acceptance` 包含构建、业务/API 回归与浏览器验收。`test:native-host` 启动隔离的真实 DSH 宿主，模型和飞书交付使用本机测试夹具，不调用外部模型或修改真实飞书文档。
 
+构建后，可用 `DSH_CLI_PATH=/path/to/dsh/lib/bin.js node scripts/native-host-acceptance.mjs --wechat-workspace-browser` 验证原生「微信会话」入组及两端续聊。此场景只使用合成微信与模型消息，无需真实扫码。
+
 ## 云端 CI 与发布
 
 开发源码位于 `main`；`release` 与 `main` 共享历史，由源码目录（不含 `.github`）叠加经 CI 验证的预构建安装产物，安装包按 `files` 限定产品代码、页面、文档和运行期脚本。

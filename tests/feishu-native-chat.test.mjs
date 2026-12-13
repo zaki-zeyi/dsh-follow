@@ -32,6 +32,7 @@ test('Feishu gets only the finalized answer to its own admitted input, not adjac
   assert.equal(await work, 'Feishu answer');
   assert.deepEqual(f.submitted, ['verified-feishu']);
   assert.equal(f.bus.listenerCount('session/event'), 0);
+  assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
 });
 
 test('failed or aborted shared turns never deliver partial output and do not cancel another turn', async () => {
@@ -54,5 +55,19 @@ test('assembly failure settles the claimed Feishu input before transcript admiss
   f.emit('turn/end', { turn: 1, reason: { kind: 'error' } });
   await assert.rejects(work, /did not finish/);
   assert.equal(f.bus.listenerCount('session/event'), 0);
+  assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
+});
+
+test('native chat refuses a blocked claim or a turn that mixed in desktop input', async () => {
+  const f = fixture();
+  const blocked = f.start();
+  f.emit('turn/start', { turn: 1 }); f.claim(1);
+  f.emit('turn/end', { turn: 1, reason: { kind: 'blocked' } });
+  await assert.rejects(blocked, /did not finish in isolation/);
+  const mixed = f.start();
+  f.emit('turn/start', { turn: 2 }); f.claim(2); f.emit('user/message', f.input);
+  f.emit('user/message', { id: 'desktop-steer' }); f.message(2, 'Mixed reply');
+  f.emit('turn/end', { turn: 2, reason: { kind: 'completed' } });
+  await assert.rejects(mixed, /did not finish in isolation/);
   assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
 });
