@@ -38,7 +38,8 @@ const hostCommand = cli ? process.execPath : process.env.DSH_COMMAND ?? 'dsh';
 const hostArgs = cli ? ['--expose-internals', cli] : [];
 // An explicit CLI entry avoids wrappers that replace the disposable DSH_HOME.
 if (installDirectory && (!cli || packageIndex < 0)) throw new Error('--install-directory requires DSH_CLI_PATH and --package-root');
-const dir = mkdtempSync(resolve(tmpdir(), 'native-host-')), profile = resolve(dir, 'profiles/native-test');
+const dir = realpathSync.native(mkdtempSync(resolve(tmpdir(), 'native-host-')));
+const profile = resolve(dir, 'profiles/native-test');
 mkdirSync(resolve(profile, 'node_modules'), { recursive: true });
 const profileFile = resolve(profile, 'package.json');
 const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'];
@@ -103,6 +104,19 @@ const phoneSecond = { user: '我刚才定在什么时间？', assistant: '你刚
 const wechatDesktop = { user: '把读书会改到周日下午，地点是海边图书馆。', assistant: '已改到周日下午，地点是海边图书馆。' };
 const phoneCross = { user: '现在读书会改为什么时间，在哪里？', assistant: '现在是周日下午，地点在海边图书馆。' };
 const phoneRebound = { user: '这次绑定有关于读书会的旧记录吗？', assistant: '这次绑定没有旧的读书会记录。' };
+const wxReportQuery = { user: '查询工作台公司日报验收记录', assistant: '当前工作台未找到近期的公司日报。' };
+const wxResearch = { user: '在工作台启动后摩智能的技术路线调研验收', assistant: /任务 ID：[a-f0-9-]{36}/ };
+const feishuReportQuery = '查一下本机验收已发布的公司日报';
+const feishuScheduleQuery = '给后摩智能设置每天九点二十五的公司日报验收计划';
+const reportQueryOutput = JSON.stringify({ action: 'workbench', operation: 'list_reports', args: { kind: 'daily' } });
+const actionCases = new Map([
+  [wxReportQuery.user, reportQueryOutput],
+  [feishuReportQuery, reportQueryOutput],
+  [wxResearch.user, JSON.stringify({ action: 'workbench', operation: 'start_company_research',
+    args: { companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['全网'] } })],
+  [feishuScheduleQuery, JSON.stringify({ action: 'workbench', operation: 'set_company_schedule',
+    args: { kind: 'daily', time: '09:25', companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['全网'] } })],
+]);
 if (wechatBrowser) {
   writeFileSync(queueFile, '[]');
   writeFileSync(sendsFile, '');
@@ -233,9 +247,14 @@ const model = createServer(async (req, res) => {
   const wechatTurn = wechatBrowser && [phoneFirst, phoneSecond, wechatDesktop, phoneCross, phoneRebound]
     .map(turn => [lastUser.lastIndexOf(turn.user), turn]).sort(([a], [b]) => b - a).find(([index]) => index >= 0)?.[1];
   if (wechatTurn) wechatInputs.push(body);
-  const answer = wechatTurn ? wechatTurn.assistant : privateAnswerText
+  const workbenchAction = actionCases.get(nativeText(lastUserMessage ?? {}));
+  if (workbenchAction) {
+    assert.match(JSON.stringify(body.system), /list_reports/);
+    assert.ok(!body.tools?.length);
+  }
+  const answer = workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
     ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
-    : '报告已按要求交付，等待用户后续要求。';
+    : '报告已按要求交付，等待用户后续要求。');
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: 'deepseek-flash', content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
@@ -314,15 +333,19 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     wechatQueue.push({ index, generation, user: turn.user });
     writeFileSync(`${queueFile}.tmp`, JSON.stringify(wechatQueue));
     renameSync(`${queueFile}.tmp`, queueFile);
-    expectedSends.push({ generation, route: `native-acceptance-context-${index}`, text: turn.assistant });
-    await until(() => sends().length >= expectedSends.length, 70_000);
+    await until(() => sends().length > expectedSends.length, 70_000);
+    const actual = sends()[expectedSends.length];
+    if (turn.assistant instanceof RegExp) assert.match(actual.text, turn.assistant);
+    expectedSends.push({ generation, route: `native-acceptance-context-${index}`,
+      text: turn.assistant instanceof RegExp ? actual.text : turn.assistant });
     assert.deepEqual(sends(), expectedSends, 'every reply must target the originating phone message');
     assert.equal((await binding()).state, 'ready');
+    return actual.text;
   };
   const workspace = await config();
   const wechatIds = async () => (await config()).sessionIds.filter(id => id.startsWith('session-wechat-'));
   assert.equal(workspace.title, 'dsh-follow');
-  assert.equal(realpathSync(workspace.path), realpathSync(resolve(dir, 'workbench/sessions/workspace')));
+  assert.equal(realpathSync.native(workspace.path), realpathSync.native(resolve(dir, 'workbench/sessions/workspace')));
   assert.deepEqual(workspace.sessionIds, []);
   writeFileSync(resolve(workspace.path, 'AGENTS.md'), privateInstructionFixture);
   await bind();
@@ -397,6 +420,12 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     }
   }
   assert.deepEqual(sends(), expectedSends);
+  if (wechatExtraContext) {
+    const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+    try { assert.equal(db.setting('wechat-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
+    await sendPhone(wxReportQuery, 2);
+    assert.equal(modelCalls, wechatInputs.length + 1, 'WeChat report action uses one text-only model turn');
+  }
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
   try {
     for (const table of ['tasks', 'terminals', 'terminal_frames']) assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
@@ -405,6 +434,19 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
       for (const value of Object.values(turn)) assert.ok(!workbenchState.includes(value), 'transcript must be native-only');
     }
   } finally { db.close(); }
+  if (wechatExtraContext) {
+    const reply = await sendPhone(wxResearch, 2);
+    const id = reply.match(wxResearch.assistant)[0].split('：')[1];
+    const task = await (await fetch(workbenchURL + '/api/tasks/' + id)).json();
+    assert.deepEqual(task.task.industry.companies, ['后摩智能']);
+    assert.equal(task.task.nativeSession, true);
+    await until(async () => {
+      const { task: current } = await (await fetch(workbenchURL + '/api/tasks/' + id)).json();
+      if (current.status === 'failed') throw new Error(current.error);
+      return current.status === 'ready';
+    });
+    console.log('PASS: WeChat started a real workbench research task and received its task ID');
+  }
   const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
   assert.equal(hostVersion.status, 0);
   writeFileSync(resolve(wechatEvidence, `wechat-workspace-${wechatBefore ? 'before' : 'after'}.json`), JSON.stringify({
@@ -445,14 +487,14 @@ try {
   model.closeAllConnections(); await new Promise(r => model.close(r)); rmSync(dir, { recursive: true, force: true });
 }
 async function verifyStandardHost(launchURL, status, headers) {
+  const sendPrivate = async (content, suffix) => {
+    const temp = privateEvent + '.tmp';
+    writeFileSync(temp, JSON.stringify({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
+      sender_id: privateApp.ownerOpenId, message_type: 'text', message_id: `om_native_private_${suffix}`, create_time: String(Date.now()), content }));
+    renameSync(temp, privateEvent);
+    return until(() => existsSync(privateReply) && readFileSync(privateReply, 'utf8'), 70_000);
+  };
   if (privateChat) {
-    const sendPrivate = async (content, suffix) => {
-      const temp = privateEvent + '.tmp';
-      writeFileSync(temp, JSON.stringify({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
-        sender_id: privateApp.ownerOpenId, message_type: 'text', message_id: `om_native_private_${suffix}`, create_time: String(Date.now()), content }));
-      renameSync(temp, privateEvent);
-      return until(() => existsSync(privateReply) && readFileSync(privateReply, 'utf8'), 70_000);
-    };
     const privateSession = () => {
       const db = new Store(resolve(dir, 'workbench/research.sqlite'));
       try { return db.setting('feishu-native-session')?.id; } finally { db.close(); }
@@ -532,6 +574,18 @@ async function verifyStandardHost(launchURL, status, headers) {
         console.log('PASS: native Feishu workspace session uses the same conversation for DSH and Feishu input');
       }
       await browser.close(); browser = page = undefined;
+    }
+    if (extraContext && !contextBefore) {
+      const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+      try { assert.equal(db.setting('feishu-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
+      unlinkSync(privateReply);
+      assert.equal(await sendPrivate(feishuReportQuery, 'workbench_read'), '当前工作台未找到近期的公司日报。');
+      unlinkSync(privateReply);
+      assert.match(await sendPrivate(feishuScheduleQuery, 'workbench_schedule'), /已保存公司日报计划，每天 09:25/);
+      const schedule = await (await fetch(status.url + '/api/briefings/schedule?kind=daily')).json();
+      assert.equal(schedule.time, '09:25');
+      assert.ok(schedule.enabled);
+      console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
     }
     for (const input of privateInputs) {
       assert.ok(!input.tools?.length, 'Feishu model request must not expose any tools');

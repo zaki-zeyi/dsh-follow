@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isRegisteredFeishuApplication } from './feishu-application.mjs';
 import { createNativeImChat } from './native-im-chat.mjs';
 import { defineNativeImPreset } from './native-im-preset.mjs';
+import { workbenchActionPrompt } from './im-workbench-actions.mjs';
 export { followNativeImTurn as followFeishuTurn } from './native-im-chat.mjs';
 
 const scopeOf = (app, root) => createHash('sha256')
@@ -19,7 +20,8 @@ export function feishuReportPrompt(date) {
   return `北京时间今天是 ${date}。只处理最新输入，不重复执行历史请求。\n` +
     `普通聊天直接输出自然语言，不要包一层 JSON。如果用户明确要获取公司追踪日报，仅输出 {"action":"read_daily"}（最近五份），或附 "date":"YYYY-MM-DD"（北京时间发送日），日期不确定先追问。` +
     `如果用户明确要重试一份失败的公司日报或周报且能确定发送日，仅输出 {"action":"request_retry","kind":"daily","date":"YYYY-MM-DD"}，周报用 "weekly"。不要声称已开始重试。` +
-    `当最新消息是「（已输入飞书确认码）」时，仅输出 {"action":"confirm_retry"}；不要生成或猜测确认码。`;
+    `当最新消息是「（已输入飞书确认码）」时，仅输出 {"action":"confirm_retry"}；不要生成或猜测确认码。\n` +
+    workbenchActionPrompt(date);
 }
 
 export async function createFeishuNativeChat(host, service) {
@@ -30,6 +32,7 @@ export async function createFeishuNativeChat(host, service) {
   };
   const native = await createNativeImChat(host, { nativeSessions, store, setting: 'feishu-native-session', activeScope, definition });
   return {
+    pinCurrent: native.pinCurrent,
     ask(text, date, { signal, app, root, isCurrent }) {
       // Actual confirmation digits stay with the original Feishu dispatcher.
       return native.ask(/^\d{6}$/.test(text) ? '（已输入飞书确认码）' : text,

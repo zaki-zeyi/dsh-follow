@@ -91,9 +91,9 @@ function requestKey(app, id) {
 }
 
 export class FeishuPrivateReports {
-  constructor(service, { now = Date.now, askAgent }) {
+  constructor(service, { now = Date.now, askAgent, workbench }) {
     if (typeof askAgent !== 'function') throw new TypeError('Private replies require a DSH Agent');
-    this.service = service; this.now = now; this.askAgent = askAgent;
+    this.service = service; this.now = now; this.askAgent = askAgent; this.workbench = workbench;
     this.pending = new Set(); this.stop = new AbortController();
   }
 
@@ -116,24 +116,31 @@ export class FeishuPrivateReports {
     const service = this.service;
     if (this.stop.signal.aborted || !privateText(event, app, this.now()) || !sameApp(app, service.binding.applicationSnapshot())) return;
     const root = service.feishuSettings(app).folderToken;
-    const current = () => !this.stop.signal.aborted && sameApp(app, service.binding.applicationSnapshot())
-      && root === service.feishuSettings(app).folderToken;
+    const boundApp = () => !this.stop.signal.aborted && sameApp(app, service.binding.applicationSnapshot());
+    const current = () => boundApp() && root === service.feishuSettings(app).folderToken;
+    const actionCurrent = this.workbench?.capture(boundApp) ?? current;
     const identity = await service.binding.requireBound(app, { allowDeferred: false });
     if (!current() || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId) return;
     const now = this.now(), input = privateText(event, app, now);
     if (!input || !this.claim(key, now)) return;
     // Every admitted message goes through DSH. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
-    let decision;
-    try { decision = agentDecision(await this.askAgent(input, beijingDate(now), { signal: this.stop.signal, app, root, isCurrent: current })); }
+    let decision, actionReply;
+    const signal = this.stop.signal;
+    try {
+      const output = await this.askAgent(input, beijingDate(now), { signal, app, root, isCurrent: current, workbench: Boolean(this.workbench) });
+      if (current()) actionReply = await this.workbench?.reply(output, { signal, isCurrent: actionCurrent, messageKey: 'feishu:' + key });
+      decision = actionReply === undefined ? agentDecision(output) : { action: 'reply', text: actionReply };
+    }
     catch { /* Never send or log the model's raw errors. */ }
-    if (!current()) return;
+    const replyCurrent = actionReply === undefined ? current : actionCurrent;
+    if (!replyCurrent()) return;
     if (!decision) {
       service.store.runtimeLog('feishu.private_reports.failed', { phase: 'agent' }, 'warn');
       decision = { action: 'reply', text: agentUnavailable };
     }
     const text = decision.action === 'reply' ? decision.text : this.reportReply(decision, app, root, input, receivedAt);
-    if (!current()) return;
+    if (!replyCurrent()) return;
     const result = await service.binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
       '--text', text, '--idempotency-key', key], app);
     if (result?.ok !== true) throw new Error('private report reply not confirmed');

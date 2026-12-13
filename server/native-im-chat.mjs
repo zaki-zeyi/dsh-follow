@@ -14,6 +14,26 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       || header.agentPreset !== presetId) throw new Error(`Invalid ${label} workspace session`);
   }
 
+  async function pinCurrent() {
+    const record = store.setting(setting), workspace = nativeSessions.workspaceState();
+    const registry = host.workspaceRegistry;
+    if (!record || !workspace || record.pinnedByWorkbench || !isSessionId(record.id)
+      || record.scope !== activeScope() || record.workspaceId !== workspace.id
+      || !workspace.sessionIds.includes(record.id) || typeof registry?.pinSession !== 'function') return;
+    try {
+      const saved = await host.sessionPersistence.stat(record.id);
+      validateHeader(saved?.header ?? host.agents.get(record.id)?.session.header, record.id, workspace.path);
+      if (store.setting(setting)?.id !== record.id || record.scope !== activeScope()) return;
+      await registry.pinSession(record.id);
+      const current = store.setting(setting);
+      if (current?.id === record.id && current.scope === record.scope) {
+        store.saveSetting(setting, { ...current, pinnedByWorkbench: true });
+      }
+    } catch {
+      // Archived sessions and hosts with a transient pin failure can still chat.
+    }
+  }
+
   async function open(scope, isCurrent, signal) {
     const assertCurrent = () => {
       signal.throwIfAborted();
@@ -50,12 +70,14 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       host.permissionPresets.set(agent.session, 'read-only');
       store.saveSetting(setting, { scope, id, workspaceId: workspace.id });
     }
+    await pinCurrent();
     await preset.assertAgent(agent, id);
     assertCurrent();
     return agent;
   }
 
   return {
+    pinCurrent,
     async ask(text, { scope, isCurrent, signal, context }) {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
       const stillCurrent = () => !stop.aborted && scope === activeScope() && isCurrent();

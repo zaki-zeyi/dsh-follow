@@ -9,6 +9,7 @@ import { WeChatBinding } from './wechat-binding.mjs';
 import { WeChatNotifications } from './wechat-notifications.mjs';
 import { askWeChatAgent } from './wechat-chat.mjs';
 import { createWeChatNativeChat } from './wechat-native-chat.mjs';
+import { createWorkbenchActions } from './im-workbench-actions.mjs';
 import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
@@ -53,6 +54,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
   let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat, wechatChat;
+  let imActions;
   const stopPrivateChats = async () => {
     await Promise.allSettled([privateReports?.close(), privateReportEvents?.close(), service?.wechatBinding?.close()]);
     await Promise.allSettled([feishuChat?.close(), wechatChat?.close()]);
@@ -99,6 +101,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.internalReconciliation = new InternalReconciliation(service);
     service.documentDeletions = new DocumentDeletions(service,{publicationRun});
     if (nativeSessions) {
+      imActions = createWorkbenchActions(service, `http://127.0.0.1:${server.address().port}`);
       // Reconcile existing host sessions before observing events or receipts.
       await nativeSessions.reconcileWorkspace();
       if (host.agentPresets?.presetForSession && host.sessionPersistence?.stat) {
@@ -107,8 +110,15 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       }
       // Loading a saved binding starts polling immediately, so install the
       // workspace and admission guards before accepting a WeChat message.
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi,
-        askAgent: wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options)) });
+      const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options));
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, async askAgent(text, options) {
+        const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
+        const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+        const output = await askWeChat(text, { ...options, date, isCurrent });
+        const reply = await imActions.reply(output, { signal, isCurrent, messageKey: `wechat:${generation}:${messageId}` });
+        return reply ?? output;
+      } });
+      await Promise.all([feishuChat?.pinCurrent(), wechatChat?.pinCurrent()]);
       service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
       workbenchModels = new WorkbenchModels(store, host, id => nativeSessions.ownsBoundSession(id), enabled);
@@ -128,6 +138,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     if (nativeSessions) {
       privateReports = new FeishuPrivateReports(service, {
         askAgent: feishuChat?.ask ?? ((text, date, options) => askFeishuPrivateAgent(host, text, date, options)),
+        workbench: imActions,
       });
       privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
