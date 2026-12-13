@@ -2,7 +2,7 @@ import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentOperationKey, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
 import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
-import { isFailedTopicDaily } from './topic-defaults.mjs';
+import { canRetryTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
 import { createScopedSync } from './sync-once.mjs';
@@ -319,8 +319,9 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const missing = service.topicSchedules?.missingToday?.(cards,scope) ?? [];
       // Tell the digest about every slot before launching any of the reports.
       for (const {date,topicId} of missing) service.topicDigest?.expect(scope,date,topicId);
+      const date = service.topicDigest?.date() ?? topicScheduleDate(new Date());
       const candidates = cards.filter(group => !group.deletion)
-        .flatMap(group => group.dailyReports.filter(isFailedTopicDaily));
+        .flatMap(group => group.dailyReports.filter(report => canRetryTopicDaily(report,date)));
       const rejected = [];
       let accepted = 0;
       // Submit through the existing local queue, reusing task IDs and periods.

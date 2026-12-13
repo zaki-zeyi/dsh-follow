@@ -35,11 +35,11 @@
 
 
 
-## 最新版本 · v0.13.110
+## 最新版本 · v0.13.111
 
-- DSH 工作区中的原生「飞书会话」和飞书机器人共享文字对话，可在两端继续提问。
+- 「日报一键重试」可继续当天中断且尚未发布的专题日报。
 
-[完整发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |

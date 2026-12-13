@@ -1,7 +1,7 @@
 import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
-import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, isFailedTopicDaily } from '../server/topic-defaults.mjs';
+import { TOPIC_FOLDER, topicPrompt, topicDailyPrompt, canRetryTopicDaily } from '../server/topic-defaults.mjs';
 import { digestPromptForRequirements } from '../server/topic-digest-prompt.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
@@ -70,10 +70,10 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
  const begin=()=>requireFeishu('topic-create', () => { if(currentKey.current===key)setModal({key}); });
  const refresh=()=>restricted ? requireFeishu('read') : store.refresh(key,loaders);
  const total=topic?.totalReport;
- const hasFailedDaily = items.some(group => !group.deletion &&
-   (group.dailyReports?.some(isFailedTopicDaily) || group.dailyDispatchFailures?.length));
+ const hasRetryableDaily = items.some(group => !group.deletion &&
+   (group.dailyReports?.some(report => canRetryTopicDaily(report,state.extra?.digestDate)) || group.dailyDispatchFailures?.length));
  const digestRetryable = state.extra?.digestRetryable;
- const canRetry = Boolean(config?.topicScope && (hasFailedDaily || state.extra?.missingDailyCount || digestRetryable));
+ const canRetry = Boolean(config?.topicScope && (hasRetryableDaily || state.extra?.missingDailyCount || digestRetryable));
  const batch = batchRetry?.key === key ? batchRetry : null;
 
  async function retryFailedDailies(failure) {

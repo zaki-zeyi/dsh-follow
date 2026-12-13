@@ -705,6 +705,21 @@ test('没有失败记录时也可一键重试当天漏启动的日报', async ({
   expect(attempts).toBe(1);
 });
 
+test('当天唯一未完成的日报是已中断时，一键重试仍可用', async ({page}) => {
+  const topic = {topicId:'66666666-6666-4666-8666-666666666666',question:'当天中断的专题'};
+  await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{
+    digestDate:'2026-12-13',missingDailyCount:0,digestRetryable:false,items:[{
+      id:'interrupted-topic',topic,status:'interrupted',totalReport:null,dailyReports:[{
+        id:'interrupted-daily',topic:{...topic,window:{display:'当期区间'}},status:'interrupted',
+        publication:{status:'pending'},scheduled:{kind:'topic',scheduledFor:'2026-12-13T02:00:00.000Z'},
+      }],
+    }],
+  }}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toBeEnabled();
+});
+
 for (const digestWaiting of [false, true]) test(`专题列表一键重试显示部分提交结果${digestWaiting ? '和汇总等待状态' : ''}`, async ({page}) => {
  const scope = (await (await page.request.get('/api/config')).json()).topicScope;
  const topic = {topicId:'66666666-6666-4666-8666-666666666666',question:'日报一键重试验收',workflowVersion:468};

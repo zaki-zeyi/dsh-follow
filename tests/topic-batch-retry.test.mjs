@@ -2,10 +2,10 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../server/app.mjs';
-import {topicTask, topicScope, topicDeletionKey} from '../server/topics.mjs';
+import {topicTask, topicScope, topicDeletionKey, topicScheduleDate} from '../server/topics.mjs';
 import {fixture} from './helpers.mjs';
 
-test('一键重试只向现有队列提交当前范围的失败专题日报，并返回未提交原因', async () => {
+test('一键重试复用失败及当天中断日报的任务，并返回未提交原因', async () => {
   const f = fixture(), {service,store} = f;
   const root = service.feishuSettings(), scope = topicScope(root);
   service.drain = () => {}; // Observe the real queue without executing research.
@@ -14,11 +14,12 @@ test('一键重试只向现有队列提交当前范围的失败专题日报，�
   const retry = requestedScope => fetch(`http://127.0.0.1:${server.address().port}/api/topics/retry-failed-dailies`, {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scope:requestedScope}),
   });
-  const create = (question, {status='failed', date='2026-11-22T01:00:00Z', feishuRoot=root, feishuApp, topicId=randomUUID()}={}) => {
+  const create = (question, {status='failed', date='2026-11-22T01:00:00Z', feishuRoot=root, feishuApp,
+    topicId=randomUUID(), scheduled, published=false}={}) => {
     const task = {
       ...topicTask({topicId,question,sources:['公司官网']},date),
       id:randomUUID(), status, stage:'research', feishuRoot, feishuApp, createdAt:new Date().toISOString(),
-      publication:{status:'pending'}, runs:[],
+      publication:{status:published ? 'published' : 'pending'}, scheduled, runs:[],
     };
     return store.save(task);
   };
@@ -29,7 +30,11 @@ test('一键重试只向现有队列提交当前范围的失败专题日报，�
     const otherRoot = create('其他目录的日报',{feishuRoot:{rootName:'其他目录'}});
     const otherUser = create('其他账号的日报',{feishuApp:{ownerOpenId:'ou_other'}});
     const done = create('已完成的日报',{status:'ready'});
-    const interrupted = create('用户中断的日报',{status:'interrupted'});
+    const yesterday = create('过去中断的日报',{status:'interrupted',scheduled:{kind:'topic',scheduledFor:'2026-11-22T01:00:00Z'}});
+    const today = new Date(topicScheduleDate(new Date())+'T10:00:00+08:00').toISOString();
+    const scheduled = {kind:'topic',scheduledFor:today};
+    const interrupted = create('本期中断的日报',{status:'interrupted',date:today,scheduled});
+    const published = create('已发布但会话中断的日报',{status:'interrupted',date:today,scheduled,published:true});
     const total = create('失败的总报',{date:null});
     const deleting = create('正在回收的专题');
     store.saveSetting(topicDeletionKey(root,undefined,deleting.topic.topicId),{status:'pending'});
@@ -39,16 +44,17 @@ test('一键重试只向现有队列提交当前范围的失败专题日报，�
     const results = await Promise.all([retry(scope),retry(scope)]);
     const responses = await Promise.all(results.map(response=>response.json()));
     assert.deepEqual(results.map(response=>response.status).sort(),[200,202]);
-    assert.equal(responses[0].accepted+responses[1].accepted,2);
+    assert.equal(responses[0].accepted+responses[1].accepted,3);
     assert.ok(responses.every(r=>r.rejected.length===1&&r.rejected[0].id===busy.id&&/正在执行/.test(r.rejected[0].error)));
-    assert.deepEqual(new Set(service.queue.map(job=>job.id)),new Set([a.id,b.id]));
-    assert.equal(service.queue.length,2);
-    for (const task of [a,b]) {
+    assert.deepEqual(new Set(service.queue.map(job=>job.id)),new Set([a.id,b.id,interrupted.id]));
+    assert.equal(service.queue.length,3);
+    for (const task of [a,b,interrupted]) {
       const saved = service.require(task.id);
       assert.equal(saved.status,'queued');
       assert.deepEqual(saved.topic.window,task.topic.window);
     }
-    for (const task of [total,otherRoot,otherUser,done,interrupted,deleting]) {
+    assert.deepEqual(service.require(interrupted.id).scheduled,scheduled);
+    for (const task of [total,otherRoot,otherUser,done,yesterday,published,deleting]) {
       assert.equal(service.require(task.id).status,task.status);
     }
   } finally {

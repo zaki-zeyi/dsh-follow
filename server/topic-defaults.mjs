@@ -1,6 +1,14 @@
 import { withTopicMergeRules } from './library-merge-prompt.mjs';
 import { prdLibraryMergeRules, prdReportRequirements } from './prd-prompt-blocks.mjs';
-export const isFailedTopicDaily = report => report.status === 'failed' && !report.remoteOnly;
+export function canRetryTopicDaily(report, date) {
+  if (report.remoteOnly) return false;
+  if (report.status === 'failed') return true;
+  if (report.status !== 'interrupted' || report.scheduled?.kind !== 'topic' ||
+      report.publication?.status === 'published') return false;
+  const planned = Date.parse(report.scheduled.scheduledFor);
+  const midnight = Date.parse(date + 'T00:00:00+08:00');
+  return planned >= midnight && planned < midnight + 86400000;
+}
 export const TOPIC_FOLDER = '主题追踪';
 export const LEGACY_TRACKING_FOLDER = '专题追踪';
 export const LEGACY_TOPIC_FOLDER = '专题调研';
