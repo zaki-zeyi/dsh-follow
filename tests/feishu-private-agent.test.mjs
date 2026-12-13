@@ -5,7 +5,7 @@ import { parse } from 'node:path';
 import { askFeishuPrivateAgent } from '../server/feishu-private-agent.mjs';
 import { askWeChatAgent } from '../server/wechat-chat.mjs';
 
-function fixture({ run, schemas = [], modernTools = false, prompt = /北京时间今天是 2026-12-12/ } = {}) {
+function fixture({ run, schemas = [], toolApi = 'presentation', prompt = /北京时间今天是 2026-12-12/ } = {}) {
   const bus = new EventEmitter(), calls = [];
   let preStep, createdAgent, submitted;
   const host = {
@@ -23,9 +23,14 @@ function fixture({ run, schemas = [], modernTools = false, prompt = /北京时�
         tools: {
           guard: check => calls.push(['guard', check()]),
           restrict: filter => calls.push(['restrict', filter]),
-          ...(modernTools ? { setExecutor: executor => calls.push(['executor', executor]) }
-            : { presentAs: mode => calls.push(['presentAs', mode]) }),
-          schemas: () => schemas,
+          ...(toolApi === 'registry' ? {
+            setRoot: root => calls.push(['root', root]),
+            getAll: owner => { assert.equal(owner, createdAgent); return schemas; },
+          } : toolApi === 'executor' ? {
+            setExecutor: executor => calls.push(['executor', executor]), schemas: () => schemas,
+          } : toolApi === 'presentation' ? {
+            presentAs: mode => calls.push(['presentAs', mode]), schemas: () => schemas,
+          } : {}),
         },
         systemPrompt: {
           suppressRuntimeContext: () => calls.push(['suppress']),
@@ -65,8 +70,8 @@ test('仅返回本条消息当前成功回合已提交的正文，并清理 Agen
   assert.equal(await f.filter(async () => refusal), refusal);
 });
 
-test('新版 DSH 的独立执行器不提供工具，也不执行模型强制生成的工具调用', async () => {
-  const f = fixture({ modernTools: true, run(emit, message) {
+test('DSH 0.2.2 的独立执行器不提供工具，也不执行模型强制生成的工具调用', async () => {
+  const f = fixture({ toolApi: 'executor', run(emit, message) {
     emit('turn/start', { turn: 2 }); emit('user/message', message); emit('assistant/message', output);
     emit('turn/end', { turn: 2, reason: { kind: 'completed' } });
   } });
@@ -76,11 +81,32 @@ test('新版 DSH 的独立执行器不提供工具，也不执行模型强制生
   await assert.rejects(executor.execute({ calls: [{ name: 'fixture' }] }), /disabled/);
 });
 
-test('宿主暴露任何工具时不提交消息，回合失败时不回传残留正文', async () => {
-  const unsafe = fixture({ schemas: [{ name: 'unexpected-tool' }] });
-  await assert.rejects(askFeishuPrivateAgent(unsafe.host, '你好', date), /isolation/);
-  assert.ok(!unsafe.calls.some(([action]) => action === 'follow'));
-  assert.deepEqual(unsafe.calls.at(-1), ['dispose']);
+test('DSH 0.3 微信私聊使用隔离工具根，收到正文而不是错误提示', async () => {
+  const schemas = [];
+  const f = fixture({ toolApi: 'registry', schemas, prompt: /微信私聊助手/, run(emit, message) {
+    emit('turn/start', { turn: 2 }); emit('user/message', message); emit('assistant/message', output);
+    emit('turn/end', { turn: 2, reason: { kind: 'completed' } });
+  } });
+  assert.equal(await askWeChatAgent(f.host, '你好', {}), '答复');
+  const [, root] = f.calls.find(([name]) => name === 'root');
+  const dispose = root.include({ get: () => ({ name: 'fixture' }), getAll: () => [{ name: 'fixture' }] });
+  assert.equal(root.get('fixture'), undefined);
+  assert.deepEqual(root.getAll(), []);
+  assert.throws(() => root.register({ name: 'fixture' }), /disabled/);
+  dispose();
+  schemas.push({ name: 'unexpected-tool' });
+  await assert.rejects(f.filter(async () => ({ kind: 'enter', messages: [f.submitted] })), /isolation/);
+});
+
+test('宿主暴露任何工具或工具接口不受支持时，不提交私聊内容', async () => {
+  for (const options of [{ schemas: [{ name: 'unexpected-tool' }] }, { toolApi: 'registry', schemas: [{ name: 'run_code' }] }, { toolApi: 'unknown' }]) {
+    const f = fixture(options);
+    await assert.rejects(askFeishuPrivateAgent(f.host, '你好', date), /isolation/);
+    assert.equal(f.submitted, undefined);
+  }
+});
+
+test('回合失败时不回传残留正文', async () => {
   const failed = fixture({ run(emit, message) {
     emit('turn/start', { turn: 2 }); emit('user/message', message); emit('assistant/message', output);
     emit('turn/end', { turn: 2, reason: { kind: 'error', error: { message: 'private fixture' } } });
