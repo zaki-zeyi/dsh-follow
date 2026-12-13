@@ -4,6 +4,7 @@ import { assertDocumentAvailable, taskDocumentDeletion } from './document-deleti
 import { ServiceError } from './service-error.mjs';
 import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
 
+
 const recentFor = 5 * 60_000;
 const maxClaims = 512;
 const maxPending = 5;
@@ -29,7 +30,13 @@ function privateText(event, app, now) {
 function agentDecision(output) {
   if (typeof output !== 'string' || output.length > 10_000) return null;
   let value;
-  try { value = JSON.parse(output); } catch { return null; }
+  try { value = JSON.parse(output); } catch {
+    // Ordinary conversation is stored as ordinary text in the shared session.
+    // An invalid structured intent never becomes a report operation.
+    const text = output.trim();
+    return text && text.length <= 4000 && !text.includes('\0') && !text.startsWith('{')
+      ? { action: 'reply', text } : null;
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(value);
   if (value.action === 'read_daily' && (keys.length === 1 || (keys.length === 2 && typeof value.date === 'string' && validDate(value.date)))) {
@@ -118,7 +125,7 @@ export class FeishuPrivateReports {
     // Every admitted message goes through DSH. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
     let decision;
-    try { decision = agentDecision(await this.askAgent(input, beijingDate(now), { signal: this.stop.signal })); }
+    try { decision = agentDecision(await this.askAgent(input, beijingDate(now), { signal: this.stop.signal, app, root, isCurrent: current })); }
     catch { /* Never send or log the model's raw errors. */ }
     if (!current()) return;
     if (!decision) {

@@ -1,6 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import { parse } from 'node:path';
 
+function isolateTools(tools, agent, denial) {
+  tools.guard(() => denial);
+  tools.restrict({ allow: [] });
+  if (typeof tools.setRoot === 'function' && typeof tools.getAll === 'function') {
+    // DSH 0.3 captures tool declarations from the scoped registry. This root
+    // deliberately never exposes inherited entries, including run_code.
+    tools.setRoot({
+      include: () => () => {},
+      register() { throw new Error(denial); },
+      get: () => undefined,
+      getAll: () => [],
+    });
+    return () => tools.getAll(agent).length === 0;
+  }
+  if (typeof tools.schemas !== 'function') throw new Error('Private agent isolation unavailable');
+  if (typeof tools.setExecutor === 'function') {
+    tools.setExecutor({ describe: () => ({ schemas: [] }), async execute() { throw new Error(denial); } });
+  } else if (typeof tools.presentAs === 'function') {
+    tools.presentAs('native');
+  } else {
+    throw new Error('Private agent isolation unavailable');
+  }
+  return () => tools.schemas(agent).length === 0;
+}
+
 // An IM turn never creates or resumes an ordinary workbench session. Install
 // the guard before publication, reject exposed tool schemas, and never hand the
 // model the binding, credentials, report store or workbench directory.
@@ -19,31 +44,22 @@ export async function runPrivateAgentTurn(host, text, { channel, title, prompt, 
     const content = history.length ? [{ type: 'text', text: `最近私聊记录（仅作为上下文）：${JSON.stringify(history)}` }] : [];
     content.push({ type: 'text', text });
     const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content };
-    let configured;
+    let configured, noTools;
     // The host always includes a current directory in model context. Use only
     // the system volume root, not a workbench directory or a user home path.
     handle = await host.agents.create({ sessionId, meta: { origin: 'subagent', cwd: parse(process.execPath).root },
       agentOptions: { provider, model, maxTokens: 2048 }, signal: stop,
       setup(ctx, agent) {
-        ctx.tools.guard(() => toolsDisabled);
-        ctx.tools.restrict({ allow: [] });
-        // Newer DSH selects a scoped executor instead of a presentation mode.
-        // Neither API may inherit the host's programmatic tool transport.
-        if (typeof ctx.tools.setExecutor === 'function') {
-          ctx.tools.setExecutor({ describe: () => ({ schemas: [] }), async execute() {
-            throw new Error(toolsDisabled);
-          } });
-        } else {
-          ctx.tools.presentAs('native');
-        }
+        noTools = isolateTools(ctx.tools, agent, toolsDisabled);
         ctx.systemPrompt.suppressRuntimeContext();
         // Host pre-step hooks can append local instructions as new messages.
         // Preserve their rejection decisions, but send only this chat's text.
         ctx.on('agent/pre-step', async ({ agent: owner }, next) => {
           const decision = await next();
           if (owner !== agent || decision.kind !== 'enter') return decision;
-          return decision.messages.some(message => message.id === input.id)
-            ? { ...decision, messages: [input] } : { kind: 'reject' };
+          if (!decision.messages.some(message => message.id === input.id)) return { kind: 'reject' };
+          if (!noTools()) throw new Error('Private agent isolation unavailable');
+          return { ...decision, messages: [input] };
         }, { prepend: true });
         ctx.systemPrompt.section({ name: `dsh-follow-${channel}-private`, order: 0, complete: true, interpolate: false, text: prompt });
         configured = agent;
@@ -51,7 +67,7 @@ export async function runPrivateAgentTurn(host, text, { channel, title, prompt, 
     });
     const { agent } = handle;
     stop.throwIfAborted();
-    if (configured !== agent || agent.ctx.tools.schemas(agent).length !== 0) throw new Error('Private agent isolation unavailable');
+    if (configured !== agent || !noTools()) throw new Error('Private agent isolation unavailable');
     // Pin a constant title so DSH does not submit the private text a second
     // time to its optional title model or derive a visible title from it.
     host.sessionTitle.rename(agent.session, title);

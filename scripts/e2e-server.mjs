@@ -34,6 +34,9 @@ const wechatApi = {
   },
 };
 const runtime=await startRuntime({port:Number(process.env.E2E_TEST_PORT ?? 3099),dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,wechatApi,workbenchModelsSupported:true,analysisRun,publicationRun:async()=>({stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})}),libraryRun:async()=>({stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({companies:library(runtime.service.store,runtime.service.feishuSettings()).companies.map(c=>({...c,updatedAt:'2026-11-02T19:41:58+08:00'}))})}}})})});
+// One response per socket keeps Playwright's loopback API requests from racing
+// reuse of an idle connection on busy Windows runners. Scope this to the fixture.
+runtime.server.maxRequestsPerSocket = 1;
 const schedules=new Map();host.schedule={async create(sessionId,v){const r={...v,id:crypto.randomUUID()};schedules.set(r.id,r);return r;},async delete({id}){schedules.delete(id);return{deleted:true};}};
 const attempts=new Map();
 host.sessionController.prompt=async request=>{

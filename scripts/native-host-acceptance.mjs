@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, chmodSync, readdirSync } from 'node:fs';
+import { mkdtempSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, chmodSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,13 +51,19 @@ if (installDirectory) {
 let retryAttempts = 0;
 let modelCalls = 0, browser, page, followUpObserved = false, parallelGate=null,releaseParallel;const parallelSeen=new Set();
 const fakeLark = resolve(dir, 'fake-lark.cjs');
-const privateChat = process.argv.includes('--feishu-private-agent');
+const workspaceBefore = process.argv.includes('--feishu-workspace-before');
+const workspaceBrowser = workspaceBefore || process.argv.includes('--feishu-workspace-browser');
+const privateChat = workspaceBrowser || process.argv.includes('--feishu-private-agent');
 const privateEvent = resolve(dir, 'fake-private-event.json'), privateReply = resolve(dir, 'fake-private-reply.txt');
 const privateApp = { mode: 'custom', appId: 'cli_nativePrivate', profile: 'fixture-private', ownerOpenId: 'ou_nativefixture' };
 const privateQuestion = '能帮我列一个读书会讨论提纲吗？';
 const privateAnswer = '先介绍主题，再讨论关键观点，最后总结。';
+const privateFollowup = '上一条提纲的第二项是什么？', privateFollowupAnswer = '第二项是讨论关键观点。';
+const desktopQuestion = '把这项改为小组讨论，并记下书名《海边的图书馆》。';
+const desktopAnswer = '已把第二项改为小组讨论，书名是《海边的图书馆》。';
+const crossQuestion = '刚才在工作区记下的书名是什么？', crossAnswer = '《海边的图书馆》。';
 const privateCwdFixture = 'private-cwd-fixture', privateInstructionFixture = 'PRIVATE_HOST_INSTRUCTIONS_FIXTURE';
-let privateInput;
+const privateInputs = [];
 if (privateChat) {
   mkdirSync(resolve(dir, privateCwdFixture));
   writeFileSync(resolve(dir, 'AGENTS.md'), privateInstructionFixture);
@@ -84,7 +90,7 @@ if(args.includes('consume')){
   process.stdin.on('end',()=>process.exit(0));process.stdin.resume();
   console.error('[event] ready event_key=im.message.receive_v1');
   const eventFile=${JSON.stringify(privateEvent)};
-  const tick=setInterval(()=>{if(fs.existsSync(eventFile)){console.log(fs.readFileSync(eventFile,'utf8'));clearInterval(tick);}},20);
+  setInterval(()=>{if(fs.existsSync(eventFile)){const event=fs.readFileSync(eventFile,'utf8');fs.unlinkSync(eventFile);console.log(event);}},20);
 }else if(args.includes('+create')){
  const id=crypto.randomUUID(),doc={document_id:id,revision_id:1,content:args.includes('--content')?body():'',title:arg('--title'),parent:args.includes('--parent-token')?arg('--parent-token'):''};
  save(doc);value({document:{url:docUrl(id)}});
@@ -153,9 +159,12 @@ const model = createServer(async (req, res) => {
       }
     }
   }
-  const privateTurn = input.includes(privateQuestion);
-  if (privateTurn) privateInput = body;
-  const answer = privateTurn ? JSON.stringify({ action: 'reply', text: privateAnswer }) : '报告已按要求交付，等待用户后续要求。';
+  const lastUser = JSON.stringify(body.messages?.filter(message => message.role === 'user').at(-1) ?? {});
+  const privateAnswerText = [[privateQuestion, privateAnswer], [privateFollowup, privateFollowupAnswer],
+    [desktopQuestion, desktopAnswer], [crossQuestion, crossAnswer]].find(([question]) => lastUser.includes(question))?.[1];
+  if (privateAnswerText) privateInputs.push(body);
+  const answer = privateAnswerText ? (workspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
+    : '报告已按要求交付，等待用户后续要求。';
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: 'deepseek-flash', content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
@@ -189,18 +198,78 @@ try {
   assert.equal(config.nativeSessionAvailable, true);
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
   if (privateChat) {
-    writeFileSync(privateEvent, JSON.stringify({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
-      sender_id: privateApp.ownerOpenId, message_type: 'text', message_id: 'om_native_private_fixture', create_time: String(Date.now()), content: privateQuestion }));
-    await until(() => existsSync(privateReply) && readFileSync(privateReply, 'utf8'));
-    assert.equal(readFileSync(privateReply, 'utf8'), privateAnswer);
-    assert.ok(privateInput && !privateInput.tools?.length, 'Feishu model request must not expose any tools');
-    assert.match(JSON.stringify(privateInput.system), /飞书私聊助手/);
-    const modelRequest = JSON.stringify(privateInput);
-    for (const privateValue of [privateApp.ownerOpenId, privateCwdFixture, privateInstructionFixture]) {
-      assert.ok(!modelRequest.includes(privateValue), `private model request included ${privateValue}`);
+    const sendPrivate = async (content, suffix) => {
+      const temp = privateEvent + '.tmp';
+      writeFileSync(temp, JSON.stringify({ type: 'im.message.receive_v1', chat_type: 'p2p', sender_type: 'user',
+        sender_id: privateApp.ownerOpenId, message_type: 'text', message_id: `om_native_private_${suffix}`, create_time: String(Date.now()), content }));
+      renameSync(temp, privateEvent);
+      return until(() => existsSync(privateReply) && readFileSync(privateReply, 'utf8'), 70_000);
+    };
+    const privateSession = () => {
+      const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+      try { return db.setting('feishu-native-session')?.id; } finally { db.close(); }
+    };
+    assert.equal(await sendPrivate(privateQuestion, 'first'), privateAnswer);
+    const id = privateSession();
+    unlinkSync(privateReply);
+    assert.equal(await sendPrivate(privateFollowup, 'second'), privateFollowupAnswer);
+    assert.equal(privateInputs.length, 2);
+    if (!workspaceBefore) {
+      assert.match(id, /^session-feishu-/);
+      assert.equal(privateSession(), id);
+      const followupHistory = JSON.stringify(privateInputs[1].messages);
+      for (const expected of [privateQuestion, privateAnswer, privateFollowup]) assert.ok(followupHistory.includes(expected));
     }
-    assert.equal(config.nativeWorkspace.sessionIds.length, 0);
-    console.log('PASS: isolated Feishu private message → real DSH Agent with no tools → bot reply');
+    const current = await (await fetch(`${status.url}/api/config`)).json();
+    assert.deepEqual(current.nativeWorkspace.sessionIds, workspaceBefore ? [] : [id]);
+    if (workspaceBrowser) {
+      const evidence = resolve(process.env.FEISHU_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts'));
+      mkdirSync(evidence, { recursive: true });
+      browser = await chromium.launch({ headless: true });
+      page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light' });
+      await page.goto(launchURL);
+      const preview = page.getByRole('button', { name: /^(Continue|继续)$/ });
+      if (await preview.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
+        await preview.click({ timeout: 10_000 });
+        await preview.waitFor({ state: 'hidden' });
+      }
+      const row = page.locator(`[data-row-key="workspace:${current.nativeWorkspace.id}"]`);
+      await row.getByText(current.nativeWorkspace.title, { exact: true }).waitFor({ timeout: 25000 });
+      const entry = page.getByText('飞书会话', { exact: true });
+      if (workspaceBefore) assert.equal(await entry.count(), 0);
+      else await entry.waitFor();
+      await page.screenshot({ animations: 'disabled', path: resolve(evidence, workspaceBefore ? 'feishu-workspace-before.png' : 'feishu-workspace-after.png') });
+      if (!workspaceBefore) {
+        await entry.click();
+        await page.getByText(privateFollowupAnswer, { exact: true }).waitFor();
+        const composer = page.locator('[contenteditable="true"]').last();
+        await composer.fill(desktopQuestion);
+        await composer.press('Enter');
+        await page.getByText(desktopAnswer, { exact: true }).waitFor();
+        assert.equal(readFileSync(privateReply, 'utf8'), privateFollowupAnswer, 'desktop response is not an unsolicited Feishu message');
+        unlinkSync(privateReply);
+        assert.equal(await sendPrivate(crossQuestion, 'cross'), crossAnswer);
+        await page.getByText(crossAnswer, { exact: true }).waitFor();
+        assert.equal(privateSession(), id);
+        assert.equal(privateInputs.length, 4);
+        const crossContext = JSON.stringify(privateInputs.at(-1).messages);
+        for (const expected of [privateQuestion, desktopQuestion, desktopAnswer, crossQuestion]) assert.ok(crossContext.includes(expected));
+        const effectivePrompt = input => JSON.stringify(input.messages?.findLast(item => item.role === 'system')?.content ?? input.system);
+        assert.match(effectivePrompt(privateInputs[2]), /当前输入来自 DSH 工作台/);
+        assert.match(effectivePrompt(privateInputs[3]), /当前输入来自.*飞书私聊/);
+        await page.screenshot({ animations: 'disabled', path: resolve(evidence, 'feishu-workspace-conversation.png') });
+        console.log('PASS: native Feishu workspace session uses the same conversation for DSH and Feishu input');
+      }
+      await browser.close(); browser = page = undefined;
+    }
+    for (const input of privateInputs) {
+      assert.ok(!input.tools?.length, 'Feishu model request must not expose any tools');
+      if (!workspaceBefore) assert.equal(input.dsh_session_log, undefined, 'shared chat must not upload raw native logs');
+      assert.match(JSON.stringify(input.system), workspaceBefore ? /飞书私聊助手/ : /飞书会话助手/);
+      for (const privateValue of [privateApp.ownerOpenId, privateCwdFixture, privateInstructionFixture]) {
+        assert.ok(!JSON.stringify(input).includes(privateValue), `private model request included ${privateValue}`);
+      }
+    }
   }
   const configured = await fetch(`${status.url}/api/feishu-application`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'custom', appId: 'cli_nativeCustom123', appSecret: 'fake-acceptance-secret' }) }); assert.equal(configured.status, 200); assert.ok(!(await configured.text()).includes('fake-acceptance-secret'));
   const response = await fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) }); assert.equal(response.status, 202); const created = await response.json();

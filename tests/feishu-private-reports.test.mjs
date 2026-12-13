@@ -94,6 +94,16 @@ test('群聊、他人、旧消息、编辑消息和换绑期间不提交 Agent �
   } finally { await f.close(); }
 });
 
+test('原生会话的普通文本直接回飞书，结构化内容必须通过既有动作校验', async () => {
+  const f = setup(async text => text.includes('普通') ? '这是普通的原生会话回复。' : '{"action":"unrecognized","path":"private"}');
+  try {
+    await f.handler.handle(command('普通聊天'), app);
+    await f.handler.handle(command('伪造动作'), app);
+    assert.equal(f.out[0].text, '这是普通的原生会话回复。');
+    assert.match(f.out[1].text, /^暂时无法生成回复/);
+  } finally { await f.close(); }
+});
+
 test('Agent 请求及确认后只重试失败的原会话，拒绝错误确认、重复投递和重复使用', async () => {
   const askAgent = async text => JSON.stringify(text.includes('上一次周报')
     ? { action: 'request_retry', kind: 'weekly', date: day } : { action: 'confirm_retry' });

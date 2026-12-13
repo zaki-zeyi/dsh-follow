@@ -12,6 +12,7 @@ import { BriefingSchedules } from './briefings.mjs';
 import { resolve } from 'node:path';
 import { FeishuBinding } from './feishu-binding.mjs';
 import { FeishuPrivateReports } from './feishu-private-reports.mjs';
+import { createFeishuNativeChat } from './feishu-native-chat.mjs';
 import { askFeishuPrivateAgent } from './feishu-private-agent.mjs';
 import { FeishuPrivateReportEvents } from './feishu-private-report-events.mjs';
 import { FeishuDirectories } from './feishu-directories.mjs';
@@ -50,8 +51,11 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   }
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
-  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents;
-  const stopPrivateReports = () => Promise.allSettled([privateReports?.close(), privateReportEvents?.close()]);
+  let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat;
+  const stopPrivateReports = async () => {
+    await Promise.allSettled([privateReports?.close(), privateReportEvents?.close()]);
+    await Promise.allSettled([feishuChat?.close()]);
+  };
   const release = () => { try { unlinkSync(lock); } catch {} };
   try {
     await new Promise((done, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', done); });
@@ -100,6 +104,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     if (nativeSessions) {
       // Reconcile existing host sessions before observing events or receipts.
       await nativeSessions.reconcileWorkspace();
+      if (host.agentPresets?.presetForSession && host.sessionPersistence?.stat) {
+        feishuChat = await createFeishuNativeChat(host, service);
+      }
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
       workbenchModels = new WorkbenchModels(store, host, id => nativeSessions.ownsBoundSession(id), enabled);
       service.workbenchModels = workbenchModels;
@@ -117,7 +124,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     terminalSockets = attachTerminalWebSocket(server, terminals);
     if (nativeSessions) {
       privateReports = new FeishuPrivateReports(service, {
-        askAgent: (text, date, options) => askFeishuPrivateAgent(host, text, date, options),
+        askAgent: feishuChat?.ask ?? ((text, date, options) => askFeishuPrivateAgent(host, text, date, options)),
       });
       privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
