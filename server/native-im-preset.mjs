@@ -148,12 +148,14 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     const state = { emptyTools, marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
     scope.systemPrompt.suppressRuntimeContext();
-    // These providers describe tools this session cannot use. Some are marked
-    // required even in a tool-free preset (notably the optional DSH Feishu CLI).
+    // These providers describe tools and delegation this session cannot use.
+    // Some, including the Codex subscription's Ultra guidance, are registered
+    // as required even when the selected model does not use that feature.
     // Shadow the registrations per agent: DSH can restore required providers
     // during both the assembly waterfall and the last refresh before admission.
     for (const name of ['working-directory:current', 'tool-exec-host:current', 'feishu:cli',
-      'timeline:state', 'timeline:maintenance']) {
+      'timeline:state', 'timeline:maintenance', 'subagent:identity',
+      'dsh-codex-subscription:ultra']) {
       scope.systemPrompt.context({ name, order: 0, text: '', interpolate: false });
     }
     scope.systemPrompt.section({ name: presetId, order: 0, complete: true, interpolate: false,

@@ -66,11 +66,13 @@ if (installDirectory) {
 let retryAttempts = 0;
 let modelCalls = 0, browser, page, followUpObserved = false, parallelGate=null,releaseParallel;const parallelSeen=new Set();
 const fakeLark = resolve(dir, 'fake-lark.cjs');
-// These sources are not shadowed in v0.13.110. Simulate the Host's tool-only
-// context using synthetic text, without enabling any real account or tool plugin.
+// Simulate the Host's required tool context without enabling any real account
+// or exposing an actual host identity or command path to the model fixture.
 const requiredContextSources = [
   { name: 'feishu:cli', text: 'SYNTHETIC_PRIVATE_FEISHU_CLI_CONTEXT' },
   { name: 'tool-exec-host:current', text: 'SYNTHETIC_PRIVATE_TOOL_HOST_CONTEXT' },
+  { name: 'subagent:identity', text: 'SYNTHETIC_PRIVATE_SUBAGENT_IDENTITY' },
+  { name: 'dsh-codex-subscription:ultra', text: 'SYNTHETIC_PRIVATE_CODEX_ULTRA_CONTEXT' },
 ];
 const requiredContextPlugin = resolve(dir, 'required-context-fixture.mjs');
 const requiredContextReady = resolve(dir, 'required-context-ready');
@@ -194,7 +196,9 @@ const model = createServer(async (req, res) => {
       const { requestId } = JSON.parse(readFileSync(configPath, 'utf8'));
       if (extraContext) {
         for (const { name, text: marker } of requiredContextSources) {
-          if (text.includes(marker)) reportContextSeen.add(name);
+          if (text.includes(marker) || (name === 'subagent:identity' && text.includes('You are the root agent.'))) {
+            reportContextSeen.add(name);
+          }
         }
       }
       const retryProbe = prompt.includes('PLATFORM_RETRY_ACCEPTANCE');
@@ -547,7 +551,7 @@ async function verifyStandardHost(launchURL, status, headers) {
   const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`, { headers })).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
   if (extraContext) {
     assert.deepEqual(reportContextSeen, new Set(requiredContextSources.map(({ name }) => name)),
-      'ordinary tool-enabled research must still receive both required fixture contexts');
+      'ordinary tool-enabled research must still receive the required tool contexts');
     if (!contextBefore) console.log('PASS: both Feishu and desktop requests omitted the synthetic private contexts; normal research still received them and published');
   }
   const research={companies:['后摩智能'],dimensions:['技术路线'],sources:['芯东西'],requirements:''};
