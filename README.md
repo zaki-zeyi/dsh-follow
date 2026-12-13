@@ -9,8 +9,8 @@
 
 ## 安装和更新
 
-- 从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或使用更新清单中的固定 Git 提交，在 DSH「插件 → 添加插件」安装并启用。
-- 旧安装可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据，详细步骤见[安装与发布说明](docs/plugin-install.md)。
+- 在 DSH「插件 → 添加插件」输入 `dsh-follow` 安装。npm 安装的版本可在「插件 → 已安装 → 资讯追踪平台」详情页更新。
+- 也可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或按[安装与发布说明](docs/plugin-install.md)使用固定 Git 提交。旧安装可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据。
 ## 功能列表
 - **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，启动前可预览。**
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
@@ -32,11 +32,11 @@
 
 
 
-## 最新版本 · v0.13.118
+## 最新版本 · v0.13.119
 
-- 修复 DSH 0.3 中 Codex 订阅的 Ultra 提示和子代理身份上下文导致飞书、微信无法回复的问题。
+- 恢复 GitHub Release 成功后自动验收并发布同版本 npm 包。
 
-[完整发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.119.md) · [v0.13.118 发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |
@@ -55,6 +55,7 @@
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.118](docs/release-0.13.118.md) 修复 DSH 0.3 中 Codex 订阅的 Ultra 提示和子代理身份上下文导致飞书、微信无法回复的问题。
 - [0.13.115](docs/release-0.13.115.md) 修复 DSH 0.3 中调研任务的「AI 会话详情」不显示历史消息的问题。
 - [0.13.113](docs/release-0.13.113.md) 修复启用飞书 CLI 或执行主机工具时，原生「飞书会话」发送消息报错的问题。
 - [0.13.110](docs/release-0.13.110.md) DSH 工作区中的原生「飞书会话」和飞书机器人共享文字对话，可在两端继续提问。
