@@ -1,9 +1,11 @@
 import { saveHostSchedule, removeHostSchedule, scheduleFailure } from './host-schedule.mjs';
 import { z } from 'zod';
 import { ServiceError } from './service-error.mjs';
-import { topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleDate, topicScheduleRequestKey, topicStoragePlacement, topicDocumentKey, topicDailyDocumentKey, topicDeletionState, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER } from './topics.mjs';
+import { topicCards, topicInput, topicTask, topicScope, assertTopicAvailable, topicScheduleDate, topicScheduleRequestKey, topicStoragePlacement, topicDocumentKey, topicDailyDocumentKey, topicDeletionState, TOPIC_FOLDER, LEGACY_TOPIC_FOLDER } from './topics.mjs';
 import { previousScheduleRun, scheduleTiming } from './briefings.mjs';
 import { topicMinuteWindow, topicRangeError, topicTimePattern, wholeDayTopicRange } from './topic-window.mjs';
+import { cloudPublications } from './cloud-publications.mjs';
+import { matchReboundTopics, rebindCandidates, topicScheduleReference } from './topic-schedule-rebind.mjs';
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const catchUpInterval = 60_000;
 const hostTriggerGrace = 120_000;
@@ -29,12 +31,13 @@ export const topicScheduleInput=z.object({
   if (message) ctx.addIssue({ code: 'custom', path: ['range'], message });
 });
 export class TopicSchedules {
-  constructor(service,host){this.service=service;this.host=host;this.chain=Promise.resolve();}
+  constructor(service,host,{publicationRun}={}){this.service=service;this.host=host;this.publicationRun=publicationRun;this.chain=Promise.resolve();}
   get schedule(){return typeof this.host?.get==='function'?this.host.get('schedule'):this.host?.schedule;}
   scope(){return topicScope(this.service.feishuSettings(),this.service.binding?.applicationSnapshot?.());}
   all(){return this.service.store.setting('topic-schedules')??{};}
   get(id){
-    const p=this.all()[this.scope()+':'+id]??{topicId:id,time:DEFAULT_TOPIC_DAILY_TIME,enabled:false};
+    const {bindingIdentity: _identity, topicReference: _reference, legacyTrigger: _trigger, retiredByRebind: _retired, ...p} =
+      this.all()[this.scope()+':'+id]??{topicId:id,time:DEFAULT_TOPIC_DAILY_TIME,enabled:false};
     const storage=p.research?(topicStoragePlacement(this.service,id)??p.storage??{rootName:LEGACY_TOPIC_FOLDER,flat:false}):undefined;
     const {prompt: _legacyPrompt, ...research} = p.research ?? {};
     return {...p,storage,lookbackDays:p.lookbackDays??1,range:p.range??wholeDayTopicRange(p.lookbackDays),
@@ -106,6 +109,11 @@ export class TopicSchedules {
     assertTopicAvailable(this.service,{topicId:id});
 
     const plan={...v,topicId:id,scope,sessionId,storage,enabled:false};
+    if (bound?.appId && bound.openId && !bound.verifyDeferred && documentTask.feishuRoot.folderToken) {
+      plan.bindingIdentity = { appId: bound.appId, openId: bound.openId, rootToken: documentTask.feishuRoot.folderToken };
+      plan.topicReference = topicScheduleReference(this.service.store, documentTask);
+    }
+    if (v.enabled && old.legacyTrigger) plan.legacyTrigger = old.legacyTrigger;
     const persist=()=>this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:plan});
     if(v.enabled){
       const endpoint=this.service.briefingSchedules.endpointFile;
@@ -177,15 +185,29 @@ export class TopicSchedules {
     return this.trigger(id,{scope,scheduledFor:Date.parse(failure.scheduledFor)});
   }
   async trigger(id, {scope=this.scope(), scheduledFor} = {}) {
-    if (scope !== this.scope()) throw new ServiceError(409, '专题日报绑定的账号或目录已切换');
+    const activeScope = this.scope();
+    const plans = this.all();
+    if (scope !== activeScope) {
+      const migrated = Object.values(plans).find(plan => plan.scope === activeScope && plan.enabled &&
+        plan.legacyTrigger?.scope === scope && plan.legacyTrigger.topicId === id);
+      if (!migrated) throw new ServiceError(409, '专题日报绑定的账号或目录已切换');
+      // The original host schedule still sends its original topic ID and scope.
+      scheduledFor ??= previousScheduleRun({ ...migrated, kind: 'daily' });
+      scope = activeScope;
+      id = migrated.topicId;
+    }
     if (this.service.closed) throw new ServiceError(503, '工作台正在停止，请稍后重试');
     assertTopicAvailable(this.service,{topicId:id});
     const plan = this.get(id);
     if (!plan.enabled) throw new ServiceError(409, '专题日报未启用');
     scheduledFor = new Date(scheduledFor ?? Date.now()).getTime();
+    const saved = plans[scope+':'+id];
+    if (saved?.legacyTrigger && scheduledFor < Date.parse(saved.activatedAt)) {
+      throw new ServiceError(409, '该定时时段早于日报计划恢复时间');
+    }
     const date = new Date(scheduledFor), day = topicScheduleDate(date);
     const key = topicScheduleRequestKey(scope,id,day);
-    const prior = this.service.store.request(key);
+    const prior = this.service.store.request(key) ?? this.#previousRequest(saved, day);
     if (prior) return this.service.require(prior.task_id);
     const pending = this.#dispatching.get(key);
     if (pending) return pending;
@@ -197,6 +219,10 @@ export class TopicSchedules {
     const job = this.#dispatch(scope,key,scheduledFor,input).finally(() => this.#dispatching.delete(key));
     this.#dispatching.set(key,job);
     return job;
+  }
+  #previousRequest(plan, day) {
+    const previous = plan?.legacyTrigger;
+    return previous && this.service.store.request(topicScheduleRequestKey(previous.scope, previous.topicId, day));
   }
   async #dispatch(scope, key, scheduledFor, input) {
     try {
@@ -261,6 +287,8 @@ export class TopicSchedules {
     if (this.service.closed || binding?.completing || binding?.configuring) return;
     this.catchingUp ??= this.catchUpMissed(Date.now(),hostTriggerGrace).catch(() => {
       this.service.store.runtimeLog('topic.catchup.failed',{code:'TOPIC_SCHEDULE_FAILED'},'warn');
+    }).then(() => this.reconcileBindings()).catch(() => {
+      this.service.store.runtimeLog('topic.schedule.rebind_failed', { code: 'TOPIC_SCHEDULE_REBIND_FAILED' }, 'warn');
     }).finally(() => { this.catchingUp = null; });
     return this.catchingUp;
   }
@@ -271,10 +299,71 @@ export class TopicSchedules {
       if (!plan.enabled || plan.scope !== scope) continue;
       const slot = Date.parse(previousScheduleRun({...plan,kind:'daily'},now));
       if (!plan.activatedAt || Date.parse(plan.activatedAt) > slot || now-slot < graceMs) continue;
-      const key = topicScheduleRequestKey(scope,plan.topicId,topicScheduleDate(new Date(slot)));
-      if (this.service.store.request(key) || now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;
+      const day = topicScheduleDate(new Date(slot));
+      const key = topicScheduleRequestKey(scope,plan.topicId,day);
+      if (this.service.store.request(key) || this.#previousRequest(plan, day) ||
+          now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;
       // A failed submission records its own reason. Continue checking other topics.
       await this.trigger(plan.topicId,{scope,scheduledFor:slot}).catch(() => {});
     }
+  }
+
+  #lastRebindScan;
+  async reconcileBindings() {
+    const { service } = this;
+    const binding = service.binding;
+    const app = binding?.applicationSnapshot?.();
+    const root = service.feishuSettings();
+    const scope = this.scope();
+    if (service.closed || !this.schedule || !service.nativeSessions || binding?.completing || binding?.configuring ||
+        !root.folderToken || !app?.appId || !app.ownerOpenId) return;
+    const plans = this.all();
+    if (!Object.values(plans).some(plan => plan.enabled && plan.scope !== scope)) return;
+    if (this.#lastRebindScan?.scope === scope && Date.now() - this.#lastRebindScan.at < failureRetryDelay) return;
+    this.#lastRebindScan = { scope, at: Date.now() };
+    if (!rebindCandidates(service.store, plans, root, app, scope).length) return;
+
+    const owner = await binding.requireBound(app, { allowDeferred: false });
+    if (owner.appId !== app.appId || owner.openId !== app.ownerOpenId || owner.verifyDeferred || scope !== this.scope() ||
+        binding.completing || binding.configuring || service.closed) return;
+    const remote = await cloudPublications(service, 'topic', { refresh: true, run: this.publicationRun });
+    await this.#enqueue(async () => {
+      if (scope !== this.scope() || binding.completing || binding.configuring || service.closed) return;
+      const plans = this.all();
+      const candidates = rebindCandidates(service.store, plans, root, app, scope);
+      const matches = matchReboundTopics(candidates, topicCards(service, remote.items), remote.items);
+      for (const { key, plan, card } of matches) {
+        if (scope !== this.scope() || binding.completing || binding.configuring || service.closed) return;
+        const topicId = card.topic.topicId;
+        const destination = scope + ':' + topicId;
+        const current = plans[destination];
+        const { record, ...previous } = plan;
+        if (current && !current.retiredByRebind) {
+          // A newer enabled or explicitly disabled plan is the user's choice.
+          // Retire its redundant predecessor without creating another schedule.
+          try {
+            if (!Object.values(plans).some(item => item.scope === scope && item.enabled && item.record?.id === record.id)) {
+              await removeHostSchedule(this.schedule, plan.sessionId, record.id);
+            }
+          } catch {
+            service.store.runtimeLog('topic.schedule.rebind_failed', { code: 'TOPIC_SCHEDULE_RETIRE_FAILED' }, 'warn');
+            continue;
+          }
+        } else {
+          plans[destination] = {
+            ...plan, scope, topicId, activatedAt: new Date().toISOString(),
+            storage: topicStoragePlacement(service, topicId) ?? plan.storage,
+            bindingIdentity: { appId: owner.appId, openId: owner.openId, rootToken: root.folderToken },
+            topicReference: topicScheduleReference(service.store, { topic: { topicId }, feishuRoot: root, feishuApp: app }),
+            legacyTrigger: plan.legacyTrigger ?? { scope: plan.scope, topicId: plan.topicId },
+          };
+        }
+        // Returning to an earlier binding can reuse this slot. Only a user
+        // disabling the plan in that binding should prevent its restoration.
+        plans[key] = { ...previous, enabled: false, nextRunAt: null, retiredByRebind: true };
+        service.store.saveSetting('topic-schedules', plans);
+        service.store.runtimeLog('topic.schedule.rebound', { status: 'completed' });
+      }
+    });
   }
 }
