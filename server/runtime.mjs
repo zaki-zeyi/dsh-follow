@@ -114,8 +114,11 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, async askAgent(text, options) {
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+        const context = { signal, isCurrent, input: text, channel: 'wechat', channelId: generation, messageKey: `wechat:${generation}:${messageId}` };
+        const confirmed = await imActions.confirm(context);
+        if (confirmed !== undefined) return confirmed;
         const output = await askWeChat(text, { ...options, date, isCurrent });
-        const reply = await imActions.reply(output, { signal, isCurrent, messageKey: `wechat:${generation}:${messageId}` });
+        const reply = await imActions.reply(output, context);
         return reply ?? output;
       } });
       await Promise.all([feishuChat?.pinCurrent(), wechatChat?.pinCurrent()]);

@@ -27,8 +27,8 @@ async function fixture(t, route) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const operations = createWorkbenchActions(service, `http://127.0.0.1:${server.address().port}`);
-  const context = { signal: new AbortController().signal, isCurrent: operations.capture(() => true), messageKey: 'wechat:bound-account:message-1' };
-  return { requests, changeRoot: () => { root = { folderToken: 'other-root' }; }, reply: value => operations.reply(value, context) };
+  const context = { channel: 'wechat', channelId: 'bound-account', signal: new AbortController().signal, isCurrent: operations.capture(() => true), messageKey: 'wechat:bound-account:message-1' };
+  return { requests, service, confirm: (input, extra) => operations.confirm({ ...context, input, ...extra }), changeRoot: () => { root = { folderToken: 'other-root' }; }, reply: (value, input) => operations.reply(value, { ...context, input }) };
 }
 
 test('日报查询沿用既有列表接口，并仅返回当前工作台指定日期的结果', async t => {
@@ -85,4 +85,86 @@ test('定时设置合并现有计划，绑定变化后拒绝后续操作', async
   assert.equal(await reply('普通问答'), undefined);
   assert.equal(await reply('{"action":"read_daily"}'), undefined);
   assert.match(workbenchActionPrompt('2026-12-13'), /set_topic_daily/);
+});
+
+test('追踪列表合并公司资料与计划，并区分候选项和已追踪公司', async t => {
+  const { reply } = await fixture(t, ({ url }) => {
+    if (url === '/api/industry/library') return { companies: [{ name: '甲公司', url: 'https://a.feishu.cn/docx/test' }] };
+    if (url === '/api/topics') return { items: [{ topic: { question: '芯片动态' }, schedule: { enabled: true, time: '09:00' } }] };
+    if (url.includes('schedule')) return { enabled: url.endsWith('daily'), time: '07:30', research };
+  });
+  const list = await reply(action('list_tracking', { kind: 'company' }));
+  assert.match(list, /甲公司.*docx/);
+  assert.match(list, /后摩智能.*日报 07:30/);
+  assert.match(await reply(action('list_tracking', { kind: 'topic' })), /芯片动态.*09:00/);
+});
+
+test('友商分析和资料导入使用真实业务格式，仅接受原文中的资料来源', async t => {
+  const { reply, requests, confirm } = await fixture(t, () => ({ id: topicId, direction: '测试', status: 'queued' }));
+  const companies = ['后摩智能', '光羽芯辰'];
+  assert.match(await reply(action('start_analysis', { companies })), /排队中/);
+  assert.equal(requests[0].url, '/api/analysis/tasks');
+  assert.ok(requests[0].body.dimensions.length);
+  assert.match(await reply(action('start_analysis', { companies: ['甲','甲'] })), /没能确认/);
+  const source = 'https://example.org/video.mp4';
+  const material = action('import_material', { source, sourceType: 'url' });
+  assert.match(await reply(material, '帮我导入'), /请在本条消息/);
+  assert.match(await reply(material, '导入 ' + source), /排队中/);
+  assert.equal(requests[1].url, '/api/internal-materials');
+  const local = '/Users/test/record.mp3';
+  const ask = await reply(action('import_material', { sourceType: 'local', source: local }), '导入 ' + local);
+  assert.equal(requests.length, 2);
+  assert.match(await confirm(ask.match(/确认 \d{6}/)[0]), /排队中/);
+  assert.equal(requests[2].body.source, local);
+});
+
+test('删除专题必须由原聊天发回一次性确认，模型、其他频道和重复消息均无效', async t => {
+  const { requests, reply, confirm } = await fixture(t, ({ url, method }) => {
+    if (url === '/api/topics') return { items: [{ topic: { question: '芯片动态', topicId } }] };
+    if (method === 'GET') return { scope: new URL(url, 'http://localhost').searchParams.get('scope'), confirmation: 'a'.repeat(64), totalCount: 1, dailyCount: 3 };
+    return { status: 'deleted' };
+  });
+  const preview = await reply(action('delete_document', { kind: 'topic', name: '芯片动态' }));
+  assert.match(preview, /日报 3 份/);
+  const proof = preview.match(/确认 \d{6}/)[0];
+  assert.match(await reply(action('confirm', { proof })), /没能确认/);
+  assert.match(await confirm(proof, { channel: 'feishu' }), /无效/);
+  assert.equal(requests.length, 2);
+  assert.match(await confirm(proof), /已删除/);
+  assert.match(await confirm(proof), /无效/);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].url, '/api/topics/' + topicId);
+  assert.equal(requests[2].method, 'DELETE');
+  assert.equal(requests[2].body.confirmation, 'a'.repeat(64));
+});
+
+test('公司删除预览不修改计划，换目录后拒绝确认', async t => {
+  const { requests, reply, confirm, changeRoot } = await fixture(t, ({ url }) => url === '/api/industry/library'
+    ? { companies: [{ name: '公司A', url: 'https://a.feishu.cn/docx/test' }] }
+    : { scope: new URL(url, 'http://localhost').searchParams.get('scope'), confirmation: 'a'.repeat(64), documents: [{}] });
+  const preview = await reply(action('delete_document', { kind: 'company', name: '公司A' }));
+  assert.match(preview, /保留公司日报/);
+  changeRoot();
+  assert.match(await confirm(preview.match(/确认 \d{6}/)[0]), /无效/);
+  assert.ok(requests.every(r => r.method === 'GET'));
+});
+
+test('查询任务和重试均隔离其他目录', async t => {
+  const { service, reply, requests } = await fixture(t, () => null);
+  const task = { id: topicId, direction: '其他目录', feishuRoot: { folderToken: 'other' }, feishuApp: service.binding.applicationSnapshot() };
+  service.store.list = () => [task, { ...task, direction: '本目录', feishuRoot: service.feishuSettings() }];
+  service.store.get = () => task;
+  const list = await reply(action('list_tasks', {}));
+  assert.match(list, /本目录/);
+  assert.doesNotMatch(list, /其他目录/);
+  assert.match(await reply(action('manage_task', { id: topicId, mode: 'research' })), /找不到/);
+  assert.equal(requests.length, 0);
+});
+
+test('仅停更一家公司的日报时不关闭整份计划，也不改动其余配置', async t => {
+  const { requests, reply } = await fixture(t, ({ method, body }) => method === 'GET'
+    ? { enabled: true, time: '08:00', research: { ...research, companies: ['甲', '乙'] } } : body);
+  assert.match(await reply(action('set_company_schedule', { kind: 'daily', enabled: false, companies: ['甲'] })), /保留公司：乙/);
+  assert.equal(requests[1].method, 'PUT');
+  assert.deepEqual(requests[1].body.research, { ...research, companies: ['乙'] });
 });

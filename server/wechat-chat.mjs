@@ -6,7 +6,7 @@ const prompt = `你是 DSH 工作台的微信私聊助手。使用用户的语�
 
 export function askWeChatAgent(host, text, { history, signal, date }) {
   return runPrivateAgentTurn(host, text, { channel: 'wechat', title: '微信私聊',
-    prompt: date ? `${prompt}\n${workbenchActionPrompt(date)}` : prompt, history, signal });
+    prompt: date ? `你是 DSH 工作台的微信私聊助手。不要编造结果。\n${workbenchActionPrompt(date)}` : prompt, history, signal });
 }
 
 function inboundText(message) {

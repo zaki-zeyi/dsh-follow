@@ -1,3 +1,4 @@
+import { businessTools, createBusinessActions } from './im-business.mjs';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { agentDeliverySchema } from './agent-delivery.mjs';
@@ -5,6 +6,7 @@ import { documentScope } from './document-deletion-state.mjs';
 import { industryInputSchema, preferences } from './industry.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from './industry-defaults.mjs';
 import { topicInput, topicScope } from './topics.mjs';
+import { topicScheduleInput } from './topic-schedules.mjs';
 import { ServiceError } from './service-error.mjs';
 
 const wrongScope = '工作台或聊天绑定已变化，请重新发送这条指令。';
@@ -18,6 +20,7 @@ const reportLabels = { daily: '公司日报', weekly: '公司周报', topic_dail
 const statusLabels = { queued: '排队中', running: '进行中', ready: '已完成', failed: '失败', interrupted: '已中断', cancelled: '已取消' };
 
 const operations = {
+  ...Object.fromEntries(Object.entries(businessTools).map(([op, tool]) => [op, tool.schema])),
   list_reports: z.object({ kind: reportKinds.default('all'), date: z.iso.date().optional() }).strict(),
   start_company_research: industry.required({ companies: true }),
   start_topic_tracking: topicInput.omit({ prompt: true, topicId: true }).partial({ sources: true }),
@@ -25,7 +28,10 @@ const operations = {
     kind: z.enum(['daily', 'weekly']), time: clock.optional(), weekday: z.number().int().min(1).max(7).optional(),
     enabled: z.boolean().default(true),
   }).strict(),
-  set_topic_daily: z.object({ topic: title, time: clock.optional(), enabled: z.boolean().default(true) }).strict(),
+  set_topic_daily: z.object({
+    topic: title, time: clock.optional(), enabled: z.boolean().default(true),
+    range: topicScheduleInput.shape.range, sources: industry.shape.sources, requirements: industry.shape.requirements,
+  }).strict(),
 };
 const envelope = z.object({ action: z.literal('workbench'), operation: z.enum(Object.keys(operations)), args: z.unknown() }).strict();
 
@@ -35,9 +41,10 @@ export function workbenchActionPrompt(date) {
 - list_reports 查询工作台报告。args.kind 可为 all（全部报告）、daily_all（公司日报、专题日报和汇总日报）、daily（公司日报）、weekly（公司周报）、topic_daily（专题日报）、topic_total（专题总报）、digest（汇总日报）。按指定日期查询时带 args.date（北京时间 YYYY-MM-DD）。
 - start_company_research 启动公司追踪。args.companies 为明确指定的公司名数组。dimensions、sources 为可选数组，requirements 为可选文字。未指定的维度和信源沿用工作台默认选项。
 - start_topic_tracking 启动专题追踪。args.question 为调研方向，sources 和 requirements 可选。
-- set_company_schedule 设置或关闭公司日报、周报。args.kind 为 daily 或 weekly，time 为北京时间 HH:mm，weekday 为周一 1 至周日 7。companies、dimensions、sources、requirements 可选，省略则沿用原计划。关闭时设置 enabled:false。新建计划需明确公司；只改时间时沿用原计划。
-- set_topic_daily 设置或关闭专题的日报。args.topic 为用户指定的专题名，time 为北京时间 HH:mm，关闭时设置 enabled:false。保留原计划的范围和调研设置。
-查询报告不触发新任务。操作目标不清楚时先向用户确认名称。不要把账号、目录、地址或凭据放入参数。`;
+- set_company_schedule 设置或关闭公司日报、周报。args.kind 为 daily 或 weekly，time 为北京时间 HH:mm，weekday 为周一 1 至周日 7。companies、dimensions、sources、requirements 可选，省略则沿用原计划。关闭时设置 enabled:false，若只停止部分公司必须同时传 companies。新建计划需明确公司；只改时间时沿用原计划。
+- set_topic_daily 设置或关闭专题的日报。args.topic 为用户指定的专题名，time 为北京时间 HH:mm，关闭时设置 enabled:false。可选 sources 数组、requirements 文字、range={startDaysAgo:非负整数,startTime:"HH:mm",endDaysAgo:非负整数,endTime:"HH:mm"}，省略沿用原计划。
+${Object.entries(businessTools).map(([op, tool]) => `- ${op} ${tool.help}`).join('\n')}
+用户明确补充上一轮缺少的参数时合并上下文。查询报告不触发新任务。操作目标不清楚时先向用户确认名称。只填写操作声明的参数，不提供账号或凭据。`;
 }
 
 function beijingDate(value) {
@@ -153,8 +160,19 @@ export function createWorkbenchActions(service, url) {
   async function companySchedule(args, context) {
     const { kind, enabled, time, weekday, ...research } = args;
     const path = '/api/briefings/schedule';
-    if (!enabled) return scheduleReply(reportLabels[kind], await askPath(context, path + '?kind=' + kind, { method: 'DELETE' }));
+    const stop = async () => scheduleReply(reportLabels[kind], await askPath(context, path + '?kind=' + kind, { method: 'DELETE' }));
+    if (!enabled && !research.companies) return stop();
     const current = await askPath(context, path + '?kind=' + kind);
+    if (!enabled) {
+      const companies = current.research?.companies ?? [];
+      if (!current.enabled || !research.companies.every(c => companies.includes(c))) return '未找到对应的已启用公司计划，请核对公司名称。';
+      const remaining = companies.filter(c => !research.companies.includes(c));
+      if (!remaining.length) return stop();
+      const updated = await askPath(context, path, { method: 'PUT', data: {
+        kind, time: current.time, weekday: current.weekday, enabled: true, research: { ...current.research, companies: remaining },
+      } });
+      return scheduleReply(reportLabels[kind], updated) + '保留公司：' + remaining.join('、');
+    }
     const config = { ...current.research, ...research };
     if (!config.companies?.length) return '请告诉我公司日报或周报需要追踪哪些公司。';
     const plan = await askPath(context, path, {
@@ -183,12 +201,26 @@ export function createWorkbenchActions(service, url) {
       requirements: selected.topic.requirements ?? '',
     };
     const plan = await askPath(context, path, {
-      method: 'PUT', data: { time: args.time ?? current.time, enabled: true, lookbackDays: current.lookbackDays, range: current.range, research },
+      method: 'PUT', data: { time: args.time ?? current.time, enabled: true, lookbackDays: current.lookbackDays, range: args.range ?? current.range,
+        research: { ...research, sources: args.sources ?? research.sources, requirements: args.requirements ?? research.requirements } },
     });
     return scheduleReply(name, plan);
   }
 
+  const business = createBusinessActions({ service, askPath, scope, taskReply, documentLink, statusLabels });
+  function contextFor({ signal, isCurrent, channel, channelId, input }) {
+    return { signal, channel, channelId, input, assertCurrent() {
+      if (signal.aborted || !isCurrent()) throw new ServiceError(409, wrongScope);
+    } };
+  }
+
   return {
+    async confirm(options) {
+      try { return await business.confirm(contextFor(options)); }
+      catch (error) {
+        return error instanceof ServiceError && error.status < 500 ? error.message : '操作结果尚未确认，请在工作台核对。';
+      }
+    },
     capture(isCurrent) {
       const app = service.binding.applicationSnapshot?.();
       const root = service.feishuSettings(app);
@@ -203,7 +235,8 @@ export function createWorkbenchActions(service, url) {
           && documentScope(root.folderToken ? currentRoot : {}, currentApp) === accountAndFolder;
       };
     },
-    async reply(output, { isCurrent, signal, messageKey }) {
+    async reply(output, options) {
+      const { messageKey } = options;
       if (typeof output !== 'string' || !output.trimStart().startsWith('{')) return undefined;
       let raw;
       try { raw = JSON.parse(output); }
@@ -213,14 +246,17 @@ export function createWorkbenchActions(service, url) {
       if (!parsed.success || !messageKey) return invalidAction;
       const { operation } = parsed.data;
       const input = operations[operation].safeParse(parsed.data.args);
-      if (!input.success) return invalidAction;
-      const context = { signal, assertCurrent() {
-        if (signal.aborted || !isCurrent()) throw new ServiceError(409, wrongScope);
-      } };
+      if (!input.success) {
+        if (operation === 'start_analysis') return '没能确认友商分析参数，请提供至少两家不同公司的名称和需要对比的维度。';
+        if (operation === 'import_material') return '请提供资料网址或工作台本机文件的完整路径。';
+        return invalidAction;
+      }
+      const context = contextFor(options);
       const args = input.data;
       const key = createHash('sha256').update(messageKey).digest('hex');
       try {
         context.assertCurrent();
+        if (Object.hasOwn(businessTools, operation)) return await business.run(operation, args, context, key);
         switch (operation) {
           case 'list_reports': return await reports(args, context);
           case 'set_company_schedule': return await companySchedule(args, context);
@@ -237,9 +273,9 @@ export function createWorkbenchActions(service, url) {
         }
       } catch (error) {
         if (error instanceof ServiceError && error.status < 500) return error.message;
-        return operation.startsWith('start_') || operation.startsWith('set_')
+        return !operation.startsWith('list_') && !operation.startsWith('get_')
           ? '未能确认操作结果，请先在工作台核对任务或计划状态。'
-          : '暂时无法查询工作台报告，请稍后重试。';
+          : '暂时无法查询工作台数据，请稍后重试。';
       }
     },
   };

@@ -123,14 +123,20 @@ export class FeishuPrivateReports {
     if (!current() || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId) return;
     const now = this.now(), input = privateText(event, app, now);
     if (!input || !this.claim(key, now)) return;
-    // Every admitted message goes through DSH. A model decision never grants
+    // Workbench confirmations bypass the model. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
     let decision, actionReply;
     const signal = this.stop.signal;
     try {
-      const output = await this.askAgent(input, beijingDate(now), { signal, app, root, isCurrent: current, workbench: Boolean(this.workbench) });
-      if (current()) actionReply = await this.workbench?.reply(output, { signal, isCurrent: actionCurrent, messageKey: 'feishu:' + key });
-      decision = actionReply === undefined ? agentDecision(output) : { action: 'reply', text: actionReply };
+      const context = { signal, isCurrent: actionCurrent, input, channel: 'feishu',
+        channelId: JSON.stringify(appFields.map(field => app[field])), messageKey: 'feishu:' + key };
+      actionReply = await this.workbench?.confirm?.(context);
+      if (actionReply === undefined && current()) {
+        const output = await this.askAgent(input, beijingDate(now), { signal, app, root, isCurrent: current, workbench: Boolean(this.workbench) });
+        if (current()) actionReply = await this.workbench?.reply(output, context);
+        if (actionReply === undefined) decision = agentDecision(output);
+      }
+      if (actionReply !== undefined) decision = { action: 'reply', text: actionReply };
     }
     catch { /* Never send or log the model's raw errors. */ }
     const replyCurrent = actionReply === undefined ? current : actionCurrent;

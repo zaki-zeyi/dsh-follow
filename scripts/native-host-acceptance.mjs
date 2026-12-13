@@ -109,7 +109,11 @@ const wxResearch = { user: '在工作台启动后摩智能的技术路线调研�
 const feishuReportQuery = '查一下本机验收已发布的公司日报';
 const feishuScheduleQuery = '给后摩智能设置每天九点二十五的公司日报验收计划';
 const reportQueryOutput = JSON.stringify({ action: 'workbench', operation: 'list_reports', args: { kind: 'daily' } });
+const trackingQuery = '我正在追踪哪些公司验收';
+const taskQuery = { user: '刚才的调研进度验收', assistant: /已完成/ };
 const actionCases = new Map([
+  [trackingQuery, JSON.stringify({ action: 'workbench', operation: 'list_tracking', args: { kind: 'company' } })],
+  [taskQuery.user, JSON.stringify({ action: 'workbench', operation: 'list_tasks', args: {} })],
   [wxReportQuery.user, reportQueryOutput],
   [feishuReportQuery, reportQueryOutput],
   [wxResearch.user, JSON.stringify({ action: 'workbench', operation: 'start_company_research',
@@ -249,7 +253,8 @@ const model = createServer(async (req, res) => {
   if (wechatTurn) wechatInputs.push(body);
   const workbenchAction = actionCases.get(nativeText(lastUserMessage ?? {}));
   if (workbenchAction) {
-    assert.match(JSON.stringify(body.system), /list_reports/);
+    for (const op of ['list_reports', 'list_tracking', 'delete_document', 'start_analysis', 'import_material', 'list_tasks'])
+      assert.ok(JSON.stringify(body.system).includes(op));
     assert.ok(!body.tools?.length);
   }
   const answer = workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
@@ -445,6 +450,13 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
       if (current.status === 'failed') throw new Error(current.error);
       return current.status === 'ready';
     });
+    // A completed research task sends a separate notification before the follow-up.
+    await until(() => sends().length > expectedSends.length);
+    const notification = sends()[expectedSends.length];
+    assert.match(notification.text, /^后摩智能\nhttps:\/\/example\.feishu\.cn\/docx\//);
+    expectedSends.push({ generation: 2, route: expectedSends.at(-1).route, text: notification.text });
+    assert.deepEqual(sends(), expectedSends);
+    assert.ok((await sendPhone(taskQuery, 2)).includes(id));
     console.log('PASS: WeChat started a real workbench research task and received its task ID');
   }
   const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
@@ -585,6 +597,8 @@ async function verifyStandardHost(launchURL, status, headers) {
       const schedule = await (await fetch(status.url + '/api/briefings/schedule?kind=daily')).json();
       assert.equal(schedule.time, '09:25');
       assert.ok(schedule.enabled);
+      unlinkSync(privateReply);
+      assert.match(await sendPrivate(trackingQuery, 'workbench_tracking'), /后摩智能.*日报 09:25/);
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
     }
     for (const input of privateInputs) {
