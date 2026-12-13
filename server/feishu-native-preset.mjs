@@ -133,6 +133,15 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
     || agent.session.header.agentPreset === FEISHU_NATIVE_PRESET_ID
     || presets.composedPreset(agent.ctx) === FEISHU_NATIVE_PRESET_ID;
 
+  function discardUnverified(agent, marks) {
+    // DSH can return inputs to the inbox after assembly fails. A recovered
+    // Feishu input has no live verification mark and must not block a new turn.
+    // Leave native RPC inputs (and all admitted history) to the host.
+    for (const input of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
+      if (!marks.has(input.id) && bridgeText(input) !== undefined) agent.inbox.remove(input.id);
+    }
+  }
+
   function install(agent) {
     if (states.has(agent)) return;
     const scope = agent.ctx;
@@ -141,12 +150,12 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
     const state = { emptyTools, marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
     scope.systemPrompt.suppressRuntimeContext();
-    // Core DSH deliberately marks the current directory as required and can
-    // re-inject it from an assembly waterfall. Replace the registered source
-    // in this exact scope with an optional empty one, so suppression handles
-    // both that injection and 0.3's late refresh. Timeline state is likewise
-    // tool-only context when the optional Timeline host plugin is installed.
-    for (const name of ['working-directory:current', 'timeline:state', 'timeline:maintenance']) {
+    // These providers describe tools this session cannot use. Some are marked
+    // required even in a tool-free preset (notably the optional DSH Feishu CLI).
+    // Shadow the registrations per agent: DSH can restore required providers
+    // during both the assembly waterfall and the last refresh before admission.
+    for (const name of ['working-directory:current', 'tool-exec-host:current', 'feishu:cli',
+      'timeline:state', 'timeline:maintenance']) {
       scope.systemPrompt.context({ name, order: 0, text: '', interpolate: false });
     }
     scope.systemPrompt.section({ name: FEISHU_NATIVE_PRESET_ID, order: 0, complete: true, interpolate: false,
@@ -236,7 +245,9 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
       install(agent);
       await assertRevision();
       assertComposition(agent, agent.id);
-      if (!states.get(agent)?.emptyTools() || !hasCleanHistory(agent.session)) throw new Error(denial);
+      const state = states.get(agent);
+      if (!state?.emptyTools() || !hasCleanHistory(agent.session)) throw new Error(denial);
+      if (canChat(agent.id) === true) discardUnverified(agent, state.marks);
     }, { prepend: true });
     unregister = await presets.register({ id: FEISHU_NATIVE_PRESET_ID, name: '飞书会话（仅文本）', plugins: [] });
     const lease = await presets.acquireScope(FEISHU_NATIVE_PRESET_ID);
@@ -260,10 +271,17 @@ export async function registerFeishuNativePreset(ctx, { canChat, feishuPrompt } 
       const text = bridgeText(input);
       if (text === undefined || typeof isCurrent !== 'function' || isCurrent() !== true
         || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || state.marks.has(input.id)) throw new Error(denial);
+      discardUnverified(agent, state.marks);
       const { id } = input;
       const mark = { text, isCurrent, date };
       state.marks.set(id, mark);
-      return () => { if (state.marks.get(id) === mark) state.marks.delete(id); };
+      return () => {
+        if (state.marks.get(id) !== mark) return;
+        state.marks.delete(id);
+        // Remove only this bridge input if it timed out or was restored to
+        // the inbox before admission. A completed input is no longer queued.
+        agent.inbox.remove(id);
+      };
     },
     async dispose() {
       enabled = false; // Per-Agent safety gates remain until those Agents retire.

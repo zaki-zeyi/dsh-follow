@@ -18,6 +18,15 @@ const packageIndex = process.argv.indexOf('--package-root');
 const packageRoot = packageIndex < 0 ? root : resolve(process.argv[packageIndex + 1]);
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name ?? '');
 const installDirectory = process.argv.includes('--install-directory');
+const extraContext = process.argv.includes('--feishu-extra-context');
+const workspaceBefore = process.argv.includes('--feishu-workspace-before');
+// The original before mode is for releases that predate the shared session.
+// With the new fixture, before means the shared session exists but cannot run.
+const contextBefore = extraContext && workspaceBefore;
+const legacyWorkspaceBefore = workspaceBefore && !extraContext;
+const workspaceBrowser = extraContext || workspaceBefore || process.argv.includes('--feishu-workspace-browser');
+const privateChat = workspaceBrowser || process.argv.includes('--feishu-private-agent');
+if (contextBefore && packageIndex < 0) throw new Error('Pass --package-root with the released baseline when capturing the required-context error');
 const cli = process.env.DSH_CLI_PATH ?? (process.platform === 'win32' ? resolve(process.env.APPDATA, 'npm/node_modules/@deepseek-ai/dsh/lib/bin.js') : null);
 const hostCommand = cli ? process.execPath : process.env.DSH_COMMAND ?? 'dsh';
 const hostArgs = cli ? ['--expose-internals', cli] : [];
@@ -51,9 +60,32 @@ if (installDirectory) {
 let retryAttempts = 0;
 let modelCalls = 0, browser, page, followUpObserved = false, parallelGate=null,releaseParallel;const parallelSeen=new Set();
 const fakeLark = resolve(dir, 'fake-lark.cjs');
-const workspaceBefore = process.argv.includes('--feishu-workspace-before');
-const workspaceBrowser = workspaceBefore || process.argv.includes('--feishu-workspace-browser');
-const privateChat = workspaceBrowser || process.argv.includes('--feishu-private-agent');
+// These sources are not shadowed in v0.13.110. Simulate the Host's tool-only
+// context using synthetic text, without enabling any real account or tool plugin.
+const requiredContextSources = [
+  { name: 'feishu:cli', text: 'SYNTHETIC_PRIVATE_FEISHU_CLI_CONTEXT' },
+  { name: 'tool-exec-host:current', text: 'SYNTHETIC_PRIVATE_TOOL_HOST_CONTEXT' },
+];
+const requiredContextPlugin = resolve(dir, 'required-context-fixture.mjs');
+const requiredContextReady = resolve(dir, 'required-context-ready');
+const reportContextSeen = new Set();
+function assertNoSyntheticContext(input) {
+  const serialized = JSON.stringify(input);
+  for (const { name, text } of requiredContextSources) {
+    assert.ok(!serialized.includes(text), `private model request included the ${name} fixture marker`);
+  }
+}
+if (extraContext) {
+  writeFileSync(requiredContextPlugin, `import { writeFileSync } from 'node:fs';
+export const inject = ['systemPrompt'];
+export function apply(ctx) {
+  for (const source of ${JSON.stringify(requiredContextSources)}) {
+    ctx.systemPrompt.context({ ...source, order: 0, required: true, interpolate: false });
+  }
+  ctx.effect(() => { writeFileSync(${JSON.stringify(requiredContextReady)}, 'ready'); });
+}
+`);
+}
 const privateEvent = resolve(dir, 'fake-private-event.json'), privateReply = resolve(dir, 'fake-private-reply.txt');
 const privateApp = { mode: 'custom', appId: 'cli_nativePrivate', profile: 'fixture-private', ownerOpenId: 'ou_nativefixture' };
 const privateQuestion = '能帮我列一个读书会讨论提纲吗？';
@@ -137,6 +169,11 @@ const model = createServer(async (req, res) => {
     if (submit) {
       const command = JSON.parse(submit[1]), configPath = JSON.parse(submit[2]);
       const { requestId } = JSON.parse(readFileSync(configPath, 'utf8'));
+      if (extraContext) {
+        for (const { name, text: marker } of requiredContextSources) {
+          if (text.includes(marker)) reportContextSeen.add(name);
+        }
+      }
       const retryProbe = prompt.includes('PLATFORM_RETRY_ACCEPTANCE');
       if (retryProbe) retryAttempts++;
       if (retryProbe && retryAttempts === 1) {
@@ -163,7 +200,7 @@ const model = createServer(async (req, res) => {
   const privateAnswerText = [[privateQuestion, privateAnswer], [privateFollowup, privateFollowupAnswer],
     [desktopQuestion, desktopAnswer], [crossQuestion, crossAnswer]].find(([question]) => lastUser.includes(question))?.[1];
   if (privateAnswerText) privateInputs.push(body);
-  const answer = privateAnswerText ? (workspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
+  const answer = privateAnswerText ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
     : '报告已按要求交付，等待用户后续要求。';
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
@@ -178,7 +215,8 @@ const model = createServer(async (req, res) => {
 }); await new Promise(r => model.listen(0, '127.0.0.1', r));
 const probe = createServer(); await new Promise(r => probe.listen(0, '127.0.0.1', r)); const port = probe.address().port; await new Promise(r => probe.close(r));
 writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
-  { insert: [{ id: 'schedule', name: '@deepseek-ai/dsh-schedule' }] },
+  { insert: [{ id: 'schedule', name: '@deepseek-ai/dsh-schedule' },
+    ...(extraContext ? [{ id: 'required-context-fixture', name: requiredContextPlugin }] : [])] },
   { id: 'dsh-industry-research', config: { dataDir: resolve(dir, 'workbench') } },
   { id: 'agent-preset-registry', config: { default: 'cordis' } },
   ...(privateChat ? [{ id: 'working-directory', config: { defaultDirectory: resolve(dir, privateCwdFixture) } }] : []),
@@ -186,7 +224,11 @@ writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
   { id: 'llm-deepseek-account', disabled: true },
   { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_NATIVE_ACCEPTANCE_KEY' } },
 ]));
-const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], { env: { ...process.env, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], {
+  ...(extraContext ? { cwd: dir } : {}),
+  env: { ...process.env, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
 let log = ''; child.stdout.on('data', x => { log = (log + x).slice(-12000); }); child.stderr.on('data', x => { log = (log + x).slice(-12000); });
 const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
@@ -194,6 +236,7 @@ try {
   const launchURL = await until(() => dshLaunchUrl(log));
   const headers = { cookie: await dshBrowserCookie(launchURL) };
   const status = await until(async () => { try { const s = await (await fetch(`${hostURL}/industry-research/status`, { headers })).json(); if (s.state === 'error') throw new Error(s.message); return s.state === 'ready' && s; } catch (e) { if (e.message.includes('fetch failed') || e instanceof SyntaxError) return; throw e; } });
+  if (extraContext) assert.ok(await until(() => existsSync(requiredContextReady), 10_000).catch(() => false), 'required-context fixture plugin did not start');
   const config = await (await fetch(`${status.url}/api/config`)).json();
   assert.equal(config.nativeSessionAvailable, true);
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
@@ -209,19 +252,30 @@ try {
       const db = new Store(resolve(dir, 'workbench/research.sqlite'));
       try { return db.setting('feishu-native-session')?.id; } finally { db.close(); }
     };
-    assert.equal(await sendPrivate(privateQuestion, 'first'), privateAnswer);
-    const id = privateSession();
-    unlinkSync(privateReply);
-    assert.equal(await sendPrivate(privateFollowup, 'second'), privateFollowupAnswer);
-    assert.equal(privateInputs.length, 2);
-    if (!workspaceBefore) {
-      assert.match(id, /^session-feishu-/);
-      assert.equal(privateSession(), id);
-      const followupHistory = JSON.stringify(privateInputs[1].messages);
-      for (const expected of [privateQuestion, privateAnswer, privateFollowup]) assert.ok(followupHistory.includes(expected));
+    if (contextBefore) {
+      // The Feishu dispatcher deliberately redacts raw host errors from replies.
+      assert.equal(await sendPrivate(privateQuestion, 'first'),
+        '暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。');
+      assert.equal(modelCalls, 0);
+    } else {
+      assert.equal(await sendPrivate(privateQuestion, 'first'), privateAnswer);
     }
+    const id = privateSession();
+    if (!extraContext) {
+      unlinkSync(privateReply);
+      assert.equal(await sendPrivate(privateFollowup, 'second'), privateFollowupAnswer);
+      assert.equal(privateInputs.length, 2);
+      if (!legacyWorkspaceBefore) {
+        assert.equal(privateSession(), id);
+        const followupHistory = JSON.stringify(privateInputs[1].messages);
+        for (const expected of [privateQuestion, privateAnswer, privateFollowup]) assert.ok(followupHistory.includes(expected));
+      }
+    }
+    if (!legacyWorkspaceBefore) assert.match(id, /^session-feishu-/);
+    const desktopRequestIndex = extraContext ? 1 : 2;
+    const previousPrivateAnswer = extraContext ? privateAnswer : privateFollowupAnswer;
     const current = await (await fetch(`${status.url}/api/config`)).json();
-    assert.deepEqual(current.nativeWorkspace.sessionIds, workspaceBefore ? [] : [id]);
+    assert.deepEqual(current.nativeWorkspace.sessionIds, legacyWorkspaceBefore ? [] : [id]);
     if (workspaceBrowser) {
       const evidence = resolve(process.env.FEISHU_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts'));
       mkdirSync(evidence, { recursive: true });
@@ -236,36 +290,57 @@ try {
       const row = page.locator(`[data-row-key="workspace:${current.nativeWorkspace.id}"]`);
       await row.getByText(current.nativeWorkspace.title, { exact: true }).waitFor({ timeout: 25000 });
       const entry = page.getByText('飞书会话', { exact: true });
-      if (workspaceBefore) assert.equal(await entry.count(), 0);
+      if (legacyWorkspaceBefore) assert.equal(await entry.count(), 0);
       else await entry.waitFor();
-      await page.screenshot({ animations: 'disabled', path: resolve(evidence, workspaceBefore ? 'feishu-workspace-before.png' : 'feishu-workspace-after.png') });
-      if (!workspaceBefore) {
+      const screenshot = name => page.screenshot({ animations: 'disabled', path: resolve(evidence, name) });
+      if (!extraContext) await screenshot(legacyWorkspaceBefore ? 'feishu-workspace-before.png' : 'feishu-workspace-after.png');
+      if (!legacyWorkspaceBefore) {
         await entry.click();
-        await page.getByText(privateFollowupAnswer, { exact: true }).waitFor();
+        if (!contextBefore) await page.getByText(previousPrivateAnswer, { exact: true }).waitFor();
         const composer = page.locator('[contenteditable="true"]').last();
         await composer.fill(desktopQuestion);
         await composer.press('Enter');
+      }
+      if (contextBefore) {
+        const error = 'Unexpected required runtime context in Feishu chat session.';
+        await page.getByText(desktopQuestion, { exact: true }).waitFor();
+        await page.getByText(error, { exact: false }).nth(1).waitFor();
+        assert.equal(modelCalls, 0, 'the baseline rejects both turns before any model request');
+        await screenshot('feishu-extra-context-before.png');
+        console.log(`PASS: published baseline reproduced the real DSH error: ${error}`);
+      } else if (!legacyWorkspaceBefore) {
         await page.getByText(desktopAnswer, { exact: true }).waitFor();
-        assert.equal(readFileSync(privateReply, 'utf8'), privateFollowupAnswer, 'desktop response is not an unsolicited Feishu message');
+        assert.equal(readFileSync(privateReply, 'utf8'), previousPrivateAnswer, 'desktop response is not an unsolicited Feishu message');
+        assert.equal(privateInputs.length, desktopRequestIndex + 1);
+        const effectivePrompt = input => JSON.stringify(input.messages?.findLast(item => item.role === 'system')?.content ?? input.system);
+        assert.match(effectivePrompt(privateInputs[desktopRequestIndex]), /当前输入来自 DSH 工作台/);
+        if (extraContext) {
+          assert.match(effectivePrompt(privateInputs[0]), /当前输入来自.*飞书私聊/);
+          const desktopContext = JSON.stringify(privateInputs[desktopRequestIndex].messages);
+          for (const expected of [privateQuestion, privateAnswer, desktopQuestion]) assert.ok(desktopContext.includes(expected));
+          for (const input of privateInputs) assertNoSyntheticContext(input);
+          // Capture at the same point as the baseline, before the cross-channel follow-up.
+          await screenshot('feishu-extra-context-after.png');
+        }
         unlinkSync(privateReply);
         assert.equal(await sendPrivate(crossQuestion, 'cross'), crossAnswer);
         await page.getByText(crossAnswer, { exact: true }).waitFor();
         assert.equal(privateSession(), id);
-        assert.equal(privateInputs.length, 4);
-        const crossContext = JSON.stringify(privateInputs.at(-1).messages);
+        assert.equal(privateInputs.length, desktopRequestIndex + 2);
+        const crossInput = privateInputs.at(-1);
+        const crossContext = JSON.stringify(crossInput.messages);
         for (const expected of [privateQuestion, desktopQuestion, desktopAnswer, crossQuestion]) assert.ok(crossContext.includes(expected));
-        const effectivePrompt = input => JSON.stringify(input.messages?.findLast(item => item.role === 'system')?.content ?? input.system);
-        assert.match(effectivePrompt(privateInputs[2]), /当前输入来自 DSH 工作台/);
-        assert.match(effectivePrompt(privateInputs[3]), /当前输入来自.*飞书私聊/);
-        await page.screenshot({ animations: 'disabled', path: resolve(evidence, 'feishu-workspace-conversation.png') });
+        assert.match(effectivePrompt(crossInput), /当前输入来自.*飞书私聊/);
+        if (extraContext) assertNoSyntheticContext(crossInput);
+        else await screenshot('feishu-workspace-conversation.png');
         console.log('PASS: native Feishu workspace session uses the same conversation for DSH and Feishu input');
       }
       await browser.close(); browser = page = undefined;
     }
     for (const input of privateInputs) {
       assert.ok(!input.tools?.length, 'Feishu model request must not expose any tools');
-      if (!workspaceBefore) assert.equal(input.dsh_session_log, undefined, 'shared chat must not upload raw native logs');
-      assert.match(JSON.stringify(input.system), workspaceBefore ? /飞书私聊助手/ : /飞书会话助手/);
+      if (!legacyWorkspaceBefore) assert.equal(input.dsh_session_log, undefined, 'shared chat must not upload raw native logs');
+      assert.match(JSON.stringify(input.system), legacyWorkspaceBefore ? /飞书私聊助手/ : /飞书会话助手/);
       for (const privateValue of [privateApp.ownerOpenId, privateCwdFixture, privateInstructionFixture]) {
         assert.ok(!JSON.stringify(input).includes(privateValue), `private model request included ${privateValue}`);
       }
@@ -278,6 +353,11 @@ try {
   assert.equal(task.feishuApp.appId, 'cli_nativeCustom123'); assert.match(task.feishuApp.profile, /^research-/); assert.ok(readFileSync(bindingMeta.promptPath, 'utf8').includes('--profile ' + task.feishuApp.profile)); assert.ok(!JSON.stringify(task).includes('fake-acceptance-secret'));
   assert.equal(task.nativeSession, true); assert.equal(task.terminalMode, false); assert.equal(task.report, null); assert.equal(task.draft, ''); assert.equal(task.cloudOnly, true); assert.ok(task.nativeSessionId);
   const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`, { headers })).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
+  if (extraContext) {
+    assert.deepEqual(reportContextSeen, new Set(requiredContextSources.map(({ name }) => name)),
+      'ordinary tool-enabled research must still receive both required fixture contexts');
+    if (!contextBefore) console.log('PASS: both Feishu and desktop requests omitted the synthetic private contexts; normal research still received them and published');
+  }
   const research={companies:['后摩智能'],dimensions:['技术路线'],sources:['芯东西'],requirements:''};
   const daily=await (await fetch(status.url+'/api/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...research,kind:'daily'})})).json();
   const deliveredDaily = await until(async()=>{const t=(await(await fetch(status.url+'/api/tasks/'+daily.id)).json()).task;if(t.status==='failed')throw new Error(t.error);if(t.notification?.status==='failed')throw new Error(t.notification.error);return t.status==='ready'&&t.notification?.status==='sent'&&t;});
@@ -347,5 +427,5 @@ try {
     console.log('PASS: 真实 DSH 工作台内嵌原生消息与输入框、绑定前置检查、飞书报告卡片、无本地报告/详情页、会话追问和返回首页通过');
   }
   console.log('PASS: 真实 DSH 宿主插件 → Session Controller → 本机模拟模型 → 飞书链接回执 → 原生会话绑定；未启动 TUI/PTY，未调用外部模型');
-} catch (error) { if (page) { console.error((await page.locator('body').innerText()).slice(0,2500)); mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({path:resolve(root,'artifacts/native-host-error.png')}); } console.error(log.slice(-3500).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]')); throw error; }
+} catch (error) { if (page) { console.error((await page.locator('body').innerText()).slice(0,2500)); if (!extraContext) { mkdirSync(resolve(root, 'artifacts'), { recursive: true }); await page.screenshot({path:resolve(root,'artifacts/native-host-error.png')}); } } console.error(log.slice(-3500).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]')); throw error; }
 finally { await browser?.close(); child.kill('SIGTERM'); await Promise.race([new Promise(r => child.once('exit', r)), new Promise(r => setTimeout(r, 3000))]); if (child.exitCode === null) child.kill('SIGKILL'); model.closeAllConnections(); await new Promise(r => model.close(r)); rmSync(dir, { recursive: true, force: true }); }

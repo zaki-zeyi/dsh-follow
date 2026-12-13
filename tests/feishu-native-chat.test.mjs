@@ -8,14 +8,15 @@ function fixture() {
   const session = { id: 'workspace-feishu' }, other = { id: 'another' };
   const host = { on(name, listener) { bus.on(name, listener); return () => bus.off(name, listener); } };
   const submitted = [];
-  const agent = { session, followup(input) { submitted.push(input.id); } };
+  const agent = { session, ctx: host, followup(input) { submitted.push(input.id); } };
   const signal = new AbortController();
   const input = { id: 'verified-feishu' };
   const emit = (type, data, owner = session) => bus.emit('session/event', owner, { type, data });
   const message = (turn, text, interrupted = false) => emit('assistant/message', {
     turn, interrupted, message: { content: [{ type: 'reasoning', text: 'not visible' }, { type: 'text', text }] },
   });
-  return { start: () => followFeishuTurn(host, agent, input, signal.signal), bus, signal, submitted, input, emit, other, message };
+  const claim = (turn, message = input, owner = agent) => bus.emit('agent/inbox/claimed', { agent: owner, message, turn });
+  return { start: () => followFeishuTurn(host, agent, input, signal.signal), bus, signal, submitted, input, emit, other, message, claim };
 }
 
 test('Feishu gets only the finalized answer to its own admitted input, not adjacent desktop output', async () => {
@@ -23,9 +24,9 @@ test('Feishu gets only the finalized answer to its own admitted input, not adjac
   const work = f.start();
   f.emit('turn/start', { turn: 1 }); f.emit('user/message', { id: 'desktop' });
   f.message(1, 'Desktop response'); f.emit('turn/end', { turn: 1, reason: { kind: 'completed' } });
-  f.emit('turn/start', { turn: 2 }); f.emit('user/message', f.input, f.other);
+  f.emit('turn/start', { turn: 2 }); f.claim(2, f.input, f.other); f.emit('user/message', f.input, f.other);
   f.emit('turn/end', { turn: 2, reason: { kind: 'completed' } });
-  f.emit('turn/start', { turn: 3 }); f.emit('user/message', f.input);
+  f.emit('turn/start', { turn: 3 }); f.claim(3); f.emit('user/message', f.input);
   f.message(2, 'Stale desktop answer'); f.message(3, 'Feishu answer'); f.message(3, 'Interrupted', true);
   f.emit('turn/end', { turn: 3, reason: { kind: 'completed' } });
   assert.equal(await work, 'Feishu answer');
@@ -36,11 +37,22 @@ test('Feishu gets only the finalized answer to its own admitted input, not adjac
 test('failed or aborted shared turns never deliver partial output and do not cancel another turn', async () => {
   const f = fixture();
   const work = f.start();
-  f.emit('turn/start', { turn: 1 }); f.emit('user/message', f.input); f.message(1, 'Partial');
+  f.emit('turn/start', { turn: 1 }); f.claim(1); f.emit('user/message', f.input); f.message(1, 'Partial');
   f.emit('turn/end', { turn: 1, reason: { kind: 'error' } });
   await assert.rejects(work, /did not finish/);
   const cancelled = f.start();
   f.signal.abort();
   await assert.rejects(cancelled, { name: 'AbortError' });
   assert.equal(f.bus.listenerCount('session/event'), 0);
+  assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
+});
+
+test('assembly failure settles the claimed Feishu input before transcript admission', async () => {
+  const f = fixture();
+  const work = f.start();
+  f.emit('turn/start', { turn: 1 }); f.claim(1);
+  f.emit('turn/end', { turn: 1, reason: { kind: 'error' } });
+  await assert.rejects(work, /did not finish/);
+  assert.equal(f.bus.listenerCount('session/event'), 0);
+  assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
 });

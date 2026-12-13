@@ -100,16 +100,22 @@ function validateHeader(header, id, cwd) {
 // neighboring desktop turn's response or a partial/cancelled result.
 export async function followFeishuTurn(host, agent, input, signal) {
   signal.throwIfAborted();
-  let turn, admittedTurn, answer, off, abort;
+  let turn, claimedTurn, admitted, answer, off, stopClaim, abort;
   try {
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason);
+      // A failure can end the turn before an input becomes a durable message.
+      // Claims identify that failure without treating it as admitted content.
+      stopClaim = agent.ctx.on('agent/inbox/claimed', ({ agent: owner, message, turn }) => {
+        if (owner === agent && message.id === input.id) claimedTurn = turn;
+      });
       off = host.on('session/event', (session, { type, data }) => {
         if (session !== agent.session) return;
         if (type === 'turn/start') turn = data.turn;
-        if (type === 'user/message' && data.id === input.id) admittedTurn = turn;
-        if (admittedTurn === undefined || data.turn !== admittedTurn) return;
-        if (type === 'assistant/message' && !data.interrupted) {
+        if (claimedTurn === undefined || turn !== claimedTurn) return;
+        if (type === 'user/message' && data.id === input.id) admitted = true;
+        if (data.turn !== claimedTurn) return;
+        if (type === 'assistant/message' && admitted && !data.interrupted) {
           answer = data.message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
         } else if (type === 'turn/end') {
           if (data.reason.kind === 'completed' && answer) resolve(answer);
@@ -122,6 +128,7 @@ export async function followFeishuTurn(host, agent, input, signal) {
     });
   } finally {
     off?.();
+    stopClaim?.();
     signal.removeEventListener('abort', abort);
   }
 }
