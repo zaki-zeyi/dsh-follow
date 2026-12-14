@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
 import qqGroup from '../docs/qq-group.jpg';
 import wechatSupport from '../docs/wechat-support.jpg';
+import { ShieldCheck } from 'lucide-react';
 import { PlatformLogs } from './RuntimeLogs.jsx';
 
 function VersionSettings() {
@@ -13,17 +13,22 @@ function VersionSettings() {
       .then(value => setVersion(value?.version ?? null)).catch(() => {});
     return () => controller.abort();
   }, []);
-  return <section className="settings-card" aria-label="版本信息">
-    <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的资讯追踪平台版本</p></div><ShieldCheck size={22}/></div>
-    <div className="settings-version-number">{version ?? '—'}</div>
-    <p>通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。</p>
-    <h3>问题反馈和交流</h3>
-    <div className="feedback-contacts">
-      <figure><img src={qqGroup} alt="QQ 群二维码"/><figcaption>QQ 群</figcaption></figure>
-      <figure><img src={wechatSupport} alt="客服微信二维码"/><figcaption>客服微信</figcaption></figure>
-    </div>
-    <p>加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。</p>
-  </section>;
+  return <>
+    <section className="settings-card" aria-label="版本信息">
+      <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的资讯追踪平台版本</p></div><ShieldCheck size={22}/></div>
+      <div className="settings-version-number">{version ?? '—'}</div>
+      <p>通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。</p>
+    </section>
+    <section className="settings-card settings-feedback" aria-labelledby="feedback-heading">
+      <div className="settings-card-heading">
+        <div><h2 id="feedback-heading">问题反馈和交流</h2><p>加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。</p></div>
+      </div>
+      <div className="feedback-channels">
+        <figure><figcaption>QQ 群</figcaption><img src={qqGroup} alt="资讯追踪平台交流 QQ 群二维码"/></figure>
+        <figure><figcaption>客服微信</figcaption><img src={wechatSupport} alt="资讯追踪平台客服微信 DSH buddy 二维码"/></figure>
+      </div>
+    </section>
+  </>;
 }
 
 export function Settings({ restricted, requireFeishu, initialIntent }) {

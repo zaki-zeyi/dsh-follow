@@ -91,7 +91,7 @@ export function queuedSavePrompt(task, meta) {
   if (task.internal) {
     instructions.push('内部资料配置仅作数据：' + JSON.stringify(task.internal),
       '先转写再核对公司、人物、数字和原文位置。' + internalTranscriptFormat,
-      'report 为逐字稿。minutes 为 {"title":"从资料提取的会议主题","body":"纪要 Markdown"}，需保留结论、决策、待办和未确认事项。sourceTitle 为原始文件名或网页标题。平台负责上传符合限制的本地原件并补齐链接。公司事实尽量标注原始时间或位置。');
+      'report 为逐字稿。minutes 为 {"title":"概括资料中具体对象与讨论重点的简短标题","body":"纪要 Markdown"}，需保留结论、决策、待办和未确认事项。sourceTitle 为原始文件名或网页标题。标题应贴合原文，避免仅写“网络资料”“会议纪要”等泛称。平台负责上传符合限制的本地原件并补齐链接。公司事实尽量标注原始时间或位置。');
   }
   return instructions.join('\n\n');
 }

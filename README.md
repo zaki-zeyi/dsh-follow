@@ -32,10 +32,30 @@
 
 
 
-## 最新版本 · v0.13.131
+## 最新版本 · v0.13.132
 
-- 首次使用和升级后，主题追踪页显示可关闭的引导。已有绑定、已选模型、已追踪主题和已开启的日报自动勾选。
+- 其他资料卡片按内容显示标题，匹配旧任务后可打开会议纪要、原始资料和 AI 会话，设置页可扫码反馈问题。[完整发布说明](docs/release-0.13.132.md)
+
+## 问题反馈和交流
+| QQ 群 | 客服微信 |
+| --- | --- |
+| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
+
+加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
+
+
+## 项目 PRD 链接
+
+[《全网资讯追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc)
+
+## 历史版本
+
+<details>
+<summary>查看历史版本更新</summary>
+
+- [0.13.131](docs/release-0.13.131.md) 首次使用和升级后，主题追踪页显示可关闭的引导。已有绑定、已选模型、已追踪主题和已开启的日报自动勾选。
 - 在设置的版本信息下方可查看 QQ 群和客服微信。其他资料卡片根据可用宽度显示 1–4 列。
+- [0.13.130](docs/release-0.13.130.md) 统一各页面的存储位置布局，补齐周报目录设置，按需重新绑定微信。
 
 - 各页面统一显示存储路径、修改按钮和上次同步时间，窄屏自动换行。
 
@@ -61,24 +81,7 @@
 
 - 飞书、微信私聊可查看追踪列表、启动友商分析、导入资料、查询任务与管理报告。删除前会列出影响范围并要求确认。
 
-[完整发布说明](docs/release-0.13.128.md) · [v0.13.127 发布说明](docs/release-0.13.127.md) · [v0.13.126 发布说明](docs/release-0.13.126.md) · [v0.13.125 发布说明](docs/release-0.13.125.md) · [v0.13.124 发布说明](docs/release-0.13.124.md) · [v0.13.123 发布说明](docs/release-0.13.123.md) · [v0.13.122 发布说明](docs/release-0.13.122.md) · [v0.13.121 发布说明](docs/release-0.13.121.md) · [v0.13.119 发布说明](docs/release-0.13.119.md) · [v0.13.118 发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
-
-## 问题反馈和交流
-| QQ 群 | 客服微信 |
-| --- | --- |
-| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
-
-加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
-
-
-## 项目 PRD 链接
-
-[《全网资讯追踪平台 PRD》（飞书）](https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc)
-
-## 历史版本
-
-<details>
-<summary>查看历史版本更新</summary>
+[0.13.129](docs/release-0.13.129.md) · [0.13.128](docs/release-0.13.128.md) · [v0.13.127 发布说明](docs/release-0.13.127.md) · [v0.13.126 发布说明](docs/release-0.13.126.md) · [v0.13.125 发布说明](docs/release-0.13.125.md) · [v0.13.124 发布说明](docs/release-0.13.124.md) · [v0.13.123 发布说明](docs/release-0.13.123.md) · [v0.13.122 发布说明](docs/release-0.13.122.md) · [v0.13.121 发布说明](docs/release-0.13.121.md) · [v0.13.119 发布说明](docs/release-0.13.119.md) · [v0.13.118 发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 - [0.13.119](docs/release-0.13.119.md) 恢复 GitHub Release 成功后自动验收并发布同版本 npm 包。
 - [0.13.118](docs/release-0.13.118.md) 修复 DSH 0.3 中 Codex 订阅的 Ultra 提示和子代理身份上下文导致飞书、微信无法回复的问题。
