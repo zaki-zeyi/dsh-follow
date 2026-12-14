@@ -7,12 +7,12 @@ test('已打开工作台后更换飞书账号，不用新账号继续旧操作',
   const flow = await firstRunFixture(page);
   flow.identity = { ...bound, openId:'ou_firstaccount' };
   await page.goto('/');
-  await expect(page.getByText('已绑定：测试账号', {exact:true})).toBeVisible();
+  await expect(page.getByText('已绑定飞书：测试账号', {exact:true})).toBeVisible();
   flow.identity = { ...bound, openId:'ou_secondaccount', userName:'另一个测试账号' };
   const start = page.getByRole('button', {name:'启动主题追踪', exact:true});
   const composer = page.getByRole('dialog', {name:'启动主题追踪', exact:true});
   await start.click();
-  await expect(page.getByText('已绑定：另一个测试账号', {exact:true})).toBeVisible();
+  await expect(page.getByText('已绑定飞书：另一个测试账号', {exact:true})).toBeVisible();
   await expect(page.getByText(/请重新选择操作/)).toBeVisible();
   await expect(composer).toHaveCount(0);
   await start.click();
@@ -46,7 +46,7 @@ test('二维码确认账号与最终复检账号不一致时不重放操作', as
   await page.goto('/');
   await page.getByRole('button', {name:'启动主题追踪',exact:true}).click();
   await page.getByRole('button',{name:'我已授权',exact:true}).click();
-  await expect(page.getByText('已绑定：另一个测试账号',{exact:true})).toBeVisible();
+  await expect(page.getByText('已绑定飞书：另一个测试账号',{exact:true})).toBeVisible();
   await expect(page.getByText(/请重新选择操作/)).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });

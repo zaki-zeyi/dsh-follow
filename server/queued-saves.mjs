@@ -4,7 +4,7 @@ import { analysisLibrary, parseAnalysisManifest } from './analysis.mjs';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { briefingKey } from './briefings.mjs';
 import { serializeTrash, trashTarget } from './cloud-trash.mjs';
-import { assertDocumentAvailable, documentDeletionState, documentRemoved } from './document-deletion-state.mjs';
+import { canonicalDocumentUrl, assertDocumentAvailable, documentDeletionState, documentRemoved } from './document-deletion-state.mjs';
 import { library, libraryNamespaceKey, mergeCompanyDelivery, parseLibraryManifest } from './industry.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
 import { assertTopicAvailable, topicDailyDocumentKey, topicDailyPeriod, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
@@ -600,14 +600,17 @@ export class QueuedSaves {
     }
     // A company-only run can legitimately have no verified change and no document.
     const delivery = details.url ? agentDeliverySchema.parse({ ...details, status: 'published' }) : { ...details, status: 'published' };
+    // creating persists across a lost create response and reconciliation.
+    // Reused URLs, including a daily run's existing total, have no create intent.
+    const reports = jobs.filter(job => job.creating && ['report', 'company', 'topicTotal', 'minutes'].includes(job.role) && job.result?.url)
+      .map(job => ({ title: job.title, url: job.result.url }));
+    task.newReportUrls = reports.map(report => canonicalDocumentUrl(report.url));
     // Commit publication and the cleanup intent together. Never remove a draft
     // that can still be needed to resume an unfinished delivery.
     store.transaction(() => {
       this.service.completeQueuedSave(task, delivery);
       this.scheduleDraftCleanup(task, jobs);
     });
-    const reports = jobs.filter(job => ['report', 'company', 'topicTotal', 'minutes'].includes(job.role) && job.result?.url)
-      .map(job => ({ title: job.title, url: job.result.url }));
     void this.service.notifyReportCompletion(task, reports);
   }
 

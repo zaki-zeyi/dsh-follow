@@ -52,7 +52,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     } catch (error) { next(error); } });
   }
   const empty = z.object({}).strict(), flowId = z.object({ id: z.uuid() }).strict();
-  wechatMutation('post', '/api/wechat/bind', empty, binding => binding.begin());
+  wechatMutation('post', '/api/wechat/bind', empty.extend({ rebind: z.boolean().optional() }), (binding, { rebind }) => binding.begin(rebind));
   wechatMutation('post', '/api/wechat/verify', flowId.extend({ code: z.string().regex(/^\d{4,8}$/) }), (binding, { id, code }) => binding.verify(id, code));
   wechatMutation('post', '/api/wechat/cancel', flowId, (binding, { id }) => binding.cancel(id));
   wechatMutation('delete', '/api/wechat', empty, binding => binding.unbind());

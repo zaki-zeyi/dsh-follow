@@ -1,3 +1,4 @@
+import { isNewReport } from './new-reports.mjs';
 import { createHash } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
@@ -37,8 +38,9 @@ export class WeChatNotifications {
       if (task.topic) assertTopicAvailable(this.service, task.topic, task.feishuRoot, task.feishuApp);
       return true;
     };
-    const event = [task.id, task.runs?.at(-1)?.id];
-    for (const { title, url } of docs) await this.send(task.wechatGeneration, event, title, url, checkScope);
+    for (const { title, url } of docs) {
+      if (isNewReport(task, url)) await this.send(task.wechatGeneration, 'report', title, url, checkScope);
+    }
   }
 
   async send(generation, event, title, url, guard) {

@@ -34,55 +34,11 @@ function localInput(message) {
     && Object.keys(message.source).every(key => key === 'kind' || key === 'rpcId' || key === 'clientTimeZone');
 }
 
-function hasCleanHistory(session, { basePrompt, id }) {
-  // The Agent Loop builds its request from this surface. Never let a stale
-  // or externally changed session replay a tool call, local injection or file.
-  return session.deriveMessages().every(message => {
-    if (message.role === 'user') return localInput(message) || bridgeText(message) !== undefined;
-    if (message.role === 'system') {
-      if (message.source?.kind !== 'system-prompt') return false;
-      if (message.content.length === 0) return true;
-      if (message.source.sections === undefined) {
-        // 0.2 records only the rendered text, without attribution metadata.
-        return message.content.length === 1 && message.content[0].type === 'text'
-          && message.content[0].text.startsWith(`${basePrompt}\n当前输入来自`);
-      }
-      return message.source.complete === true && message.source.sections.length === 1
-        && message.source.sections[0].name === id
-        && message.content.every(block => block.type === 'text');
-    }
-    return message.role === 'assistant' && message.source?.kind === 'model'
-      && message.content.every(block => block.type === 'text' || block.type === 'reasoning');
-  });
-}
-
-function isolateTools(tools, agent, denial, noTools) {
-  tools.guard(() => noTools);
-  tools.restrict({ allow: [] });
-  if (typeof tools.setRoot === 'function' && typeof tools.getAll === 'function') {
-    // 0.3 captures declarations through the root, including program entry
-    // points which are not expressible as individual restricted tool names.
-    tools.setRoot({
-      include: () => () => {},
-      register() { throw new Error(noTools); },
-      get: () => undefined,
-      getAll: () => [],
-    });
-    return capture => tools.getAll(agent).length === 0
-      && (capture === undefined || capture.toolStep?.declarations?.length === 0);
-  }
-  if (typeof tools.setExecutor !== 'function' || typeof tools.schemas !== 'function') throw new Error(denial);
-  tools.setExecutor({ describe: () => ({ schemas: [] }), async execute() { throw new Error(noTools); } });
-  return capture => tools.schemas(agent, capture?.toolSet).length === 0
-    && (capture === undefined || capture.toolSet?.view(agent).size === 0);
-}
-
 /** Guard fresh and resumed native Sessions before the host releases queued
  * work. The channel supplies the current binding and marks its exact input. */
 export async function registerNativeImPreset(ctx, definition, canChat) {
-  const { id: presetId, isSessionId, label, title, basePrompt, localPrompt, bridgePrompt, validContext } = definition;
-  const denial = `This ${label} session is unavailable or not safely isolated.`;
-  const noTools = `Tools are disabled for ${label} chat sessions.`;
+  const { id: presetId, isSessionId, label, title, basePrompt, localPrompt, bridgePrompt, workspacePrompt, validContext } = definition;
+  const denial = `This ${label} session is unavailable.`;
   const presets = ctx.agentPresets;
   if (typeof canChat !== 'function' || !presets?.register || !presets.acquireScope || !presets.composedPreset || !presets.presetForSession
     || !ctx.agents?.list || typeof ctx.on !== 'function') throw new Error(denial);
@@ -115,7 +71,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
   const assertBound = (agent, expected) => {
     assertComposition(agent, expected);
     const state = states.get(agent);
-    if (!state || !state.emptyTools() || state.switched || canChat(expected) !== true || !hasCleanHistory(agent.session, definition)) {
+    if (!state || state.switched || canChat(expected) !== true) {
       throw new Error(denial);
     }
     return state;
@@ -144,75 +100,55 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
   function install(agent) {
     if (states.has(agent)) return;
     const scope = agent.ctx;
-    const emptyTools = isolateTools(scope.tools, agent, denial, noTools);
     const marks = new Map();
-    const state = { emptyTools, marks, claim: undefined, switched: false };
+    const state = { marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
-    scope.systemPrompt.suppressRuntimeContext();
-    // These providers describe tools and delegation this session cannot use.
-    // Some, including the Codex subscription's Ultra guidance, are registered
-    // as required even when the selected model does not use that feature.
-    // Shadow the registrations per agent: DSH can restore required providers
-    // during both the assembly waterfall and the last refresh before admission.
-    for (const name of ['working-directory:current', 'tool-exec-host:current', 'feishu:cli',
-      'timeline:state', 'timeline:maintenance', 'subagent:identity',
-      'dsh-codex-subscription:ultra']) {
-      scope.systemPrompt.context({ name, order: 0, text: '', interpolate: false });
-    }
-    scope.systemPrompt.section({ name: presetId, order: 0, complete: true, interpolate: false,
+    const dispose = [];
+    dispose.push(scope.systemPrompt.section({ name: presetId, order: 0, interpolate: false,
       text: ({ agent: owner }) => {
         const claim = state.claim;
-        if (owner !== agent || !claim?.mark || claim.count !== 1 || claim.mark.isCurrent() !== true) return localPrompt;
-        return `${basePrompt}\n${bridgePrompt(claim.mark.context)}`;
+        const prompt = owner === agent && claim?.mark && claim.count === 1 && claim.mark.isCurrent()
+          ? `${basePrompt}\n${bridgePrompt(claim.mark.context)}` : localPrompt;
+        if (!enabled || canChat(agent.id) !== true) return '';
+        return `${prompt}\n${workspacePrompt()}`;
       },
-    });
-    scope.on('session/event', (session, event) => {
+    }));
+    dispose.push(scope.on('session/event', (session, event) => {
       if (session !== agent.session) return;
       if (event.type === 'turn/start' || event.type === 'turn/end') state.claim = undefined;
       if (event.type === 'agent-preset/selected' && event.data.agentPreset !== presetId) state.switched = true;
-    });
+    }));
     // The durable inbox clones queued values. Match the exact agent, id, source
     // shape and text before assembly, not the original JS object's identity.
-    scope.on('agent/inbox/claimed', ({ agent: owner, message, turn }) => {
+    dispose.push(scope.on('agent/inbox/claimed', ({ agent: owner, message, turn }) => {
       if (owner !== agent) return;
       const known = marks.get(message.id);
       const mark = isBridge(message, known) ? known : undefined;
       state.claim = state.claim?.turn === turn
         ? { turn, count: state.claim.count + 1 }
         : { turn, count: 1, id: message.id, mark };
-    });
-    scope.on('system-prompt/assemble', async (assembly, capture, next) => {
-      if (capture.agent === agent && (capture.toolStep !== undefined || capture.toolSet !== undefined)) {
-        if (!emptyTools(capture)) throw new Error(noTools);
-        // Suppression has already excluded optional registered contexts, which
-        // the Host also removes from waterfall output. Required providers would
-        // survive suppression (and refresh on 0.3), so refuse that composition.
-        if (assembly.contexts.length > 0) throw new Error(`Unexpected required runtime context in ${label} chat session.`);
-      }
-      return next();
-    }, { prepend: true });
-    scope.on('agent/pre-step', async ({ agent: owner, messages, turn, signal }, next) => {
+    }));
+    dispose.push(scope.on('agent/pre-step', async ({ agent: owner, messages, turn, signal }, next) => {
       if (owner !== agent) return next();
-      // No autonomous continuations, attachment expansion, mixed-channel
-      // batches or unknown senders, even when they share this workbench.
-      if (messages.length !== 1) return reject();
-      const [message] = messages;
       const claim = state.claim;
-      const mark = marks.get(message.id);
-      const isAuthorized = () => claim?.turn === turn && claim.count === 1 && claim.id === message.id
-        && (mark === undefined ? localInput(message)
-          : claim.mark === mark && marks.get(message.id) === mark && isBridge(message, mark));
-      if (!isAuthorized()) return reject();
+      const authorized = () => {
+        if (signal.aborted || !claim || state.claim !== claim || claim.turn !== turn || claim.count !== 1) return false;
+        if (claim.mark && (marks.get(claim.id) !== claim.mark || !claim.mark.isCurrent())) return false;
+        if (!messages.length) return claim.admitted;
+        const [message] = messages;
+        return messages.length === 1 && message.id === claim.id
+          && (claim.mark ? isBridge(message, claim.mark) : localInput(message));
+      };
+      if (!authorized()) return reject();
       try { await assertAgent(agent, agent.id); } catch { return reject(); }
-      // Keep downstream rejection decisions (including host archive policy),
-      // but never submit instructions or references they appended/replaced.
       const decision = await next();
-      if (decision.kind !== 'enter' || !decision.messages.some(entry => entry.id === message.id)
-        || !isAuthorized() || signal.aborted) return reject();
+      if (decision.kind !== 'enter' || !authorized()) return reject();
       try { await assertAgent(agent, agent.id); } catch { return reject(); }
-      if (!isAuthorized() || signal.aborted) return reject();
-      return { ...decision, messages: [message] };
-    }, { prepend: true });
+      if (!authorized()) return reject();
+      claim.admitted = true;
+      return decision;
+    }, { prepend: true }));
+    state.cleanup = () => { for (const off of dispose.splice(0)) off?.(); marks.clear(); };
     states.set(agent, state);
     live.add(agent);
     scope.effect(() => () => { live.delete(agent); marks.clear(); });
@@ -244,7 +180,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       const state = states.get(agent);
       if (!state) return next();
       const claim = state.claim;
-      const message = request.messages?.at(-1);
+      const message = request.messages?.find(entry => entry.id === claim?.id);
       const resolve = async (command, signal) => {
         const mark = claim?.mark;
         if (!enabled || !mark || claim.count !== 1 || state.claim !== claim || state.marks.get(claim.id) !== mark
@@ -264,10 +200,12 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       await assertRevision();
       assertComposition(agent, agent.id);
       const state = states.get(agent);
-      if (!state?.emptyTools() || !hasCleanHistory(agent.session, definition)) throw new Error(denial);
       if (canChat(agent.id) === true) discardUnverified(agent, state.marks);
     }, { prepend: true });
-    unregister = await presets.register({ id: presetId, name: `${title}（仅文本）`, plugins: [] });
+    // Keep existing session headers. Copy parsed rows, preserving DSH's platform
+    // expressions (the public YAML export serializes them as !!js).
+    const plugins = presets.definitions?.get('standard')?.config?.plugins;
+    unregister = await presets.register({ id: presetId, name: title, plugins: plugins ?? [] });
     const lease = await presets.acquireScope(presetId);
     revision = lease.key;
     await lease[Symbol.asyncDispose]();
@@ -276,6 +214,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     for (const agent of ctx.agents.list()) if (relevant(agent)) install(agent);
     enabled = true;
   } catch (error) {
+    for (const agent of live) states.get(agent)?.cleanup();
     stopStream?.();
     stopCreated?.();
     stopFallback?.();
@@ -303,9 +242,9 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       };
     },
     async dispose() {
-      enabled = false; // Per-Agent safety gates remain until those Agents retire.
+      enabled = false;
       for (const agent of live) {
-        states.get(agent)?.marks.clear();
+        states.get(agent)?.cleanup();
         agent.cancel({ kind: 'disposed' }, { keepInbox: true });
       }
       stopStream?.();

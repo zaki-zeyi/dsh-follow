@@ -102,12 +102,13 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.internalReconciliation = new InternalReconciliation(service);
     service.documentDeletions = new DocumentDeletions(service,{publicationRun});
     if (nativeSessions) {
-      imActions = createWorkbenchActions(service, `http://127.0.0.1:${server.address().port}`);
+      const workbenchUrl = `http://127.0.0.1:${server.address().port}`;
+      imActions = createWorkbenchActions(service, workbenchUrl);
       // Reconcile existing host sessions before observing events or receipts.
       await nativeSessions.reconcileWorkspace();
       if (host.agentPresets?.presetForSession && host.sessionPersistence?.stat) {
-        feishuChat = await createFeishuNativeChat(host, service);
-        wechatChat = await createWeChatNativeChat(host, service);
+        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl);
+        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl);
       }
       // Loading a saved binding starts polling immediately, so install the
       // workspace and admission guards before accepting a WeChat message.

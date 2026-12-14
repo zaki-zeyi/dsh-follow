@@ -56,7 +56,7 @@ test('QR verification activates only after a private message from the scan owner
   let ownerMessage = false;
   const api = {
     begin: async () => initial,
-    login: async ({ code }) => code === '123456' ? confirmed : { status: 'need_verifycode' },
+    login: async ({ code }) => code === '123456' ? { ...confirmed, ilink_user_name: '小明' } : { status: 'need_verifycode' },
     connect: async () => ({}),
     updates: async () => ({ get_updates_buf: 'cursor', msgs: [
       { message_type: 1, from_user_id: 'other-user', context_token: 'wrong' },
@@ -88,6 +88,13 @@ test('QR verification activates only after a private message from the scan owner
   const restarted = new WeChatBinding(path, { api });
   try {
     assert.equal(restarted.generation, binding.generation);
+    assert.equal(restarted.status().userName, '小明');
+    const { flow } = await restarted.begin(true);
+    await until(() => restarted.status().flow?.state === 'verification');
+    assert.equal(restarted.generation, binding.generation);
+    restarted.verify(flow.id, '123456');
+    await until(() => restarted.generation !== binding.generation);
+    assert.equal(restarted.canSend(binding.generation), false);
     await until(() => restarted.status().state === 'ready');
     restarted.unbind();
     assert.deepEqual(restarted.status(), { state: 'unbound' });
@@ -183,15 +190,15 @@ test('new published documents send only title and canonical link, reject rebindi
     ] } });
     await notices.send('current', 'digest:example', '汇总日报 · 2026-01-02', 'https://fixture.feishu.cn/docx/Digest');
     assert.deepEqual(sent.slice(1), [
-      '甲公司\nhttps://fixture.feishu.cn/docx/ReportA', '乙公司\nhttps://fixture.feishu.cn/docx/ReportB',
+      '乙公司\nhttps://fixture.feishu.cn/docx/ReportB',
       '汇总日报 · 2026-01-02\nhttps://fixture.feishu.cn/docx/Digest',
     ]);
     const reports = [{ title: '正式逐字稿', url: publication.url }, { title: '会议纪要', url: 'https://fixture.feishu.cn/docx/Minutes' }];
     const retry = { ...task, runs: [{ id: 'new-run' }] };
     await notices.report(retry, reports);
     await notices.report(retry, reports);
-    assert.deepEqual(sent.slice(4), [
-      '正式逐字稿\nhttps://fixture.feishu.cn/docx/ReportA', '会议纪要\nhttps://fixture.feishu.cn/docx/Minutes',
+    assert.deepEqual(sent.slice(3), [
+      '会议纪要\nhttps://fixture.feishu.cn/docx/Minutes',
     ]);
   } finally { store.close(); }
 });

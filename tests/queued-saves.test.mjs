@@ -794,6 +794,8 @@ test('首次建档回包丢失时复用唯一公司文档，同事实键的不�
     const key = libraryKey(root, app);
     const original = runtime.service.store.setting(key);
     runtime.service.store.saveSetting(key, { ...original, companies: original.companies.filter(c => c.name !== nameA) });
+    const notified = [];
+    runtime.service.wechatNotifications = { report: async (_, docs) => notified.push(...docs) };
     const a = await createTask(runtime, '初次建档');
     await until(() => [...fixture.docs.values()].some(doc => doc.title === nameA));
     const b = await createTask(runtime, '再次更新');
@@ -802,6 +804,8 @@ test('首次建档回包丢失时复用唯一公司文档，同事实键的不�
     const documents = [...fixture.docs.values()].filter(doc => doc.title === nameA);
     assert.equal(documents.length, 1);
     assert.equal(fixture.writes.filter(write => write.id === documents[0].id).length, 1);
+    assert.deepEqual(notified.map(doc => doc.url), [runtime.service.require(a.id).publication.url]);
+    assert.deepEqual(runtime.service.require(b.id).newReportUrls, []);
     assert.ok(documents[0].content.includes(firstText));
     assert.equal(runtime.service.require(a.id).publication.url, runtime.service.require(b.id).publication.url);
   } finally {

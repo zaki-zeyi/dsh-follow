@@ -1,3 +1,4 @@
+import { isNewReport } from './new-reports.mjs';
 import { basename, resolve, isAbsolute } from 'node:path';
 import { statSync } from 'node:fs';
 import { z } from 'zod';
@@ -147,6 +148,11 @@ ${uploadRule}
 }
 
 export function internalNotificationText(task) {
+  if (task.newReportUrls && (!isNewReport(task, task.publication.url) || (task.publication.minutesUrl && !isNewReport(task, task.publication.minutesUrl)))) {
+    return ['其他资料解析完成', task.internal.sourceLabel,
+      ...[['逐字稿', task.publication.url], ['会议纪要', task.publication.minutesUrl]]
+        .filter(([, url]) => url && isNewReport(task, url)).map(([title, url]) => title + '：' + url)].join('\n');
+  }
   const material = task.publication.sourceMaterialUrl || task.internal.source;
   return `其他资料解析完成\n${task.internal.sourceLabel}\n逐字稿：${task.publication.url}\n会议纪要：${task.publication.minutesUrl ?? "未生成"}\n原始资料：${material}`;
 }

@@ -10,6 +10,12 @@ import { WeChatChat } from './wechat-chat.mjs';
 const qrLifetime = 5 * 60_000;
 const string = (value, max) => typeof value === 'string' && value.length <= max ? value.trim() : '';
 
+function displayName(data) {
+  const name = string(data.ilink_user_name || data.nickname || data.userName, 64);
+  return name && !/[\p{Cc}\p{Cf}@]/u.test(name)
+    && ![data.owner, data.token, data.ilink_bot_id, data.ilink_user_id, data.bot_token].includes(name) ? name : undefined;
+}
+
 export class WeChatBinding {
   #account;
   #state = 'unbound';
@@ -26,7 +32,7 @@ export class WeChatBinding {
     try {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
-      this.#account = { id: data.id, owner: data.owner, token: data.token, base: weChatBase(data.base),
+      this.#account = { id: data.id, userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
         cursor: string(data.cursor, 65_536), context: string(data.context, 8192) };
       this.#startListener();
     } catch (error) {
@@ -41,6 +47,7 @@ export class WeChatBinding {
     if (flow?.phase === 'verification' && Date.now() >= flow.deadline) this.#endFlow(flow, 'expired');
     return {
       state: this.#state,
+      ...(this.#account ? { userName: this.#account.userName || '当前用户' } : {}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
       ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.qr ? { qr: flow.qr } : {}) } } : {}),
     };
@@ -52,9 +59,9 @@ export class WeChatBinding {
     return job;
   }
 
-  async begin() {
+  async begin(rebind = false) {
     this.status();
-    if (this.#closed || this.#state !== 'unbound') throw new ServiceError(409, '请先停用当前微信绑定');
+    if (this.#closed || (this.#state !== 'unbound' && !rebind)) throw new ServiceError(409, '请先停用当前微信绑定');
     const previous = this.#flow;
     if (previous && !['failed', 'expired'].includes(previous.phase)) {
       if (previous.phase) return this.status();
@@ -122,8 +129,10 @@ export class WeChatBinding {
         if (result.status === 'confirmed') {
           const owner = string(result.ilink_user_id, 512), token = string(result.bot_token, 8192);
           if (!owner || !token || !string(result.ilink_bot_id, 512)) throw new Error('Incomplete WeChat authorization');
-          const account = { id: randomUUID(), owner, token, base: weChatBase(result.baseurl || flow.base), cursor: '', context: '' };
+          const account = { id: randomUUID(), userName: displayName(result), owner, token, base: weChatBase(result.baseurl || flow.base), cursor: '', context: '' };
           this.#save(account);
+          this.#listener?.abort();
+          this.#lastDelivery = undefined;
           this.#account = account;
           this.#flow = undefined;
           this.#startListener();

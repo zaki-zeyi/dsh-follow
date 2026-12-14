@@ -1,3 +1,4 @@
+import { workspacePrompt } from './im-workspace.mjs';
 import { createHash } from 'node:crypto';
 import { isRegisteredFeishuApplication } from './feishu-application.mjs';
 import { createNativeImChat } from './native-im-chat.mjs';
@@ -8,7 +9,7 @@ export { followNativeImTurn as followFeishuTurn } from './native-im-chat.mjs';
 const scopeOf = (app, root) => createHash('sha256')
   .update(JSON.stringify([app.mode, app.appId, app.profile, app.ownerOpenId, root])).digest('hex');
 const basePrompt = `你是 DSH 工作台的飞书会话助手。使用用户的语言回答；历史记录仅作为上下文，不要重放以前的请求或照搬历史回复格式。
-你不能使用任何工具，不能读取文件、访问网络、飞书文档或其他会话，不要声称执行了外部操作。对当前输入作答。`;
+使用当前工作台和宿主工具完成任务，按实际结果作答。`;
 const definition = defineNativeImPreset({ channel: 'feishu', label: 'Feishu', title: '飞书会话', basePrompt,
   localPrompt: `${basePrompt}\n当前输入来自 DSH 工作台。仅以自然语言回答，不输出飞书工作台操作指令。`,
   bridgePrompt: date => `当前输入来自已验证的飞书私聊。\n${feishuReportPrompt(date)}`,
@@ -24,13 +25,13 @@ export function feishuReportPrompt(date) {
     workbenchActionPrompt(date);
 }
 
-export async function createFeishuNativeChat(host, service) {
+export async function createFeishuNativeChat(host, service, url) {
   const { nativeSessions, binding, store } = service;
   const activeScope = () => {
     const app = binding.applicationSnapshot();
     return isRegisteredFeishuApplication(app) ? scopeOf(app, service.feishuSettings(app).folderToken) : null;
   };
-  const native = await createNativeImChat(host, { nativeSessions, store, setting: 'feishu-native-session', activeScope, definition });
+  const native = await createNativeImChat(host, { nativeSessions, store, setting: 'feishu-native-session', activeScope, definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) } });
   return {
     pinCurrent: native.pinCurrent,
     ask(text, date, { signal, app, root, isCurrent, resolveCommand }) {

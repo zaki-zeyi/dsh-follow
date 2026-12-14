@@ -1,3 +1,4 @@
+import { isNewReport, newReceiptUrls } from './new-reports.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 import { topicMetadata, rememberTopic, assertTopicAvailable } from './topics.mjs';
 import {CloudWrites} from './cloud-writes.mjs';
@@ -228,6 +229,7 @@ export class ResearchService {
             if (t.industry && t.industry.companies.some(name => !delivery.companies?.some(c => c.name === name))) throw new Error('部分公司未交付，已保存完成的公司，请重试补齐');
             if (t.internal && !delivery.reportFolderToken) throw new Error('内部资料交付缺少【内部解析资料】目录');
           }
+          t.newReportUrls = newReceiptUrls(this.store, t, delivery);
           t.publication = agentPublication(delivery); t.status = 'ready'; t.stage = 'done';
           this.markReportNotificationPending(t);
           run.status = 'completed'; run.endedAt = new Date().toISOString(); this.save(t);
@@ -318,14 +320,15 @@ export class ResearchService {
     return this.require(id);
   }
   markReportNotificationPending(t) {
-    if (isStandaloneReport(t) && t.publication.status === 'published' && t.publication.url && !t.notification) {
+    if (isStandaloneReport(t) && isNewReport(t, t.publication.url) && t.publication.status === 'published' && t.publication.url && !t.notification) {
       t.notification = { status: 'pending' };
     }
   }
   async notifyReportCompletion(t, reportDocuments) {
     // Delivery is already committed. A failure to notify must not change report status.
+    if (t.newReportUrls?.length === 0) return;
     void this.wechatNotifications?.report(t, reportDocuments).catch(() => {});
-    if (hasReportNotification(t)) await this.notifications?.send(t.id).catch(() => {});
+    if (hasReportNotification(t) && isNewReport(t, t.publication.url)) await this.notifications?.send(t.id).catch(() => {});
     if (t.internal) await this.internalNotifications?.send(t.id).catch(() => {});
   }
   completeQueuedSave(t, delivery) {
@@ -430,6 +433,7 @@ export class ResearchService {
         this.event(id, 'system', `已核对原会话有效交付，完成时间未超过 ${RESEARCH_TIMEOUT_MINUTES} 分钟，恢复完成状态；未重新调研。`);
       }
       if (nativeRetryCompleted) {
+        t.newReportUrls = newReceiptUrls(this.store, t, delivery);
         t.status = 'ready'; t.stage = 'done'; t.error = null; t.publication = agentPublication(delivery);
         this.markReportNotificationPending(t);
         t.runs.push({ id: newId(), startedAt: meta.lastTurnStartedAt, endedAt: meta.lastTurnCompletedAt, sessionId: meta.sessionId, terminalId,
@@ -452,6 +456,7 @@ export class ResearchService {
     t.publication = publication; t.stage = delivery.status === 'published' ? 'done' : 'agent_delivery';
     this.save(t);
     this.event(id, 'agent-delivery', publication);
+    if (t.newReportUrls?.length === 0) return;
     void this.wechatNotifications?.report(t).catch(() => {});
   }
   agentTerminalExited(id, terminalId) {

@@ -1,3 +1,4 @@
+import { isNewReport } from './new-reports.mjs';
 import { notificationApplicationMatches, notificationFailure } from './notification-errors.mjs';
 import { notificationContext, notificationSent } from './notification-context.mjs';
 import { recordTrace } from './connection-trace.mjs';
@@ -26,7 +27,7 @@ export class BriefingNotifications {
   }
   async deliver(id, options) {
     const s=this.service,t=s.require(id);
-    if (!hasReportNotification(t) || t.status !== 'ready' || t.publication.status !== 'published' || t.notification?.status === 'sent') return t;
+    if (!isNewReport(t, t.publication?.url) || !hasReportNotification(t) || t.status !== 'ready' || t.publication.status !== 'published' || t.notification?.status === 'sent') return t;
     const standalone = isStandaloneReport(t);
     if (standalone && !t.publication.url) return t;
     assertDocumentAvailable(s,t);

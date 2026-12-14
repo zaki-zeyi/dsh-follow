@@ -44,7 +44,7 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
 
   await page.goto('/');
   const entryActions = page.getByRole('main').locator('.industry-top');
-  await expect(entryActions.getByRole('button', { name: '管理飞书绑定 · 已绑定飞书：原飞书账号，当前应用：测试行研应用' })).toContainText('已绑定：原飞书账号');
+  await expect(entryActions.getByRole('button', { name: '管理飞书绑定 · 已绑定飞书：原飞书账号，当前应用：测试行研应用' })).toContainText('已绑定飞书：原飞书账号');
   await expect(entryActions.getByRole('button', { name: '绑定飞书', exact: true })).toHaveCount(0);
   await expect(entryActions.getByRole('button', { name: '更换应用', exact: true })).toHaveCount(0);
   await expect(entryActions.getByRole('button', { name: '重新绑定', exact: true })).toHaveCount(0);
@@ -96,7 +96,7 @@ for (const changed of [false,true]) test(`取消重新绑定后可浏览工作�
   const flow = await firstRunFixture(page);
   flow.identity = {...bound, openId:'ou_unchanged'};
   await page.goto('/?view=library');
-  await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
+  await expect(page.getByText('已绑定飞书：测试账号',{exact:true})).toBeVisible();
   const query = page.getByRole('textbox',{name:'搜索',exact:true});
   await query.fill('保留查询');
   await page.getByRole('button', { name: /管理飞书绑定/ }).click();
@@ -117,10 +117,10 @@ for (const changed of [false,true]) test(`取消重新绑定后可浏览工作�
     await expect(page.getByRole('button',{name:'查看公司档案',exact:true})).toHaveCount(0);
     await expect(page.getByRole('tabpanel').locator('article')).toHaveCount(0);
     await expect(page.getByRole('searchbox',{name:'搜索公司名称'})).toHaveValue('');
-    await expect(page.getByText('已绑定：测试账号',{exact:true})).toHaveCount(0);
+    await expect(page.getByText('已绑定飞书：测试账号',{exact:true})).toHaveCount(0);
     if (changed) flow.identity = {...bound, openId:'ou_other', userName:'另一账号'};
   } finally { release.resolve(); }
-  await expect(page.getByText(`已绑定：${flow.identity.userName}`,{exact:true})).toBeVisible();
+  await expect(page.getByText(`已绑定飞书：${flow.identity.userName}`,{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
   await expect(query).toHaveValue(changed ? '' : '保留查询');
 });

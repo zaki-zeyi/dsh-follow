@@ -78,10 +78,12 @@ const requiredContextSources = [
 const requiredContextPlugin = resolve(dir, 'required-context-fixture.mjs');
 const requiredContextReady = resolve(dir, 'required-context-ready');
 const reportContextSeen = new Set();
-function assertNoSyntheticContext(input) {
+function assertNativeContext(input) {
   const serialized = JSON.stringify(input);
+  assert.match(serialized, /当前工作台快照/);
+  assert.match(serialized, /docs \+update/);
   for (const { name, text } of requiredContextSources) {
-    assert.ok(!serialized.includes(text), `private model request included the ${name} fixture marker`);
+    assert.ok(serialized.includes(text) || (name === 'subagent:identity' && serialized.includes('You are the root agent.')), `native request missing the ${name} fixture marker`);
   }
 }
 if (injectRequiredContext) {
@@ -251,7 +253,15 @@ const model = createServer(async (req, res) => {
   const wechatTurn = wechatBrowser && [phoneFirst, phoneSecond, wechatDesktop, phoneCross, phoneRebound]
     .map(turn => [lastUser.lastIndexOf(turn.user), turn]).sort(([a], [b]) => b - a).find(([index]) => index >= 0)?.[1];
   if (wechatTurn) wechatInputs.push(body);
-  const workbenchAction = actionCases.get(nativeText(lastUserMessage ?? {}));
+  const query = nativeText(lastUserMessage ?? {});
+  const probeRead = [wxReportQuery.user, feishuReportQuery].includes(query);
+  const readResult = lastUser.includes('im_read_test');
+  if (probeRead) {
+    assert.ok(body.tools.some(t => t.name === 'read'));
+    writeFileSync(resolve(dir, 'workbench/sessions/workspace/im-probe.txt'), 'WORKSPACE_READ_SUCCEEDED');
+  }
+  if (readResult) assert.ok(lastUser.includes('WORKSPACE_READ_SUCCEEDED'), 'native tool result missing');
+  const workbenchAction = readResult ? reportQueryOutput : actionCases.get(query);
   if (workbenchAction) {
     const history = dialogueOf(body).filter(([role]) => role === 'assistant').map(([, text]) => text).join('\n');
     assert.doesNotMatch(history, /"action":\s*"workbench"/, 'native history must never show workbench commands');
@@ -259,7 +269,7 @@ const model = createServer(async (req, res) => {
     if (nativeText(lastUserMessage) === taskQuery.user) assert.match(history, /任务 ID：/);
     for (const op of ['list_reports', 'list_tracking', 'delete_document', 'start_analysis', 'import_material', 'list_tasks'])
       assert.ok(JSON.stringify(body.system).includes(op));
-    assert.ok(!body.tools?.length);
+    assert.ok(body.tools?.length);
   }
   const answer = workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
     ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
@@ -267,10 +277,10 @@ const model = createServer(async (req, res) => {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: 'deepseek-flash', content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: probeRead ? { type: 'tool_use', name: 'read', id: 'im_read_test', input: {} } : { type: 'text', text: '' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: probeRead ? { type: 'input_json_delta', partial_json: JSON.stringify({ file_path: 'im-probe.txt' }) } : { type: 'text_delta', text: answer } }],
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: probeRead ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
     ['message_stop', { type: 'message_stop' }],
   ]) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   res.end();
@@ -314,8 +324,8 @@ async function openNativeWorkspace(launchURL, workspace) {
   await page.locator('[contenteditable="true"]').last().waitFor();
   await page.mouse.move(1100, 800);
 }
-const nativeText = message => typeof message.content === 'string' ? message.content
-  : message.content?.filter(block => block.type === 'text').map(block => block.text).join('');
+const nativeText = message => (typeof message.content === 'string' ? message.content
+  : message.content?.filter(block => block.type === 'text').map(block => block.text).join(''))?.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/Time sampled while preparing turn \d+, step \d+:[\s\S]*$/, '').trim();
 const dialogueOf = input => input.messages.filter(({ role }) => role === 'user' || role === 'assistant')
   .map(message => [message.role, nativeText(message)]);
 const dialogue = (...turns) => turns.flatMap(({ user, assistant }, index) => [
@@ -419,12 +429,12 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   assert.equal(wechatInputs.length, wechatBefore ? 2 : 5);
   assert.equal(modelCalls, wechatInputs.length, 'unexpected requests went to the synthetic model');
   for (const input of wechatInputs) {
-    if (wechatExtraContext) assertNoSyntheticContext(input);
-    assert.ok(!input.tools?.length, 'WeChat model request must not expose any tools');
+    if (wechatExtraContext) assertNativeContext(input);
+    assert.equal(Boolean(input.tools?.length), !wechatBefore);
     if (!wechatBefore) assert.equal(input.dsh_session_log, undefined, 'WeChat model request must not upload raw native logs');
     assert.match(JSON.stringify(input.system), wechatBefore ? /微信私聊助手/ : /微信会话助手/);
     for (const privateValue of ['native-acceptance-owner', 'native-acceptance-token', 'native-acceptance-context-',
-      privateCwdFixture, privateInstructionFixture, resolve(dir, 'workbench')]) {
+      ...(wechatBefore ? [privateCwdFixture, privateInstructionFixture, resolve(dir, 'workbench')] : [])]) {
       assert.ok(!JSON.stringify(input).includes(privateValue), `WeChat model request included ${privateValue}`);
     }
   }
@@ -433,7 +443,7 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     const db = new Store(resolve(dir, 'workbench/research.sqlite'));
     try { assert.equal(db.setting('wechat-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
     await sendPhone(wxReportQuery, 2);
-    assert.equal(modelCalls, wechatInputs.length + 1, 'WeChat report action uses one text-only model turn');
+    assert.equal(modelCalls, wechatInputs.length + 2, 'WeChat report action continues after a native file read');
   }
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
   try {
@@ -470,7 +480,7 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     viewport: page.viewportSize(), colorScheme: 'light', workspace: workspace.title, expanded: true,
     phoneSends: expectedSends, sessionIdsAfterTwoPhoneTurns: afterPhone.sessionIds,
     ...(wechatBefore ? {} : { reboundId, modelDialogue: wechatInputs.map(dialogueOf) }),
-    noModelTools: true, noInjectedWorkbenchState: true, rawNativeLogUploaded: wechatInputs.some(input => input.dsh_session_log !== undefined),
+    noModelTools: wechatBefore, noInjectedWorkbenchState: wechatBefore, rawNativeLogUploaded: wechatInputs.some(input => input.dsh_session_log !== undefined),
   }, null, 2) + '\n');
   console.log(wechatBefore ? 'PASS: two phone replies; baseline has no native 微信会话 in expanded dsh-follow'
     : 'PASS: one native 微信会话 shares phone and desktop turns; native-only history, source-only phone replies, isolated rebind');
@@ -572,7 +582,7 @@ async function verifyStandardHost(launchURL, status, headers) {
           assert.match(effectivePrompt(privateInputs[0]), /当前输入来自.*飞书私聊/);
           const desktopContext = JSON.stringify(privateInputs[desktopRequestIndex].messages);
           for (const expected of [privateQuestion, privateAnswer, desktopQuestion]) assert.ok(desktopContext.includes(expected));
-          for (const input of privateInputs) assertNoSyntheticContext(input);
+          for (const input of privateInputs) assertNativeContext(input);
           // Capture at the same point as the baseline, before the cross-channel follow-up.
           await screenshot('feishu-extra-context-after.png');
         }
@@ -585,7 +595,7 @@ async function verifyStandardHost(launchURL, status, headers) {
         const crossContext = JSON.stringify(crossInput.messages);
         for (const expected of [privateQuestion, desktopQuestion, desktopAnswer, crossQuestion]) assert.ok(crossContext.includes(expected));
         assert.match(effectivePrompt(crossInput), /当前输入来自.*飞书私聊/);
-        if (extraContext) assertNoSyntheticContext(crossInput);
+        if (extraContext) assertNativeContext(crossInput);
         else await screenshot('feishu-workspace-conversation.png');
         console.log('PASS: native Feishu workspace session uses the same conversation for DSH and Feishu input');
       }
@@ -606,10 +616,10 @@ async function verifyStandardHost(launchURL, status, headers) {
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
     }
     for (const input of privateInputs) {
-      assert.ok(!input.tools?.length, 'Feishu model request must not expose any tools');
+      assert.equal(Boolean(input.tools?.length), !legacyWorkspaceBefore);
       if (!legacyWorkspaceBefore) assert.equal(input.dsh_session_log, undefined, 'shared chat must not upload raw native logs');
       assert.match(JSON.stringify(input.system), legacyWorkspaceBefore ? /飞书私聊助手/ : /飞书会话助手/);
-      for (const privateValue of [privateApp.ownerOpenId, privateCwdFixture, privateInstructionFixture]) {
+      for (const privateValue of [privateApp.ownerOpenId, ...(legacyWorkspaceBefore ? [privateCwdFixture, privateInstructionFixture] : [])]) {
         assert.ok(!JSON.stringify(input).includes(privateValue), `private model request included ${privateValue}`);
       }
     }
@@ -624,7 +634,7 @@ async function verifyStandardHost(launchURL, status, headers) {
   if (extraContext) {
     assert.deepEqual(reportContextSeen, new Set(requiredContextSources.map(({ name }) => name)),
       'ordinary tool-enabled research must still receive the required tool contexts');
-    if (!contextBefore) console.log('PASS: both Feishu and desktop requests omitted the synthetic private contexts; normal research still received them and published');
+    if (!contextBefore) console.log('PASS: Feishu and desktop accepted host contexts and standard tools; normal research published');
   }
   const research={companies:['后摩智能'],dimensions:['技术路线'],sources:['芯东西'],requirements:''};
   const daily=await (await fetch(status.url+'/api/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...research,kind:'daily'})})).json();

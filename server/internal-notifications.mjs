@@ -1,3 +1,4 @@
+import { isNewReport } from './new-reports.mjs';
 import { internalNotificationText } from './internal-materials.mjs';
 import { notificationFailure } from './notification-errors.mjs';
 import { notificationContext, notificationSent } from './notification-context.mjs';
@@ -19,6 +20,7 @@ export class InternalMaterialNotifications {
   async deliver(id, options) {
     const service = this.service;
     const task = service.require(id);
+    if (task.newReportUrls && ![task.publication?.url, task.publication?.minutesUrl].some(url => url && isNewReport(task, url))) return task;
     if (!task.internal || task.status !== 'ready' || task.publication.status !== 'published' || task.notification?.status === 'sent') return task;
     let attemptedAppId;
     try {

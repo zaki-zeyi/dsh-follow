@@ -67,7 +67,6 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     assertCurrent();
     validateHeader(agent?.session.header, id, workspace.path);
     if (id !== record?.id) {
-      host.permissionPresets.set(agent.session, 'read-only');
       store.saveSetting(setting, { scope, id, workspaceId: workspace.id });
     }
     await pinCurrent();
@@ -79,7 +78,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
   return {
     pinCurrent,
     async ask(text, { scope, isCurrent, signal, context, resolveCommand }) {
-      const stop = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
       const stillCurrent = () => !stop.aborted && scope === activeScope() && isCurrent();
       const agent = await open(scope, stillCurrent, stop);
       const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] };
@@ -109,7 +108,7 @@ export async function followNativeImTurn(host, agent, input, signal) {
       off = host.on('session/event', (session, { type, data }) => {
         if (session !== agent.session) return;
         if (type === 'turn/start') { turn = data.turn; userCount = 0; }
-        if (type === 'user/message') {
+        if (type === 'user/message' && (!data.source || data.source.kind === 'user')) {
           userCount++;
           if (ownTurn !== undefined && turn === ownTurn && data.id === input.id) admitted = true;
         }
