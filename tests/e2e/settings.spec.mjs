@@ -12,18 +12,15 @@ async function expectVersionOnly(view, version) {
   await expect(view.getByRole('checkbox', { name: '空闲时自动更新' })).toHaveCount(0);
 }
 
-test('工作台设置显示运行版本与原生更新指引，历史更新日志仍可查看', async ({ page, request }) => {
+test('工作台设置显示运行版本与原生更新指引，平台日志仅提供运行日志和飞书连接监测', async ({ page, request }) => {
   const { version } = await (await request.get('/api/health')).json();
-  await page.route('**/api/runtime-logs?*', route => route.fulfill({ json: { items: route.request().url().includes('kind=update') ? [
-    { seq: 1, at: '2026-11-25T07:00:00Z', event: 'update.official.updated', level: 'info', details: { version: '0.13.28', installedVersion: '0.13.28', operationId: 'update-123' } },
-  ] : [] } }));
   await page.goto('/');
   await page.locator('.industry-top').getByRole('button', { name: '设置', exact: true }).click();
   await expectVersionOnly(page, version);
   await page.getByRole('tab', { name: '平台日志' }).click();
-  await page.getByRole('tab', { name: '更新日志' }).click();
-  await expect(page.getByText('更新完成', { exact: true })).toBeVisible();
-  await expect(page.getByText('update-123')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '运行日志' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '飞书连接监测' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '更新日志' })).toHaveCount(0);
 });
 
 test('嵌入宿主时只读工作台版本，不请求任何插件更新接口', async ({ page, request }) => {

@@ -102,7 +102,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.json(await service.workbenchModels.save(req.body));
     } catch (error) { next(error); }
   });
-  app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),kind:z.enum(['update']).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before,update:query.kind==='update'})}); } catch(e) { next(e); } });
+  app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before})}); } catch(e) { next(e); } });
   function companyOptionDocumentNames(req) {
     if (req.query.includeDocuments !== 'true') return [];
     return library(service.store, service.feishuSettings(), service.binding?.applicationSnapshot?.())

@@ -475,7 +475,6 @@
 }
 
 .runtime-log-row{background:#fff;border:1px solid var(--tracking-line);border-radius:12px;padding:16px 20px;margin-bottom:12px}.runtime-log-row>div{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.runtime-log-row time,.runtime-log-row span{font-size:13px;color:var(--tracking-muted)}.runtime-log-row pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:10px 0 0;color:var(--tracking-ink)}
-.runtime-log-row>.update-log-details{display:flex;align-items:stretch;gap:8px 18px;margin-top:12px}.update-log-details span{display:flex;flex-direction:column;gap:3px;max-width:100%;min-width:90px}.update-log-details small{font-size:11px;color:var(--tracking-muted)}.update-log-details strong{font-size:12px;font-weight:550;color:var(--tracking-ink);overflow-wrap:anywhere}
 .industry-success{margin:15px 25px;padding:13px;background:#edf6ec;color:#3f6947;border:1px solid #cfe2cd;display:flex;align-items:center;gap:9px;font-size:12px;line-height:1.7}.industry-success button{border:0;background:none;color:inherit;margin-left:auto}
 
 .industry-company p.notification-redirect-notice{padding:12px 14px;border:1px solid #dce7d7;border-radius:8px;background:#f0f6ec;color:#426044;line-height:1.7;white-space:normal}

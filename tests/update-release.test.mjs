@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { newerVersion, verifyRelease } from '../scripts/release-validation.mjs';
 
 const version = '1.1.0', source = 'a'.repeat(40), installer = 'b'.repeat(40);
@@ -42,20 +40,6 @@ test('release publishing rejects a different source, wrong URL, or mismatched ar
     mutate(release);
     assert.throws(() => verifyRelease(release, bytes));
   }
-});
-
-test('the historical Discover index points to its last verified Git installation', () => {
-  const index = JSON.parse(readFileSync(new URL('../dsh-plugin-index.json', import.meta.url), 'utf8'));
-  assert.equal(index.format, 1);
-  const { schema, manifest: bytes, release } = index.verifiedRelease;
-  assert.equal(schema, 'dsh-industry-research/release-mirror/v1');
-  const [entry] = index.plugins;
-  const repository = entry.repository.url;
-  assert.ok(['https://github.com/zaki-zeyi/dsh-follow', 'https://github.com/zaki-zeyi/dsh-industry-research'].includes(repository));
-  const manifest = verifyRelease(release, Buffer.from(bytes), repository);
-  assert.equal(entry.name, manifest.name);
-  assert.deepEqual(entry.versions, [{ version: manifest.version, publishTimestamp: Date.parse(release.published_at) / 1000,
-    source: { type: 'git', url: repository, commit: manifest.installCommit } }]);
 });
 
 test('npm publishing compares stable versions without moving latest backwards', () => {

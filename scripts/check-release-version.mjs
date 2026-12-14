@@ -25,8 +25,7 @@ export function checkReleaseVersion(cwd, base) {
   parts(version);
   assert.equal(lock.version, version, 'package-lock version must match package.json');
   assert.equal(lock.packages?.['']?.version, version, 'Root lock package version must match');
-  const noSourceChanges = from => !git('diff', '--name-only', from, sha, '--', '.', ':(exclude)dsh-plugin-index.json');
-  // Ignore historical Discover index-only edits when comparing source revisions.
+  const noSourceChanges = from => !git('diff', '--name-only', from, sha);
   if (base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base) && noSourceChanges(base)) {
     return { needed: false, version, sha };
   }

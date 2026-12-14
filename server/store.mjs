@@ -67,8 +67,8 @@ export class Store {
     try { this.db.prepare('INSERT INTO runtime_logs(at,level,event,details) VALUES(?,?,?,?)').run(new Date().toISOString(), level, event, JSON.stringify(safe));
     this.db.exec('DELETE FROM runtime_logs WHERE seq <= (SELECT MAX(seq)-1000 FROM runtime_logs)'); } catch { /* Diagnostics must not replace the original operation failure. */ }
   }
-  runtimeLogs({ limit = 100, before = Number.MAX_SAFE_INTEGER, feishu = false, update = false, level, traceId } = {}) {
-    return this.db.prepare("SELECT * FROM runtime_logs WHERE seq < ? AND (? = 0 OR event LIKE 'feishu.%') AND (? = 0 OR event LIKE 'update.%') AND (? IS NULL OR level = ?) AND (? IS NULL OR json_extract(details, '$.traceId') = ?) ORDER BY seq DESC LIMIT ?").all(before, feishu ? 1 : 0, update ? 1 : 0, level ?? null, level ?? null, traceId ?? null, traceId ?? null, Math.min(200, Math.max(1, limit))).map(row => ({ ...row, details: JSON.parse(row.details) }));
+  runtimeLogs({ limit = 100, before = Number.MAX_SAFE_INTEGER, feishu = false, level, traceId } = {}) {
+    return this.db.prepare("SELECT * FROM runtime_logs WHERE seq < ? AND (? = 0 OR event LIKE 'feishu.%') AND (? IS NULL OR level = ?) AND (? IS NULL OR json_extract(details, '$.traceId') = ?) ORDER BY seq DESC LIMIT ?").all(before, feishu ? 1 : 0, level ?? null, level ?? null, traceId ?? null, traceId ?? null, Math.min(200, Math.max(1, limit))).map(row => ({ ...row, details: JSON.parse(row.details) }));
   }
   saveSetting(key, value) { this.db.prepare('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET body=excluded.body').run(key, JSON.stringify(value)); return value; }
   deleteSetting(key) { this.db.prepare('DELETE FROM settings WHERE key=?').run(key); }

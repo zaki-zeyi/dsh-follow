@@ -63,10 +63,8 @@ test('README release section may follow install and features without borrowing t
   assert.deepEqual(f.run(), { needed: true, version: '1.0.1', sha });
 });
 
-test('duplicate release and index-only changes do not publish again', t => {
+test('unchanged releases are skipped and documentation changes require a version bump', t => {
   const f = fixture(t);
-  assert.equal(f.run().needed, false);
-  f.write('dsh-plugin-index.json', '{}'); f.commit();
   assert.equal(f.run().needed, false);
   assert.equal(f.run(f.initial).needed, false);
   f.write('README.md', 'Documentation update'); f.commit();
