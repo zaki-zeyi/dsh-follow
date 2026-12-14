@@ -5,7 +5,7 @@
   padding: 14px 18px;
   margin-bottom: 20px;
 }
-.tracking-guide-header, .tracking-guide ol, .tracking-guide button, .guide-complete {
+.tracking-guide-header, .tracking-guide ol, .tracking-guide li, .tracking-guide button, .guide-complete {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -19,7 +19,12 @@
   list-style: none;
   padding: 0;
   margin: 10px 0 0;
-  gap: 6px 16px;
+  gap: 6px 10px;
+}
+.tracking-guide li { gap: 10px; min-width: 0; }
+.guide-arrow {
+  flex: none;
+  color: var(--tracking-muted);
 }
 .tracking-guide button, .guide-complete {
   background: transparent;

@@ -11,17 +11,29 @@
 
 - 在 DSH「插件 → 添加插件」输入 `dsh-follow` 安装。npm 安装的版本可在「插件 → 已安装 → 资讯追踪平台」详情页更新。
 - 也可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或按[安装与发布说明](docs/plugin-install.md)使用固定 Git 提交。旧安装可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据。
+
+## 问题反馈和交流
+| QQ 群 | 客服微信 |
+| --- | --- |
+| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
+
+加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
+
 ## 功能列表
-- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，启动前可预览。**
+- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。**
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
-- [飞书连接和资讯推送](docs/feishu-auth-recovery.md)：绑定飞书，机器人信息推送。
-- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书。
-- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书。
+- [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
+- <img width="370" height="350" alt="image" src="https://github.com/user-attachments/assets/bd5eef77-3337-4001-a0c5-bfe366019bf9" />
+
+- <img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
+
+- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书微信。
+- [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
 - [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
 <img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
 
-- [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书。
+- [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书微信。
 <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
 
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【全量信息库】多家公司，形成【分析报告】。
@@ -32,23 +44,15 @@
 
 
 
-## 最新版本 · v0.13.133
+## 最新版本 · v0.13.134
 
-- 新增匿名使用统计与关键错误摘要，离线时在本地排队补发。[完整发布说明](docs/release-0.13.133.md)
+- 使用引导新增步骤箭头，QQ 群和客服微信二维码移至安装说明下方。[完整发布说明](docs/release-0.13.134.md)
 
 ## 使用统计与诊断
 
 原生插件首次成功加载后直连 PostHog Cloud EU。每个本地 DSH 数据目录生成一个随机配置 ID，记录首次加载、北京时间每天首次主动操作和首次成功归档。错误摘要使用独立随机事件 ID，仅包含固定错误码、阶段、插件版本和操作系统。统计不会发送报告正文、提示词、聊天内容、原始异常或本地路径。网络接收方可以看到连接 IP。
 
 在启动 DSH 前设置环境变量 `DSH_FOLLOW_TELEMETRY=0` 或 `DO_NOT_TRACK=1` 可停用采集及补发。已排队的事件保存在本地 SQLite 中，重新启用后继续补发。
-
-## 问题反馈和交流
-| QQ 群 | 客服微信 |
-| --- | --- |
-| <img src="docs/qq-group.jpg" width="220" alt="资讯追踪平台交流 QQ 群二维码"> | <img src="docs/wechat-support.jpg" width="220" alt="资讯追踪平台客服微信 DSH buddy 二维码"> |
-
-加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
-
 
 ## 项目 PRD 链接
 

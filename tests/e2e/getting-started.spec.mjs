@@ -8,6 +8,8 @@ test('升级后识别已有绑定和日报，关闭只对当前版本生效', as
   await page.goto('/');
   const guide = page.getByRole('region', { name: '使用引导' });
   await expect(guide).toContainText('5 / 5');
+  await expect(guide.locator('li:first-child .guide-arrow')).toHaveCount(0);
+  await expect(guide.locator('li + li > .guide-arrow[aria-hidden="true"]')).toHaveCount(4);
   await guide.getByRole('button', { name: '关闭使用引导' }).click();
   await page.reload();
   await expect(page.getByRole('heading', { name: '主题追踪', exact: true })).toBeVisible();
