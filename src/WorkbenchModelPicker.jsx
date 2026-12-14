@@ -16,7 +16,7 @@ async function readModel(path, options) {
   return body;
 }
 
-export function WorkbenchModelPicker() {
+export function WorkbenchModelPicker({ buttonRef, onState }) {
   const dialog = useRef(null);
   const pendingLoad = useRef(null);
   const [state, setState] = useState(null);
@@ -81,10 +81,11 @@ export function WorkbenchModelPicker() {
     } finally { setSaving(false); }
   }
 
+  useEffect(() => { onState?.(state); }, [state, onState]);
   if (!state?.available) return null;
   const current = state.selection;
   return <>
-    <button type="button" className="workbench-model-button industry-top-compact" aria-label="选择模型" aria-haspopup="dialog" title={current ? `当前工作台模型：${current.name}` : '请选择模型'} onClick={() => {
+    <button ref={buttonRef} type="button" className="workbench-model-button industry-top-compact" aria-label="选择模型" aria-haspopup="dialog" title={current ? `当前工作台模型：${current.name}` : '请选择模型'} onClick={() => {
       dialog.current.showModal();
       void loadChoices();
     }}><Cpu size={14} aria-hidden="true"/><span className="industry-top-label">{current ? current.name : '请选择模型'}</span></button>

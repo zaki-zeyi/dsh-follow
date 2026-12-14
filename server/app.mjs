@@ -184,6 +184,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const digestGeneration = service.topicDigest?.manualStatus(scope) ?? null;
     const digestSettings = service.topicDigest?.settings(scope) ?? {prompt:defaultDigestPrompt, requirements:''};
     res.json({...remote,items,digest,digestGeneration,digestDate:service.topicDigest?.date() ?? topicScheduleDate(new Date()),
+      companyDailyEnabled: service.briefingSchedules?.get?.('daily')?.enabled === true,
       missingDailyCount:service.topicSchedules?.missingToday?.(cards,scope).length ?? 0,
       digestPrompt:digestSettings.prompt, digestRequirements:digestSettings.requirements,
       digestRetryable:service.topicDigest?.retryable(scope) ?? false,

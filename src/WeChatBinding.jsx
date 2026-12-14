@@ -38,7 +38,7 @@ async function request(signal, path = '', method = 'GET', data) {
   return response.json();
 }
 
-export function WeChatBindingButton() {
+export function WeChatBindingButton({ buttonRef, onBound }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   useEffect(() => {
@@ -54,8 +54,9 @@ export function WeChatBindingButton() {
     const timer = setInterval(refresh, 30000);
     return () => { clearInterval(timer); controller.abort(); };
   }, [open]);
+  useEffect(() => { onBound?.(Boolean(name)); }, [name, onBound]);
   const label = name ? '已绑定微信' : '绑定微信';
-  return <><button type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击查看绑定信息' : label} onClick={() => setOpen(true)}>
+  return <><button ref={buttonRef} type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击查看绑定信息' : label} onClick={() => setOpen(true)}>
     <MessageCircle size={14} aria-hidden="true"/><span className="industry-top-label">{label}</span>
   </button>{open && createPortal(<WeChatDialog setName={setName} onClose={() => setOpen(false)}/>, document.body)}</>;
 }

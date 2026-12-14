@@ -1,0 +1,37 @@
+.tracking-guide {
+  border: 1px solid var(--tracking-line);
+  background: var(--tracking-canvas);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 20px;
+}
+.tracking-guide-header, .tracking-guide ol, .tracking-guide button, .guide-complete {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tracking-guide-header span, .tracking-guide small {
+  color: var(--tracking-muted);
+  font-size: 12px;
+}
+.tracking-guide ol {
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  gap: 6px 16px;
+}
+.tracking-guide button, .guide-complete {
+  background: transparent;
+  border: 0;
+  padding: 5px 0;
+  font-size: 13px;
+  color: var(--tracking-ink);
+}
+.tracking-guide-header button { margin-left: auto; padding: 4px; }
+.tracking-guide button:hover:not(:disabled) { text-decoration: underline; }
+.tracking-guide button:disabled { cursor: default; color: var(--tracking-muted); }
+.guide-complete { color: var(--tracking-muted); }
+.guide-complete svg { color: #168464; }
+.guide-result { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.tracking-guide button { flex-wrap: wrap; }

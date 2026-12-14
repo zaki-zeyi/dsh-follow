@@ -1,3 +1,4 @@
+import { GettingStarted } from './GettingStarted.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
 import { ChoiceGroup } from './ChoiceGroup.jsx';
@@ -19,6 +20,7 @@ const store=createTabStore({ selectExtra: value => ({
   digestArchivedTaskId: value?.digestArchivedTaskId ?? null,
   digestRequirements: typeof value?.digestPrompt === 'string' ? value.digestRequirements ?? '' : null,
   digestRetryable: value?.digestRetryable === true,
+  companyDailyEnabled: value?.companyDailyEnabled === true,
   missingDailyCount: value?.missingDailyCount ?? 0,
   digestCanCreate: value?.digestCanCreate === true,
 }) });
@@ -28,7 +30,7 @@ async function api(path,options={}){const r=await fetch('/api'+path,{...options,
 const selectedTopics=new Map();
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
-export function Topics({onLocationChange,restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
+export function Topics({setup,onLocationChange,restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
  const key=restricted ? null : JSON.stringify(['topics',config.cacheSession,config?.topicScope??config?.publicationScope]);
  const selectionKey=restricted ? null : JSON.stringify([config.cacheSession,config?.topicSelectionScope??key]);
  const firstAction = useRef(initialIntent);
@@ -70,6 +72,9 @@ export function Topics({onLocationChange,restricted,requireFeishu,initialIntent,
  const topic=items.find(t=>t.topic.topicId===selected);
  const select=id=>{selectedTopics.set(selectionKey,id);setSelected(id);setQuery('');};
  const begin=()=>requireFeishu('topic-create', () => { if(currentKey.current===key)setModal({key}); });
+ const editDaily = group => setModal({
+   key, scheduled: true, task: { ...group, topic: { ...group.topic, prompt: undefined } },
+ });
  const refresh=()=>restricted ? requireFeishu('read') : store.refresh(key,loaders);
  const total=topic?.totalReport;
  const hasRetryableDaily = items.some(group => !group.deletion &&
@@ -108,12 +113,15 @@ export function Topics({onLocationChange,restricted,requireFeishu,initialIntent,
    restoreHistoryFocus.current = true;
    setHistoryKey(null);
  }}/>;
- return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回主题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取主题…':'主题追踪'}</h1><p>{selected?'主题总报与每期日报，分别保留研究成果和对应会话。':'定制主题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>setModal({key,task:{...topic,topic:{...topic.topic,prompt:undefined}},scheduled:true})}>设置日报</button>:<div>
+ return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回主题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取主题…':'主题追踪'}</h1><p>{selected?'主题总报与每期日报，分别保留研究成果和对应会话。':'定制主题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>editDaily(topic)}>设置日报</button>:<div>
    <button type="button" className="secondary" disabled={Boolean(batch?.pending)||(!restricted&&!canRetry)} onClick={() => requireFeishu('topic-retry', retryFailedDailies)}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>
    <button className="primary" onClick={begin}>启动主题追踪</button>
- </div>}</div>{!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
+ </div>}</div>
+ <GettingStarted setup={setup} items={items} selected={selected} companyDaily={state.extra?.companyDailyEnabled}
+   onResearch={begin} onDaily={editDaily}/>
+ {!selected && <TopicDigestCard key={key} restricted={restricted} requireFeishu={requireFeishu} initialIntent={initialIntent} loaded={state.status === 'ready'} loadError={state.error} digest={state.extra?.digest} digestDate={state.extra?.digestDate}
     generation={generation} archivedTaskId={state.extra?.digestArchivedTaskId} digestRequirements={state.extra?.digestRequirements}
     digestRetryable={digestRetryable} digestCanCreate={state.extra?.digestCanCreate} scope={config?.topicScope}
     historyButton={historyButton} onHistory={() => requireFeishu('digest-history', () => setHistoryKey(key))} onOpen={onOpen} onChanged={() => {
