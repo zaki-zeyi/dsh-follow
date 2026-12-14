@@ -29,11 +29,12 @@ test('release 连接界面：更换应用和重新绑定生成新流程，保存
     return route.fulfill({ json: registration });
   });
   await page.goto('/');
-  await page.getByRole('main').locator('.industry-top').getByRole('button', { name: '更换应用', exact: true }).click();
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();
   await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
   const firstQr = await page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' }).getAttribute('src');
   await page.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '重新绑定', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
   await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toHaveAttribute('src', /\/2$/);
   expect(await page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' }).getAttribute('src')).not.toBe(firstQr);
   bound = false; registration = { status: 'completed', appId: 'cli_new123' };
@@ -77,6 +78,12 @@ test('补充当前应用的 Agent 私聊权限不启动重新绑定或个人授�
   await page.goto('/');
   await page.locator('.industry-top').getByRole('button', { name: /管理飞书绑定/ }).click();
   const settings = page.getByRole('dialog', { name: '飞书绑定', exact: true });
+  await expect(settings.getByText('已绑定飞书：验收用户')).toBeVisible();
+  await expect(settings.getByText(/Agent 私聊|补充私聊权限/)).toHaveCount(0);
+  expect(posts).toEqual([]);
+  await settings.getByRole('button', { name: '完成', exact: true }).click();
+  binding.privateChatPermissionMissing = true;
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
   await settings.getByRole('button', { name: '补充私聊权限', exact: true }).click();
   const repair = page.getByRole('dialog', { name: '补充 Agent 私聊权限' });
   await expect(repair.getByText(/用原绑定账号扫码/)).toBeVisible();
@@ -84,6 +91,7 @@ test('补充当前应用的 Agent 私聊权限不启动重新绑定或个人授�
   registration = { status: 'completed', appId };
   await expect(settings.getByText('已绑定飞书：验收用户')).toBeVisible();
   await expect(settings.getByText(/已提交私聊权限更新/)).toBeVisible();
+  await expect(settings.getByRole('button', { name: '补充私聊权限' })).toHaveCount(0);
   expect(posts).toEqual([{ refresh: false, repairPrivateReports: true }]);
   expect(personalPosts).toEqual([]);
 });

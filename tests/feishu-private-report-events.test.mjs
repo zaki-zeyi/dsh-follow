@@ -62,7 +62,7 @@ function setup(t, { exitOnEof = true, spawnChild, onEvent } = {}) {
     for (const child of children) child.exit();
     await listener.close();
   });
-  return { listener, children, launches, selections, received, state, tick: (ms = intervalMs) => t.mock.timers.tick(ms) };
+  return { listener, children, launches, selections, received, state, binding, tick: (ms = intervalMs) => t.mock.timers.tick(ms) };
 }
 
 test('waits for QR registration, pins the new binding snapshot, and uses a piped no-shell launch', t => {
@@ -249,4 +249,19 @@ test('graceful EOF needs no signal, and callback errors do not escape the stream
   tick(1000);
   assert.deepEqual(child.signals, []);
   assert.equal(children.length, 1);
+});
+
+test('仅明确拒绝当前应用的单聊权限才标记补授权，重连恢复后清除', t => {
+  const { listener, children, binding, tick } = setup(t);
+  listener.start();
+  const child = children[0];
+  child.ready();
+  child.stderr.write('network timeout\naccess denied: im:message:send_as_bot\n');
+  assert.equal(binding.privateChatPermissionIssue, undefined);
+  child.stderr.write('99991672 Access denied: im:message.p2p_msg:readonly\n');
+  assert.deepEqual(binding.privateChatPermissionIssue, pinned);
+  child.exit();
+  tick();
+  children[1].ready();
+  assert.equal(binding.privateChatPermissionIssue, undefined);
 });

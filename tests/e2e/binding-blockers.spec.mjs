@@ -12,7 +12,8 @@ for(const kind of ['daily','weekly','internal','industry','analysis'])test('绑�
  await page.route('**/api/briefings?*',r=>r.fulfill({json:{items:['daily','weekly'].includes(kind)?[task]:[]}}));
  await page.route('**/api/internal-materials*',r=>r.fulfill({json:{items:kind==='internal'?[task]:[]}}));
  await page.goto('/');
- await page.getByRole('button',{name:'重新绑定',exact:true}).click();
+ await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
  const alert=page.getByRole('dialog').getByRole('alert');
  await expect(alert).toContainText('有调研或上传正在执行，请完成/停止后再重新绑定');await expect(alert).toContainText(task.direction);await expect(alert).toContainText('上传待确认');
  if(kind==='daily')await page.screenshot({path:'artifacts/binding-busy-tasks.png',fullPage:true});
@@ -20,7 +21,8 @@ for(const kind of ['daily','weekly','internal','industry','analysis'])test('绑�
  const card=page.locator('#task-card-'+id);await expect(page.getByRole('dialog')).toHaveCount(0);await expect(card).toBeFocused();await expect(card).toHaveClass(/task-card-target/);
  if(kind==='daily')await expect(page.getByRole('heading',{name:'历史日报',exact:true})).toBeVisible();
  if(['industry','analysis'].includes(kind))await expect(page.getByRole('tab',{name:'历史 AI 任务'})).toHaveAttribute('aria-selected','true');
- await page.getByRole('button',{name:'重新绑定',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'打开会话'}).click();
+ await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();await page.getByRole('dialog').getByRole('button',{name:'打开会话'}).click();
  await expect(page.getByRole('heading',{name:task.direction,exact:true})).toBeVisible();await expect(page).toHaveURL(new RegExp('#'+id+'$'));
 });
 
@@ -38,7 +40,8 @@ test('任务阻塞后可直接重新检查获取二维码，不持续显示正�
   attempts++;
   return attempts===1?r.fulfill({status:409,json:{code:'FEISHU_TASKS_BUSY',error:'有调研或上传正在执行，请完成/停止后再重新绑定',blockers:[]}}):r.fulfill({json:registration});
  });
- await page.goto('/');await page.getByRole('button',{name:'重新绑定',exact:true}).click();
+ await page.goto('/');await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('完成/停止');
  await expect(page.getByText('正在生成应用绑定二维码…',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'重新获取应用绑定二维码',exact:true}).click();

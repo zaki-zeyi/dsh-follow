@@ -5,9 +5,8 @@ import { resolve } from 'node:path';
 import { ServiceError } from './service.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
 import { observeFlow, recordTrace } from './connection-trace.mjs';
-import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
+import { isRegisteredFeishuApplication, privateMessageEvent, privateMessageScope } from './feishu-application.mjs';
 
-const privateMessageScope = 'im:message.p2p_msg:readonly';
 const privateMessageEvents = () => ({ items: { tenant: [privateMessageEvent] } });
 
 export function registrationUrl(value) {
@@ -105,6 +104,7 @@ export class FeishuRegistration {
       if (f.repairPrivateReports) {
         // This flow provisions the event only; keep the existing profile and login.
         f.appId = f.targetAppId; f.status = 'completed';
+        this.binding.privateChatPermissionIssue = undefined;
         this.binding.clear();
         return;
       }

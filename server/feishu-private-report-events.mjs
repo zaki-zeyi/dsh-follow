@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { larkLaunch } from './lark-launch.mjs';
-import { isRegisteredFeishuApplication, privateMessageEvent as eventKey } from './feishu-application.mjs';
+import { isRegisteredFeishuApplication, privateMessageScope, privateMessageEvent as eventKey } from './feishu-application.mjs';
 
 const readyLine = `[event] ready event_key=${eventKey}`;
 const gracefulExitMs = 1000;
@@ -159,8 +159,13 @@ export class FeishuPrivateReportEvents {
       try { Promise.resolve(this.#onEvent(event, application)).catch(() => {}); }
       catch { /* Never log event contents or callback errors. */ }
     });
-    run.detachStderr = consumeLines(child.stderr, 4096, () => !run.ready && !run.stopping, line => {
-      if (line === readyLine && this.#isCurrent(run)) {
+    run.detachStderr = consumeLines(child.stderr, 4096, () => !run.stopping, line => {
+      // Only a denial naming the exact receive scope warrants a repair prompt.
+      // Do not persist CLI diagnostics, which may contain account details.
+      if (line.includes(privateMessageScope) && /99991672|access denied|missing[ _-]scope|permission denied|权限不足|缺少权限|未开通/i.test(line)
+        && this.#isCurrent(run)) this.#binding.privateChatPermissionIssue = application;
+      if (!run.ready && line === readyLine && this.#isCurrent(run)) {
+        this.#binding.privateChatPermissionIssue = undefined;
         run.ready = true;
         this.#status('ready');
       }

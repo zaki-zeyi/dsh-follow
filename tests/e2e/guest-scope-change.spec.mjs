@@ -55,7 +55,8 @@ test('主动更换应用后若未完成个人授权，关闭窗口不能恢复�
   const flow = await firstRunFixture(page);
   flow.identity = bound;
   await page.goto('/');
-  await page.getByRole('button',{name:'更换应用',exact:true}).click();
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();
   await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码'})).toBeVisible();
   flow.registration = { ...flow.registration, status:'completed', appId:'cli_other' };
   flow.identity = { ...unbound, appId:'cli_other' };

@@ -23,6 +23,11 @@ test('补登记私聊权限固定当前扫码应用，且必须由原登记人�
     assert.equal(sdk.pending.length, 0);
     f.store.saveSetting('feishu-application', app);
     assert.equal((await binding.status()).canRepairPrivateChat, true);
+    assert.equal((await binding.status()).privateChatPermissionMissing, undefined);
+    binding.privateChatPermissionIssue = { ...app, ownerOpenId: 'ou_another' };
+    assert.equal((await binding.status()).privateChatPermissionMissing, undefined);
+    binding.privateChatPermissionIssue = app;
+    assert.equal((await binding.status()).privateChatPermissionMissing, true);
     wrongUrl = true;
     binding.registration.start({ repairPrivateReports: true });
     await binding.registration.work;
@@ -43,6 +48,7 @@ test('补登记私聊权限固定当前扫码应用，且必须由原登记人�
     sdk.approve(app.appId, app.ownerOpenId);
     await binding.registration.work;
     assert.equal(binding.registration.snapshot().status, 'completed');
+    assert.equal((await binding.status()).privateChatPermissionMissing, undefined);
     assert.deepEqual(binding.applicationSnapshot(), app);
     assert.equal((await binding.requireBound()).openId, app.ownerOpenId);
     assert.ok(!cli.calls.some(c => c.args.includes('init') || c.args.includes('login')));

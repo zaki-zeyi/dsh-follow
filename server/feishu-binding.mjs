@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { ServiceError } from './service.mjs';
-import { applicationSchema, cliFor, isRegisteredFeishuApplication } from './feishu-application.mjs';
+import { applicationSchema, cliFor, isRegisteredFeishuApplication, privateMessageScope } from './feishu-application.mjs';
 export const requiredScopes = ['auth:user.id:read', 'contact:user.basic_profile:readonly', 'docx:document:create', 'docx:document:write_only', 'docx:document:readonly', 'docs:document:import', 'docs:document.media:upload', 'docs:document.media:download', 'drive:drive.metadata:readonly', 'space:document:retrieve', 'space:document:delete', 'drive:file:upload', 'drive:file:download', 'space:folder:create', 'offline_access'];
 export const optionalScopes = ['space:document:retrieve','space:document:delete'];
 export const requiredTenantScopes = ['im:message:send_as_bot'];
@@ -63,7 +63,13 @@ export class FeishuBinding {
     if (accountMismatch) return { ...metadata, bound: false, available: true, error: '个人授权账号与扫码绑定应用的账号不一致，请使用同一账号授权，或重新扫码登录并绑定新账号的应用' };
     const bound = authenticated && missingScopes.length === 0;
     const canRepairPrivateChat = bound && !local && this.registration.privateChat && isRegisteredFeishuApplication(application);
-    return { ...metadata, bound, authenticated, ...(canRepairPrivateChat ? { canRepairPrivateChat } : {}), importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
+    const issue = this.privateChatPermissionIssue;
+    const missing = result.identities?.bot?.missingScopes;
+    const privateChatPermissionMissing = canRepairPrivateChat && (
+      (Array.isArray(missing) && missing.includes(privateMessageScope))
+      || (issue && issue.appId === application.appId && issue.profile === application.profile && issue.ownerOpenId === application.ownerOpenId)
+    );
+    return { ...metadata, bound, authenticated, ...(privateChatPermissionMissing ? { privateChatPermissionMissing: true } : {}), ...(canRepairPrivateChat ? { canRepairPrivateChat } : {}), importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
   }
 
   async unavailableVerification(application, code, allowDeferred, online) {

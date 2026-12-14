@@ -55,7 +55,7 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   }
 
   const header = page.locator('.industry-top');
-  await expect(header.getByRole('button', { name: '重新绑定', exact: true })).toBeVisible();
+  await expect(header.getByRole('button', { name: /管理飞书绑定/ })).toBeVisible();
   await expect(header.getByRole('button', { name: '设置飞书根目录', exact: true })).toBeVisible();
   await header.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
@@ -103,7 +103,7 @@ test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', as
   const picker = header.getByRole('button', { name: '选择模型', exact: true });
   const actions = header.locator('.industry-top-actions > :is(button, [role="status"])');
   const modelLabel = picker.getByText(modelName, { exact: true });
-  await expect(actions).toHaveCount(7);
+  await expect(actions).toHaveCount(5);
   await expect(header.getByRole('button', { name: '绑定微信', exact: true })).toBeVisible();
   await expect(modelLabel).toBeVisible();
   const fullModelWidth = await modelLabel.evaluate(label => label.scrollWidth);

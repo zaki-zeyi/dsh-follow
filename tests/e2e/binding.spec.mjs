@@ -44,11 +44,13 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
 
   await page.goto('/');
   const entryActions = page.getByRole('main').locator('.industry-top');
-  await expect(entryActions.getByRole('status', { name: '已绑定飞书：原飞书账号，当前应用：测试行研应用' })).toContainText('已绑定：原飞书账号');
+  await expect(entryActions.getByRole('button', { name: '管理飞书绑定 · 已绑定飞书：原飞书账号，当前应用：测试行研应用' })).toContainText('已绑定：原飞书账号');
   await expect(entryActions.getByRole('button', { name: '绑定飞书', exact: true })).toHaveCount(0);
-  await expect(entryActions.getByRole('button', { name: '更换应用', exact: true })).toBeVisible();
-  await expect(entryActions.getByRole('button', { name: '重新绑定', exact: true })).toBeVisible();
-  await entryActions.getByRole('button', { name: '重新绑定', exact: true }).click();
+  await expect(entryActions.getByRole('button', { name: '更换应用', exact: true })).toHaveCount(0);
+  await expect(entryActions.getByRole('button', { name: '重新绑定', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
+  await expect(page.getByText(/请用要绑定的飞书账号扫码/)).toBeVisible();
   await expect.poll(() => registrationPosts.length).toBe(1);
   expect(registrationPosts[0]).toEqual({ refresh: false });
   await expect(page.getByRole('heading', { name: '扫码登录并绑定应用', exact: true })).toBeVisible();
@@ -59,7 +61,8 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('heading', { name: '飞书绑定', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('button', { name: '绑定飞书', exact: true })).toHaveCount(0);
-  await page.getByRole('dialog').getByRole('button', { name: '更换应用', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();
+  await expect(page.getByText(/请用当前飞书账号扫码/)).toBeVisible();
   await expect.poll(() => registrationPosts.length).toBe(2);
   expect(registrationPosts[1]).toEqual({ refresh: false });
   await expect(page.getByRole('heading', { name: '扫码登录并绑定应用', exact: true })).toBeVisible();
@@ -96,7 +99,8 @@ for (const changed of [false,true]) test(`取消重新绑定后可浏览工作�
   await expect(page.getByText('已绑定：测试账号',{exact:true})).toBeVisible();
   const query = page.getByRole('textbox',{name:'搜索',exact:true});
   await query.fill('保留查询');
-  await page.getByRole('button',{name:'重新绑定',exact:true}).click();
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('img',{name:'飞书账号登录与应用绑定二维码'})).toBeVisible();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
@@ -145,7 +149,8 @@ test('应用登记轮询短暂失败后，新状态到达会清除旧错误提�
   });
 
   await page.goto('/');
-  await page.getByRole('main').locator('.industry-top').getByRole('button', { name: '更换应用', exact: true }).click();
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('轮询暂时失败');
   await expect(page.getByRole('alert')).toHaveCount(0, { timeout: 5000 });
   await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
@@ -200,7 +205,8 @@ test('应用登记完成后生成个人授权二维码，手动确认后完成�
   });
 
   await page.goto('/');
-  await page.getByRole('button', { name: '重新绑定', exact: true }).click();
+  await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true }).click();
   await expect(page.getByRole('img', { name: '飞书账号登录与应用绑定二维码' })).toBeVisible();
 
   registrationCompleted = true;
@@ -211,8 +217,8 @@ test('应用登记完成后生成个人授权二维码，手动确认后完成�
   bindingMode = 'bound';
   await page.getByRole('button',{name:'我已授权',exact:true}).click();
   await expect(page.getByRole('dialog')).toContainText('已绑定飞书：原飞书账号');
-  await expect(page.getByRole('dialog').getByRole('button', { name: '更换应用', exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog').getByRole('button', { name: '重新绑定', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: '重新绑定飞书', exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
@@ -256,12 +262,14 @@ test('保存失败保留错误，用户重新获取应用二维码后产生新�
  const next={status:'awaiting_scan',flowId:'88888888-8888-4888-8888-888888888888',authorizationUrl:'https://open.feishu.cn/page/cli?user_code=retry',expiresAt:future()};
  await page.route('**/api/feishu-registration**',route=>{if(route.request().url().includes('/qr/'))return route.fulfill({contentType:'image/png',body:png});if(route.request().method()==='POST')posts.push(route.request().postDataJSON());return route.fulfill({json:posts.length>1?next:failure});});
  await page.route('**/api/feishu-binding',route=>route.fulfill({json:{bound:true,available:true,appId:'cli_fixture123',userName:'原账号'}}));
- await page.goto('/');await page.getByRole('button',{name:'更换应用',exact:true}).click();await expect(page.getByRole('alert')).toContainText('本机保存失败');await page.getByRole('button',{name:'重新获取应用绑定二维码',exact:true}).click();await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码',exact:true})).toBeVisible();await expect(page.getByRole('alert')).toHaveCount(0);expect(posts).toEqual([{refresh:false},{refresh:true}]);
+ await page.goto('/');await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();await expect(page.getByRole('alert')).toContainText('本机保存失败');await page.getByRole('button',{name:'重新获取应用绑定二维码',exact:true}).click();await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码',exact:true})).toBeVisible();await expect(page.getByRole('alert')).toHaveCount(0);expect(posts).toEqual([{refresh:false},{refresh:true}]);
 });
 
 test('更换应用直接进入应用登记，登记前不自动发起个人授权',async({page})=>{
  let personalPosts=0,registrations=0;
  await page.route('**/api/feishu-binding',route=>{if(route.request().method()==='POST')personalPosts++;return route.fulfill({json:{bound:true,available:true,appId:'cli_old123',userName:'原账号'}});});
  await page.route('**/api/feishu-registration**',route=>{if(route.request().url().includes('/qr/'))return route.fulfill({contentType:'image/png',body:png});if(route.request().method()==='POST')registrations++;return route.fulfill({json:{status:'awaiting_scan',flowId:'77777777-7777-4777-8777-777777777777',authorizationUrl:'https://open.feishu.cn/page/cli?user_code=replace',expiresAt:future()}});});
- await page.goto('/');await page.getByRole('button',{name:'更换应用',exact:true}).click();await expect(page.getByRole('heading',{name:'扫码登录并绑定应用',exact:true})).toBeVisible();await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码',exact:true})).toBeVisible();expect(registrations).toBe(1);expect(personalPosts).toBe(0);
+ await page.goto('/');await page.getByRole('button', { name: /管理飞书绑定/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();await expect(page.getByRole('heading',{name:'扫码登录并绑定应用',exact:true})).toBeVisible();await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码',exact:true})).toBeVisible();expect(registrations).toBe(1);expect(personalPosts).toBe(0);
 });

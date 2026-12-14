@@ -11,6 +11,7 @@ export function isRegisteredFeishuApplication(app) {
     && typeof app.profile === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(app.profile)
     && typeof app.ownerOpenId === 'string' && /^ou_[A-Za-z0-9_-]{1,120}$/.test(app.ownerOpenId);
 }
+export const privateMessageScope = 'im:message.p2p_msg:readonly';
 export const privateMessageEvent = 'im.message.receive_v1';
 
 export function cliFor(application, meta) {

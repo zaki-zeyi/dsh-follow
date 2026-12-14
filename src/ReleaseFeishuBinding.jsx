@@ -42,7 +42,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     finally { lock.current = false; setBusy(false); }
   }
   const repairingPrivateChat = registrationAction === 'repair-private-chat';
-  if (registrationAction) return <Registration onLocateTask={onLocateTask} onOpenTask={onOpenTask} trace={trace.current}
+  if (registrationAction) return <Registration action={registrationAction} onLocateTask={onLocateTask} onOpenTask={onOpenTask} trace={trace.current}
     repairBot={Boolean(repair) && !repairingPrivateChat} repairPrivateReports={repairingPrivateChat}
     onClose={() => setRegistrationAction(undefined)} onSaved={async () => {
       setRegistrationAction(undefined);
@@ -51,14 +51,14 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
       else await authorize();
     }}/>;
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
-    <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>
-    <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换应用</button></section>
+    {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
+    <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换飞书应用</button></section>
     {state?.bound ? <p role="status">已绑定飞书：{state.userName}</p> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
-    {state?.canRepairPrivateChat && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>如果机器人不回复，可为当前应用补充私聊权限。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
+    {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>当前应用缺少单聊消息接收权限，请扫码补充授权。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
     {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
     {state?.available === false && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
-    <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && <button className="primary" disabled={busy} onClick={() => authorize(true)}>我已授权</button>}</>}</div>
+    <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && <button className="primary" disabled={busy} onClick={() => authorize(true)}>我已授权</button>}</>}</div>
   </Dialog>;
 }
 
@@ -138,7 +138,7 @@ function QrImage({ phase, state, trace, alt }) {
     {failed === url && <div role="alert">二维码未能加载。<button className="secondary" onClick={() => setAttempt(n => n + 1)}>重试加载二维码</button></div>}</>;
 }
 
-function Registration({ onClose, onSaved, trace, repairBot = false, repairPrivateReports = false, onLocateTask, onOpenTask, initialState, onRetry, beforeRefresh }) {
+function Registration({ action, onClose, onSaved, trace, repairBot = false, repairPrivateReports = false, onLocateTask, onOpenTask, initialState, onRetry, beforeRefresh }) {
   const [state, setState] = useState(initialState), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const lock = useRef(false), done = useRef(false), live = useRef(true);
   const lastStatus = useRef(initialState?.status), revision = useRef(0);
@@ -189,6 +189,8 @@ function Registration({ onClose, onSaved, trace, repairBot = false, repairPrivat
   return <Dialog title={repairPrivateReports ? '补充 Agent 私聊权限' : repairBot ? '确认应用权限更新' : '扫码登录并绑定应用'} onClose={close} busy={busy || state?.status === 'saving'}>
     {repairPrivateReports ? <p className="modal-intro">用原绑定账号扫码，确认当前应用的单聊接收权限。此操作不更换应用，也不需要重新进行个人授权。</p>
       : repairBot ? <p className="modal-intro">在飞书确认当前应用的机器人发送消息权限并发布。此操作不更换应用或个人账号。</p>
+      : action === 'replace' ? <p className="modal-intro">请用当前飞书账号扫码，选择或创建要更换的应用，再完成个人文档授权。</p>
+      : action === 'rebind' ? <p className="modal-intro">请用要绑定的飞书账号扫码，选择该账号的应用，再用同一账号完成个人文档授权。</p>
       : <p className="modal-intro">1. 扫码登录要使用的飞书账号。<br/>2. 在飞书页面选择已有应用或创建新应用并确认。<br/>3. 返回工作台，继续个人文档授权。</p>}
     {state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">打开飞书应用绑定页</a><QrImage phase="registration" state={state} trace={trace} alt="飞书账号登录与应用绑定二维码"/></div>}
     {!error && (!state || state.status === 'initializing') && <p role="status">正在生成应用绑定二维码…</p>}{state?.status === 'saving' && <p role="status">正在保存应用配置…</p>}
