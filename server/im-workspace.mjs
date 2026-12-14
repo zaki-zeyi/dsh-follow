@@ -1,3 +1,4 @@
+import { publicationCacheKey } from './cloud-publications.mjs';
 import { documentScope, taskDocumentDeletion } from './document-deletion-state.mjs';
 import { library, preferences } from './industry.mjs';
 import { topicCards } from './topics.mjs';
@@ -19,11 +20,11 @@ export function workspacePrompt(service, url) {
     && !t.topic && !taskDocumentDeletion(store, t)).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
   const info = {
     folder: root.folderUrl || root.folderToken || root.rootName, application: app?.appName || app?.mode,
-    dimensions, sources,
+    libraryFolder: root.locations?.library?.url, dimensions, sources,
     daily: plan(service.briefingSchedules?.get('daily')), weekly: plan(service.briefingSchedules?.get('weekly')),
     companies: library(store, root, app).companies.map(({ name, url }) => ({ name, url })),
-    topics: topicCards(service, []).filter(t => !t.deletion).map(t => ({
-      question: t.topic.question, schedule: plan(t.schedule || undefined), total: t.totalReport?.publication?.url,
+    topics: topicCards(service, store.setting(publicationCacheKey(root, app, 'topic'))?.items ?? []).filter(t => !t.deletion).map(t => ({
+      question: t.topic.question, folder: root.locations?.[t.topic.topicId]?.url, schedule: plan(t.schedule || undefined), total: t.totalReport?.publication?.url,
       latest: t.dailyReports[0]?.publication?.url, status: t.status,
     })),
     recent: reports.slice(0, 30).map(t => ({ id: t.id, title: t.report?.title || t.direction,

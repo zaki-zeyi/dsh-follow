@@ -1,3 +1,4 @@
+import { StorageLocation } from './StorageLocation.jsx';
 import { ChoiceGroup } from './ChoiceGroup.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, ArrowUpRight, Settings2, Tag, Trash2 } from 'lucide-react';
@@ -26,7 +27,7 @@ async function api(path,options={}){const r=await fetch('/api'+path,{...options,
 const selectedTopics=new Map();
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
-export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
+export function Topics({onLocationChange,restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
  const key=restricted ? null : JSON.stringify(['topics',config.cacheSession,config?.topicScope??config?.publicationScope]);
  const selectionKey=restricted ? null : JSON.stringify([config.cacheSession,config?.topicSelectionScope??key]);
  const firstAction = useRef(initialIntent);
@@ -117,7 +118,10 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
     historyButton={historyButton} onHistory={() => requireFeishu('digest-history', () => setHistoryKey(key))} onOpen={onOpen} onChanged={() => {
       if (currentKey.current === key) return store.reload(key, loaders, { supersede:true });
     }}/> }
-  {!restricted && <TopicStorage root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
+  {!restricted && <TopicStorage config={config} topicId={topic?.topic?.topicId} onSaved={async () => {
+    await onLocationChange();
+    await store.reload(key, loaders, {supersede:true});
+  }} root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
   {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索主题" placeholder="搜索主题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {restricted && restrictedFailures > 0 && <p role="alert" className="industry-error">
@@ -141,17 +145,19 @@ export function Topics({restricted,requireFeishu,initialIntent,config,onOpen,onR
     onOpen(t);
  }}/>}</section>;
 }
-function TopicStorage({root, detail, topicPath, syncedAt}) {
+function TopicStorage({config, topicId, onSaved, root, detail, topicPath, syncedAt}) {
+  const custom = root?.locations?.[topicId];
   const rootName = detail ? topicPath?.rootName : TOPIC_FOLDER;
   const folderName = detail ? topicPath?.folderName : null;
   return <div className="topic-storage">
     <span className="topic-storage-icon" aria-hidden="true"><FolderOpen size={21}/></span>
     <div className="topic-storage-location">
       <span>{detail ? '存储位置' : '新主题默认存储位置'}</span>
-      <strong>{rootName ? <>飞书云盘 / {root?.folderUrl
+      <strong>{custom ? <a href={custom.url} target="_blank" rel="noreferrer">指定主题文件夹 · {custom.question}</a> : rootName ? <>飞书云盘 / {root?.folderUrl
         ? <a href={root.folderUrl} target="_blank" rel="noreferrer">指定文件夹</a>
         : root?.rootName || '飞书根目录'} / {rootName}{folderName && ` / ${folderName}`}</>
         : '存储位置待确认'}</strong>
+      {detail && topicId && <StorageLocation key={topicId} config={config} topicId={topicId} onSaved={onSaved}/>}
       {!detail && <small>已有主题保留在原目录。</small>}
       {detail && !rootName && <small>已保存文档的实际位置以飞书中的记录为准。</small>}
     </div>

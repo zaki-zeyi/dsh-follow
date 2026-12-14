@@ -1,3 +1,4 @@
+import { changeLocation } from './storage-locations.mjs';
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentOperationKey, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
@@ -160,6 +161,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.delete('/api/document-deletions/:kind',async(req,res,next)=>{try{
     const result=await service.documentDeletions.remove(documentKind.parse(req.params.kind),documentDeletionInput.parse(req.body));res.status(result.status==='pending'?202:200).json(result);
   }catch(error){next(error);}});
+  app.put('/api/storage-location', async (req, res, next) => {
+    try {
+      res.json(await changeLocation(service, req.body, { libraryRun: libraryImportRun ?? libraryRun, publicationRun }));
+    } catch (error) { next(error); }
+  });
   app.get('/api/topics',async(req,res,next)=>{try{
     res.setHeader('Cache-Control','no-store');
     const currentScope = () => topicScope(service.feishuSettings(), service.binding?.applicationSnapshot?.());

@@ -60,6 +60,7 @@ export class QueuedSaves {
 
   assertSubmission(id, requestId, terminalId) {
     const task = this.service.require(id);
+    this.service.assertStorageLocation?.(task);
     const meta = this.store.terminal(terminalId);
     const active = this.service.cloudWrites.writer(task);
     this.assertTask(task);

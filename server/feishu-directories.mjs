@@ -211,7 +211,7 @@ export class FeishuDirectories {
     if (task.industry || task.briefing || task.internal) {
       const current = library(store, root, app);
       // library() only returns an index proven to this actual root token.
-      const token = await this.companyFolder(app, root.folderToken, LIBRARY_DIRECTORY, signal,
+      const token = root.locations?.library?.token ?? await this.companyFolder(app, root.folderToken, LIBRARY_DIRECTORY, signal,
         current.folderToken, LIBRARY_DIRECTORY_NAMES);
       if (current.folderToken !== token || !current.manifestUrl) {
         await importLibrary(store, root, app, this.run, { command: this.command, rediscover: true, libraryFolderToken: token });

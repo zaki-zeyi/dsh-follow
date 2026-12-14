@@ -1,3 +1,4 @@
+import { locationKey } from './storage-locations.mjs';
 import { isNewReport, newReceiptUrls } from './new-reports.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 import { topicMetadata, rememberTopic, assertTopicAvailable } from './topics.mjs';
@@ -41,7 +42,9 @@ export class ResearchService {
       const previous = this.store.setting(folderCacheKey(legacy));
       if (previous?.folderToken || previous?.owner) { settings = legacy; cached = previous; }
     }
-    return cached?.folderToken ? { ...settings, folderToken: cached.folderToken } : settings;
+    if (cached?.folderToken) settings.folderToken = cached.folderToken;
+    const locations = this.store.setting(locationKey(settings, application));
+    return locations && Object.keys(locations).length ? { ...settings, locations } : settings;
   }
   setFeishuSettings(input) { this.store.saveSetting('feishu', folderSettings(input)); return this.feishuSettings(); }
   async discoverFeishuRoot(app = this.binding?.applicationSnapshot?.()) {
@@ -261,6 +264,11 @@ export class ResearchService {
       this.save(t); this.event(id, 'error', message);
     }
   }
+  assertStorageLocation(t) {
+    const location = t.topic?.topicId ?? (t.industry || t.briefing || t.internal ? 'library' : null);
+    if (location && t.feishuRoot?.locations?.[location]?.token !== this.feishuSettings().locations?.[location]?.token)
+      throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
+  }
   retry(id, stage, { privateBriefing = false } = {}) {
     const t = this.require(id);
     if (privateBriefing) assertPrivateBriefingScope(this, t);
@@ -268,6 +276,7 @@ export class ResearchService {
       if (stage !== 'publish' && !t.queuedSave) this.topicDigest.prepareResearchRetry(t);
       else this.topicDigest.assertTask(t);
     }
+    this.assertStorageLocation(t);
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.retry(t);
     assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);
     assertDocumentAvailable(this,t);

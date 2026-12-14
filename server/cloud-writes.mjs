@@ -122,6 +122,7 @@ export class CloudWrites {
   }
   async snapshot(t){
     const s=this.service;
+    s.assertStorageLocation?.(t);
     assertTopicAvailable(s,t.topic,t.feishuRoot,t.feishuApp);
     assertDocumentAvailable(s,t);
     const lock=this.locks.get(libraryNamespaceKey(t.feishuRoot,t.feishuApp));

@@ -1,4 +1,4 @@
-import { NESTED_TOPIC_FOLDERS, LEGACY_FLAT_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, topicScope, topicDocumentKey, topicDailyDocumentKey, topicFolderKey, topicDeletionState } from './topics.mjs';
+import { TOPIC_FOLDER, NESTED_TOPIC_FOLDERS, LEGACY_FLAT_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, topicScope, topicDocumentKey, topicDailyDocumentKey, topicFolderKey, topicDeletionState } from './topics.mjs';
 import { digestFileDate, digestTitleDate, ownsLegacyDigestTopic } from './topic-digest-archive.mjs';
 import { createHash } from 'node:crypto';
 import { libraryKey, listDriveFolder } from './industry.mjs';
@@ -22,7 +22,9 @@ const timestamp = file => {
   return Number.isFinite(n) && n > 0 ? new Date(n > 1e12 ? n : n * 1000).toISOString() : null;
 };
 export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MATERIAL_DIRECTORY) {
-  return `cloud-publications:${libraryKey(root, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}`;
+  const custom = Object.entries(root.locations ?? {}).filter(([id]) => id !== 'library');
+  const suffix = kind === 'topic' && custom.length ? ':' + createHash('sha256').update(JSON.stringify(custom)).digest('hex') : '';
+  return `cloud-publications:${libraryKey({...root, locations: undefined}, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}${suffix}`;
 }
 
 // Read only metadata, on tab entry/manual refresh. Polling serves the cache.
@@ -91,11 +93,15 @@ async function readTopicPublications(service,{root,app,key,list,children}){
     const hash=createHash('sha256').update(seed).digest('hex');return hash.slice(0,8)+'-0000-4000-8000-'+hash.slice(8,20);
   };
   const record=(file,topic,extra={})=>({id:idFor(file.url),remoteOnly:true,direction:(topic.window?'专题日报 · ':'专题总报 · ')+topic.question,status:'ready',createdAt:timestamp(file),topic,...extra,publication:{status:'published',url:file.url}});
+  const custom = Object.entries(root.locations ?? {}).filter(([id]) => id !== 'library');
+  // A virtual group lists explicitly selected folders outside the default tree.
+  if (custom.length) parents.set(null, TOPIC_FOLDER);
   for(const [parent,rootName] of parents){
-    const files=await list(parent), nestedRoot=NESTED_TOPIC_FOLDERS.includes(rootName);
+    const files=parent === null ? custom.map(([id, v]) => ({ type:'folder', name:v.question, token:v.token, customId:id })) : await list(parent), nestedRoot=NESTED_TOPIC_FOLDERS.includes(rootName);
     // Keep old flat reports visible without moving documents during a read.
     for(const file of files.filter(isDocument)){
       const previous=known.find(t=>t.publication?.url===file.url);
+      if (previous && root.locations?.[previous.topic.topicId]) continue;
       const topic={question:previous?.topic.question??(file.name||'历史专题').replace(/^(专题追踪|专题调研|专题总报) · /,''),sources:[],requirements:'',topicId:previous?.topic.topicId??uuid(file.url)};
       items.push(record(file,topic,{legacy:true,topicPath:{rootName},topicRootFolderToken:parent}));
     }
@@ -103,8 +109,10 @@ async function readTopicPublications(service,{root,app,key,list,children}){
     const folders = files.filter(file => file.type === 'folder' && !reservedName(file));
     if (nestedRoot) folders.push(...matchingFolders(files, TOPIC_DIGEST_FOLDER));
     for(const folder of folders){
-      const token=driveToken(folder),content=await list(token);
-      const previous=known.find(t=>t.topic.workflowVersion===468&&[t.topicLibrary?.folderToken,t.publication?.topicFolderToken,service.store.setting(topicFolderKey(t))?.folderToken].includes(token));
+      const token=driveToken(folder);
+      if (parent !== null && custom.some(([,v]) => v.original === token || v.token === token)) continue;
+      const content=await list(token);
+      const previous=known.find(t=>!t.feishuRoot.locations?.[t.topic.topicId]&&t.topic.workflowVersion===468&&[t.topicLibrary?.folderToken,t.publication?.topicFolderToken,service.store.setting(topicFolderKey(t))?.folderToken].includes(token));
       if (folderName(folder.name) === TOPIC_DIGEST_FOLDER && nestedRoot) {
         const legacy = ownsLegacyDigestTopic(service.store, root, app, token, content, known);
         let hasDigestTitles = false;
@@ -119,11 +127,13 @@ async function readTopicPublications(service,{root,app,key,list,children}){
         // mixed folder as deletable through a synthetic topic card.
         if (!legacy || hasDigestTitles) continue;
       }
-      const topic={question:folder.name,sources:[],requirements:'',topicId:previous?.topic.topicId??uuid(token),workflowVersion:468};
+      const topic={question:folder.name,sources:[],requirements:'',topicId:folder.customId??previous?.topic.topicId??uuid(token),workflowVersion:468};
       const totalFiles=content.filter(isDocument);
       if(totalFiles.length>1)throw new LibraryRefreshError('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档后刷新；本地记录保留');
       const total=totalFiles[0], dailyFolders=matchingFolders(content,'日报').map(driveToken);
-      const location={topicPath:{rootName,folderName:folder.name},topicFolderToken:token,topicRootFolderToken:parent,dailyFolderToken:dailyFolders[0]};
+      if (folder.customId && dailyFolders.length > 1)
+        throw new LibraryRefreshError('TOPIC_DAILY_AMBIGUOUS','该目录存在多个日报文件夹，请先核对');
+      const location={topicPath:{rootName,folderName:folder.name},topicFolderToken:token,topicRootFolderToken:parent ?? root.folderToken,dailyFolderToken:dailyFolders[0]};
       if(total)items.push(record(total,topic,location));
       else items.push({id:'folder-'+token,remoteOnly:true,direction:'专题总报 · '+topic.question,status:'ready',createdAt:timestamp(folder),topic,...location,publication:{status:'pending'}});
       for(const daily of (await readFolders(dailyFolders,list)).filter(isDocument)){

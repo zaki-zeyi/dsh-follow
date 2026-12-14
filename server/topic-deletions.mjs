@@ -49,7 +49,7 @@ export class TopicDeletions {
     const folders=new Set(matched.map(t=>t.topicFolderToken).filter(Boolean));
     const files=remote.items.filter(t=>matched.includes(t)||folders.has(t.topicFolderToken)),targets=[];
     for(const file of files){
-      if(file.topicFolderToken){
+      if(file.topicFolderToken && !c.root.locations?.[id]){
         if(!tokenPattern.test(file.topicFolderToken)||[c.root.folderToken,file.topicRootFolderToken].includes(file.topicFolderToken))throw new ServiceError(409,'专题目录尚未唯一确认，未执行删除');
         const target={type:'folder',token:file.topicFolderToken,parent:file.topicRootFolderToken,name:file.topic.question};
         if(!targets.some(t=>sameTarget(t,target)))targets.push(target);

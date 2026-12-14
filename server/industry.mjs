@@ -102,12 +102,15 @@ export const removePreferenceOption = (store, field, input) => changePreferenceO
 export function libraryNamespaceKey(root, app) { return 'industry-library:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default', app?.appId ?? '', root.rootName ?? root.folderUrl ?? ''])).digest('hex'); }
 const rootToken = root => root.folderToken ?? folderTokenFromUrl(root.folderUrl);
 export function libraryKey(root, app) {
+  if (root.locations?.library) return 'industry-library-custom:' + createHash('sha256')
+    .update(JSON.stringify([app?.profile, app?.appId, app?.ownerOpenId, root.locations.library.token])).digest('hex');
   const token=rootToken(root);
   return token ? 'industry-library-root:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default',app?.appId ?? '',token])).digest('hex') : libraryNamespaceKey(root,app);
 }
 export function library(store, root, app) {
   const key=libraryKey(root,app), token=rootToken(root), exact=store.setting(key);
   if(exact)return {...exact,companies:exact.companies.filter(c=>!documentRemoved(store,root,app,c.url))};
+  if (root.locations?.library) return { companies: [], folderToken: root.locations.library.token };
   const legacy=token && store.setting(libraryNamespaceKey(root,app));
   if(legacy){
     // Old releases did not always stamp the root. Recover only when task
@@ -126,7 +129,7 @@ export function sharedCompanyCards(store, root, app) {
   // A display name alone cannot distinguish folders in the legacy namespace.
   if (!token) return { companies: [] };
   let cache = store.setting(libraryKey(root, app));
-  if (!cache) {
+  if (!cache && !root.locations?.library) {
     // Unlike library(), a shared read must not consult private task receipts or
     // migrate settings. Only a stamped legacy cache proves which root owns it.
     const legacy = store.setting(libraryNamespaceKey(root, app));
@@ -280,7 +283,8 @@ async function discoverLibrary(run, app, root, { command, libraryFolderToken: se
   return { imported, indexFound: true, manifestUrl, libraryFolderToken, listing };
 }
 export async function importLibrary(store, root, app, run = defaultExec, { command, rediscover = false, libraryFolderToken: selectedToken } = {}) {
-  if (!root?.folderToken) return { status: 'skipped', imported: 0, total: library(store, root, app).companies.length, libraryFolderFound: false, indexFound: false, message: '设置已保存。目录将在首次调研时创建，创建后请再次点击“保存设置并导入”。' };
+  selectedToken ??= root?.locations?.library?.token;
+  if (!root?.folderToken && !selectedToken) return { status: 'skipped', imported: 0, total: library(store, root, app).companies.length, libraryFolderFound: false, indexFound: false, message: '设置已保存。目录将在首次调研时创建，创建后请再次点击“保存设置并导入”。' };
   const key = libraryKey(root, app), current = library(store, root, app);
   if (selectedToken && current.folderToken && selectedToken !== current.folderToken) {
     throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间公司目录已变化，请刷新重试', 409);
@@ -325,7 +329,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
 export async function refreshLibrary(store, root, app, run = defaultExec, { command } = {}) {
   const key = libraryKey(root, app), current = library(store, root, app);
   if (!current.manifestUrl) {
-    if (!rootToken(root)) return current;
+    if (!rootToken(root) && !root.locations?.library) return current;
     const summary = await importLibrary(store, root, app, run, { command });
     return { ...summary, ...library(store, root, app) };
   }

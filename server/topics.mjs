@@ -42,9 +42,13 @@ export const topicRootName = topic => topic.storageRoot ?? (topic.workflowVersio
 export const topicRootKey = (task, name = topicRootName(task.topic)) =>
   (name === TOPIC_FOLDER ? 'theme-tracking-root:' : name === LEGACY_TRACKING_FOLDER ? 'topic-tracking-root:' : 'topic-root:') + topicScope(task.feishuRoot,task.feishuApp);
 export const legacyTopicFolderKey = task => 'topic-folder:' + topicScope(task.feishuRoot,task.feishuApp);
-export const topicFolderKey = task => 'topic-folder-v2:' + topicScope(task.feishuRoot,task.feishuApp)+':'+task.topic.topicId;
-export const topicDocumentKey = task => 'topic-document:' + topicScope(task.feishuRoot,task.feishuApp) + ':' + task.topic.topicId;
-const matchingTopicTasks = (store, task) => (store.list?.() ?? []).filter(old => old.feishuRoot && old.topic?.topicId === task.topic.topicId &&
+const placementKey = task => {
+  const token = task.feishuRoot?.locations?.[task.topic.topicId]?.token;
+  return task.topic.topicId + (token ? ':' + token : '');
+};
+export const topicFolderKey = task => 'topic-folder-v2:' + topicScope(task.feishuRoot,task.feishuApp)+':'+placementKey(task);
+export const topicDocumentKey = task => 'topic-document:' + topicScope(task.feishuRoot,task.feishuApp) + ':' + placementKey(task);
+const matchingTopicTasks = (store, task) => (store.list?.() ?? []).filter(old => old.feishuRoot && old.topic?.topicId === task.topic.topicId && placementKey(old) === placementKey(task) &&
   topicScope(old.feishuRoot, old.feishuApp) === topicScope(task.feishuRoot, task.feishuApp));
 export function topicStoragePlacement(service, id) {
   if (!id) return;
@@ -100,7 +104,7 @@ export function topicDailyPeriod(window) {
     ? new Date(end - DAY_MS).toISOString()
     : window?.start;
 }
-export const topicDailyDocumentKey = task => 'topic-daily-document:' + topicScope(task.feishuRoot,task.feishuApp) + ':' + task.topic.topicId+':'+topicDailyPeriod(task.topic.window);
+export const topicDailyDocumentKey = task => 'topic-daily-document:' + topicScope(task.feishuRoot,task.feishuApp) + ':' + placementKey(task)+':'+topicDailyPeriod(task.topic.window);
 
 export function topicTask(input, now, range = 1, {rootName = TOPIC_FOLDER, flat = rootName === LEGACY_FLAT_TOPIC_FOLDER, replay = false} = {}) {
   const parsed = topicInput.parse(input);
@@ -197,7 +201,8 @@ ${merging?`同一次保存锁内还必须完成总报增量合并：使用锁返
 
 export function topicCards(service,remote){
   const scope=topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.());
-  const local=service.store.list().filter(t=>t.topic&&topicScope(t.feishuRoot,t.feishuApp)===scope).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(t=>({...t,publication:{...t.publication,url:t.publication?.url??service.store.setting(t.topic.window&&t.topic.workflowVersion===468?topicDailyDocumentKey(t):topicDocumentKey(t))?.url}}));
+  const activeRoot=service.feishuSettings();
+  const local=service.store.list().filter(t=>t.topic&&placementKey(t)===placementKey({...t,feishuRoot:activeRoot})&&topicScope(t.feishuRoot,t.feishuApp)===scope).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(t=>({...t,publication:{...t.publication,url:t.publication?.url??service.store.setting(t.topic.window&&t.topic.workflowVersion===468?topicDailyDocumentKey(t):topicDocumentKey(t))?.url}}));
   const groups=new Map(), root=service.feishuSettings(), app=service.binding?.applicationSnapshot?.();
   for(const t of [...local,...remote]){
     const scoped=t.feishuRoot?t:{...t,feishuRoot:root,feishuApp:app};
