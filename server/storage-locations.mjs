@@ -11,7 +11,7 @@ import { ServiceError } from './service-error.mjs';
 export const locationKey = (root, app) => 'storage-locations:' + documentScope(root.folderUrl ? root : { rootName: root.rootName }, app);
 
 const input = z.object({
-  category: z.enum(['topics','daily','internal','analysis']).optional(), scope: z.string().min(1), topicId: z.uuid().optional(),
+  category: z.enum(['topics','daily','weekly','internal','analysis']).optional(), scope: z.string().min(1), topicId: z.uuid().optional(),
   folderUrl: z.string().trim().max(2000).nullable(),
 }).strict();
 

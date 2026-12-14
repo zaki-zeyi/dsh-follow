@@ -55,7 +55,7 @@ export function WeChatBindingButton() {
     return () => { clearInterval(timer); controller.abort(); };
   }, [open]);
   const label = name ? '已绑定微信' : '绑定微信';
-  return <><button type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击重新绑定' : label} onClick={() => setOpen(true)}>
+  return <><button type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击查看绑定信息' : label} onClick={() => setOpen(true)}>
     <MessageCircle size={14} aria-hidden="true"/><span className="industry-top-label">{label}</span>
   </button>{open && createPortal(<WeChatDialog setName={setName} onClose={() => setOpen(false)}/>, document.body)}</>;
 }
@@ -72,10 +72,10 @@ function WeChatDialog({ onClose, setName }) {
       try {
         let state = await request(controller.signal);
         controller.signal.throwIfAborted();
-        if (initial && (state.state === 'unbound' || state.userName) && !active(state.flow)) {
+        if (initial && state.state === 'unbound' && !state.userName && !active(state.flow)) {
           session.writing = true;
           setBusy(true);
-          state = await request(controller.signal, '/bind', 'POST', state.userName ? { rebind: true } : {});
+          state = await request(controller.signal, '/bind', 'POST', {});
         }
         if (!controller.signal.aborted) { setSnapshot(state); setName(state.userName || ''); setReadFailed(false); }
       } catch {

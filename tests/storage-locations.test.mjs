@@ -91,7 +91,7 @@ test('busy workbench, obsolete scope and old native saves cannot redirect writes
   assert.doesNotThrow(()=>service.assertStorageLocation({topic:{topicId},feishuRoot:root}));
 });
 
-for (const category of ['daily','analysis','internal','topics']) {
+for (const category of ['daily','weekly','analysis','internal','topics']) {
   test(category + ' validates before switching, isolates and restores placement', async t => {
     const {service,root,run} = fixture(t);
     const change = folderUrl => changeLocation(service, {scope:documentScope(root,app),category,folderUrl},{publicationRun:run});
@@ -118,4 +118,20 @@ test('theme root switch reads the selected tree and retains explicit topic overr
   await select(null);
   const remote=await cloudPublications(service,'topic');
   assert.equal(remote.items[0].topicFolderToken,'New');
+});
+
+test('weekly history and writes use the selected folder independently of daily', async t => {
+  const {service,root,run,store} = fixture(t);
+  for (const [category, token] of [['daily','Daily'],['weekly','New']]) {
+    await changeLocation(service,{scope:documentScope(root,app),category,folderUrl:folder(token)},{publicationRun:run});
+  }
+  const current=service.feishuSettings();
+  store.saveSetting(libraryKey(current,app),{folderToken:'Old',manifestUrl:doc('Index').url,companies:[]});
+  for (const [kind,token,title] of [['weekly','New','NewCompany'],['daily','Daily','NewDaily']]) {
+    const history=await cloudPublications(service,kind);
+    assert.equal(history.items[0].publication.url,doc(title).url);
+    const task={feishuApp:app,feishuRoot:current,briefing:{kind}};
+    await new FeishuDirectories(store,{run}).resolve(task);
+    assert.equal(task.briefingLibrary.folderToken,token);
+  }
 });

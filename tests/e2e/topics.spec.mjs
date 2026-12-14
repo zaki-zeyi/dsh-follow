@@ -244,7 +244,7 @@ test('PRD6497 空列表和创建配置使用主题追踪名称', async ({page}) 
   await page.goto('/');
   await expect(page.getByRole('heading',{name:'暂无追踪主题',exact:true})).toBeVisible();
   await expect(page.getByText('启动主题追踪后，可在这里查看每个主题的总报与日报。',{exact:true})).toBeVisible();
-  const storage = page.locator('.topic-storage-location');
+  const storage = page.locator('.storage-row');
   await expect(storage).toContainText('存储位置');
   await expect(storage).toContainText('飞书云盘 / 信息追踪平台 / 主题追踪');
   await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
@@ -276,7 +276,7 @@ test('PRD6497 专题详情显示新旧目录实况，缺少证据时不猜测', 
   await page.route('**/api/topics/'+items[2].topic.topicId+'/schedule', route => route.fulfill({json:{available:true,time:'09:00',
     research:{question:items[2].topic.question,sources:['示例来源'],requirements:'',prompt:legacyPrompt},storage:{rootName:'专题调研库',flat:true}}}));
   await page.goto('/');
-  const storage = page.locator('.topic-storage-location');
+  const storage = page.locator('.storage-row');
   await expect(storage).toContainText('存储位置');
   await expect(storage).toContainText('飞书云盘 / 指定文件夹 / 主题追踪');
   await expect(storage.getByRole('link',{name:'指定文件夹'})).toHaveAttribute('href',rootUrl);
@@ -316,7 +316,7 @@ test('PRD468 专题列表进入详情，分别展示总报与全部日期日报�
  let reads=0;await page.route(/\/api\/topics(?:\?.*)?$/,route=>{reads++;return route.fulfill({json:{items:[{...total,totalReport:total,dailyReports:[daily2,daily1],schedule:{enabled:false}}],syncedAt:new Date().toISOString()}});});
  await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
  await expect(page.locator('.topic-card')).toHaveCount(1);await expect(page.locator('.topic-report-card')).toHaveCount(0);
- const storage=await page.locator('.topic-storage').boundingBox(),location=await page.locator('.topic-storage-location').boundingBox();
+ const storage=await page.locator('.storage-overview').boundingBox(),location=await page.locator('.storage-row').boundingBox();
  expect(location.x-storage.x).toBeGreaterThan(20);expect(storage.height).toBeLessThan(130);
  await page.screenshot({path:'artifacts/prd497-topic-list.png',fullPage:true});
  // Click the card padding, away from its title and footer.
@@ -330,9 +330,9 @@ test('PRD468 专题列表进入详情，分别展示总报与全部日期日报�
  const card=page.getByRole('button',{name:'查看主题：'+question,exact:true});await card.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
  await page.getByRole('button',{name:'← 返回主题列表'}).click();
  await page.setViewportSize({width:390,height:844});
- await expect(page.locator('.topic-storage')).toBeVisible();
+ await expect(page.locator('.storage-overview')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
- const mobileStorage=await page.locator('.topic-storage').boundingBox(),mobileText=await page.locator('.topic-storage-location').boundingBox();expect(mobileText.x-mobileStorage.x).toBeGreaterThan(18);
+ const mobileStorage=await page.locator('.storage-overview').boundingBox(),mobileText=await page.locator('.storage-row').boundingBox();expect(mobileText.x-mobileStorage.x).toBeGreaterThan(18);
  await page.screenshot({path:'artifacts/prd497-topic-mobile.png',fullPage:true});
  await card.focus();await page.keyboard.press('Space');await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
 });

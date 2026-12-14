@@ -46,11 +46,8 @@ const loaders = {
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
 };
 
-export function InternalMaterials({ restricted, requireFeishu, initialIntent, config, onConfigChanged, onCreate, onOpen, onRebind, onRetry, onFixNotification, notificationRevision, focusRequest }) {
+export function InternalMaterials({ restricted, requireFeishu, config, onCreate, onOpen, onRebind, onRetry, onFixNotification, notificationRevision, focusRequest }) {
   const [query, setQuery] = useState('');
-  const [editingDirectory, setEditingDirectory] = useState(initialIntent === 'internal-directory');
-  const [directoryName, setDirectoryName] = useState(config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY);
-  const [savingDirectory, setSavingDirectory] = useState(false);
   const [error, setError] = useState('');
   const configuredDirectory = config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY;
   const [reconciling,setReconciling]=useState(null),[deleting,setDeleting]=useState(null);
@@ -62,16 +59,6 @@ export function InternalMaterials({ restricted, requireFeishu, initialIntent, co
   useEffect(() => { if (!restricted && notificationRevision) internalMaterialsStore.reload(key, loaders); }, [notificationRevision]);
   useEffect(() => { if (focusRequest) setQuery(''); }, [focusRequest]);
 
-  async function saveDirectory(event) {
-    event.preventDefault();
-    if (savingDirectory) return;
-    setSavingDirectory(true);
-    try {
-      const value = await api('/settings', { method: 'PUT', body: JSON.stringify({ directoryName }) });
-      onConfigChanged?.(value.directoryName); setEditingDirectory(false);
-    } catch (cause) { setError(cause.message); }
-    finally { setSavingDirectory(false); }
-  }
   async function reconcile(task){
     if(reconciling)return;setReconciling(task.id);setError('');
     try{const value=await api('/'+task.id+'/reconcile',{method:'POST'});internalMaterialsStore.replaceItem(key,value.id,value);}catch(error){setError(error.message);}finally{setReconciling(null);}
@@ -92,13 +79,7 @@ export function InternalMaterials({ restricted, requireFeishu, initialIntent, co
       <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
-    <StorageOverview pathLabel="存储位置" path={restricted ? '绑定飞书后可查看' : config?.feishuRoot?.locations?.internal?.url || '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<>{!restricted && <StorageLocation config={config} category="internal"/>}{!config?.feishuRoot?.locations?.internal && <button className="secondary" onClick={() => requireFeishu('internal-directory', () => {setDirectoryName(configuredDirectory);setEditingDirectory(true);})}>设置目录</button>}</>}>
-      {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>
-        <label>其他资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
-        <small>只更新工作台的存储设置，不改名或移动已有飞书目录和文件。</small>
-        <div><button className="primary" disabled={savingDirectory}>{savingDirectory ? '保存中…' : '保存目录'}</button> <button type="button" className="secondary" disabled={savingDirectory} onClick={() => setEditingDirectory(false)}>取消</button></div>
-      </form>}
-    </StorageOverview>
+    <StorageOverview path={restricted ? '绑定飞书后可查看' : config?.feishuRoot?.locations?.internal?.url || '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={!restricted && <StorageLocation config={config} category="internal"/>}/>
     <div className="industry-toolbar">
       <label className="industry-search"><input aria-label="搜索其他资料" placeholder="搜索其他资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>刷新</button>

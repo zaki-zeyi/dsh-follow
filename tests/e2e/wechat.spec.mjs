@@ -30,6 +30,9 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
     await expect(page.getByText('最近一次推送：已发送。')).toBeVisible();
     await dialog.getByRole('button', { name: '关闭微信绑定' }).click();
     await page.getByRole('button', { name: '已绑定微信' }).click();
+    await expect(dialog.getByText('已绑定微信：当前用户')).toBeVisible();
+    await expect(dialog.getByRole('img',{name:'个人微信绑定二维码'})).toHaveCount(0);
+    await dialog.getByRole('button',{name:'重新绑定'}).click();
     await expect(dialog.getByText(/新账号确认前仍保留原绑定/)).toBeVisible();
     await dialog.getByRole('button', { name: '取消扫码' }).click();
     await expect(dialog.getByText('已绑定微信，可以在微信里与 DSH Agent 对话。')).toBeVisible();
