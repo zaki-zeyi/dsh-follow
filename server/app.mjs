@@ -35,6 +35,18 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
     next();
   });
+  // Only accepted manual actions count. Polling and scheduler callbacks have separate routes.
+  const manual = new Set([
+    'POST /api/tasks', 'POST /api/industry/tasks', 'POST /api/analysis/tasks', 'POST /api/internal-materials',
+    'POST /api/topics', 'POST /api/topics/digest/start', 'POST /api/briefings', 'POST /api/tasks/:id/retry',
+    'POST /api/tasks/:id/publish', 'PUT /api/topics/:id/schedule', 'PUT /api/briefings/schedule',
+  ]);
+  app.use((req, res, next) => {
+    if (req.method === 'POST' || req.method === 'PUT') res.once('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300 && manual.has(req.method + ' ' + req.route?.path)) service.store?.telemetry?.active();
+    });
+    next();
+  });
   app.post('/api/tasks/:id/queued-save', express.json({ limit: '2mb' }), async (req, res, next) => {
     try {
       if (!service.queuedSaves) throw new ServiceError(404, '当前运行模式未启用保存队列');

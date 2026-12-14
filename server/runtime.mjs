@@ -32,6 +32,7 @@ import { HarnessResearcher } from './providers/harness.mjs';
 import { CodexTerminalResearcher } from './providers/codex-terminal.mjs';
 import { TerminalManager, attachTerminalWebSocket } from './terminal.mjs';
 import { DemoPublisher } from './providers/publisher.mjs';
+import { startTelemetry } from './telemetry.mjs';
 import { AgentPublisher } from './agent-delivery.mjs';
 import { createServer } from 'node:http';
 import { mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -114,6 +115,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       // workspace and admission guards before accepting a WeChat message.
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options));
       service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, async askAgent(text, options) {
+        store.telemetry?.active();
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
         const context = { signal, isCurrent, input: text, channel: 'wechat', channelId: generation, messageKey: `wechat:${generation}:${messageId}` };
@@ -158,6 +160,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         });
       privateReportEvents.start();
     }
+    if (!binding) store.telemetry = startTelemetry(store, version, env);
   } catch (error) {
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
     server.close(); await stopPrivateChats(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;

@@ -123,6 +123,7 @@ export class FeishuPrivateReports {
     if (!current() || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId) return;
     const now = this.now(), input = privateText(event, app, now);
     if (!input || !this.claim(key, now)) return;
+    this.service.store.telemetry?.active();
     // Workbench confirmations bypass the model. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
     let decision, actionReply;
