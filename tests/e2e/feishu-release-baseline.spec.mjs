@@ -40,7 +40,7 @@ test('release 连接界面：更换应用和重新绑定生成新流程，保存
   bound = false; registration = { status: 'completed', appId: 'cli_new123' };
   await expect(page.getByRole('img', { name: '绑定飞书授权二维码', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '我已授权', exact: true }).click();
-  await expect(page.getByRole('dialog').getByRole('status')).toHaveText('已绑定飞书：测试用户');
+  await expect(page.getByRole('dialog').getByRole('status')).toContainText('已绑定：测试用户 - ');
   expect(posts.filter(p => p.path.endsWith('/feishu-registration')).map(p => p.body)).toEqual([{ refresh: false }, { refresh: false }]);
   expect(posts.find(p => p.path.endsWith('/feishu-binding')).body).toEqual({ rebind: true });
   const registrations=posts.filter(p=>p.path.endsWith('/feishu-registration'));
@@ -78,7 +78,7 @@ test('补充当前应用的 Agent 私聊权限不启动重新绑定或个人授�
   await page.goto('/');
   await page.locator('.industry-top').getByRole('button', { name: /管理飞书绑定/ }).click();
   const settings = page.getByRole('dialog', { name: '飞书绑定', exact: true });
-  await expect(settings.getByText('已绑定飞书：验收用户')).toBeVisible();
+  await expect(settings.getByText('已绑定：验收用户 - ')).toBeVisible();
   await expect(settings.getByText(/Agent 私聊|补充私聊权限/)).toHaveCount(0);
   expect(posts).toEqual([]);
   await settings.getByRole('button', { name: '完成', exact: true }).click();
@@ -89,7 +89,7 @@ test('补充当前应用的 Agent 私聊权限不启动重新绑定或个人授�
   await expect(repair.getByText(/用原绑定账号扫码/)).toBeVisible();
   await expect(repair.getByRole('link', { name: '打开飞书应用绑定页' })).toBeVisible();
   registration = { status: 'completed', appId };
-  await expect(settings.getByText('已绑定飞书：验收用户')).toBeVisible();
+  await expect(settings.getByText('已绑定：验收用户 - ')).toBeVisible();
   await expect(settings.getByText(/已提交私聊权限更新/)).toBeVisible();
   await expect(settings.getByRole('button', { name: '补充私聊权限' })).toHaveCount(0);
   expect(posts).toEqual([{ refresh: false, repairPrivateReports: true }]);

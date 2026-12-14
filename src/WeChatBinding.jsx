@@ -54,7 +54,7 @@ export function WeChatBindingButton() {
     const timer = setInterval(refresh, 30000);
     return () => { clearInterval(timer); controller.abort(); };
   }, [open]);
-  const label = name ? `已绑定微信：${name}` : '绑定微信';
+  const label = name ? '已绑定微信' : '绑定微信';
   return <><button type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击重新绑定' : label} onClick={() => setOpen(true)}>
     <MessageCircle size={14} aria-hidden="true"/><span className="industry-top-label">{label}</span>
   </button>{open && createPortal(<WeChatDialog setName={setName} onClose={() => setOpen(false)}/>, document.body)}</>;
@@ -114,6 +114,7 @@ function WeChatDialog({ onClose, setName }) {
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
     <p role="status">{busy ? '正在处理微信绑定…' : failures[flow?.reason] ?? phases[flow?.state] ?? labels[state] ?? (readFailed ? '微信绑定状态未知。' : '正在读取微信绑定状态…')}</p>
     {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}</p>}
+    {snapshot?.userName && !active(flow) && <p>已绑定微信：{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>当前绑定微信为{snapshot.userName}，新账号确认前仍保留原绑定。</p>}
     {qr && <div className="binding-qr"><img src={qr} alt="个人微信绑定二维码"/></div>}
     {flow?.state === 'verification' && <form key={flow.id} className="binding-task-actions" onSubmit={event => {

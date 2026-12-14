@@ -180,7 +180,7 @@ export class TopicDigest {
       catch { throw new ServiceError(502, '未能完整读取飞书汇总归档，请检查目录访问权限后重试'); }
     };
     const folders = [];
-    for await (const folder of digestArchiveFolders(list, root.folderToken)) folders.push(folder);
+    for await (const folder of digestArchiveFolders(list, root.folderToken, root.locations?.topics?.token)) folders.push(folder);
     this.assertCurrent(scope);
     // The default CLI profile can change user without changing the stored
     // application snapshot. Do not return links if the user changed mid-read.
@@ -372,7 +372,7 @@ export class TopicDigest {
   async findArchived({app,root,scope}, date) {
     const list = token => this.service.directories.list(app, token);
     const candidates = [], legacyUrls = new Set();
-    for await (const {token, legacy, files} of digestArchiveFolders(list, root.folderToken)) {
+    for await (const {token, legacy, files} of digestArchiveFolders(list, root.folderToken, root.locations?.topics?.token)) {
       const sameDay = files.filter(file => digestTitleDate(file) === date);
       // A coincidentally named old topic is not the new archive. If it contains
       // a same-day candidate, fail closed rather than guessing or duplicating it.
@@ -676,7 +676,7 @@ export class TopicDigest {
         return { url:archived.url, reused:true };
       }
     }
-    const parent = await directories.folder(app, root.folderToken, TOPIC_FOLDER);
+    const parent = root.locations?.topics?.token ?? await directories.folder(app, root.folderToken, TOPIC_FOLDER);
     this.assertCurrent(scope);
     const folder = await directories.folder(app, parent, TOPIC_DIGEST_FOLDER);
     this.assertCurrent(scope);

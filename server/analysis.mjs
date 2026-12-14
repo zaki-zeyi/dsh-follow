@@ -24,6 +24,7 @@ export const analysisInputSchema = z.object({
 }).strict();
 
 export function analysisKey(root, app) {
+  if (root.locations?.analysis) return 'industry-analysis-custom:' + JSON.stringify([app?.profile, app?.appId, app?.ownerOpenId, root.locations.analysis.token]);
   return 'industry-analysis:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default', app?.appId ?? '', root.rootName ?? root.folderUrl ?? ''])).digest('hex');
 }
 
@@ -179,9 +180,10 @@ async function discoverAnalysisIndex(root, app, run, command, knownToken) {
     if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '飞书目录未读取完整，友商分析本地记录保留');
     return listing.files;
   };
-  const { flat, nested } = await companyTrackingChildren(list, root.folderToken);
+  const selected = root.locations?.analysis?.token;
+  const { flat, nested } = selected ? { flat: [], nested: [] } : await companyTrackingChildren(list, root.folderToken);
   const folders = matchingFolders([...actualFolders(flat), ...nested], ANALYSIS_FOLDER_NAME);
-  const matches = knownToken ? folders.filter(file => file.token === knownToken) : folders;
+  const matches = selected ? [{token:selected}] : knownToken ? folders.filter(file => file.token === knownToken) : folders;
   if (knownToken && !matches.length) throw new LibraryRefreshError('LIBRARY_CHANGED', '未找到已记录的友商分析目录；本地记录保留', 409);
   if (matches.length > 1) throw new LibraryRefreshError('FOLDER_AMBIGUOUS', '飞书存储位置存在多个友商分析目录；本地记录保留', 409);
   const folderToken = matches[0]?.token;

@@ -220,12 +220,12 @@ export class FeishuDirectories {
     }
     if (task.briefing) {
       const previous = store.setting(briefingKey(task));
-      const folderToken = await this.companyFolder(app, root.folderToken, labelFor(task.briefing.kind), signal, proven(previous, 'folderToken', 'reportFolderToken', old => old.briefing?.kind === task.briefing.kind));
+      const folderToken = root.locations?.[task.briefing.kind]?.token ?? await this.companyFolder(app, root.folderToken, labelFor(task.briefing.kind), signal, proven(previous, 'folderToken', 'reportFolderToken', old => !old.feishuRoot?.locations?.[task.briefing.kind] && old.briefing?.kind === task.briefing.kind));
       task.briefingLibrary = store.saveSetting(briefingKey(task), { rootFolderToken: root.folderToken, folderToken });
     }
     if (task.analysis) {
       const current = analysisLibrary(store, root, app);
-      const folderToken = await this.companyFolder(app, root.folderToken, '友商分析', signal, proven(current, 'folderToken', 'analysisFolderToken', old => Boolean(old.analysis)));
+      const folderToken = root.locations?.analysis?.token ?? await this.companyFolder(app, root.folderToken, '友商分析', signal, proven(current, 'folderToken', 'analysisFolderToken', old => !old.feishuRoot?.locations?.analysis && Boolean(old.analysis)));
       const manifestUrl = current.folderToken === folderToken && current.manifestUrl || await this.index(app, folderToken, '分析报告索引');
       const latest = analysisLibrary(store, root, app);
       const same = latest.folderToken === folderToken;
@@ -235,7 +235,7 @@ export class FeishuDirectories {
       const key=topicFolderKey(task), previous=topicFolderRecord(store,task);
       const {rootName}=previous;
       if(task.topic.workflowVersion!==468){
-        const folderToken=previous.folderToken??await get(root.folderToken,rootName);
+        const folderToken=root.locations?.topics?.token??previous.folderToken??await get(root.folderToken,rootName);
         const record={...store.setting(key),rootFolderToken:root.folderToken,flatFolderToken:folderToken,flatRootName:rootName};
         store.saveSetting(key,record);
         task.topicLibrary={rootName,rootFolderToken:root.folderToken,folderToken};
@@ -243,7 +243,7 @@ export class FeishuDirectories {
         const parentKey=topicRootKey(task,rootName),parent=store.setting(parentKey);
         // Never let a same-name folder or the current default supersede an
         // already confirmed path for this topic, even across a restart.
-        const topicsFolderToken=previous.topicsFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
+        const topicsFolderToken=root.locations?.topics?.token??previous.topicsFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
           ??await get(root.folderToken,rootName);
         if(!previous.topicsFolderToken)store.saveSetting(parentKey,{rootFolderToken:root.folderToken,folderToken:topicsFolderToken});
         const folderToken=previous.folderToken??await get(topicsFolderToken,previous.name);
@@ -264,8 +264,8 @@ export class FeishuDirectories {
     }
     if (task.internal) {
       const name = task.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY, previous = store.setting(internalFolderKey(task));
-      const oldMaterial = proven(previous, 'materialFolderToken', 'materialFolderToken', old => old.internal && (old.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY) === name);
-      const materialFolderToken = await this.materialFolder(app, root.folderToken, name, signal, oldMaterial);
+      const oldMaterial = proven(previous, 'materialFolderToken', 'materialFolderToken', old => !old.feishuRoot?.locations?.internal && old.internal && (old.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY) === name);
+      const materialFolderToken = root.locations?.internal?.token ?? await this.materialFolder(app, root.folderToken, name, signal, oldMaterial);
       const trustedChildren = oldMaterial === materialFolderToken;
       const sourceFolderToken = await get(materialFolderToken, '原始资料', trustedChildren && previous?.sourceFolderToken || undefined);
       const transcriptFolderToken = await get(materialFolderToken, '逐字稿', trustedChildren && previous?.transcriptFolderToken || undefined);

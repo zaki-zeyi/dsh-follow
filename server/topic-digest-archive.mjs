@@ -56,10 +56,11 @@ export function uniqueDigestDocument(files, date) {
 
 // Share the exact current and legacy archive paths with generation preflight.
 // Resolve shortcuts once per target without ensuring/creating any folder.
-export async function* digestArchiveFolders(list, rootToken) {
-  const roots = await list(rootToken);
+export async function* digestArchiveFolders(list, rootToken, selected) {
+  const roots = selected ? [] : await list(rootToken);
   const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
   const parents = new Set(NESTED_TOPIC_FOLDERS.flatMap(name => matchingFolders(roots, name).map(driveToken)));
+  if (selected) { current.add(selected); parents.add(selected); }
   const contents = new Map();
   for (const parent of parents) {
     for (const folder of matchingFolders(await list(parent), TOPIC_DIGEST_FOLDER)) {

@@ -53,7 +53,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
     {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
     <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换飞书应用</button></section>
-    {state?.bound ? <p role="status">已绑定飞书：{state.userName}</p> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
+    {state?.bound ? <p role="status">已绑定：{state.userName || '当前账号'} - {state.appName || state.appId || '飞书应用'}</p> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
     {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>当前应用缺少单聊消息接收权限，请扫码补充授权。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
     {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}

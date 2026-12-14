@@ -96,7 +96,7 @@ export function prepareInternalMaterial(input) {
 }
 
 export const internalFolderKey = task =>
-  `internal-material-folders:${libraryNamespaceKey(task.feishuRoot, task.feishuApp)}${task.internal.directoryName ? ":" + task.internal.directoryName : ""}`;
+  `internal-material-folders:${task.feishuRoot?.locations?.internal?.token ?? ""}${libraryNamespaceKey(task.feishuRoot, task.feishuApp)}${task.internal.directoryName ? ":" + task.internal.directoryName : ""}`;
 
 export function normalizeInternalDelivery(task,delivery){
   if(!task.internal||!delivery.companies?.length)return delivery;

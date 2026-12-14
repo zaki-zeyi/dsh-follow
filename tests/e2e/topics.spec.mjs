@@ -245,7 +245,7 @@ test('PRD6497 空列表和创建配置使用主题追踪名称', async ({page}) 
   await expect(page.getByRole('heading',{name:'暂无追踪主题',exact:true})).toBeVisible();
   await expect(page.getByText('启动主题追踪后，可在这里查看每个主题的总报与日报。',{exact:true})).toBeVisible();
   const storage = page.locator('.topic-storage-location');
-  await expect(storage).toContainText('新主题默认存储位置');
+  await expect(storage).toContainText('存储位置');
   await expect(storage).toContainText('飞书云盘 / 信息追踪平台 / 主题追踪');
   await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
   const dialog = page.getByRole('dialog',{name:'启动主题追踪',exact:true});
@@ -277,10 +277,10 @@ test('PRD6497 专题详情显示新旧目录实况，缺少证据时不猜测', 
     research:{question:items[2].topic.question,sources:['示例来源'],requirements:'',prompt:legacyPrompt},storage:{rootName:'专题调研库',flat:true}}}));
   await page.goto('/');
   const storage = page.locator('.topic-storage-location');
-  await expect(storage).toContainText('新主题默认存储位置');
+  await expect(storage).toContainText('存储位置');
   await expect(storage).toContainText('飞书云盘 / 指定文件夹 / 主题追踪');
   await expect(storage.getByRole('link',{name:'指定文件夹'})).toHaveAttribute('href',rootUrl);
-  await expect(storage).toContainText('已有主题保留在原目录。');
+  await expect(storage).toContainText('修改存储位置');
   for (const [index,[question,topicPath]] of fixtures.entries()) {
     await page.getByRole('button',{name:'查看主题：'+question,exact:true}).click();
     await expect(storage.locator('strong')).toHaveText(topicPath

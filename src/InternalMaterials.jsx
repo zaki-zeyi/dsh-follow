@@ -1,4 +1,5 @@
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
+import { StorageLocation } from './StorageLocation.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { NotificationRetry } from './NotificationRetry.jsx';
 import React, { useEffect, useState } from 'react';
@@ -91,7 +92,7 @@ export function InternalMaterials({ restricted, requireFeishu, initialIntent, co
       <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
-    <StorageOverview pathLabel={isDefaultMaterialDirectory(configuredDirectory)?'默认存储位置':'存储位置'} path={restricted ? '绑定飞书后可查看' : '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<button className="secondary" onClick={() => requireFeishu('internal-directory', () => {setDirectoryName(configuredDirectory);setEditingDirectory(true);})}>设置目录</button>}>
+    <StorageOverview pathLabel="存储位置" path={restricted ? '绑定飞书后可查看' : config?.feishuRoot?.locations?.internal?.url || '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={<>{!restricted && <StorageLocation config={config} category="internal"/>}{!config?.feishuRoot?.locations?.internal && <button className="secondary" onClick={() => requireFeishu('internal-directory', () => {setDirectoryName(configuredDirectory);setEditingDirectory(true);})}>设置目录</button>}</>}>
       {editingDirectory && <form className="material-directory-settings" onSubmit={saveDirectory}>
         <label>其他资料目录名称<input required maxLength={120} value={directoryName} onChange={event => setDirectoryName(event.target.value)} disabled={savingDirectory}/></label>
         <small>只更新工作台的存储设置，不改名或移动已有飞书目录和文件。</small>

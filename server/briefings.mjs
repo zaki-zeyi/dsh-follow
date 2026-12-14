@@ -16,7 +16,7 @@ export function briefingTask(input, now) {
   const direction = briefingTitle(v.kind, reportDate);
   return { direction, sources: v.sources.join('、'), prompt: v.prompt?.replaceAll('{{时间范围}}',window.display) ?? briefingPrompt(v,window,direction), briefing: { ...v, window } };
 }
-export const briefingKey = task => `briefing:${task.briefing.kind}:${libraryNamespaceKey(task.feishuRoot,task.feishuApp)}`;
+export const briefingKey = task => `briefing:${task.briefing.kind}:${task.feishuRoot?.locations?.[task.briefing.kind]?.token ?? ""}${libraryNamespaceKey(task.feishuRoot,task.feishuApp)}`;
 export function briefingCloudPrompt(task, meta) {
   const b = task.briefing, name = labelFor(b.kind);
   return `${withReportFormat(withLibraryMergeRules(task.prompt))}
