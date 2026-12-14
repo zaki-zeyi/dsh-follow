@@ -79,7 +79,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
       <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>导入和解析其他资料</button>
     </div>
-    <StorageOverview pathLabel="存储位置" path={restricted ? '绑定飞书后可查看' : config?.feishuRoot?.locations?.internal?.url || '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={!restricted && <StorageLocation config={config} category="internal"/>}/>
+    <StorageOverview path={restricted ? '绑定飞书后可查看' : config?.feishuRoot?.locations?.internal?.url || '飞书云盘 / '+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?' / 公司追踪':'')+' / '+configuredDirectory} description="沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB" syncedAt={state.syncedAt} action={!restricted && <StorageLocation config={config} category="internal"/>}/>
     <div className="industry-toolbar">
       <label className="industry-search"><input aria-label="搜索其他资料" placeholder="搜索其他资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>刷新</button>

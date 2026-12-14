@@ -14,7 +14,7 @@ test('全量信息切换文件夹后刷新仍保留，支持恢复默认位置',
   await edit.click();
   await dialog.getByText('恢复默认位置').click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator('.industry-storage')).toContainText('公司追踪 / 全量信息');
+  await expect(page.locator('.storage-overview')).toContainText('公司追踪 / 全量信息');
 });
 
 test('主题详情单独切换位置，空文件夹可生成总报', async ({page}) => {
@@ -44,4 +44,35 @@ test('主题详情单独切换位置，空文件夹可生成总报', async ({pag
   await page.getByText('保存并刷新').click();
   await expect(page.getByRole('link',{name:/指定主题文件夹/})).toHaveAttribute('href',url);
   await expect(page.getByRole('button',{name:'生成主题总报'})).toBeVisible();
+  await checkStorageLayout(page);
+});
+
+async function checkStorageLayout(page) {
+  const row = page.locator('.storage-row');
+  await expect(row.getByRole('button', { name:'修改存储位置' })).toBeVisible();
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({width,height:900});
+    const [path, edit, sync] = await row.locator('.storage-path, button.location-edit:visible, .storage-sync')
+      .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+    if (width === 1440) {
+      expect(path.right).toBeLessThan(edit.left);
+      expect(edit.right).toBeLessThan(sync.left);
+      expect(Math.abs(path.y-sync.y)).toBeLessThan(4);
+    } else {
+      expect(edit.top).toBeGreaterThan(path.bottom);
+      expect(sync.left > edit.right || sync.top > edit.bottom).toBeTruthy();
+      expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+    }
+  }
+  await page.setViewportSize({width:1440,height:900});
+}
+
+test('存储位置宽屏同行、窄屏换行，长路径不溢出', async ({page}) => {
+  for (const view of ['library','analysis','daily','weekly','internal','topic']) {
+    await page.goto('/?view='+view);
+    await checkStorageLayout(page);
+  }
+  await page.setViewportSize({width:375,height:900});
+  await page.locator('.storage-path strong').evaluate(el => {el.textContent='LongFolderName'.repeat(14);});
+  expect(await page.locator('.storage-row').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
 });

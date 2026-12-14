@@ -1,16 +1,22 @@
 import React from 'react';
 import { FolderOpen } from 'lucide-react';
 
-export function StorageOverview({path,description,syncedAt,action,children,pathLabel='存储位置'}){
-  return <section className="storage-overview briefing-overview" aria-label="存储位置">
-    <div className="storage-overview-main">
-      <span className="storage-overview-icon" aria-hidden="true"><FolderOpen size={21}/></span>
-      <div className="storage-overview-location"><span>{pathLabel}</span><strong>{path}</strong><p>{description}</p></div>
-    </div>
-    <div className="storage-overview-aside">
-      <div className="storage-overview-sync"><span>上次同步</span><time dateTime={syncedAt??undefined}>{syncedAt?new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Shanghai'}).format(new Date(syncedAt)):'等待同步'}</time></div>
+const syncFormat = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai',
+});
+
+export function StorageOverview({ path, description, syncedAt, action }) {
+  return <section className="storage-overview" aria-label="存储位置">
+    <div className="storage-row">
+      <div className="storage-path">
+        <FolderOpen size={17} aria-hidden="true"/>
+        <div>存储位置：<strong>{path}</strong></div>
+      </div>
       {action}
+      <div className="storage-sync">上次同步：<time dateTime={syncedAt ?? undefined}>
+        {syncedAt ? syncFormat.format(new Date(syncedAt)) : '等待同步'}
+      </time></div>
     </div>
-    {children&&<div className="storage-overview-details">{children}</div>}
+    {description && <p>{description}</p>}
   </section>;
 }
