@@ -1,3 +1,4 @@
+import { refreshAnalysisLibrary } from './analysis.mjs';
 import { z } from 'zod';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
 import { documentScope } from './document-deletion-state.mjs';
@@ -10,12 +11,13 @@ import { ServiceError } from './service-error.mjs';
 export const locationKey = (root, app) => 'storage-locations:' + documentScope(root.folderUrl ? root : { rootName: root.rootName }, app);
 
 const input = z.object({
-  scope: z.string().min(1), topicId: z.uuid().optional(),
+  category: z.enum(['topics','daily','internal','analysis']).optional(), scope: z.string().min(1), topicId: z.uuid().optional(),
   folderUrl: z.string().trim().max(2000).nullable(),
 }).strict();
 
 export async function changeLocation(service, body, { libraryRun, publicationRun } = {}) {
-  const { scope, topicId, folderUrl } = input.parse(body);
+  const { scope, topicId, folderUrl, category } = input.parse(body);
+  if (category && topicId) throw new ServiceError(400, '请只选择一个存储位置');
   const { store, binding } = service;
   const app = binding.applicationSnapshot(), root = service.feishuSettings(app);
   const check = () => {
@@ -32,7 +34,7 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
     throw new ServiceError(400, '请提供独立的飞书文件夹链接（/drive/folder/…）');
   const locations = structuredClone(root.locations ?? {});
   const entry = token && { token, url: new URL(folderUrl).origin + '/drive/folder/' + token };
-  const key = topicId || 'library';
+  const key = topicId || category || 'library';
   if (entry && Object.entries(locations).some(([id, v]) => id !== key && v.token === token))
     throw new ServiceError(409, '该目录已用于其他资料，请选择独立文件夹');
   await binding.requireBound(app);
@@ -45,7 +47,7 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
     if (!card) throw new ServiceError(404, '找不到该主题，请刷新后重试');
     if (entry && (cards.some(t => t.topic.topicId !== topicId && t.topicFolderToken === token)
       || library(store, root, app).folderToken === token)) throw new ServiceError(409, '该文件夹已有其他用途');
-    const original = store.setting(topicFolderKey({ topic: card.topic, feishuRoot: { ...root, locations: {} }, feishuApp: app }));
+    const original = store.setting(topicFolderKey({ topic: card.topic, feishuRoot: { ...root, locations: { topics: root.locations?.topics } }, feishuApp: app }));
     if (entry && token !== original?.folderToken) locations[key] = { ...entry, question: card.topic.question,
       original: original?.folderToken ?? locations[key]?.original ?? card.topicFolderToken };
     else delete locations[key];
@@ -53,6 +55,16 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
       'topic', { refresh: true, run: publicationRun });
     if (locations[key] && !refreshed.items.some(t => t.topic.topicId === key && t.topicFolderToken === token))
       throw new ServiceError(409, '无法确认该主题的目标目录，请核对文件夹');
+  } else if (category) {
+    if (!root.folderToken) throw new ServiceError(409, '请先确认当前飞书根目录');
+    if (entry) locations[key] = entry;
+    else delete locations[key];
+    if (category === 'analysis') {
+      await refreshAnalysisLibrary(store, next, app, publicationRun, { command: binding.command });
+    } else {
+      await cloudPublications({ store, binding, cloudOnly: true, feishuSettings: () => next },
+        category === 'topics' ? 'topic' : category, { refresh: true, run: publicationRun });
+    }
   } else {
     if (entry) {
       const remote = await cloudPublications(service, 'topic');

@@ -22,8 +22,10 @@ const timestamp = file => {
   return Number.isFinite(n) && n > 0 ? new Date(n > 1e12 ? n : n * 1000).toISOString() : null;
 };
 export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MATERIAL_DIRECTORY) {
-  const custom = Object.entries(root.locations ?? {}).filter(([id]) => id !== 'library');
-  const suffix = kind === 'topic' && custom.length ? ':' + createHash('sha256').update(JSON.stringify(custom)).digest('hex') : '';
+  const custom = kind === 'topic' ? Object.entries(root.locations ?? {}).filter(([, location]) => location.question) : [];
+  const selected = root.locations?.[kind === 'topic' ? 'topics' : kind];
+  if (selected) custom.push([kind, selected]);
+  const suffix = custom.length ? ':' + createHash('sha256').update(JSON.stringify(custom)).digest('hex') : '';
   return `cloud-publications:${libraryKey({...root, locations: undefined}, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}${suffix}`;
 }
 
@@ -44,11 +46,13 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
   };
   const children = async (parents, name) => [...new Set(await readFolders(parents, async parent => matchingFolders(await list(parent), name).map(driveToken)))];
   if(kind==='topic')return readTopicPublications(service,{root,app,key,list,children});
-  const { flat, nested } = await companyTrackingChildren(list, root.folderToken, { nested: kind !== 'internal' || isDefaultMaterialDirectory(directoryName) });
+  const selected = root.locations?.[kind]?.token;
+  const { flat, nested } = selected ? { flat: [], nested: [] } : await companyTrackingChildren(list, root.folderToken, { nested: kind !== 'internal' || isDefaultMaterialDirectory(directoryName) });
   const roots = [...flat, ...nested];
   let entries;
   if (kind === 'internal') {
     const folders = new Map();
+    if (selected) folders.set(selected, directoryName);
     for (const name of materialDirectoryNames(directoryName)) {
       for (const file of matchingFolders(roots, name)) if (!folders.has(driveToken(file))) folders.set(driveToken(file), name);
     }
@@ -57,7 +61,7 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
       return (await readFolders(transcripts, list)).map(file => ({ file, directory: folders.get(token) }));
     });
   } else {
-    const parents = matchingFolders(roots, labels[kind]).map(driveToken);
+    const parents = selected ? [selected] : matchingFolders(roots, labels[kind]).map(driveToken);
     entries = (await readFolders(parents, list)).map(file => ({ file }));
   }
   const files = new Map();
@@ -84,8 +88,10 @@ export function mergePublicationCards(local, remote) {
 }
 
 async function readTopicPublications(service,{root,app,key,list,children}){
-  const roots=await list(root.folderToken);
+  const selected = root.locations?.topics?.token;
+  const roots=selected ? [] : await list(root.folderToken);
   const parents = new Map();
+  if (selected) parents.set(selected, TOPIC_FOLDER);
   for(const name of [...NESTED_TOPIC_FOLDERS,LEGACY_FLAT_TOPIC_FOLDER])
     for(const folder of matchingFolders(roots,name))if(!parents.has(driveToken(folder)))parents.set(driveToken(folder),name);
   const scope=topicScope(root,app);
@@ -93,7 +99,7 @@ async function readTopicPublications(service,{root,app,key,list,children}){
     const hash=createHash('sha256').update(seed).digest('hex');return hash.slice(0,8)+'-0000-4000-8000-'+hash.slice(8,20);
   };
   const record=(file,topic,extra={})=>({id:idFor(file.url),remoteOnly:true,direction:(topic.window?'专题日报 · ':'专题总报 · ')+topic.question,status:'ready',createdAt:timestamp(file),topic,...extra,publication:{status:'published',url:file.url}});
-  const custom = Object.entries(root.locations ?? {}).filter(([id]) => id !== 'library');
+  const custom = Object.entries(root.locations ?? {}).filter(([, location]) => location.question);
   // A virtual group lists explicitly selected folders outside the default tree.
   if (custom.length) parents.set(null, TOPIC_FOLDER);
   for(const [parent,rootName] of parents){

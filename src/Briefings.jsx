@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowUpRight, CalendarDays, CalendarRange, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { StorageLocation } from './StorageLocation.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { NotificationRetry } from './NotificationRetry.jsx';
@@ -127,7 +128,7 @@ function BriefingHistory({ kind, config, onOpen, onRetry, onFixNotification, onR
   const refresh = () => briefingsStore.refresh(key, loaders);
   const onUpdated = value => briefingsStore.replaceItem(key, value.id, value);
   return <>
-    <StorageOverview pathLabel="默认存储位置" path={'飞书云盘 / ' + (config.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME) + ' / 公司追踪 / ' + name}
+    <StorageOverview action={kind==='daily' && <StorageLocation config={config} category="daily"/>} pathLabel="存储位置" path={config.feishuRoot?.locations?.[kind]?.url || '飞书云盘 / ' + (config.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME) + ' / 公司追踪 / ' + name}
       description={'沿用已有目录 · 北京时间 · ' + (kind === 'daily' ? '前一个完整自然日' : '前七个完整自然日') + ' · 按披露日归档'} syncedAt={state.syncedAt}/>
     <div className="industry-toolbar">
       <label className="industry-search"><input aria-label="搜索报告" placeholder="搜索报告" value={query} onChange={e => setQuery(e.target.value)}/></label>

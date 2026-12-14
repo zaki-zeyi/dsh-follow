@@ -146,19 +146,19 @@ export function Topics({onLocationChange,restricted,requireFeishu,initialIntent,
  }}/>}</section>;
 }
 function TopicStorage({config, topicId, onSaved, root, detail, topicPath, syncedAt}) {
-  const custom = root?.locations?.[topicId];
+  const custom = root?.locations?.[topicId ?? 'topics'];
   const rootName = detail ? topicPath?.rootName : TOPIC_FOLDER;
   const folderName = detail ? topicPath?.folderName : null;
   return <div className="topic-storage">
     <span className="topic-storage-icon" aria-hidden="true"><FolderOpen size={21}/></span>
     <div className="topic-storage-location">
-      <span>{detail ? '存储位置' : '新主题默认存储位置'}</span>
-      <strong>{custom ? <a href={custom.url} target="_blank" rel="noreferrer">指定主题文件夹 · {custom.question}</a> : rootName ? <>飞书云盘 / {root?.folderUrl
+      <span>存储位置</span>
+      <strong>{custom ? <a href={custom.url} target="_blank" rel="noreferrer">{detail ? '指定主题文件夹 · ' + custom.question : '指定主题追踪文件夹'}</a> : rootName ? <>飞书云盘 / {root?.folderUrl
         ? <a href={root.folderUrl} target="_blank" rel="noreferrer">指定文件夹</a>
         : root?.rootName || '飞书根目录'} / {rootName}{folderName && ` / ${folderName}`}</>
         : '存储位置待确认'}</strong>
       {detail && topicId && <StorageLocation key={topicId} config={config} topicId={topicId} onSaved={onSaved}/>}
-      {!detail && <small>已有主题保留在原目录。</small>}
+      {!detail && <StorageLocation config={config} category="topics" onSaved={onSaved}/>}
       {detail && !rootName && <small>已保存文档的实际位置以飞书中的记录为准。</small>}
     </div>
     <div className="topic-storage-sync">

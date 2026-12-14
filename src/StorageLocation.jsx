@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 
-export function StorageLocation({ config, topicId, onSaved }) {
+export function StorageLocation({ config, topicId, category, onSaved = () => window.location.reload() }) {
   const dialog = useRef(null);
-  const current = config?.feishuRoot?.locations?.[topicId ?? 'library']?.url;
+  const current = config?.feishuRoot?.locations?.[topicId ?? category ?? 'library']?.url;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [value, setValue] = useState('');
@@ -13,7 +13,7 @@ export function StorageLocation({ config, topicId, onSaved }) {
     setError('');
     try {
       const response = await fetch('/api/storage-location', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope, topicId, folderUrl }) });
+        body: JSON.stringify({ scope, topicId, category, folderUrl }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '无法读取文件夹，请检查链接及访问权限');
       await onSaved();
@@ -28,7 +28,7 @@ export function StorageLocation({ config, topicId, onSaved }) {
     <dialog className="location-dialog" ref={dialog} aria-label="修改存储位置" onCancel={e => busy && e.preventDefault()}>
       <form onSubmit={e => { e.preventDefault(); save(value.trim()); }}>
         <h2>修改存储位置</h2>
-        <p>{topicId ? '请选择本主题的专用文件夹。总报保存在这里，日报保存在其「日报」子目录。' : '请选择全量信息文件夹。公司资料和公司索引将直接保存在这里。'}</p>
+        <p>{category ? '请选择' + ({daily:'日报', internal:'其他资料', analysis:'友商分析', topics:'主题追踪'})[category] + '文件夹。' : topicId ? '请选择本主题的专用文件夹。总报保存在这里，日报保存在其「日报」子目录。' : '请选择全量信息文件夹。公司资料和公司索引将直接保存在这里。'}</p>
         <p>切换后将读取新目录，后续更新写入新目录。原文件不会移动或删除。</p>
         <label>飞书文件夹链接<input type="url" required value={value} disabled={busy} autoFocus
           placeholder="https://…feishu.cn/drive/folder/…" onChange={e => setValue(e.target.value)}/></label>

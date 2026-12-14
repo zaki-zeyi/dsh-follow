@@ -265,8 +265,10 @@ export class ResearchService {
     }
   }
   assertStorageLocation(t) {
-    const location = t.topic?.topicId ?? (t.industry || t.briefing || t.internal ? 'library' : null);
-    if (location && t.feishuRoot?.locations?.[location]?.token !== this.feishuSettings().locations?.[location]?.token)
+    const keys = t.topic ? ['topics', t.topic.topicId] : t.analysis ? ['analysis','library']
+      : t.internal ? ['internal','library'] : t.briefing ? [t.briefing.kind,'library'] : t.industry ? ['library'] : [];
+    const current = this.feishuSettings().locations;
+    if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
   retry(id, stage, { privateBriefing = false } = {}) {

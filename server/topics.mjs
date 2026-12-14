@@ -20,7 +20,7 @@ export const topicInput = z.object({
   topicId: z.string().uuid().optional(),
 }).strict();
 export const topicMetadata = topicInput.extend({ topicId: z.string().uuid(), workflowVersion:z.literal(468).optional(), totalMergeRequired:z.boolean().optional(), window: z.object({start:z.string(),end:z.string(),display:z.string(),reportDate:z.iso.date().optional()}).optional(), storageRoot:z.enum([TOPIC_FOLDER,LEGACY_TRACKING_FOLDER,LEGACY_TOPIC_FOLDER,LEGACY_FLAT_TOPIC_FOLDER]).optional() });
-export const topicScope = (root, app) => libraryNamespaceKey(root, app) + ':' + (root.folderToken ?? root.folderUrl ?? '') + ':' + (app?.ownerOpenId ?? '');
+export const topicScope = (root, app) => (root.locations?.topics ? 'topics:' + root.locations.topics.token + ':' : '') + libraryNamespaceKey(root, app) + ':' + (root.folderToken ?? root.folderUrl ?? '') + ':' + (app?.ownerOpenId ?? '');
 export const topicDeletionKey = (root,app,id) => 'topic-deletion:'+topicScope(root,app)+':'+id;
 export const topicDeletionResourceKey=(scope,resource)=>'topic-deletion-resource:'+scope+':'+resource;
 export function topicDeletionState(store,root,app,id,folder,url){

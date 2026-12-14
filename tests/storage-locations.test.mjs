@@ -90,3 +90,32 @@ test('busy workbench, obsolete scope and old native saves cannot redirect writes
   assert.throws(()=>service.assertStorageLocation({industry:{},feishuRoot:root}),/原目录/);
   assert.doesNotThrow(()=>service.assertStorageLocation({topic:{topicId},feishuRoot:root}));
 });
+
+for (const category of ['daily','analysis','internal','topics']) {
+  test(category + ' validates before switching, isolates and restores placement', async t => {
+    const {service,root,run} = fixture(t);
+    const change = folderUrl => changeLocation(service, {scope:documentScope(root,app),category,folderUrl},{publicationRun:run});
+    await change(folder('New'));
+    assert.equal(service.feishuSettings().locations[category].token,'New');
+    await assert.rejects(change(folder('Denied')));
+    assert.equal(service.feishuSettings().locations[category].token,'New');
+    await change(null);
+    assert.equal(service.feishuSettings().locations?.[category],undefined);
+  });
+}
+
+test('theme root switch reads the selected tree and retains explicit topic overrides',async t=>{
+  const {service,root,run,files,store,change}=fixture(t);
+  files.Themes=[{type:'folder',name:'算力',token:'Custom'}];
+  const select = folderUrl => changeLocation(service,{scope:documentScope(root,app),category:'topics',folderUrl},{publicationRun:run});
+  await select(folder('Themes'));
+  const [item]=(await cloudPublications(service,'topic')).items;
+  assert.equal(item.topicFolderToken,'Custom');
+  const task={topic:item.topic,feishuApp:app,feishuRoot:service.feishuSettings()};
+  await new FeishuDirectories(store,{run}).resolve(task);
+  assert.equal(task.topicLibrary.folderToken,'Custom');
+  await change(folder('New'),item.topic.topicId);
+  await select(null);
+  const remote=await cloudPublications(service,'topic');
+  assert.equal(remote.items[0].topicFolderToken,'New');
+});

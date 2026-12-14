@@ -59,7 +59,7 @@ test('延迟的身份读取不阻挡浏览，确认已绑定后自动读取所�
     expect(requests.business).toEqual([]);
     expect(sharedReads).toEqual([]);
   } finally {release.resolve();}
-  await expect(page.getByText('已绑定飞书：测试账号',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'管理飞书绑定 · 已绑定飞书：测试账号'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
   await expect.poll(() => requests.business.some(([,path]) => path === '/api/industry/library')).toBe(true);
   expect(flow.writes).toEqual([]);
