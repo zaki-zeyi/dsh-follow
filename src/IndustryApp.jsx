@@ -297,12 +297,12 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
       <div className="side-caption" id="industry-nav-label">研究空间</div>
       <nav className="industry-workbench-nav" aria-labelledby="industry-nav-label">
         <ul role="list">
-          <li><button type="button" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>主题追踪</button></li>
+          <li><button type="button" title="主题追踪" aria-current={!selected && tab === 'topic' ? 'page' : undefined} onClick={() => navigate('topic')}><Search size={18} aria-hidden="true"/>主题追踪</button></li>
           <li>
-            <button type="button" id="industry-company-nav-label" aria-current={!selected && companyView ? 'true' : undefined} onClick={() => navigate('library')}><Building2 size={18} aria-hidden="true"/>公司追踪</button>
+            <button type="button" id="industry-company-nav-label" title="公司追踪" aria-current={!selected && companyView ? 'true' : undefined} onClick={() => navigate('library')}><Building2 size={18} aria-hidden="true"/>公司追踪</button>
             <ul role="list" aria-labelledby="industry-company-nav-label" className="industry-company-nav">
               {companyViews.map(([key, label, Icon]) => <li key={key}>
-                <button type="button" aria-current={!selected && companyTab === key ? 'page' : undefined} onClick={() => navigate(key)}>
+                <button type="button" title={label} aria-current={!selected && companyTab === key ? 'page' : undefined} onClick={() => navigate(key)}>
                   <Icon size={16} aria-hidden="true"/>{label}{!restricted && (key === 'library' ? <span>{companies.length}</span> : key === 'analysis' ? <span>{analysisCards.length}</span> : null)}
                 </button>
               </li>)}

@@ -1,9 +1,10 @@
 # 仓库协作规则
 
-## 更新方式的分支边界
+## 安装和更新渠道
 
 - `main` 保留 GitHub Release 安装包发布。每次正式 GitHub Release 成功后，由 `main` 触发 `npm-release.yml` 打包、双平台验收并发布同版本 npm 包，只使用对应的不可变 GitHub Release 产物。保留从 `main` 手动验收和补发的入口。
 - 新版本的原地更新仅通过 DSH「插件 → 已安装 → 插件详情」的官方 npm 更新功能提供。工作台不自行安装。
+- GitHub Release 安装包和固定 Git 提交仍可用于安装及兼容性验收。DSH「发现」页的 Git 插件索引已停用，发布时无需生成或同步 `dsh-plugin-index.json`。
 
 ## 每次更新都发布 Release
 
@@ -16,4 +17,4 @@
 - 发布必须绑定通过验证的同一个源码提交，并包含 ZIP、TGZ、SHA256、发布清单和更新清单。不得取消分支保护。
 - 涉及更新的任务收尾时，核对云端工作流、Release 资产及 npm 发布的实际结果，并提供发布链接；失败或尚在运行时如实说明状态。
 
-具体流程和失败重试方式见 [安装及发布说明](docs/plugin-install.md#维护者发布)。
+具体流程和失败重试方式见 [安装及发布说明](docs/plugin-install.md#维护者发布) 和 [npm 发布与补发说明](docs/npm-publishing.md)。

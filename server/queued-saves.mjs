@@ -156,6 +156,7 @@ export class QueuedSaves {
     if (latest.topicDigest) this.service.topicDigest.assertTask(latest);
     latest.feishuRoot = task.feishuRoot;
     latest.industryLibrary = task.industryLibrary ?? latest.industryLibrary;
+    if (task.internal) latest.materialTitle = payload.minutes.title;
     latest.queuedSave = { requestId, digest, url, ...identity, turnSequence: meta.turnSequence,
       noUpdates: payload.noUpdates, partial: payload.partial, sourceTitle: payload.sourceTitle };
     if (latest.status === 'failed') {

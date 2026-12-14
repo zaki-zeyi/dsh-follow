@@ -25,6 +25,7 @@ export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MAT
   const custom = kind === 'topic' ? Object.entries(root.locations ?? {}).filter(([, location]) => location.question) : [];
   const selected = root.locations?.[kind === 'topic' ? 'topics' : kind];
   if (selected) custom.push([kind, selected]);
+  if (kind === 'internal' && app?.ownerOpenId) custom.push(['owner', app.ownerOpenId]);
   const suffix = custom.length ? ':' + createHash('sha256').update(JSON.stringify(custom)).digest('hex') : '';
   return `cloud-publications:${libraryKey({...root, locations: undefined}, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}${suffix}`;
 }
@@ -58,7 +59,12 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
     }
     entries = await readFolders([...folders.keys()], async token => {
       const transcripts = await children([token], '逐字稿');
-      return (await readFolders(transcripts, list)).map(file => ({ file, directory: folders.get(token) }));
+      return readFolders(transcripts, async parent => (await list(parent)).map(file => ({
+        file, directory: folders.get(token),
+        // Only real documents listed in their parent folder can restore a local session.
+        location: !file.shortcut_info && file.token && file.url?.split(/[?#]/)[0].replace(/\/$/, '').endsWith('/' + file.token)
+          ? { materialFolderToken: token, reportFolderToken: parent } : undefined,
+      })));
     });
   } else {
     const parents = selected ? [selected] : matchingFolders(roots, labels[kind]).map(driveToken);
@@ -66,11 +72,11 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
   }
   const files = new Map();
   for (const entry of entries) if (!files.has(entry.file.url ?? entry.file.token)) files.set(entry.file.url ?? entry.file.token, entry);
-  const items = [...files.values()].filter(({ file }) => isDocument(file)).map(({ file, directory }) => {
+  const items = [...files.values()].filter(({ file }) => isDocument(file)).map(({ file, directory, location }) => {
     const title = String(file.name ?? '').trim() || (labels[kind] ?? DEFAULT_MATERIAL_DIRECTORY);
     const common = { id: idFor(file.url), remoteOnly: true, direction: title, status: 'ready', createdAt: timestamp(file), publication: { status: 'published', url: file.url } };
     return kind === 'topic' ? {...common,topic:{question:title,sources:[],requirements:'',topicId:idFor(file.url).slice(6,14)+'-0000-4000-8000-'+createHash('sha256').update(file.url).digest('hex').slice(8,20)}} : kind === 'internal'
-      ? { ...common, internal: { directoryName: directory, sourceType: 'url', source: file.url, sourceLabel: title }, publication: { ...common.publication, sourceTitle: title } }
+      ? { ...common, internal: { directoryName: directory, sourceType: 'url', source: file.url, sourceLabel: title }, publication: { ...common.publication, ...location, sourceTitle: title } }
       : { ...common, briefing: { kind, window: { display: '飞书历史报告 · 统计区间见文档' } } };
   });
   // Do not write a result fetched for an application/root that changed mid-request.

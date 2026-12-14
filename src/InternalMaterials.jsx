@@ -19,18 +19,35 @@ async function api(path, options = {}) {
   return body;
 }
 
+const displayTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short',
+});
+
 const statusLabel = task => task.status === 'running' && task.stage === 'waiting_save'
   ? '等待保存' : task.status === 'running' && task.stage === 'saving' ? '正在保存'
   : ({ ready: '已完成', failed: '失败', interrupted: '已中断', running: '解析中', queued: '排队中' })[task.status] ?? task.status;
 
-
-
 function sourceDisplay(task) {
-  const deliveredTitle = task.publication?.sourceTitle?.trim();
-  if (deliveredTitle) return deliveredTitle;
-  const label = task.internal.sourceLabel ?? '';
-  if (task.internal.sourceType === 'url' && /^[A-Za-z0-9_-]{20,}$/.test(label)) return '网络资料';
-  return label || (task.internal.sourceType === 'url' ? '网络资料' : '本地资料');
+  const titles = [task.materialTitle, task.publication?.sourceTitle, task.internal.sourceLabel, task.direction];
+  for (const title of titles) {
+    const label = title?.trim().replace(/^(?:(?:其他|内部)资料解析|会议纪要|逐字稿)\s*[·：:]\s*/, '');
+    if (!label || /^(?:网络资料|本地资料|会议纪要|逐字稿|其他资料|内部资料)$/.test(label)) continue;
+    if (task.internal.sourceType === 'url' && (/^[A-Za-z0-9_-]{20,}$/.test(label) || /^https?:\/\//i.test(label))) continue;
+    return label;
+  }
+  const date = new Date(task.createdAt);
+  const when = task.createdAt && Number.isFinite(+date) ? displayTime.format(date) : '';
+  return [task.remoteOnly ? '历史逐字稿' : task.internal.sourceType === 'local' ? '本地资料' : '网络资料', when].filter(Boolean).join(' · ');
+}
+
+function sourceInfo(task) {
+  if (task.remoteOnly) return task.publication?.minutesUrl || task.publication?.sourceMaterialUrl ? '飞书历史资料' : '飞书历史逐字稿';
+  if (task.internal.sourceType === 'local') return [
+    task.internal.sourceLabel || '本地文件',
+    task.internal.fileSize != null && (task.internal.fileSize / 1024 / 1024).toFixed(1) + ' MB',
+    task.internal.uploadEligible === false && '超过上传上限',
+  ].filter(Boolean).join(' · ');
+  return ['网络资料', sourceHost(task)].filter(Boolean).join(' · ');
 }
 
 function sourceHost(task) {
@@ -40,7 +57,7 @@ function sourceHost(task) {
 
 // One shared store keyed by application, account, root and materials folder.
 export const internalMaterialsStore = createTabStore();
-const scopeKey = config => JSON.stringify(['internal',config?.cacheSession,config?.publicationScope,config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY]);
+const scopeKey = config => JSON.stringify(['internal',config?.cacheSession,config?.documentScope,config?.publicationScope,config?.feishuRoot?.locations?.internal?.token,config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY]);
 const loaders = {
   cached: () => api(''),
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
@@ -68,12 +85,13 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
   // No cache yet but a remote refresh is running: keep the placeholder so the
   // empty state never claims "nothing here" while the directory scan is in flight.
   const pending = !items.length && (state.status !== 'ready' || Boolean(state.syncing));
-  const visible = items.filter(task =>
-    task.direction.toLowerCase().includes(query.toLowerCase())
-    || sourceDisplay(task).toLowerCase().includes(query.toLowerCase())
-    || task.internal.source.toLowerCase().includes(query.toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const visible = items.filter(task => !needle || [
+    task.direction, sourceDisplay(task), task.internal.sourceLabel, task.internal.source,
+    task.publication?.sourceTitle, task.publication?.sourceMaterialUrl,
+  ].some(value => value?.toLowerCase().includes(needle)));
 
-  return <section className="industry-content">
+  return <section className="industry-content materials-page">
     <p className="industry-eyebrow">RESEARCH MATERIALS / 03</p>
     <div className="industry-heading">
       <div><h1>其他资料</h1><p>导入现有报告、录音、会议纪要、智能聚合到【全量信息】</p></div>
@@ -86,30 +104,37 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
     </div>
     {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button></div>}
     {pending && <div className="industry-empty"><LoaderCircle className="spin"/>正在读取其他资料…</div>}
-    {items.length > 0 && <div className="industry-cards">{visible.map(task => <article className="industry-company" key={task.id} id={'task-card-'+task.id} tabIndex={-1}>
-      <div className="company-top"><span className="company-monogram"><FileText size={18}/></span><span className={'task-status ' + task.status}>{statusLabel(task)}</span></div>
-      <h2 title={sourceDisplay(task)}>{sourceDisplay(task)}</h2>
-      <p className="card-meta">{task.remoteOnly ? '飞书历史逐字稿' : task.internal.sourceType === 'local' ? '本地文件' : `网络资料${sourceHost(task) ? ` · ${sourceHost(task)}` : ''}`}{task.internal.fileSize != null ? ` · ${(task.internal.fileSize / 1024 / 1024).toFixed(1)} MB` : ''}</p>
-      <div className="company-dimensions"><span>{task.remoteOnly ? '云端文档' : task.internal.uploadEligible ? '原始资料可上传' : task.internal.sourceType === 'local' ? '原始材料超过上传上限' : '保留原始链接'}</span></div>
-      {task.error && <div className="industry-error" role="alert">{task.error}</div>}
-      <p className="card-caption">目录：{task.internal.directoryName ?? "内部解析资料（历史）"}</p>
-      {(task.publication?.url || task.publication?.minutesUrl || task.publication?.sourceMaterialUrl) && <div className="material-actions">
-        {task.publication?.url && <a className="material-action material-action-primary" href={task.publication.url} target="_blank" rel="noreferrer">逐字稿<ArrowUpRight size={15}/></a>}
-        {task.publication?.minutesUrl && <a className="material-action" href={task.publication.minutesUrl} target="_blank" rel="noreferrer">会议纪要<ArrowUpRight size={15}/></a>}
-        {task.publication?.sourceMaterialUrl && <a className="material-action" href={task.publication.sourceMaterialUrl} target="_blank" rel="noreferrer">原始资料<ArrowUpRight size={15}/></a>}
-      </div>}
-      {task.notification?.status === 'sent' && <><p className="card-caption">飞书机器人已通知</p>{task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}</>}
-      {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}
-      <footer className="document-card-footer">
-        <button disabled={task.remoteOnly} title={task.remoteOnly ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task)}>AI 会话详情 ↗</button>
-        {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
-        {['failed', 'interrupted'].includes(task.status) && <button onClick={() => onRetry(task)}>重试</button>}
-        <button type="button" className="document-delete" aria-label={'删除其他资料：'+sourceDisplay(task)} title="删除其他资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
-      </footer>
-    </article>)}</div>}
-    {!pending && items.length === 0 && <div className="industry-empty">
+    {visible.length > 0 && <div className="industry-cards">{visible.map(task => {
+      const title = sourceDisplay(task);
+      const info = sourceInfo(task);
+      const noSession = task.remoteOnly && !task.sessionTaskId;
+      return <article className="industry-company" key={task.id} id={'task-card-'+task.id} tabIndex={-1}>
+        <div className="company-top">
+          <span className="company-monogram"><FileText size={16}/></span>
+          <span className="card-meta" title={info}>{info}</span>
+          <span className={'task-status ' + task.status}>{statusLabel(task)}</span>
+        </div>
+        <h2 title={title}>{title}</h2>
+        {task.error && <div className="industry-error" role="alert">{task.error}</div>}
+        <p className="card-caption">目录：{task.internal.directoryName ?? "内部解析资料（历史）"}</p>
+        {(task.publication?.url || task.publication?.minutesUrl || task.publication?.sourceMaterialUrl) && <div className="material-actions">
+          {task.publication?.url && <a className="material-action material-action-primary" href={task.publication.url} target="_blank" rel="noreferrer">逐字稿<ArrowUpRight size={15}/></a>}
+          {task.publication?.minutesUrl && <a className="material-action" href={task.publication.minutesUrl} target="_blank" rel="noreferrer">会议纪要<ArrowUpRight size={15}/></a>}
+          {task.publication?.sourceMaterialUrl && <a className="material-action" href={task.publication.sourceMaterialUrl} target="_blank" rel="noreferrer">原始资料<ArrowUpRight size={15}/></a>}
+        </div>}
+        {task.notification?.status === 'sent' && <><p className="card-caption">飞书机器人已通知</p>{task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}</>}
+        {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}
+        <footer className="document-card-footer">
+          <button disabled={noSession} title={noSession ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task.sessionTaskId ? { ...task, id: task.sessionTaskId, nativeSession: true } : task)}>AI 会话详情 ↗</button>
+          {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
+          {['failed', 'interrupted'].includes(task.status) && <button onClick={() => onRetry(task)}>重试</button>}
+          <button type="button" className="document-delete" aria-label={'删除其他资料：'+title} title="删除其他资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
+        </footer>
+      </article>;
+    })}</div>}
+    {!pending && visible.length === 0 && <div className="industry-empty">
       <FileText size={32}/><h2>{restricted ? '绑定飞书后可查看其他资料' : query ? '没有匹配的其他资料' : '从第一份录音或内部文档开始'}</h2>
-      <p>支持本地文件路径或网络链接；解析完成后保存飞书逐字稿及会议纪要。</p>
+      {!query && <p>支持本地文件路径或网络链接，解析完成后保存飞书逐字稿及会议纪要。</p>}
     </div>}
     {deleting&&<DocumentDeleteModal kind="internal" target={deleting.id} title={sourceDisplay(deleting)} scope={config?.documentScope} onClose={()=>setDeleting(null)} onRebind={()=>{setDeleting(null);onRebind?.();}} onDeleted={async()=>{const id=deleting.id;setDeleting(null);internalMaterialsStore.removeItem(key,id);await internalMaterialsStore.reload(key,loaders);}}/>}
   </section>;

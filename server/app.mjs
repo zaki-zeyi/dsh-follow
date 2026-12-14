@@ -1,6 +1,6 @@
 import { changeLocation } from './storage-locations.mjs';
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
-import { documentScope, documentOperationKey, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
+import { documentScope, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
 import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
 import { canRetryTopicDaily } from './topic-defaults.mjs';
@@ -18,6 +18,7 @@ import { existsSync, realpathSync, readFileSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import { ServiceError } from './service.mjs';
 import { prepareInternalMaterial, internalDirectorySchema } from './internal-materials.mjs';
+import { materialCards } from './material-history.mjs';
 import { configuredMaterialDirectory } from './material-directory-names.mjs';
 import { traceMiddleware, traceFor, withTrace, traceActions } from './connection-trace.mjs';
 import { requireIdleBinding } from './binding-blockers.mjs';
@@ -411,19 +412,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
   app.post('/api/briefings/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);if(!t.briefing||t.status!=='ready')throw new ServiceError(409,'报告尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
   app.get('/api/internal-materials', async (req, res, next) => { try {
-    const remote=await readPublications('internal',{refresh:req.query.refresh === 'true',force:req.query.force === 'true'});
-    res.json({items: mergePublicationCards(service.store.list().filter(task => task.internal&&task.feishuRoot?.locations?.internal?.token===service.feishuSettings().locations?.internal?.token&&documentScope(task.feishuRoot,task.feishuApp)===documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.())&&!service.store.setting(documentOperationKey(documentScope(task.feishuRoot,task.feishuApp),'internal',task.id))?.deletedAt&&!documentRemoved(service.store,task.feishuRoot,task.feishuApp,task.publication?.url)).map(task => ({
-      id: task.id,
-      direction: task.direction,
-      status: task.status,
-      stage: task.stage,
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
-      internal: task.internal,
-      publication: task.publication,
-      notification: task.notification,
-      error: task.error,
-    })), remote.items.filter(task=>!documentRemoved(service.store,service.feishuSettings(),service.binding?.applicationSnapshot?.(),task.publication?.url))), syncError:remote.syncError, syncedAt:remote.syncedAt ?? null});
+    const account = service.binding?.applicationSnapshot?.();
+    const root = service.feishuSettings();
+    const key = publicationCacheKey(root, account, 'internal', internalDirectory());
+    const remote = await readPublications('internal', { refresh: req.query.refresh === 'true', force: req.query.force === 'true' });
+    if (key !== publicationCacheKey(service.feishuSettings(), service.binding?.applicationSnapshot?.(), 'internal', internalDirectory()))
+      throw new ServiceError(409, '读取期间飞书账号或存储位置已变化，请刷新');
+    res.json({ items: materialCards(service.store, root, account, remote.items), syncError: remote.syncError, syncedAt: remote.syncedAt });
   } catch(error) { next(libraryReadError(error)); } });
   app.put('/api/internal-materials/settings', (req, res, next) => {
     try {

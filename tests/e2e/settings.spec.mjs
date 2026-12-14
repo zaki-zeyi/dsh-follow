@@ -45,3 +45,20 @@ test('嵌入宿主时只读工作台版本，不请求任何插件更新接口',
     expect(await page.evaluate(() => window.updateMessages)).toEqual([]);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('版本下方展示随插件打包的 QQ 群与客服微信二维码，窄屏不溢出', async ({ page }) => {
+  await page.goto('/?view=settings');
+  const feedback = page.getByRole('region', { name: '问题反馈和交流' });
+  await expect(feedback).toBeVisible();
+  for (const [name, file] of [['QQ 群', 'qq-group'], ['客服微信', 'wechat-support']]) {
+    const img = feedback.getByRole('img', { name: new RegExp(name + '.*二维码') });
+    await expect(img).toBeVisible();
+    await expect(img).toHaveAttribute('src', new RegExp('^/assets/' + file + '-.*jpg$'));
+    await expect.poll(() => img.evaluate(node => node.naturalWidth)).toBeGreaterThan(500);
+  }
+  await page.screenshot({ path: 'artifacts/version-feedback.png', fullPage: true });
+  await page.setViewportSize({ width: 420, height: 840 });
+  expect(await feedback.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.getByRole('tab', { name: '平台日志' }).click();
+  await expect(feedback).toHaveCount(0);
+});
