@@ -12,6 +12,14 @@ const labels = {
   expired: '微信绑定已过期，请解绑后重新扫码。',
   error: '微信绑定状态异常，请解绑后重新扫码。',
 };
+const failures = {
+  request: '获取微信二维码失败，请重新获取。',
+  network: '连接微信服务失败，请检查网络或代理后重新获取二维码。',
+  rejected: '微信服务拒绝了二维码请求，请稍后重试。',
+  invalid: '微信返回的二维码链接无效，请重新获取。',
+  render: '二维码图片生成失败，请重新获取。',
+  login: '微信扫码状态确认失败，请重新获取二维码。',
+};
 const phases = {
   waiting: '使用个人微信扫描下方二维码。',
   scanned: '已扫码，请在微信里确认绑定。',
@@ -23,7 +31,7 @@ const active = flow => ['waiting', 'scanned', 'verification'].includes(flow?.sta
 
 async function request(signal, path = '', method = 'GET', data) {
   const response = await fetch('/api/wechat' + path, {
-    method, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    method, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(path === '/bind' ? 23_000 : 12_000)]),
     ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   });
   if (!response.ok) throw new Error();
@@ -100,11 +108,11 @@ function WeChatDialog({ onClose, setName }) {
   }
 
   const state = snapshot?.state, flow = snapshot?.flow;
-  const qr = flow?.state === 'waiting' && /^data:image\/png;base64,/.test(flow.qr) ? flow.qr : null;
+  const qr = flow?.state === 'waiting' && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr) ? flow.qr : null;
   const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id }, close);
   return <BindingDialog title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
-    <p role="status">{busy ? '正在处理微信绑定…' : phases[flow?.state] ?? labels[state] ?? (readFailed ? '微信绑定状态未知。' : '正在读取微信绑定状态…')}</p>
+    <p role="status">{busy ? '正在处理微信绑定…' : failures[flow?.reason] ?? phases[flow?.state] ?? labels[state] ?? (readFailed ? '微信绑定状态未知。' : '正在读取微信绑定状态…')}</p>
     {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}</p>}
     {snapshot?.userName && active(flow) && <p>当前绑定微信为{snapshot.userName}，新账号确认前仍保留原绑定。</p>}
     {qr && <div className="binding-qr"><img src={qr} alt="个人微信绑定二维码"/></div>}

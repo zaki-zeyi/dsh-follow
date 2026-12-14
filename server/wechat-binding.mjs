@@ -49,7 +49,7 @@ export class WeChatBinding {
       state: this.#state,
       ...(this.#account ? { userName: this.#account.userName || '当前用户' } : {}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
-      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.qr ? { qr: flow.qr } : {}) } } : {}),
+      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.qr ? { qr: flow.qr } : {}) } } : {}),
     };
   }
 
@@ -70,20 +70,38 @@ export class WeChatBinding {
     previous?.controller.abort();
     const flow = { id: randomUUID(), controller: new AbortController(), deadline: Date.now() + qrLifetime };
     this.#flow = flow;
+    let reason = 'request';
     try {
-      const response = await this.#track(this.api.begin(flow.controller.signal));
+      const { signal } = flow.controller;
+      const response = await this.#track(this.api.begin(signal).catch(async error => {
+        if (!error.transient) throw error;
+        await sleep(400, undefined, { signal });
+        return this.api.begin(signal);
+      }));
+      reason = 'invalid';
       flow.controller.signal.throwIfAborted();
       flow.ticket = string(response.qrcode, 4096);
       if (!flow.ticket) throw new Error('Missing WeChat ticket');
       const url = trustedWeChatUrl(response.qrcode_img_content);
       if (url.href.length > 2048) throw new Error('Invalid WeChat QR payload');
-      flow.qr = await qrcode.toDataURL(url.href, { width: 256, margin: 2 });
+      reason = 'render';
+      const options = { width: 256, margin: 4 };
+      try {
+        flow.qr = await qrcode.toDataURL(url.href, options);
+      } catch {
+        // The SVG renderer does not require the host's PNG encoder.
+        const svg = await qrcode.toString(url.href, { ...options, type: 'svg' });
+        flow.qr = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+      }
       flow.controller.signal.throwIfAborted();
       flow.phase = 'waiting';
       flow.base = weChatBase();
       this.#track(this.#pollLogin(flow));
-    } catch {
-      if (this.#flow === flow) this.#endFlow(flow, 'failed');
+    } catch (error) {
+      if (this.#flow === flow) {
+        flow.reason = error.transient || error.name === 'TimeoutError' ? 'network' : error.rejected || error.httpStatus ? 'rejected' : reason;
+        this.#endFlow(flow, 'failed');
+      }
     }
     return this.status();
   }
@@ -113,17 +131,25 @@ export class WeChatBinding {
 
   async #pollLogin(flow, code) {
     const { signal } = flow.controller;
+    let failures = 0;
     try {
       while (!signal.aborted && Date.now() < flow.deadline) {
         let result;
         try {
           result = await this.api.login({ base: flow.base, ticket: flow.ticket, code, signal });
         } catch (error) {
-          if (error.name !== 'TimeoutError') throw error;
+          if (signal.aborted) return;
+          const timeout = error.name === 'TimeoutError';
+          if (!timeout && !error.transient) throw error;
           if (code) { flow.phase = 'verification'; return; }
+          if (!timeout) {
+            if (++failures > 4) throw error;
+            await sleep(500 * failures, undefined, { signal });
+          }
           continue;
         }
         signal.throwIfAborted();
+        failures = 0;
         code = undefined;
         if (Date.now() >= flow.deadline || result.status === 'expired') break;
         if (result.status === 'confirmed') {
@@ -145,8 +171,11 @@ export class WeChatBinding {
         await sleep(750, undefined, { signal });
       }
       if (!signal.aborted) this.#endFlow(flow, 'expired');
-    } catch {
-      if (!signal.aborted) this.#endFlow(flow, 'failed');
+    } catch (error) {
+      if (!signal.aborted) {
+        flow.reason = error.transient ? 'network' : 'login';
+        this.#endFlow(flow, 'failed');
+      }
     }
   }
 
