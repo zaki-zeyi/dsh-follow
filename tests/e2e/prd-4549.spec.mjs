@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { reportRequirements } from '../fixtures/prd-9159-prompts.mjs';
 
-test('PRD4549 存储位置设置目录并用于新任务，解析弹窗不恢复多余目录字段',async({page,request})=>{
+test('PRD4549 保留原目录并用于新任务，解析弹窗不恢复多余目录字段',async({page,request})=>{
  try {
+  await request.put('/api/internal-materials/settings',{data:{directoryName:'访谈资料'}});
   await page.goto('/');await page.getByRole('button',{name:'其他资料',exact:true}).click();
-  await page.getByRole('button',{name:'设置目录',exact:true}).click();
-  await page.getByLabel('其他资料目录名称').fill('访谈资料');
-  await page.getByRole('button',{name:'保存目录',exact:true}).click();
+  await expect(page.getByRole('button',{name:'设置目录'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'修改存储位置'})).toBeVisible();
   await expect(page.getByText('飞书云盘 / 信息追踪平台 / 访谈资料',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'导入和解析其他资料',exact:true}).click();
   const dialog=page.getByRole('dialog');
@@ -29,7 +29,7 @@ test('其他资料保留旧目录的历史卡片、目录名称和链接',async(
  await page.goto('/?view=internal');
  await expect(page.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',url);
  await expect(page.getByText('目录：内部资料',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'设置目录'}).click();
+ await expect(page.getByRole('button',{name:'设置目录'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:/改名|搬迁/})).toHaveCount(0);
  await page.getByRole('button',{name:'刷新',exact:true}).click();
  await expect(page.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',url);

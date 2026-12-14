@@ -29,6 +29,10 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await button(page,'← 返回工作台').click();
   await button(page,'返回全量信息').click();
   await button(weekly,'历史周报').click();
+  await button(page,'修改存储位置').click();
+  const location = page.getByRole('dialog',{name:'修改存储位置'});
+  await expect(location).toContainText('请选择周报文件夹');
+  await button(location,'取消').click();
   await expect(page.getByText(/前七个完整自然日/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'暂无周报记录'})).toBeVisible();
   await button(page,'返回全量信息').click();

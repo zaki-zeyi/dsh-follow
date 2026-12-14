@@ -28,7 +28,7 @@ export function StorageLocation({ config, topicId, category, onSaved = () => win
     <dialog className="location-dialog" ref={dialog} aria-label="修改存储位置" onCancel={e => busy && e.preventDefault()}>
       <form onSubmit={e => { e.preventDefault(); save(value.trim()); }}>
         <h2>修改存储位置</h2>
-        <p>{category ? '请选择' + ({daily:'日报', internal:'其他资料', analysis:'友商分析', topics:'主题追踪'})[category] + '文件夹。' : topicId ? '请选择本主题的专用文件夹。总报保存在这里，日报保存在其「日报」子目录。' : '请选择全量信息文件夹。公司资料和公司索引将直接保存在这里。'}</p>
+        <p>{category ? '请选择' + ({daily:'日报', weekly:'周报', internal:'其他资料', analysis:'友商分析', topics:'主题追踪'})[category] + '文件夹。' : topicId ? '请选择本主题的专用文件夹。总报保存在这里，日报保存在其「日报」子目录。' : '请选择全量信息文件夹。公司资料和公司索引将直接保存在这里。'}</p>
         <p>切换后将读取新目录，后续更新写入新目录。原文件不会移动或删除。</p>
         <label>飞书文件夹链接<input type="url" required value={value} disabled={busy} autoFocus
           placeholder="https://…feishu.cn/drive/folder/…" onChange={e => setValue(e.target.value)}/></label>
