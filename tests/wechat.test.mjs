@@ -202,3 +202,52 @@ test('new published documents send only title and canonical link, reject rebindi
     ]);
   } finally { store.close(); }
 });
+
+test('QR request retries transient failure and polling reconnects on the same ticket', async t => {
+  let requests = 0, polls = 0;
+  const api = createWeChatApi(async url => {
+    if (url.pathname.endsWith('get_bot_qrcode')) {
+      if (++requests === 1) return new Response('', { status: 503 });
+      return Response.json(initial);
+    }
+    assert.equal(url.searchParams.get('qrcode'), initial.qrcode);
+    if (++polls === 1) throw new TypeError('connection reset');
+    return Response.json({ status: 'need_verifycode' });
+  });
+  const binding = new WeChatBinding(fixture(t), { api });
+  try {
+    const { flow } = await binding.begin();
+    assert.match(flow.qr, /^data:image\/png;base64,/);
+    await until(() => binding.status().flow?.state === 'verification');
+    assert.equal(binding.status().flow.id, flow.id);
+    assert.equal(requests, 2);
+    assert.equal(polls, 2);
+  } finally { await binding.close(); }
+});
+
+test('invalid WeChat QR links fail without exposing the provider payload', async t => {
+  const binding = new WeChatBinding(fixture(t), { api: {
+    begin: async () => ({ ...initial, qrcode_img_content: 'https://example.com/private-ticket' }),
+  } });
+  try {
+    const { flow } = await binding.begin();
+    assert.equal(flow.reason, 'invalid');
+    assert.equal(flow.state, 'failed');
+    assert.doesNotMatch(JSON.stringify(flow), /ticket/);
+  } finally { await binding.close(); }
+});
+
+test('PNG failure falls back to a locally rendered SVG', async t => {
+  const { default: qrcode } = await import('qrcode');
+  t.mock.method(qrcode, 'toDataURL', async () => { throw new Error('encoder unavailable'); });
+  const binding = new WeChatBinding(fixture(t), { api: {
+    begin: async () => initial,
+    login: ({ signal }) => pause(5000, undefined, { signal }),
+  } });
+  try {
+    const { flow } = await binding.begin();
+    assert.equal(flow.state, 'waiting');
+    assert.match(flow.qr, /^data:image\/svg\+xml;base64,/);
+    assert.match(Buffer.from(flow.qr.split(',')[1], 'base64').toString(), /<svg.*<path/);
+  } finally { await binding.close(); }
+});

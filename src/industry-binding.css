@@ -36,13 +36,13 @@
 }
 
 .industry-top .industry-binding-summary strong {
-  color: #405c47;
+  color: inherit;
   font-size: 11px;
   font-weight: 600;
 }
 
 .industry-top .industry-binding-summary small {
-  color: #91a08f;
+  color: inherit;
   font-size: 9px;
   margin-top: 2px;
 }

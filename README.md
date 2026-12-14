@@ -32,7 +32,9 @@
 
 
 
-## 最新版本 · v0.13.126
+## 最新版本 · v0.13.127
+
+- 飞书绑定账号和应用名与相邻按钮文字同色。微信二维码获取支持短暂网络故障重试，扫码状态查询短暂中断时保留原二维码。
 
 - 全量信息和单个主题可分别指定飞书文件夹。切换后刷新列表，后续保存使用新目录，原文件留在原处。支持恢复默认位置。
 
@@ -46,7 +48,7 @@
 
 - 飞书、微信私聊可查看追踪列表、启动友商分析、导入资料、查询任务与管理报告。删除前会列出影响范围并要求确认。
 
-[完整发布说明](docs/release-0.13.126.md) · [v0.13.125 发布说明](docs/release-0.13.125.md) · [v0.13.124 发布说明](docs/release-0.13.124.md) · [v0.13.123 发布说明](docs/release-0.13.123.md) · [v0.13.122 发布说明](docs/release-0.13.122.md) · [v0.13.121 发布说明](docs/release-0.13.121.md) · [v0.13.119 发布说明](docs/release-0.13.119.md) · [v0.13.118 发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
+[完整发布说明](docs/release-0.13.127.md) · [v0.13.126 发布说明](docs/release-0.13.126.md) · [v0.13.125 发布说明](docs/release-0.13.125.md) · [v0.13.124 发布说明](docs/release-0.13.124.md) · [v0.13.123 发布说明](docs/release-0.13.123.md) · [v0.13.122 发布说明](docs/release-0.13.122.md) · [v0.13.121 发布说明](docs/release-0.13.121.md) · [v0.13.119 发布说明](docs/release-0.13.119.md) · [v0.13.118 发布说明](docs/release-0.13.118.md) · [v0.13.115 发布说明](docs/release-0.13.115.md) · [v0.13.114 发布说明](docs/release-0.13.114.md) · [v0.13.113 发布说明](docs/release-0.13.113.md) · [v0.13.111 发布说明](docs/release-0.13.111.md) · [v0.13.110 发布说明](docs/release-0.13.110.md) · [v0.13.108 发布说明](docs/release-0.13.108.md) · [v0.13.107 发布说明](docs/release-0.13.107.md) · [v0.13.106 发布说明](docs/release-0.13.106.md) · [v0.13.104 发布说明](docs/release-0.13.104.md) · [v0.13.103 发布说明](docs/release-0.13.103.md) · [v0.13.102 发布说明](docs/release-0.13.102.md) · [v0.13.100 发布说明](docs/release-0.13.100.md) · [v0.13.98 发布说明](docs/release-0.13.98.md) · [v0.13.97 发布说明](docs/release-0.13.97.md) · [v0.13.95 发布说明](docs/release-0.13.95.md) · [v0.13.94 发布说明](docs/release-0.13.94.md) · [v0.13.91 发布说明](docs/release-0.13.91.md)
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |

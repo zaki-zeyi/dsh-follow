@@ -45,6 +45,8 @@ test('已绑定后显示账号信息，更换应用与重新绑定使用独立�
   await page.goto('/');
   const entryActions = page.getByRole('main').locator('.industry-top');
   await expect(entryActions.getByRole('button', { name: '管理飞书绑定 · 已绑定飞书：原飞书账号，当前应用：测试行研应用' })).toContainText('已绑定飞书：原飞书账号');
+  const color = await entryActions.getByRole('button', { name: '设置飞书根目录' }).evaluate(el => getComputedStyle(el).color);
+  for (const line of ['strong', 'small']) await expect(entryActions.locator('.industry-binding-summary ' + line)).toHaveCSS('color', color);
   await expect(entryActions.getByRole('button', { name: '绑定飞书', exact: true })).toHaveCount(0);
   await expect(entryActions.getByRole('button', { name: '更换应用', exact: true })).toHaveCount(0);
   await expect(entryActions.getByRole('button', { name: '重新绑定', exact: true })).toHaveCount(0);

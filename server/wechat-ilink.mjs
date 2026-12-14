@@ -39,12 +39,15 @@ export function createWeChatApi(fetchImpl = fetch) {
         }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }).catch(error => {
+      if (signal?.aborted || error.name === 'TimeoutError') throw error;
+      throw Object.assign(new Error('WeChat network unavailable'), { transient: true, cause: error });
     });
-    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { expired: [401, 403].includes(response.status) });
+    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { expired: [401, 403].includes(response.status), transient: response.status >= 500, httpStatus: response.status });
     const result = await response.json();
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Invalid WeChat response');
     const code = [result.ret, result.errcode].find(value => value !== undefined && value !== 0 && value !== '0');
-    if (code !== undefined) throw Object.assign(new Error('WeChat rejected the request'), { expired: String(code) === '-14' });
+    if (code !== undefined) throw Object.assign(new Error('WeChat rejected the request'), { expired: String(code) === '-14', rejected: true });
     return result;
   }
   return {
