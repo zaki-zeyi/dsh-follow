@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Circle, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Circle, X } from 'lucide-react';
 import { version } from '../package.json';
 import './getting-started.css';
 
@@ -42,7 +42,8 @@ export function GettingStarted({ setup, items, companyDaily, onResearch, onDaily
       <span>{completed} / {steps.length}</span>
       <button type="button" onClick={dismiss} aria-label="关闭使用引导"><X size={16}/></button>
     </div>
-    <ol>{steps.map(({ label, done, run, hint }) => <li key={label}>
+    <ol>{steps.map(({ label, done, run, hint }, index) => <li key={label}>
+      {index > 0 && <ArrowRight className="guide-arrow" size={16} aria-hidden="true"/>}
       {done ? <span className="guide-complete"><CheckCircle2 size={16} aria-hidden="true"/>{label}<span className="guide-result">已完成</span></span>
         : <button type="button" onClick={run} disabled={Boolean(hint)} title={hint} aria-label={'引导：' + label}>
           <Circle size={15} aria-hidden="true"/>{label}{hint && <small>{hint}</small>}
