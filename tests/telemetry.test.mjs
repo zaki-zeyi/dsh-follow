@@ -78,7 +78,7 @@ test('offline and per-event retries reuse timestamp, identity and request ID', a
   start();
   await until(3);
   for (const [i, item] of sent.entries()) {
-    assert.equal(item.url, 'https://eu.i.posthog.com/i/v1/analytics/events');
+    assert.equal(item.url, 'https://us.i.posthog.com/i/v1/analytics/events');
     assert.equal(item.headers['PostHog-Attempt'], String(i + 1));
     assert.equal(item.headers['PostHog-Request-Id'], sent[0].event.uuid);
     assert.deepEqual(item.event, sent[0].event);
@@ -112,4 +112,28 @@ test('disabled modes and unavailable storage fail open', t => {
     assert.equal(startTelemetry(store, '1', { ...env, ...override }), undefined);
   }
   assert.equal(startTelemetry({}, '1', env), undefined);
+});
+
+test('US migration records one load for an existing profile without replaying past activations', async t => {
+  const { store, start, sent, until } = setup(t);
+  start();
+  await until(1);
+  store.db.exec("UPDATE telemetry SET key='plugin_loaded' WHERE key='plugin_loaded:us'");
+  start();
+  await until(2);
+  start();
+  assert.equal(sent[1].event.event, 'plugin_loaded');
+  assert.equal(sent[1].event.distinct_id, sent[0].event.distinct_id);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM telemetry WHERE at IS NOT NULL').get().n, 0);
+});
+
+test('US migration preserves an unsent legacy load without adding a second load', async t => {
+  const { store, start, sent, until } = setup(t);
+  start('offline');
+  await until(1);
+  store.db.exec("UPDATE telemetry SET key='plugin_loaded' WHERE key='plugin_loaded:us'");
+  start();
+  await until(2);
+  assert.deepEqual(sent[1].event, sent[0].event);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM telemetry WHERE at IS NOT NULL').get().n, 0);
 });
