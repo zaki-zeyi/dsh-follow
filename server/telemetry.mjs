@@ -1,8 +1,9 @@
+import { request } from 'node:https';
 import { randomUUID } from 'node:crypto';
 
 // Public ingestion token. Never use a personal API key in the plugin.
 const token = 'phc_y4MfRGrgnUfxFp8sLZJVDzE7X8uuYNoJMzWeFMnYeENp';
-const endpoint = 'https://eu.i.posthog.com/i/v1/analytics/events';
+const endpoint = 'https://us.i.posthog.com/i/v1/analytics/events';
 const failures = new Map([
   ['task.failed', ['TASK_FAILED', 'research']],
   ['publication.failed', ['ARCHIVE_FAILED', 'archive']],
@@ -20,7 +21,28 @@ export function startTelemetry(store, version, env, options) {
   try { return createQueue(store.db, version, options); } catch { /* Optional diagnostics. */ }
 }
 
-function createQueue(db, version, { send = fetch, now = Date.now } = {}) {
+// Slow cross-region connections can exceed Node's 250 ms address fallback.
+// Scope the longer attempt window to this request. Never follow redirects.
+function postEvent(url, { headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: 'POST', headers, signal, autoSelectFamilyAttemptTimeout: 1500,
+    }, res => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('error', reject);
+      res.on('data', chunk => {
+        text += chunk;
+        if (text.length > 65536) res.destroy(new Error('Unexpected telemetry response size'));
+      });
+      res.on('end', () => resolve({ status: res.statusCode, json: () => JSON.parse(text) }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function createQueue(db, version, { send = postEvent, now = Date.now } = {}) {
   db.exec(`CREATE TABLE IF NOT EXISTS telemetry (
     key TEXT PRIMARY KEY, uuid TEXT, at TEXT, failure TEXT, version TEXT, attempt INTEGER DEFAULT 0
   )`);
@@ -74,7 +96,7 @@ function createQueue(db, version, { send = fetch, now = Date.now } = {}) {
       };
       db.prepare('UPDATE telemetry SET attempt=attempt+1 WHERE uuid=?').run(uuid);
       const response = await send(endpoint, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
         headers: {
           Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'dsh-follow',
           'PostHog-Sdk-Info': 'dsh-follow/' + row.version, 'PostHog-Request-Id': uuid,
@@ -86,7 +108,6 @@ function createQueue(db, version, { send = fetch, now = Date.now } = {}) {
         const result = (await response.json()).results?.[uuid]?.result;
         if (!['ok', 'warning', 'drop'].includes(result)) return;
       } else {
-        await response.body?.cancel();
         if (![400, 413].includes(response.status)) return;
       }
       if (controller.signal.aborted) return;
@@ -105,7 +126,10 @@ function createQueue(db, version, { send = fetch, now = Date.now } = {}) {
   function error(name) {
     if (failures.has(name)) capture(randomUUID(), name);
   }
-  capture('plugin_loaded');
+  // EU acknowledgements did not reach the US project. Reuse a pending load
+  // with its original UUID, otherwise record the first actual US load once.
+  db.exec("UPDATE OR IGNORE telemetry SET key='plugin_loaded:us' WHERE key='plugin_loaded' AND at IS NOT NULL");
+  capture('plugin_loaded:us');
   schedule();
   return {
     active() { capture('active_day'); },
