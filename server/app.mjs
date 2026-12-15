@@ -36,14 +36,16 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     next();
   });
   // Only accepted manual actions count. Polling and scheduler callbacks have separate routes.
-  const manual = new Set([
-    'POST /api/tasks', 'POST /api/industry/tasks', 'POST /api/analysis/tasks', 'POST /api/internal-materials',
-    'POST /api/topics', 'POST /api/topics/digest/start', 'POST /api/briefings', 'POST /api/tasks/:id/retry',
-    'POST /api/tasks/:id/publish', 'PUT /api/topics/:id/schedule', 'PUT /api/briefings/schedule',
-  ]);
+  const manual = new Map(Object.entries({
+    'POST /api/tasks':'task', 'POST /api/industry/tasks':'company', 'POST /api/analysis/tasks':'analysis',
+    'POST /api/internal-materials':'material', 'POST /api/topics':'topic', 'POST /api/topics/digest/start':'digest',
+    'POST /api/briefings':'briefing', 'POST /api/tasks/:id/retry':'retry', 'POST /api/tasks/:id/publish':'publish',
+    'PUT /api/topics/:id/schedule':'schedule', 'PUT /api/briefings/schedule':'schedule',
+  }));
   app.use((req, res, next) => {
     if (req.method === 'POST' || req.method === 'PUT') res.once('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 300 && manual.has(req.method + ' ' + req.route?.path)) service.store?.telemetry?.active();
+      const feature=manual.get(req.method + ' ' + req.route?.path);
+      if (feature && res.statusCode >= 200 && res.statusCode < 300) service.store?.telemetry?.active(feature);
     });
     next();
   });
@@ -624,6 +626,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   if (existsSync(dist)) { app.use(express.static(dist)); app.get('*', (_req, res) => res.sendFile(resolve(dist, 'index.html'))); }
   app.use((err, _req, res, _next) => {
     const status = err instanceof z.ZodError ? 400 : err.status ?? 500;
+    if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
       ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_)/.test(err.code)) ? { code: err.code } : {}),
       ...(err.recovery ? { recovery: err.recovery } : {}),

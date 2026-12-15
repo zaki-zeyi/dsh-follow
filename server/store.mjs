@@ -46,19 +46,23 @@ export class Store {
   }
   get(id) { const r = this.db.prepare('SELECT body FROM tasks WHERE id=?').get(id); return r ? JSON.parse(r.body) : null; }
   list() { return this.db.prepare('SELECT body FROM tasks ORDER BY created_at DESC, id DESC').all().map(r => JSON.parse(r.body)); }
-  save(task) {
+  save(task, error) {
+    let previouslyCompleted=false;
+    if (this.telemetry && (['ready','failed','interrupted'].includes(task.status) || task.publication?.status==='failed')) {
+      try {
+        const prev=this.get(task.id);
+        previouslyCompleted=prev?.status===task.status && prev?.publication?.status===task.publication?.status &&
+          !prev?.publication?.partial && !prev?.publication?.noUpdates;
+      } catch { /* Diagnostics only. */ }
+    }
     task.updatedAt = new Date().toISOString();
-    const publication = task.publication?.status;
-    let previous;
-    if (this.telemetry && (task.status === 'failed' || publication === 'failed')) {
-      try { previous = this.get(task.id); } catch { /* Diagnostics only. */ }
+    try {
+      this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(task.id, JSON.stringify(task), task.createdAt);
+    } catch (cause) {
+      this.telemetry?.failure('runtime.storage',{},cause);
+      throw cause;
     }
-    this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(task.id, JSON.stringify(task), task.createdAt);
-    if (this.telemetry) {
-      if (task.status === 'ready' && publication === 'published' && !task.publication.noUpdates && !task.publication.partial) this.telemetry.archived();
-      if (publication === 'failed' && previous?.publication?.status !== 'failed') this.telemetry.error('publication.failed');
-      else if (task.status === 'failed' && previous?.status !== 'failed') this.telemetry.error('task.failed');
-    }
+    this.telemetry?.task(task,error,previouslyCompleted);
     return task;
   }
   event(id, type, data) { const event = { type, data, at: new Date().toISOString() }; const r = this.db.prepare('INSERT INTO events(task_id,body) VALUES(?,?)').run(id, JSON.stringify(event)); return { ...event, seq: Number(r.lastInsertRowid) }; }
@@ -70,7 +74,7 @@ export class Store {
   setting(key) { const r = this.db.prepare('SELECT body FROM settings WHERE key=?').get(key); return r ? JSON.parse(r.body) : null; }
   runtimeLog(event, details = {}, level = 'info') {
     if (!/^[a-z][a-z0-9_.-]{0,79}$/.test(event) || !['info','warn','error'].includes(level)) return;
-    this.telemetry?.error(event);
+    this.telemetry?.runtime(event,details);
     const safe = {};
     details = { ...logMetadata(), ...details };
     const allowed = ['appId','targetAppId','previousAppId','code','status','phase','profile','operation','scope','attempt','taskId','killed','credentialStatus','operationId','durationMs','rollbackDurationMs','traceId','flowId','step','pluginVersion','instanceId','platform','arch','nativeCode','requestId','httpStatus','version','candidateVersion','installedVersion','failedVersion','cached','automatic','percent','bytesReceived','bytesTotal'];

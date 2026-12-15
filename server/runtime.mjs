@@ -67,6 +67,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const mode = env.RESEARCH_MODE ?? 'codex';
     if (!['demo', 'live', 'codex', 'native'].includes(mode)) throw new Error('RESEARCH_MODE 只能是 demo、live、codex 或 native');
     store = new Store(resolve(dataDir, 'research.sqlite'));
+    if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:env.DSH_VERSION ?? host?.version});
+    try {
+      if (store.telemetry && store.setting('monitor-runtime-state')?.status === 'running') store.telemetry.failure('runtime.unexpected');
+    } catch { /* Optional diagnostics. */ }
     recordRuntimeStart(store);
     const aiSettings = new AISettings(dataDir);
     terminals = new TerminalManager(store, { aiSettings, dshCommand: env.DSH_COMMAND, command: env.CODEX_COMMAND, workRoot: env.CODEX_WORK_ROOT ?? resolve(dataDir, 'codex'), model: env.CODEX_MODEL });
@@ -114,8 +118,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       // Loading a saved binding starts polling immediately, so install the
       // workspace and admission guards before accepting a WeChat message.
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options));
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, async askAgent(text, options) {
-        store.telemetry?.active();
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, diagnose: (name,error)=>store.telemetry?.failure(name,{},error,store.telemetry.begin("wechat")), async askAgent(text, options) {
+        store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
         const context = { signal, isCurrent, input: text, channel: 'wechat', channelId: generation, messageKey: `wechat:${generation}:${messageId}` };
@@ -127,7 +131,12 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
           resolved = result ?? '未能识别工作台操作，请重新描述。';
           return resolved;
         };
-        const output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand });
+        let output;
+        try { output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand }); }
+        catch(error) {
+          if (!signal.aborted) store.telemetry?.failure('wechat.agent',{},error,store.telemetry.begin('wechat'));
+          throw error;
+        }
         if (resolved !== undefined) return resolved;
         const command = imCommand(output);
         return command === undefined ? output : command ? resolveCommand(command, signal) : '未能识别工作台操作，请重新描述。';
@@ -160,8 +169,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         });
       privateReportEvents.start();
     }
-    if (!binding) store.telemetry = startTelemetry(store, version, env);
+    store.telemetry?.loaded();
   } catch (error) {
+    store?.telemetry?.failure('runtime.start_failed',{},error);
+    if (store?.telemetry) recordRuntimeStop(store);
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
     server.close(); await stopPrivateChats(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }

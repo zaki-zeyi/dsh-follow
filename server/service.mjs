@@ -28,7 +28,7 @@ export class ResearchService {
   }
   require(id) { const t = this.store.get(id); if (!t) throw new ServiceError(404, '调研任务不存在'); return t; }
   event(id, type, data) { const e = this.store.event(id, type, data); this.bus.emit(id, e); return e; }
-  save(task) { this.store.save(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
+  save(task, error) { this.store.save(task,error); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
     const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
@@ -261,7 +261,7 @@ export class ResearchService {
       if (t.stage === 'publish') { t.publication.status = signal.aborted ? 'interrupted' : 'failed'; t.publication.error = message; }
       else { t.status = signal.aborted && !(this.closed && t.topicDigest) ? 'interrupted' : 'failed'; t.error = message; const run = t.runs.at(-1); if (run) { run.status = t.status; run.endedAt = new Date().toISOString(); if(t.nativeSession&&t.terminalId)run.failedTurnSequence=this.store.terminal(t.terminalId)?.turnSequence??0; } }
       if (t.cloudOnly) { const saved = this.require(id); if (saved.feishuRoot?.folderToken) t.feishuRoot = saved.feishuRoot; }
-      this.save(t); this.event(id, 'error', message);
+      this.save(t,e); this.event(id, 'error', message);
     }
   }
   assertStorageLocation(t) {

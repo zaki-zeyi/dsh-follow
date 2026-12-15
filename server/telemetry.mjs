@@ -1,3 +1,4 @@
+import { diagnostics } from './diagnostics.mjs';
 import { request } from 'node:https';
 import { randomUUID } from 'node:crypto';
 
@@ -18,7 +19,7 @@ const failures = new Map([
 export function startTelemetry(store, version, env, options) {
   if (env.RESEARCH_MODE !== 'native' || env.CI || env.NODE_TEST_CONTEXT ||
       env.DSH_FOLLOW_TELEMETRY === '0' || env.DO_NOT_TRACK === '1') return;
-  try { return createQueue(store.db, version, options); } catch { /* Optional diagnostics. */ }
+  try { return createQueue(store.db, version, { dshVersion:env.DSH_VERSION, ...options }); } catch { /* Optional diagnostics. */ }
 }
 
 // Slow cross-region connections can exceed Node's 250 ms address fallback.
@@ -42,7 +43,7 @@ function postEvent(url, { headers, body, signal }) {
   });
 }
 
-function createQueue(db, version, { send = postEvent, now = Date.now } = {}) {
+function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion, deferred = false } = {}) {
   db.exec(`CREATE TABLE IF NOT EXISTS telemetry (
     key TEXT PRIMARY KEY, uuid TEXT, at TEXT, failure TEXT, version TEXT, attempt INTEGER DEFAULT 0
   )`);
@@ -59,40 +60,58 @@ function createQueue(db, version, { send = postEvent, now = Date.now } = {}) {
     }
     insert.run('profile', id, null, null, null);
   }
-  const next = db.prepare('SELECT * FROM telemetry WHERE at IS NOT NULL ORDER BY rowid LIMIT 1');
+  const cols = db.prepare('PRAGMA table_info(telemetry)').all();
+  if (!cols.some(c=>c.name==='data')) db.exec('ALTER TABLE telemetry ADD COLUMN data TEXT');
+  if (!cols.some(c=>c.name==='due')) db.exec('ALTER TABLE telemetry ADD COLUMN due INTEGER DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS telemetry_due ON telemetry(due) WHERE at IS NOT NULL');
+  const next = db.prepare("SELECT * FROM telemetry WHERE at IS NOT NULL AND due<=? ORDER BY due,rowid LIMIT 1");
   const controller = new AbortController();
-  let timer, running = false;
+  let timer, running = false, pauseUntil = 0;
   function schedule(delay = 0) {
-    if (!timer && !running && !controller.signal.aborted) timer = setTimeout(drain, delay).unref();
+    if (running || controller.signal.aborted) return;
+    clearTimeout(timer);
+    timer = setTimeout(drain,Math.max(delay,pauseUntil-now())).unref();
   }
-  function capture(key, failure = null) {
+  const single = new Set(['plugin_loaded:us','active_day','service_day','first_report_saved']);
+  function emit(event, data={}, {aggregate, due=0}={}) {
     if (controller.signal.aborted) return;
     try {
-      const at = now();
-      if (key === 'active_day') key += ':' + new Date(at + 8 * 3600000).toISOString().slice(0, 10);
-      if (!insert.run(key, randomUUID(), new Date(at).toISOString(), failure, version).changes) return;
-      if (failure) db.exec(`DELETE FROM telemetry WHERE rowid IN
-        (SELECT rowid FROM telemetry WHERE failure IS NOT NULL ORDER BY rowid DESC LIMIT -1 OFFSET 500)`);
-      if (key.startsWith('active_day:')) db.prepare("DELETE FROM telemetry WHERE key LIKE 'active_day:%' AND key < ?")
-        .run('active_day:' + new Date(at - 90 * 86400000).toISOString().slice(0, 10));
-      schedule();
-    } catch { /* Never interrupt a task if local diagnostics are unavailable. */ }
+      const at=now(), uuid=randomUUID();
+      let key=single.has(event) ? event : event+':'+(aggregate ?? uuid);
+      if (event==='active_day'||event==='service_day') key+=':'+new Date(at+28800000).toISOString().slice(0,10);
+      if (aggregate && db.prepare(`UPDATE telemetry SET data=json_set(data,'$.occurrences',json_extract(data,'$.occurrences')+1)
+        WHERE key=? AND attempt=0`).run(key).changes) return;
+      const result=db.prepare('INSERT OR IGNORE INTO telemetry(key,uuid,at,version,data,due) VALUES(?,?,?,?,?,?)')
+        .run(key,uuid,new Date(at).toISOString(),version,JSON.stringify(data),due);
+      if (result.changes) schedule();
+    } catch { /* Optional metrics. */ }
   }
+  const diag=diagnostics(db,{now,emit,version,dshVersion});
+  function prune() {
+    const cutoff=new Date(now()-7*86400000).toISOString();
+    db.prepare(`UPDATE telemetry SET at=NULL,uuid=NULL,data=NULL WHERE at<? AND key IN ('plugin_loaded:us','first_report_saved')`).run(cutoff);
+    db.prepare(`DELETE FROM telemetry WHERE at<? OR (at IS NULL AND
+      (key LIKE 'active_day:%' OR key LIKE 'service_day:%') AND substr(key,-10)<?)`).run(cutoff,cutoff.slice(0,10));
+    diag.prune();
+  }
+  prune();
+  const cleanup=setInterval(()=>{ try { prune(); } catch {} },3600000).unref();
   async function drain() {
     timer = undefined;
     running = true;
     let delay = 0;
     try {
-      const row = next.get();
+      const row = next.get(now());
       if (!row) return;
+      if (Date.parse(row.at)<now()-7*86400000) { prune(); return; }
       delay = Math.min(300000, 2000 * 2 ** Math.min(row.attempt, 8));
       const { uuid, at, failure } = row;
       const [code, stage] = failures.get(failure) ?? [];
       const event = {
-        uuid, timestamp: at, distinct_id: failure ? uuid : id,
+        uuid, timestamp: at, distinct_id: id,
         event: failure ? 'error_summary' : row.key.split(':')[0],
         options: { process_person_profile: false, disable_skew_correction: true },
-        properties: failure ? { code, stage, plugin_version: row.version, os: process.platform } : {},
+        properties: failure ? {code,stage,plugin_version:row.version,os:process.platform,occurrences:1} : JSON.parse(row.data ?? '{}'),
       };
       db.prepare('UPDATE telemetry SET attempt=attempt+1 WHERE uuid=?').run(uuid);
       const response = await send(endpoint, {
@@ -112,29 +131,38 @@ function createQueue(db, version, { send = postEvent, now = Date.now } = {}) {
       }
       if (controller.signal.aborted) return;
       // Keep only the unique usage marker after delivery.
-      if (failure) db.prepare('DELETE FROM telemetry WHERE uuid=?').run(uuid);
-      else db.prepare('UPDATE telemetry SET uuid=NULL,at=NULL,version=NULL WHERE uuid=?').run(uuid);
+      if (failure || !single.has(event.event) && row.key!=='plugin_loaded:us') db.prepare('DELETE FROM telemetry WHERE uuid=?').run(uuid);
+      else db.prepare('UPDATE telemetry SET uuid=NULL,at=NULL,version=NULL,data=NULL WHERE uuid=?').run(uuid);
       delay = 0;
     } catch { delay ||= 10000; }
     finally {
       running = false;
       if (!controller.signal.aborted) {
-        try { if (next.get()) schedule(delay); } catch { /* Store closed. */ }
+        try {
+          const due=db.prepare('SELECT min(due) AS due FROM telemetry WHERE at IS NOT NULL').get().due;
+          if (delay) pauseUntil=now()+delay;
+          if (due!=null) schedule(Math.max(0,due-now()));
+        } catch { /* Store closed. */ }
       }
     }
   }
-  function error(name) {
-    if (failures.has(name)) capture(randomUUID(), name);
+  function loaded() {
+    try {
+      db.exec("UPDATE OR IGNORE telemetry SET key='plugin_loaded:us' WHERE key='plugin_loaded' AND at IS NOT NULL");
+      const old=db.prepare("SELECT version FROM telemetry WHERE key='profile'").get()?.version ??
+        (profile && db.prepare(`SELECT json_extract(details,'$.pluginVersion') AS v FROM runtime_logs
+          WHERE event='runtime.started' AND json_valid(details) AND json_extract(details,'$.pluginVersion')<>?
+          ORDER BY seq DESC LIMIT 1`).get(version)?.v);
+      emit('plugin_loaded:us',diag.env);
+      if (old && old!==version && /^\d+\.\d+\.\d+$/.test(old)) emit('plugin_updated',{...diag.env, previous_version:old});
+      db.prepare("UPDATE telemetry SET version=? WHERE key='profile'").run(version);
+      schedule();
+    } catch { /* Optional metrics. */ }
   }
-  // EU acknowledgements did not reach the US project. Reuse a pending load
-  // with its original UUID, otherwise record the first actual US load once.
-  db.exec("UPDATE OR IGNORE telemetry SET key='plugin_loaded:us' WHERE key='plugin_loaded' AND at IS NOT NULL");
-  capture('plugin_loaded:us');
-  schedule();
+  if (!deferred) loaded();
   return {
-    active() { capture('active_day'); },
-    error,
-    archived() { capture('first_report_saved'); },
-    close() { clearTimeout(timer); controller.abort(); },
+    ...diag, loaded,
+    active(module,trigger='manual') { emit('active_day',diag.env); if (module) diag.feature(module,trigger); },
+    close() { clearTimeout(timer); clearInterval(cleanup); controller.abort(); },
   };
 }
