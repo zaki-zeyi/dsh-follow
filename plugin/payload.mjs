@@ -1,3 +1,4 @@
+import { modelIssue } from '../server/native-model-failure.mjs';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -66,7 +67,10 @@ export function apply(ctx, config = {}) {
       if (!/^[a-f0-9-]{36}$/.test(id ?? '')) throw new Error('任务标识无效');
       const task = runtime?.service?.require(id);
       if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
-      res.end(JSON.stringify({ taskId: id, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, status: task.status, createdAt: task.createdAt, sources: task.sources, runCount: task.runs.length }));
+      const store = runtime.service.store;
+      const issue = task.status === 'failed' && task.terminalId && modelIssue(store, task, store.terminal(task.terminalId));
+      const modelError = issue && task.error === issue.message ? issue.message : undefined;
+      res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, status: task.status, createdAt: task.createdAt, sources: task.sources, runCount: task.runs.length }));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   });
   ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await runtime?.close(); });

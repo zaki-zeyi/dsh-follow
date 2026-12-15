@@ -1,3 +1,4 @@
+import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -100,8 +101,11 @@ export class NativeSessions {
   async create(task) {
     const prior = task.terminalId ? this.store.terminal(task.terminalId) : null;
     const id = newId(), cwd = resolve(this.workRoot, task.id); mkdirSync(cwd, { recursive: true });
-    const retained = prior?.agent === 'dsh-native' ? prior.sessionId : task.nativeSessionId;
+    const fresh = this.queuedSaving && modelIssue(this.store, task, prior)?.fresh;
+    const retained = fresh ? null : prior?.agent === 'dsh-native' ? prior.sessionId : task.nativeSessionId;
     const created = retained ? null : await this.createHostSession(sessionId => {
+      // Switch an existing binding only after the replacement is fully prepared.
+      if (fresh) return;
       // Keep the link even if subsequent host binding or agent setup fails.
       task.nativeSessionId = sessionId;
       if (this.store.get(task.id)) this.store.save(task);
@@ -118,7 +122,7 @@ export class NativeSessions {
     }
     const resolved = await this.host.sessionController.resolveAgent(sessionId);
     if (!resolved.agent) throw new ServiceError(503, '无法恢复宿主 DSH 会话，历史记录已保留');
-    if (!prior || prior.agent !== 'dsh-native') this.host.permissionPresets.set(resolved.agent.session, 'danger-full-access');
+    if (created || !prior || prior.agent !== 'dsh-native') this.host.permissionPresets.set(resolved.agent.session, 'danger-full-access');
     const meta = { id, taskId: task.id, agent: 'dsh-native', sessionId, workspaceId: workspace.id, agentPreset: created?.agentPreset ?? prior?.agentPreset, cwd, reportPath: resolve(cwd, `report-${id}.json`), promptPath: resolve(cwd, `prompt-${id}.txt`), status: 'running', activity: 'waiting_input', workflow: 'manual-upload', createdAt: new Date().toISOString() };
     if (task.cloudOnly) { meta.workflow = 'cloud-only'; meta.targetFolderToken = task.feishuRoot.folderToken; meta.reportPath = undefined; meta.deliveryRequestId = newId(); meta.deliveryPath = resolve(cwd, `delivery-${meta.deliveryRequestId}.json`); }
     if (task.cloudOnly && this.queuedSaving) {
@@ -130,6 +134,11 @@ export class NativeSessions {
     } else if(task.cloudOnly){meta.writeClientPath=resolve(cwd,'cloud-write-client.mjs');meta.writeConfigPath=resolve(cwd,`cloud-write-config-${id}.json`);meta.writeGuard={taskId:task.id,terminalId:id,requestId:meta.deliveryRequestId,endpointFile:resolve(this.workRoot,'briefing-endpoint.json'),leasePath:resolve(cwd,`write-lease-${id}.json`),operationDirectory:resolve(cwd,`write-operations-${id}`)};mkdirSync(meta.writeGuard.operationDirectory,{recursive:true});copyFileSync(new URL('./cloud-write-client.mjs',import.meta.url),meta.writeClientPath);writeFileSync(meta.writeConfigPath,JSON.stringify(meta.writeGuard));}
     prepareLarkAgent(meta, this.larkCommand);
     writeFileSync(meta.promptPath, task.cloudOnly ? cloudPrompt(task, meta) : `${executionPrompt(task)}\n\n请将完整报告 JSON 保存到 ${meta.reportPath}。本轮只生成报告，完成后立即结束当前轮次并等待用户新要求，不重复调研。平台会在本轮结束后自动发送保存指令；收到该独立指令后再执行保存或授权。`);
+    if (fresh) {
+      if (!modelIssue(this.store, this.store.get(task.id), this.get(prior.id))?.fresh)
+        throw new ServiceError(409, '原会话状态已变化，请核对后重试');
+      task.nativeSessionId = sessionId;
+    }
     this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
   }
   async send(id, text) {
@@ -166,7 +175,7 @@ export class NativeSessions {
       try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'))); }
       catch { meta.turnInitialDeliveryKey = null; }
     }
-    else if (event.type === 'turn/end') { meta.activity = 'waiting_input'; meta.lastTurnReason = event.data?.reason?.kind; meta.lastTurnCompletedAt = new Date().toISOString(); meta.lastTurnErrorCode = /^[A-Z0-9_]{1,64}$/.test(event.data?.reason?.error?.code ?? '') ? event.data.reason.error.code : undefined; }
+    else if (event.type === 'turn/end') { meta.activity = 'waiting_input'; meta.lastTurnReason = event.data?.reason?.kind; meta.lastTurnCompletedAt = new Date().toISOString(); meta.lastTurnErrorCode = turnErrorCode(event.data?.reason); }
     else return;
     this.store.saveTerminal(meta);
     if (event.type === 'turn/end' && meta.deliveryRequestId) {

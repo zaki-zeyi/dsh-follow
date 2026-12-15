@@ -1,0 +1,29 @@
+// Keep only fixed categories. Provider messages can contain prompt text or secrets.
+export function turnErrorCode(reason) {
+  const { code, message } = reason?.error ?? {};
+  if (code === 'PI_AI_ERROR' && typeof message === 'string' &&
+      /^\s*Provider finish_reason:\s*content_filter\s*$/i.test(message)) return 'CONTENT_FILTER';
+  return /^[A-Z0-9_]{1,64}$/.test(code ?? '') ? code : undefined;
+}
+
+const reasons = new Map([
+  ['INVALID_REQUEST', '模型服务拒绝了请求参数（INVALID_REQUEST）。'],
+  ['CONTENT_FILTER', '模型服务因内容过滤中止了本轮（content_filter）。请检查调研范围和资料来源。'],
+  // Older hosts retained this umbrella code without the provider finish reason.
+  ['PI_AI_ERROR', '模型调用失败（PI_AI_ERROR），请在原生会话中查看详情。'],
+]);
+
+export function modelIssue(store, task, meta) {
+  if (!task?.nativeSession || !task.cloudOnly || !meta?.queuedSavePath ||
+      meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
+      meta.sessionId !== task.nativeSessionId || meta.activity !== 'waiting_input' ||
+      meta.lastTurnReason !== 'error' || task.queuedSave) return;
+  const reason = reasons.get(meta.lastTurnErrorCode);
+  if (!reason) return;
+  // A draft creation can be outstanding even without a queue acknowledgement.
+  const fresh = task.publication?.status === 'pending' && !task.publication.url &&
+    !meta.delivery && !store.setting('save-stage:' + meta.deliveryRequestId);
+  return { fresh, message: reason + (fresh
+    ? '在工作台点击「重试」将新建会话，保留原任务和历史记录。'
+    : '已有保存记录，请先核对原会话和飞书文档。') };
+}

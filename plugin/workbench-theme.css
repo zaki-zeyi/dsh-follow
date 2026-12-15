@@ -14,6 +14,7 @@
 .rw-title h1{font-size:24px;font-weight:550;margin:0;line-height:1.6;overflow-wrap:anywhere}
 .rw-heading-row{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .rw-badge{font-size:10px;line-height:1.5;white-space:nowrap;padding:4px 8px;border-radius:4px;background:#edf4e9;color:#5e7d55}
+.rw-model-error{margin:4px 0 10px;color:#a33520;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .rw-meta{display:flex;align-items:center;gap:22px;color:#9ba58f;font-size:10px;margin-top:13px;min-height:25px;flex-wrap:wrap}
 .rw-tabs{display:flex;gap:8px;margin:20px 0;flex-shrink:0}
 .rw-tabs button{display:flex;align-items:center;gap:8px;padding:11px 18px;border:1px solid var(--rw-line);border-radius:6px;background:#fff;font:inherit;font-size:13px;color:inherit;cursor:pointer;line-height:1.5}
