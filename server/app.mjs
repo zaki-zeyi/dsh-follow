@@ -6,8 +6,8 @@ import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCard
 import { canRetryTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { dailySaveProgress } from './daily-save-progress.mjs';
-import { cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
-import { createScopedSync } from './sync-once.mjs';
+import { createTopicLookup, cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
+import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
 import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
@@ -203,6 +203,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const cards = topicCards(service,remote.items);
     const items = cards.map(group => ({
       ...group,
+      autoDaily:group.totalReport && !group.schedule?.enabled ? service.topicSchedules?.autoDailyResult?.(group.totalReport) : undefined,
       dailyDispatchFailures: group.deletion ? [] : failures.filter(failure => failure.topicId === group.topic.topicId),
     }));
     const local = service.topicDigest?.latest(scope);
@@ -253,11 +254,23 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.status(result.status === 'sent' ? 200 : 202).json(result);
     } catch (error) { next(error); }
   });
+  const lookupTopic = createTopicLookup(service, publicationRun);
+  const topicStarts = new Map();
+  app.get('/api/topic-starts/:key', (req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    res.json({stage:topicStarts.get(req.params.key)?.stage});
+  });
   app.post('/api/topics',async(req,res,next)=>{try{
     const key=req.headers['idempotency-key'];if(key)z.string().min(1).max(100).parse(key);
     const input=topicInput.parse(req.body), schedules=service.topicSchedules;
     const startDaily=req.get('X-Start-Topic-Daily')==='true';
+    const progress = {stage:'queued'};
+    if (key && !topicStarts.has(key)) {
+      topicStarts.set(key,progress);
+      res.once('close',()=>{ if(topicStarts.get(key)===progress) topicStarts.delete(key); });
+    }
     const result=await schedules.submitTopic(async()=>{
+      progress.stage='checking';
       const prior=key&&service.store.request(key);
       if(prior){
         const task=service.require(prior.task_id);
@@ -272,30 +285,40 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const scope=()=>topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.());
       const changed=()=>new ServiceError(409,'核对专题期间飞书账号或存储位置已变化，请重新提交');
       let currentScope=scope(), bound;
-      let matches=matching(await cloudPublications(service,'topic'));
+      let cached=await cloudPublications(service,'topic');
+      let matches=matching(cached);
       if(startDaily&&scope()!==currentScope)throw changed();
       const reserved=question===TOPIC_DIGEST_FOLDER;
       if(startDaily&&!input.topicId&&!matches.length&&!reserved&&!service.feishuSettings().folderToken&&service.directories?.findDefaultRoot&&!service.store.setting('feishu')){
         // Read-only discovery may confirm an existing default root. Do not
         // create a Drive folder merely to install the schedule.
         const app=JSON.stringify(service.binding.applicationSnapshot());
+        progress.stage='authorizing';
         bound=await service.binding.requireBound();
+        progress.stage='directory';
         if(scope()!==currentScope)throw changed();
         try{await service.discoverFeishuRoot();}
         catch{/* Normal task authorization decides whether this read can be retried. */}
         if(service.store.setting('feishu')||JSON.stringify(service.binding.applicationSnapshot())!==app)throw changed();
         currentScope=scope();
-        matches=matching(await cloudPublications(service,'topic'));
+        cached=await cloudPublications(service,'topic');
+        matches=matching(cached);
         if(scope()!==currentScope)throw changed();
       }
       let verifiedScope=service.feishuSettings().folderToken?currentScope:undefined;
-      if(startDaily&&!input.topicId&&!matches.length&&!reserved&&verifiedScope&&(service.directories||publicationRun)){
-        // Cache absence does not prove this is new: a same-named Feishu topic
-        // can be reused by saving the total report before it is indexed here.
+      const age = Date.now() - Date.parse(cached.syncedAt);
+      const fresh = age >= 0 && age < SYNC_TTL_MS;
+      if(startDaily&&!input.topicId&&!matches.length&&!reserved&&verifiedScope&&!fresh&&(service.directories||publicationRun)){
+        progress.stage='authorizing';
         bound??=await service.binding.requireBound();
         if(scope()!==currentScope)throw changed();
-        try{matches=matching(await syncPublications('topic',{force:true}));}
-        catch{verifiedScope=undefined;}
+        progress.stage='matching';
+        try{matches=matching(await lookupTopic(question,cached));}
+        catch(error){
+          if (error.code==='LIBRARY_CHANGED') throw changed();
+          if (error.code==='TOPIC_TOTAL_AMBIGUOUS' || error.code==='TOPIC_DAILY_AMBIGUOUS') throw libraryReadError(error);
+          verifiedScope=undefined;
+        }
         if(scope()!==currentScope)throw changed();
       }
       if(matches.length>1)throw new ServiceError(409,'存在多个同名专题，请核对对应卡片，或使用不同的调研方向');
@@ -305,12 +328,26 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const topicId=input.topicId??existing?.topic.topicId;
       const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
       if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
+      progress.stage='authorizing';
       let created=false;
-      const task=await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic',onCreated:()=>{created=true;}});
+      const task=await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{
+        replayGeneratedFeature:'topic',
+        onAuthorized:identity=>{
+          if (verifiedScope && scope()!==verifiedScope) throw changed();
+          bound ??= identity;
+          progress.stage='creating';
+        },
+        onCreated:()=>{created=true;},
+      });
       if(!startDaily||topicId||!created)return task;
       // The total-report task is already persisted. Never turn a schedule
       // failure into a misleading total-report submission failure.
-      try{return {...task,autoDaily:await schedules.initializeDaily(task,input,verifiedScope,bound)};}
+      try{
+        const autoDaily = req.get('Prefer')==='respond-async'
+          ? schedules.initializeInBackground(task,input,verifiedScope,bound)
+          : await schedules.initializeDaily(task,input,verifiedScope,bound);
+        return {...task,autoDaily};
+      }
       catch{return {...task,autoDaily:schedules.unconfirmedAutoDaily()};}
     });
     res.status(202).json(result);
@@ -597,7 +634,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.json({ items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, mode, ai, briefing, internal, topic }) => ({ id, ai, briefing, internal, topic, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
   } catch(e) { next(e); } });
   app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key)); } catch(e) { next(e); } });
-  app.get('/api/tasks/:id', (req, res, next) => { try { const t = service.require(req.params.id); res.json(service.cloudOnly ? { task: { ...t, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
+  app.get('/api/tasks/:id', (req, res, next) => { try { const t = service.require(req.params.id); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/write-lock',async(req,res,next)=>{try{const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);if(service.queuedSaves)throw new ServiceError(409,'保存协议已更新，请从工作台重试本任务');res.json(await service.cloudWrites.acquire(req.params.id,requestId));}catch(e){next(e);}});
   app.post('/api/tasks/:id/write-operation',(req,res,next)=>{try{const input=z.object({requestId:z.string().uuid(),terminalId:z.string().uuid(),action:z.enum(['begin','finish']),operationId:z.string().uuid().optional(),leaseId:z.string().uuid().optional()}).strict().parse(req.body);res.json(service.cloudWrites.operation(req.params.id,input));}catch(e){next(e);}});
   app.post('/api/tasks/:id/retry', async (req, res, next) => { try { const stage = z.enum(['research', 'publish']).parse(req.body.stage); if (service.cloudOnly) await service.binding.requireBound(); res.status(202).json(service.retry(req.params.id, stage)); } catch(e) { next(e); } });

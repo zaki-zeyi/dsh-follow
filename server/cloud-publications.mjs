@@ -1,3 +1,4 @@
+import { SYNC_TTL_MS } from './sync-once.mjs';
 import { TOPIC_FOLDER, NESTED_TOPIC_FOLDERS, LEGACY_FLAT_TOPIC_FOLDER, TOPIC_DIGEST_FOLDER, topicScope, topicDocumentKey, topicDailyDocumentKey, topicFolderKey, topicDeletionState } from './topics.mjs';
 import { digestFileDate, digestTitleDate, ownsLegacyDigestTopic } from './topic-digest-archive.mjs';
 import { createHash } from 'node:crypto';
@@ -30,6 +31,29 @@ export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MAT
   return `cloud-publications:${libraryKey({...root, locations: undefined}, app)}:${root.folderToken ?? ''}:${kind}:${kind === 'internal' ? directoryName : ''}${kind==='topic'?':v3:'+ (app?.ownerOpenId??''):''}${suffix}`;
 }
 
+// Only cache complete parent listings. Never publish a filtered lookup as
+// a full archive refresh or reuse it across a storage/account change.
+export function createTopicLookup(service, run) {
+  let snapshot;
+  return async (question, cached) => {
+    const root = service.feishuSettings(), app = service.binding.applicationSnapshot();
+    const key = publicationCacheKey(root, app, 'topic');
+    const now = Date.now();
+    const folders = snapshot?.key === key && snapshot.syncedAt === cached.syncedAt &&
+      now >= snapshot.at && now - snapshot.at < SYNC_TTL_MS ? snapshot.folders : new Map();
+    const list = async (token, parent = false) => {
+      if (parent && folders.has(token)) return folders.get(token);
+      const result = await listDriveFolder(run, app, token, { command: service.binding?.command });
+      if (result.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE','专题目录过大，未能完成查重');
+      if (parent) folders.set(token,result.files);
+      return result.files;
+    };
+    const result = await readTopicPublications(service,{root,app,key,list,question});
+    if (snapshot?.folders !== folders) snapshot = {key,folders,at:now,syncedAt:cached.syncedAt};
+    return result;
+  };
+}
+
 // Read only metadata, on tab entry/manual refresh. Polling serves the cache.
 // Never re-create tasks or send notifications for a document found in Drive.
 export async function cloudPublications(service, kind, { refresh = false, run } = {}) {
@@ -46,7 +70,7 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
     return result.files;
   };
   const children = async (parents, name) => [...new Set(await readFolders(parents, async parent => matchingFolders(await list(parent), name).map(driveToken)))];
-  if(kind==='topic')return readTopicPublications(service,{root,app,key,list,children});
+  if(kind==='topic')return readTopicPublications(service,{root,app,key,list});
   const selected = root.locations?.[kind]?.token;
   const { flat, nested } = selected ? { flat: [], nested: [] } : await companyTrackingChildren(list, root.folderToken, { nested: kind !== 'internal' || isDefaultMaterialDirectory(directoryName) });
   const roots = [...flat, ...nested];
@@ -93,9 +117,9 @@ export function mergePublicationCards(local, remote) {
   return [...local, ...remote.filter(t => !urls.has(t.publication.url))];
 }
 
-async function readTopicPublications(service,{root,app,key,list,children}){
+async function readTopicPublications(service,{root,app,key,list,question}){
   const selected = root.locations?.topics?.token;
-  const roots=selected ? [] : await list(root.folderToken);
+  const roots=selected ? [] : await list(root.folderToken,true);
   const parents = new Map();
   if (selected) parents.set(selected, TOPIC_FOLDER);
   for(const name of [...NESTED_TOPIC_FOLDERS,LEGACY_FLAT_TOPIC_FOLDER])
@@ -109,17 +133,18 @@ async function readTopicPublications(service,{root,app,key,list,children}){
   // A virtual group lists explicitly selected folders outside the default tree.
   if (custom.length) parents.set(null, TOPIC_FOLDER);
   for(const [parent,rootName] of parents){
-    const files=parent === null ? custom.map(([id, v]) => ({ type:'folder', name:v.question, token:v.token, customId:id })) : await list(parent), nestedRoot=NESTED_TOPIC_FOLDERS.includes(rootName);
+    const files=parent === null ? custom.map(([id, v]) => ({ type:'folder', name:v.question, token:v.token, customId:id })) : await list(parent,true), nestedRoot=NESTED_TOPIC_FOLDERS.includes(rootName);
     // Keep old flat reports visible without moving documents during a read.
     for(const file of files.filter(isDocument)){
       const previous=known.find(t=>t.publication?.url===file.url);
       if (previous && root.locations?.[previous.topic.topicId]) continue;
       const topic={question:previous?.topic.question??(file.name||'历史专题').replace(/^(专题追踪|专题调研|专题总报) · /,''),sources:[],requirements:'',topicId:previous?.topic.topicId??uuid(file.url)};
+      if (question && folderName(topic.question) !== question) continue;
       items.push(record(file,topic,{legacy:true,topicPath:{rootName},topicRootFolderToken:parent}));
     }
     const reservedName = folder => nestedRoot && folderName(folder.name) === TOPIC_DIGEST_FOLDER;
-    const folders = files.filter(file => file.type === 'folder' && !reservedName(file));
-    if (nestedRoot) folders.push(...matchingFolders(files, TOPIC_DIGEST_FOLDER));
+    const folders = question ? matchingFolders(files,question) : files.filter(file => file.type === 'folder' && !reservedName(file));
+    if (!question && nestedRoot) folders.push(...matchingFolders(files, TOPIC_DIGEST_FOLDER));
     for(const folder of folders){
       const token=driveToken(folder);
       if (parent !== null && custom.some(([,v]) => v.original === token || v.token === token)) continue;
@@ -139,7 +164,7 @@ async function readTopicPublications(service,{root,app,key,list,children}){
         // mixed folder as deletable through a synthetic topic card.
         if (!legacy || hasDigestTitles) continue;
       }
-      const topic={question:folder.name,sources:[],requirements:'',topicId:folder.customId??previous?.topic.topicId??uuid(token),workflowVersion:468};
+      const topic={question:question ?? folder.name,sources:[],requirements:'',topicId:folder.customId??previous?.topic.topicId??uuid(token),workflowVersion:468};
       const totalFiles=content.filter(isDocument);
       if(totalFiles.length>1)throw new LibraryRefreshError('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档后刷新；本地记录保留');
       const total=totalFiles[0], dailyFolders=matchingFolders(content,'日报').map(driveToken);
@@ -148,6 +173,7 @@ async function readTopicPublications(service,{root,app,key,list,children}){
       const location={topicPath:{rootName,folderName:folder.name},topicFolderToken:token,topicRootFolderToken:parent ?? root.folderToken,dailyFolderToken:dailyFolders[0]};
       if(total)items.push(record(total,topic,location));
       else items.push({id:'folder-'+token,remoteOnly:true,direction:'专题总报 · '+topic.question,status:'ready',createdAt:timestamp(folder),topic,...location,publication:{status:'pending'}});
+      if (question) continue;
       for(const daily of (await readFolders(dailyFolders,list)).filter(isDocument)){
         const name=(daily.name??'').trim();
         const precise=readTopicMinuteTitle(name);
@@ -183,6 +209,7 @@ async function readTopicPublications(service,{root,app,key,list,children}){
       if(!prior?.url)service.store.saveSetting(docKey,{...prior,url:item.publication.url});
     }
   }
+  if (question) return {items};
   const [date, urls] = [...digests].filter(([, urls]) => urls.size === 1 && !urls.has(null)).sort(([a], [b]) => b.localeCompare(a))[0] ?? [];
   const result={items,digest:urls ? { date, url: [...urls][0] } : null,syncedAt:new Date().toISOString()};
   service.store.saveSetting(key,result);return result;

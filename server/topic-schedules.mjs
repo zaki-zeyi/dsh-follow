@@ -59,8 +59,22 @@ export class TopicSchedules {
     return job;
   }
   unconfirmedAutoDaily() { return {status:'unconfirmed',time:DEFAULT_TOPIC_DAILY_TIME}; }
+  #initializing = new Set();
+  initializeInBackground(task, input, scope, bound) {
+    const key = autoDailyKey(task);
+    if (this.#initializing.has(key) || this.service.store.setting(key)) return this.autoDailyResult(task);
+    // On interruption there is no proof that the host did or did not accept the plan.
+    this.service.store.saveSetting(key, this.unconfirmedAutoDaily());
+    this.#initializing.add(key);
+    void this.initializeDaily(task,input,scope,bound,true)
+      .catch(() => this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn'))
+      .finally(() => this.#initializing.delete(key));
+    return this.autoDailyResult(task);
+  }
   autoDailyResult(task) {
+    if (this.#initializing.has(autoDailyKey(task))) return {status:'pending',time:DEFAULT_TOPIC_DAILY_TIME};
     const outcome = this.service.store.setting(autoDailyKey(task));
+    if (outcome?.status === 'unconfirmed' && this.all()[topicScope(task.feishuRoot,task.feishuApp)+':'+task.topic.topicId]?.enabled) return undefined;
     if (outcome?.status === 'enabled') {
       const scope = topicScope(task.feishuRoot, task.feishuApp);
       const plan = this.all()[scope+':'+task.topic.topicId];
@@ -68,11 +82,11 @@ export class TopicSchedules {
     }
     return outcome ?? undefined;
   }
-  initializeDaily(task, {question,sources,requirements}, verifiedScope, expectedBinding) {
+  initializeDaily(task, {question,sources,requirements}, verifiedScope, expectedBinding, claimed=false) {
     const id = task.topic.topicId, scope = topicScope(task.feishuRoot, task.feishuApp);
     return this.#enqueue(async () => {
       const key = autoDailyKey(task);
-      if (this.service.store.setting(key)) return this.autoDailyResult(task);
+      if (!claimed && this.service.store.setting(key)) return this.autoDailyResult(task);
       if (this.all()[scope+':'+id]) return undefined; // Includes explicitly disabled plans.
       // Claim before calling the host. A replay must not retry an interrupted
       // or ambiguous host save, even if no enabled plan was recorded.
@@ -314,6 +328,7 @@ export class TopicSchedules {
   async close() {
     clearInterval(this.catchUpTimer);
     await this.catchingUp;
+    await this.chain;
     await Promise.allSettled(this.#dispatching.values());
   }
   recoverMissed() {

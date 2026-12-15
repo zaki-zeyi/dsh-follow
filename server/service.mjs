@@ -105,6 +105,7 @@ export class ResearchService {
     if (metadata.scheduled && this.closed) throw new ServiceError(409, '工作台正在关闭');
     if (metadata.verifyPlan && !metadata.verifyPlan())
       throw new ServiceError(409, '日报或周报计划已暂停');
+    metadata.onAuthorized?.(bound);
     const task = this.create(input, key, creationPermit, metadata);
     if ((task.briefing || task.internal || task.topic?.window) && !task.notificationRecipient && bound?.openId) {
       task.notificationRecipient = bound.openId;
