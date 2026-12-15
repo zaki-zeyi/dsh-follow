@@ -1,3 +1,4 @@
+import { modelIssue } from './native-model-failure.mjs';
 import { topicCloudPrompt } from './topics.mjs';
 import { briefingCloudPrompt } from './briefings.mjs';
 import { industryCloudPrompt } from './industry-prompt.mjs';
@@ -55,6 +56,10 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
       if (receipt.status === 'failed') throw new Error(receipt.error);
     }
     const state = sessions.get(meta.id);
+    if (state.lastTurnReason === 'error' && meta.queuedSavePath) {
+      const issue = modelIssue(sessions.store, sessions.store.get(meta.taskId), state);
+      if (issue) throw Object.assign(new Error(issue.message), { code: state.lastTurnErrorCode });
+    }
     // The queue acknowledgement can race turn/end. A supplement is only a
     // handoff in this exact session, never a second research or cloud write.
     if (state.lastTurnCompletedAt && meta.queuedSavePath && beforeSupplement &&

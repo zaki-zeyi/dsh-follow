@@ -1,3 +1,4 @@
+import { modelIssue } from './native-model-failure.mjs';
 import { scheduledReport } from './scheduled-recovery.mjs';
 import { locationKey } from './storage-locations.mjs';
 import { isNewReport, newReceiptUrls } from './new-reports.mjs';
@@ -315,6 +316,7 @@ export class ResearchService {
     }
     this.assertStorageLocation(t);
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.retry(t);
+    if (this.queuedSaves?.submissions?.has(id)) throw new ServiceError(409, '正在确认保存结果，请稍后再试');
     assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);
     assertDocumentAvailable(this,t);
     if (t.nativeSession && !this.nativeSessions) throw new ServiceError(503, '请在宿主 DSH 插件中重试此原生会话');
@@ -340,7 +342,7 @@ export class ResearchService {
       delete t.resumeReason;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
-    this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '恢复原会话核对飞书交付，保留任务记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
+    this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '重试当前任务，保留历史会话和执行记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
   }
   publishToFeishu(id, automatic = false) {
     const t = this.require(id);
@@ -526,6 +528,10 @@ export class ResearchService {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
       this.scheduledRecovery?.track(t);
+      if (t.status === 'failed' && t.terminalId && t.error === '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试') {
+        const issue = modelIssue(this.store, t, this.store.terminal(t.terminalId));
+        if (issue) { t.error = issue.message; this.store.save(t); }
+      }
       const recoverStandaloneNotice = isStandaloneReport(t) && ['pending', 'sending'].includes(t.notification?.status);
       if (!recoverStandaloneNotice && (hasReportNotification(t) || t.internal) && t.notification?.status === 'sending') {
         t.notification = { ...t.notification, status: 'failed', error: '服务重启，通知结果待核对；报告已保留，可重试通知。' };

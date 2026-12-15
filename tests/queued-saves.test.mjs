@@ -11,6 +11,7 @@ import { QueuedSaves } from '../server/queued-saves.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
 import { ServiceError } from '../server/service-error.mjs';
+import { modelIssue } from '../server/native-model-failure.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { topicTask, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
@@ -910,4 +911,86 @@ test('周报重启后等待原账号恢复，复用任务和会话，手动取�
     assert.equal(service.require(t.id).status,'interrupted');
     assert.equal(calls.length,2);
   } finally {await runtime.close(); rmSync(dataDir,{recursive:true,force:true});}
+});
+
+for (const [code, message, expected, fresh] of [
+  ['INVALID_REQUEST', '400 private', /INVALID_REQUEST/, true],
+  ['PI_AI_ERROR', 'Provider finish_reason: content_filter', /内容过滤/, true],
+  ['PI_AI_ERROR', 'private', /PI_AI_ERROR/, true],
+  ['TRANSPORT', 'private', /未收到可保存/, false],
+]) test('调研失败后按保存状态重试 ' + expected, async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'model-retry-')), host = mockHost();
+  const runtime = await runtimeFor(dir, cliFixture(), host, new Map(), new Set());
+  const { service } = runtime;
+  const seen = [];
+  host.sessionController.prompt = async request => {
+    seen.push(request.sessionId);
+    host.emit(request.sessionId, 'turn/start');
+    if (seen.length === 1) host.emit(request.sessionId, 'turn/end', {kind:'error',error:{code,message}});
+    return {accepted:true};
+  };
+  try {
+    const task = await createTask(runtime, '验证会话切换', 'daily');
+    await until(() => service.require(task.id).status === 'failed' && !service.active.has(task.id));
+    const failed = service.require(task.id), old = service.store.terminal(failed.terminalId);
+    assert.match(failed.error, expected);
+    assert.doesNotMatch(JSON.stringify([failed, old]), /private/);
+    if (fresh) {
+      const key = 'save-stage:' + old.deliveryRequestId;
+      service.store.saveSetting(key, { digest: 'pending' });
+      assert.equal(modelIssue(service.store, failed, old).fresh, false);
+      service.store.deleteSetting(key);
+      assert.equal(modelIssue(service.store, {...failed, queuedSave:{requestId:old.deliveryRequestId}}, old), undefined);
+      failed.error = '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试';
+      service.store.save(failed);
+      service.recover();
+      assert.match(service.require(task.id).error, expected);
+    }
+    service.retry(task.id, 'research');
+    await until(() => seen.length === 2);
+    const retry = service.require(task.id), current = service.store.terminal(retry.terminalId);
+    assert.equal(seen[0] !== seen[1], fresh);
+    assert.equal(retry.nativeSessionId, seen[1]);
+    assert.deepEqual(retry.runs.map(run => run.sessionId), seen);
+    assert.deepEqual(retry.briefing.window, task.briefing.window);
+    assert.notEqual(current.deliveryRequestId, old.deliveryRequestId);
+    if (fresh) host.emit(seen[0], 'turn/start');
+    await assert.rejects(runClient(old, {noUpdates:true}));
+    assert.deepEqual(await runClient(current, {noUpdates:true}), {accepted:true});
+    host.emit(seen[1], 'turn/end', {kind:'completed'});
+    await until(() => service.require(task.id).status === 'ready', 10000);
+    assert.equal(service.require(task.id).runs.length, 2);
+  } finally { await runtime.close(); rmSync(dir, {recursive:true,force:true}); }
+});
+
+test('专题日报连续遇到参数错误和内容过滤时保留原日期，只有工作台重试才更换会话', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'topic-model-retry-')), host = mockHost();
+  const runtime = await runtimeFor(dir, cliFixture(), host, new Map(), new Set());
+  const { service } = runtime;
+  const requests = [];
+  host.sessionController.prompt = async request => {
+    requests.push(request);
+    host.emit(request.sessionId, 'turn/start');
+    const error = requests.length === 1 ? {code:'INVALID_REQUEST'} :
+      {code:'PI_AI_ERROR',message:'Provider finish_reason: content_filter'};
+    host.emit(request.sessionId, 'turn/end', {kind:'error',error});
+    return {accepted:true};
+  };
+  try {
+    const input = topicTask({question:'测试专题',sources:['全网查询']}, new Date('2026-12-15T02:00:00Z'));
+    const task = await service.createAuthorized(input);
+    const failed = () => until(() => service.require(task.id).status === 'failed' && !service.active.has(task.id));
+    await failed();
+    assert.match(service.require(task.id).error, /INVALID_REQUEST/);
+    service.retry(task.id, 'research');
+    await failed();
+    const result = service.require(task.id);
+    assert.match(result.error, /content_filter/);
+    assert.deepEqual(result.topic.window, task.topic.window);
+    assert.equal(result.prompt, input.prompt);
+    assert.equal(requests.length, 2);
+    assert.notEqual(requests[0].sessionId, requests[1].sessionId);
+    assert.equal(host.permissions.length, 2);
+    assert.equal(result.queuedSave, undefined);
+  } finally { await runtime.close(); rmSync(dir, {recursive:true,force:true}); }
 });
