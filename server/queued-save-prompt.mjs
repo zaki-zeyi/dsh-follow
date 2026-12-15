@@ -44,6 +44,7 @@ export function queuedSavePrompt(task, meta) {
   ];
   if (research || task.topic) {
     instructions.push('facts 每项为 {"company":"配置内公司","dimension":"报告章节","key":"事件主体、事件类型和具体对象","date":"YYYY-MM-DD","text":"可独立理解的已核实事实","sources":["https://…"],"conflict":false}。每项一个事实，提供原始链接。可补充 sourceLabels 对象：键为 sources 中的原始链接，值为 {name: "发布方名称", date: "YYYY-MM-DD"}；日期不明则省略 date，不编造。key 使用稳定的实体和事件标识，勿加入来源、措辞、报告周期或本次任务号。同一事实在日报和周报中使用相同 key 和事实日期。仅在来源确有冲突时设 conflict=true，正文写明冲突内容，保留证据。披露日期未知的材料留在报告待核对，不提交为已核实事实。');
+    if (task.briefing || task.topic?.window) instructions.push('本期已完整核实且无更新时，可以仅提交 {"noUpdates":true}，不得用空回复代替提交。');
     if (research) {
       const known = task.industryLibrary?.companies.filter(entry => research.companies.includes(entry.name))
         .map(({ name, url }) => ({ name, url })) ?? [];

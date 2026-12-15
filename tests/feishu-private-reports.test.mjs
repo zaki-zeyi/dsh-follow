@@ -343,3 +343,49 @@ test('私聊诊断区分模型超时、兜底送达及消息发送失败，不�
     assert.doesNotMatch(JSON.stringify(rows),/private-(prompt|input|token|message)/);
   } finally { await f.close(); }
 });
+
+test('私聊临时错误分阶段重试，沿用同一个消息键，不重复执行操作', async () => {
+  let attempts = 0, commandCount = 0;
+  const f = setup(async () => {
+    if (!attempts++) throw Object.assign(new Error(), { code:'ECONNRESET' });
+    return '已完成';
+  });
+  try {
+    const received = [], msg = command('请检查');
+    let checks = 0;
+    const verify = f.service.binding.requireBound.bind(f.service.binding);
+    f.service.binding.requireBound = async (...args) => {
+      if (!checks++) throw Object.assign(new Error(), {status:428, code:'FEISHU_CHECK_TIMEOUT'});
+      return verify(...args);
+    };
+    f.handler.workbench = { capture:fn=>fn, reply() { commandCount++; return '确认结果'; } };
+    f.service.binding.json = async args => {
+      received.push(args);
+      if (received.length === 1) throw Object.assign(new Error(), {status:503});
+      return {ok:true};
+    };
+    await f.handler.handle(msg, app);
+    assert.equal(checks, 2);
+    await f.handler.handle(msg, app);
+    assert.equal(attempts, 2);
+    assert.equal(commandCount, 1);
+    assert.equal(received.length, 2);
+    assert.deepEqual(received[0], received[1]);
+    assert.equal(received[0][7], '确认结果');
+  } finally { await f.close(); }
+});
+
+test('私聊已执行工作台指令后模型超时，不重放指令', async () => {
+  let calls = 0;
+  const f = setup(async (_, __, {resolveCommand,signal}) => {
+    await resolveCommand('执行', signal);
+    throw Object.assign(new Error(), {code:'AI_TIMEOUT'});
+  });
+  try {
+    f.handler.workbench = { capture:fn=>fn, reply() { calls++; return '操作成功'; } };
+    await f.handler.handle(command('执行'),app);
+    assert.equal(calls,1);
+    assert.equal(f.out.length,1);
+    assert.equal(f.out[0].text,"操作成功");
+  } finally { await f.close(); }
+});

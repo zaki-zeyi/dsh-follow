@@ -614,3 +614,25 @@ test('PRD6497 只有新建报告才使用默认标题；保留历史总报的实
  assert.match(render(legacy), /推理产业专题追踪总报/);
  assert.equal(legacy.topic.storageRoot, '专题追踪');
 });
+
+test('跨天恢复授权后补交原日期的专题日报，每个日期只创建一次',async()=>{
+ const values=new Map(),requests=new Map(),attempts=[];
+ let authorized=false;
+ const check=async()=>{if(!authorized)throw Object.assign(new Error('需要授权'),{status:428});};
+ const service={store:{setting:key=>values.get(key),saveSetting:(key,value)=>values.set(key,value),request:key=>requests.get(key),runtimeLog(){}},
+  feishuSettings:()=>({rootName:'研究',folderToken:'Root'}),binding:{applicationSnapshot:()=>({appId:'app',ownerOpenId:'owner'}),requireBound:check},
+  async createAuthorized(task,key){
+   attempts.push(key);await check();requests.set(key,{task_id:key});return task;
+  }};
+ const schedules=new TopicSchedules(service,{}),scope=schedules.scope();
+ values.set('topic-schedules',{[scope+':'+id]:{topicId:id,scope,enabled:true,time:'10:00',activatedAt:'2026-11-01T00:00:00Z',
+  range:wholeDayTopicRange(),storage:{rootName:'专题追踪',flat:false},research:input}});
+ const first=Date.parse('2026-11-15T02:30:00Z'),next=first+86400000;
+ await schedules.catchUpMissed(first);
+ await schedules.catchUpMissed(first+3600000);
+ assert.equal(attempts.length,1);
+ authorized=true;
+ await schedules.catchUpMissed(next);await schedules.catchUpMissed(next);
+ assert.equal(requests.size,2);assert.equal(attempts.length,3);
+ assert.equal(attempts[0],attempts[1]);assert.notEqual(attempts[1],attempts[2]);
+});

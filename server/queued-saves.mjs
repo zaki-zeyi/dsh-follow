@@ -58,14 +58,19 @@ export class QueuedSaves {
     assertTopicAvailable(this.service, task.topic, task.feishuRoot, task.feishuApp);
   }
 
-  assertSubmission(id, requestId, terminalId) {
+  assertSubmission(id, requestId, terminalId, admittedTurn) {
     const task = this.service.require(id);
     this.service.assertStorageLocation?.(task);
     const meta = this.store.terminal(terminalId);
     const active = this.service.cloudWrites.writer(task);
     this.assertTask(task);
+    // A submit admitted during a running turn may still be verifying the
+    // draft when the host signals completion. Never admit a new late submit.
+    const finishing = admittedTurn !== undefined && meta?.turnSequence === admittedTurn &&
+      meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed';
     if (this.closed || !meta?.queuedSavePath || task.terminalId !== terminalId || meta.deliveryRequestId !== requestId ||
-      !active || active.controller.signal.aborted || meta.activity !== 'working') {
+      !active || active.controller.signal.aborted || (!finishing && meta.activity !== 'working') ||
+      (admittedTurn !== undefined && meta.turnSequence !== admittedTurn)) {
       throw conflict('当前会话已结束或已取消，无法接受新的保存提交');
     }
     return { task, meta, signal: active.controller.signal };
@@ -98,25 +103,25 @@ export class QueuedSaves {
       this.resumeFailedSubmission(task, requestId, terminalId);
       return { accepted: true };
     }
-    const { signal } = this.assertSubmission(id, requestId, terminalId);
+    const { signal, meta } = this.assertSubmission(id, requestId, terminalId);
     const prior = this.submissions.get(id);
     if (prior) {
       if (prior.digest !== digest || prior.requestId !== requestId) throw conflict('本轮正在提交另一份增量');
       return prior.promise;
     }
-    const promise = this.accept(task, payload, { requestId, terminalId, digest, signal });
+    const promise = this.accept(task, payload, { requestId, terminalId, digest, signal, admittedTurn:meta.turnSequence });
     this.submissions.set(id, { requestId, digest, promise });
     try { return await promise; }
     finally { this.submissions.delete(id); }
   }
 
-  async accept(task, payload, { requestId, terminalId, digest, signal }) {
+  async accept(task, payload, { requestId, terminalId, digest, signal, admittedTurn }) {
     const bound = await this.service.binding.requireBound(task.feishuApp);
     const owner = task.topicDigest ? task.notificationRecipient : task.feishuApp.ownerOpenId;
     if (owner && bound.openId !== owner) throw conflict('飞书账号与本次调研的绑定不一致');
     if (task.topicDigest) this.service.topicDigest.assertTask(task);
     else await this.service.directories.prepare(task, signal);
-    this.assertSubmission(task.id, requestId, terminalId);
+    this.assertSubmission(task.id, requestId, terminalId, admittedTurn);
     const jobs = task.topicDigest ? [] : this.plan(task, payload);
     await Promise.all(jobs.filter(job => job.url && /\/(?:wiki|docs)\//.test(job.url)).map(async job => {
       const doc = await this.documents.read(task.feishuApp, job.url);
@@ -135,7 +140,7 @@ export class QueuedSaves {
       }
     };
     await verifyDraftOwner();
-    this.assertSubmission(task.id, requestId, terminalId);
+    this.assertSubmission(task.id, requestId, terminalId, admittedTurn);
     if (!url && stage) {
       url = await this.documents.find(task.feishuApp, '', title, { draft: true });
       if (!url) throw nextStatus('草稿创建结果尚未确认，请使用同一份增量重试提交');
@@ -152,7 +157,7 @@ export class QueuedSaves {
     const draft = await this.documents.read(task.feishuApp, url);
     if (saveDigest(JSON.stringify(this.parseDraft(draft))) !== digest) throw nextStatus('飞书草稿内容尚未完整读回，请重试提交');
     await verifyDraftOwner();
-    const { task: latest, meta } = this.assertSubmission(task.id, requestId, terminalId);
+    const { task: latest, meta } = this.assertSubmission(task.id, requestId, terminalId, admittedTurn);
     if (latest.topicDigest) this.service.topicDigest.assertTask(latest);
     latest.feishuRoot = task.feishuRoot;
     latest.industryLibrary = task.industryLibrary ?? latest.industryLibrary;
@@ -410,7 +415,7 @@ export class QueuedSaves {
       });
       if (job.attempt) this.store.telemetry?.retry(job.id,null,null,job.attempt);
     } catch (error) {
-      const permanent = [400, 409, 428].includes(error.status) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
+      const permanent = [400, 409].includes(error.status) || (error.status === 428 && !task.scheduled) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
       job.attempt = (job.attempt ?? 0) + 1;
       job.nextAt = Date.now() + Math.min(60_000, this.retryMs * 2 ** Math.min(6, job.attempt - 1));
       job.status = permanent ? 'failed' : 'pending';

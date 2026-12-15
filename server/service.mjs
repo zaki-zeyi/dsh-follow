@@ -1,3 +1,4 @@
+import { scheduledReport } from './scheduled-recovery.mjs';
 import { locationKey } from './storage-locations.mjs';
 import { isNewReport, newReceiptUrls } from './new-reports.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
@@ -28,7 +29,7 @@ export class ResearchService {
   }
   require(id) { const t = this.store.get(id); if (!t) throw new ServiceError(404, '调研任务不存在'); return t; }
   event(id, type, data) { const e = this.store.event(id, type, data); this.bus.emit(id, e); return e; }
-  save(task, error) { this.store.save(task,error); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
+  save(task, error) { this.store.save(task,error); this.scheduledRecovery?.track(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
     const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
@@ -81,7 +82,7 @@ export class ResearchService {
   }
   async createAuthorized(input, key, metadata = {}) {
     const reportApp = this.cloudOnly && isStandaloneReport(input) ? this.binding.applicationSnapshot?.() : undefined;
-    const bound = this.cloudOnly ? await this.binding.requireBound() : null;
+    const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false} : undefined) : null;
     if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot();
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
@@ -99,6 +100,10 @@ export class ResearchService {
       !this.topicSchedules.get(input.topic.topicId).enabled)) {
       throw new ServiceError(409, '专题日报计划、飞书账号或存储位置已变化');
     }
+    if (metadata.scheduled && bound?.verifyDeferred) throw new ServiceError(428, '请恢复飞书授权');
+    if (metadata.scheduled && this.closed) throw new ServiceError(409, '工作台正在关闭');
+    if (metadata.verifyPlan && !metadata.verifyPlan())
+      throw new ServiceError(409, '日报或周报计划已暂停');
     const task = this.create(input, key, creationPermit, metadata);
     if ((task.briefing || task.internal || task.topic?.window) && !task.notificationRecipient && bound?.openId) {
       task.notificationRecipient = bound.openId;
@@ -186,7 +191,13 @@ export class ResearchService {
           t.analysisIndex = analysisLibrary(this.store, t.feishuRoot, t.feishuApp);
           this.save(t);
         }
-        if (t.cloudOnly) { await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }); const pendingRoot=this.store.setting(folderCacheKey(t.feishuRoot));if(!this.directories&&(this.researcher.transport!=='dsh-native'||(pendingRoot?.owner&&!pendingRoot.folderToken&&pendingRoot.owner!==t.id&&!this.active.has(pendingRoot.owner))))this.prepareCloudRoot(t); this.save(t); }
+        if (t.cloudOnly) {
+          const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled ? {allowDeferred:false} : undefined);
+          if (scheduledReport(t) && (identity.verifyDeferred || (t.notificationRecipient && identity.openId !== t.notificationRecipient)
+              || (t.notificationApp?.appId && identity.appId !== t.notificationApp.appId))) {
+            throw new ServiceError(428, '请恢复定时任务的原飞书账号后继续');
+          }
+          const pendingRoot=this.store.setting(folderCacheKey(t.feishuRoot));if(!this.directories&&(this.researcher.transport!=='dsh-native'||(pendingRoot?.owner&&!pendingRoot.folderToken&&pendingRoot.owner!==t.id&&!this.active.has(pendingRoot.owner))))this.prepareCloudRoot(t); this.save(t); }
         const priorTerminalId = t.terminalId;
         if (t.topicDigest) {
           this.topicDigest.assertTask(t);
@@ -195,6 +206,23 @@ export class ResearchService {
         }
         const report = await this.researcher.run(t, {
           signal,
+          beforeSupplement: this.queuedSaves && !t.topicDigest ? async () => {
+            const pending = this.queuedSaves.submissions?.get(id);
+            if (pending) await pending.promise.catch(() => {});
+            if (this.require(id).queuedSave) return;
+            this.assertStorageLocation(t);
+            this.queuedSaves.assertTask(t);
+            const bound = await this.binding.requireBound(t.feishuApp, { allowDeferred:false });
+            const app = this.binding.applicationSnapshot();
+            const owner = t.notificationRecipient ?? t.feishuApp?.ownerOpenId;
+            if (bound.verifyDeferred || (owner && bound.openId !== owner)
+                || (t.feishuApp?.appId && bound.appId !== t.feishuApp.appId)
+                || ['mode','appId','profile','ownerOpenId'].some(k => app?.[k] !== t.feishuApp?.[k])
+                || (t.feishuRoot?.folderToken && this.feishuSettings(app).folderToken !== t.feishuRoot.folderToken))
+              throw new ServiceError(428,'请恢复本次任务的飞书授权');
+            this.assertStorageLocation(t);
+            this.queuedSaves.assertTask(t);
+          } : undefined,
           beforePrompt: t.topicDigest ? async () => {
             if (!await this.topicDigest.checkTaskOwner(t)) throw new ServiceError(428, '请恢复本次汇总绑定的飞书账号后重试');
             this.topicDigest.assertSources(t);
@@ -261,6 +289,13 @@ export class ResearchService {
       if (t.stage === 'publish') { t.publication.status = signal.aborted ? 'interrupted' : 'failed'; t.publication.error = message; }
       else { t.status = signal.aborted && !(this.closed && t.topicDigest) ? 'interrupted' : 'failed'; t.error = message; const run = t.runs.at(-1); if (run) { run.status = t.status; run.endedAt = new Date().toISOString(); if(t.nativeSession&&t.terminalId)run.failedTurnSequence=this.store.terminal(t.terminalId)?.turnSequence??0; } }
       if (t.cloudOnly) { const saved = this.require(id); if (saved.feishuRoot?.folderToken) t.feishuRoot = saved.feishuRoot; }
+      if (scheduledReport(t) && !t.queuedSave) {
+        if (signal.aborted && signal.reason?.code === 'RUNTIME_STOP') {
+          t.resumeReason = 'restart';
+          t.error = '工作台重启后将核对原计划和账号，继续本期任务。';
+        }
+        else if (!signal.aborted && e.status === 428) t.resumeReason = 'authorization';
+      }
       this.save(t,e); this.event(id, 'error', message);
     }
   }
@@ -302,6 +337,7 @@ export class ResearchService {
       if (latest && latest.agent === (t.ai?.agent ?? 'codex')) t.ai = latest;
       if (privateBriefing) t.privateBriefingRetry = true;
       else delete t.privateBriefingRetry;
+      delete t.resumeReason;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
     this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '恢复原会话核对飞书交付，保留任务记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
@@ -489,20 +525,24 @@ export class ResearchService {
     for (const t of this.store.list()) {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
+      this.scheduledRecovery?.track(t);
       const recoverStandaloneNotice = isStandaloneReport(t) && ['pending', 'sending'].includes(t.notification?.status);
       if (!recoverStandaloneNotice && (hasReportNotification(t) || t.internal) && t.notification?.status === 'sending') {
         t.notification = { ...t.notification, status: 'failed', error: '服务重启，通知结果待核对；报告已保留，可重试通知。' };
         this.store.save(t);
       }
       if (t.status === 'running' && this.queuedSaves?.recover(t)) continue;
-      if (t.status === 'queued') this.enqueue(t.id, 'research');
+      if (t.status === 'queued' && scheduledReport(t) && this.scheduledRecovery) {
+        t.status = 'interrupted'; t.resumeReason = 'restart'; this.save(t);
+      }
+      else if (t.status === 'queued') this.enqueue(t.id, 'research');
       else if (t.status === 'running' && t.topicDigest) {
         t.status = 'failed'; t.error = '工作台重启导致汇总会话中断，将复用原会话重试';
         const run = t.runs.at(-1);
         if (run) { run.status = 'interrupted'; run.endedAt = new Date().toISOString(); }
         this.save(t);
       }
-      else if (t.status === 'running') { t.status = 'interrupted'; t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试'; const run = t.runs.at(-1); if (run) run.status = 'interrupted'; this.save(t); this.event(t.id, 'system', t.error); }
+      else if (t.status === 'running') { if (scheduledReport(t)) t.resumeReason = 'restart'; t.status = 'interrupted'; t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试'; const run = t.runs.at(-1); if (run) run.status = 'interrupted'; this.save(t); this.event(t.id, 'system', t.error); }
       else if (t.report && t.publication.owner === 'agent' && t.publication.requestId && t.publication.status === 'publishing') { t.publication.status = 'failed'; t.publication.error = '服务重启导致上传中断，报告已保留，请点击重试上传，由 Agent 先核对已有文档。'; this.save(t); }
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');
@@ -511,5 +551,5 @@ export class ResearchService {
     }
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(); await Promise.allSettled([...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

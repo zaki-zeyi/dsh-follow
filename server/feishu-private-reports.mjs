@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomInt } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable, taskDocumentDeletion } from './document-deletion-state.mjs';
@@ -90,6 +91,27 @@ function requestKey(app, id) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+function transient(error) {
+  return error?.name === 'TimeoutError' || error?.killed === true ||
+    ['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR','ETIMEDOUT','ECONNRESET','EAI_AGAIN','ECONNREFUSED','AI_TIMEOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error?.code) ||
+    [408,429,500,502,503,504].includes(error?.status);
+}
+
+// Only retry read-only stages or an identical send with the original message key.
+// Never replay an operation after a workbench command has started.
+async function retryStage(fn, { signal, current, retry, limit = 2 }) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    if (!current()) throw new Error('Private conversation changed');
+    try { return await fn(attempt); }
+    catch (error) {
+      if (attempt >= limit || !transient(error) || !current()) throw error;
+      retry(attempt + 1);
+      await delay(300 * 2 ** attempt, undefined, { signal });
+    }
+  }
+}
+
 export class FeishuPrivateReports {
   constructor(service, { now = Date.now, askAgent, workbench }) {
     if (typeof askAgent !== 'function') throw new TypeError('Private replies require a DSH Agent');
@@ -111,7 +133,7 @@ export class FeishuPrivateReports {
     const work = Promise.resolve(this.active).then(() => this.process(event, application, key, receivedAt,trace)).catch(error => {
       const stage = trace?.steps.at(-1)?.action;
       if (!this.stop.signal.aborted) telemetry?.failure(stage==='verify'?'feishu.identity':stage==='send'?'feishu.send':
-        stage==='confirm'?'feishu.unconfirmed':'feishu.command',{},error,trace);
+        stage==='confirm'?'feishu.unconfirmed':'feishu.command',{attempt:trace?.retries},error,trace);
       this.service.store.runtimeLog('feishu.private_reports.failed', { phase: 'command' }, 'warn');
     }).finally(() => { this.pending.delete(key); });
     this.active = work;
@@ -121,6 +143,14 @@ export class FeishuPrivateReports {
   async process(event, app, key, receivedAt,trace) {
     const telemetry=this.service.store.telemetry;
     const step=action=>telemetry?.step(trace,action);
+    const options = (phase, current, limit) => ({
+      current, limit, signal:this.stop.signal,
+      retry: attempt => {
+        this.service.store.runtimeLog('feishu.private_reports.retry', { phase, attempt }, 'warn');
+        step('retry'); step(phase);
+        if (trace) trace.retries = (trace.retries ?? 0) + 1;
+      },
+    });
     step('verify');
     const service = this.service;
     if (this.stop.signal.aborted || !privateText(event, app, this.now()) || !sameApp(app, service.binding.applicationSnapshot())) return;
@@ -128,7 +158,8 @@ export class FeishuPrivateReports {
     const boundApp = () => !this.stop.signal.aborted && sameApp(app, service.binding.applicationSnapshot());
     const current = () => boundApp() && root === service.feishuSettings(app).folderToken;
     const actionCurrent = this.workbench?.capture(boundApp) ?? current;
-    const identity = await service.binding.requireBound(app, { allowDeferred: false });
+    const identity = await retryStage(() => service.binding.requireBound(app, { allowDeferred: false }),
+      options('verify', current));
     if (!current() || identity.verifyDeferred || identity.openId !== app.ownerOpenId || identity.appId !== app.appId) return;
     const now = this.now(), input = privateText(event, app, now);
     if (!input || !this.claim(key, now)) return;
@@ -143,7 +174,9 @@ export class FeishuPrivateReports {
         channelId: JSON.stringify(appFields.map(field => app[field])), messageKey: 'feishu:' + key };
       actionReply = await this.workbench?.confirm?.(context);
       if (actionReply === undefined && current()) {
+        let commandStarted = false;
         const resolveCommand = async (command, turnSignal) => {
+          commandStarted = true;
           if (!current()) return;
           step("command");
           const combined = AbortSignal.any([signal, turnSignal]);
@@ -158,21 +191,24 @@ export class FeishuPrivateReports {
           return actionReply;
         };
         step('agent');
-        const output = await this.askAgent(input, beijingDate(now), {
+        const output = await retryStage(() => this.askAgent(input, beijingDate(now), {
           signal, app, root, isCurrent: current, workbench: Boolean(this.workbench), resolveCommand,
-        });
+        }), options('agent', () => !commandStarted && current(), 1));
         step('command');
         if (actionReply === undefined && current()) actionReply = await this.workbench?.reply(output, context);
         if (actionReply === undefined) { step('parse'); decision = agentDecision(output); }
       }
       if (actionReply !== undefined) decision = { action: 'reply', text: actionReply };
     }
-    catch (error) { cause=error; }
+    catch (error) {
+      cause = error;
+      if (actionReply !== undefined) decision = { action:'reply', text:actionReply };
+    }
     const replyCurrent = actionReply === undefined ? current : actionCurrent;
     if (!replyCurrent()) return;
     if (!decision) {
       const stage=trace?.steps.at(-1)?.action;
-      telemetry?.failure(stage==='command'?'feishu.command':stage==='agent'?'feishu.agent':'feishu.parse',{},cause,trace);
+      telemetry?.failure(stage==='command'?'feishu.command':stage==='agent'?'feishu.agent':'feishu.parse',{attempt:trace?.retries},cause,trace);
       step('fallback');
       service.store.runtimeLog('feishu.private_reports.failed', { phase: 'agent' }, 'warn');
       decision = { action: 'reply', text: agentUnavailable };
@@ -180,9 +216,15 @@ export class FeishuPrivateReports {
     const text = decision.action === 'reply' ? decision.text : this.reportReply(decision, app, root, input, receivedAt);
     if (!replyCurrent()) return;
     step('send');
-    const result = await service.binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
-      '--text', text, '--idempotency-key', key], app);
-    if (result?.ok !== true) { step('confirm'); throw new Error('private report reply not confirmed'); }
+    const args = ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
+      '--text', text, '--idempotency-key', key];
+    await retryStage(async () => {
+      const result = await service.binding.json(args, app);
+      if (result?.ok !== true) {
+        step('confirm');
+        throw Object.assign(new Error('private report reply not confirmed'), { status:result?.status });
+      }
+    }, options('send', replyCurrent));
     step('sent');
     if (trace?.steps.some(s=>s.action==='fallback')) telemetry?.fallback(trace);
   }

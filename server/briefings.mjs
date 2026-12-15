@@ -169,7 +169,49 @@ export class BriefingSchedules {
     }
     plans[v.kind]={...v,...(v.enabled?{activatedAt:activationChanged?new Date().toISOString():previousPlan.activatedAt}:{})};persist();return this.get(v.kind);
   }
-  async trigger(kind,{scheduledFor=Date.now()}={}){const s=this.get(kind);if(!s.enabled)throw Object.assign(new Error('定时任务未启用'),{status:409});const when=scheduledFor instanceof Date?scheduledFor:new Date(scheduledFor);const date=new Date(when.getTime()+8*3600000).toISOString().slice(0,10);const key=`briefing:${kind}:${date}`;const prior=this.service.store.request(key);if(prior)return this.service.require(prior.task_id);return this.service.createAuthorized(briefingTask({...s.research,kind},when),key,{scheduled:{kind,scheduledFor:when.toISOString()}});}
+  dispatching = new Map();
+  async trigger(kind,{scheduledFor=Date.now()}={}) {
+    const plan = this.get(kind);
+    if (!plan.enabled || this.service.closed) throw Object.assign(new Error('定时任务未启用'),{status:409});
+    const when = new Date(scheduledFor);
+    const date = new Date(when.getTime()+8*3600000).toISOString().slice(0,10);
+    const key = 'briefing:' + kind + ':' + date;
+    const prior = this.service.store.request(key);
+    if (prior) return this.service.require(prior.task_id);
+    if (this.dispatching.has(key)) return this.dispatching.get(key);
+    const app = this.service.binding?.applicationSnapshot?.();
+    const root = this.service.feishuSettings?.().folderToken;
+    const keyName = 'briefing-pending-authorization';
+    const pending = this.service.store.setting(keyName)?.[key];
+    const scope = JSON.stringify([app?.mode, app?.profile, app?.appId, app?.ownerOpenId, root]);
+    if (pending && pending.activation === plan.activatedAt && scope !== pending.scope)
+      throw Object.assign(new Error('请恢复本期计划的飞书账号与目录'),{status:409});
+    const verifyPlan = () => {
+      const latest = this.get(kind), selected = this.service.binding?.applicationSnapshot?.();
+      return latest.enabled && latest.activatedAt === plan.activatedAt &&
+        (!root || root === this.service.feishuSettings?.().folderToken) &&
+        ['mode','profile','appId','ownerOpenId'].every(k => app?.[k] === selected?.[k]);
+    };
+    const input = pending && pending.activation === plan.activatedAt ? pending.input : briefingTask({...plan.research,kind},when);
+    const work = this.service.createAuthorized(input,key,{
+      scheduled:{kind,scheduledFor:when.toISOString()},verifyPlan,
+    }).catch(error => {
+      if (error.status === 428 && !this.service.closed && !this.service.store.request(key)) {
+        const waiting = this.service.store.setting(keyName) ?? {};
+        waiting[key] = {kind, scope, activation:plan.activatedAt, at:when.toISOString(), input};
+        this.service.store.saveSetting(keyName,waiting);
+      }
+      throw error;
+    }).finally(() => {
+      this.dispatching.delete(key);
+      if (this.service.store.request(key)) {
+        const waiting = this.service.store.setting(keyName);
+        if (waiting?.[key]) { delete waiting[key]; this.service.store.saveSetting(keyName,waiting); }
+      }
+    });
+    this.dispatching.set(key,work);
+    return work;
+  }
   async catchUpMissed(now = Date.now()) {
     const saved=this.service.store.setting('briefing-schedule');if(!saved)return [];
     const plans={...saved.plans};
@@ -180,7 +222,17 @@ export class BriefingSchedules {
     }
     if(migrated)this.service.store.saveSetting('briefing-schedule',{...saved,plans});
     const created=[];
+    // Retry explicitly blocked slots even if the next daily/weekly slot is due.
+    const waiting = this.service.store.setting('briefing-pending-authorization') ?? {};
+    for (const item of Object.values(waiting)) {
+      const plan = plans[item.kind];
+      if (this.service.closed || !plan?.enabled || item.activation !== plan.activatedAt ||
+          Date.parse(item.at) >= Date.parse(previousScheduleRun(plan,now))) continue;
+      try { created.push(await this.trigger(item.kind,{scheduledFor:item.at})); }
+      catch (error) { if (error.status === 428) return created; }
+    }
     for(const kind of ['daily','weekly']){
+      if (this.service.closed) break;
       const plan=plans[kind];if(!plan?.enabled)continue;
       const slot=previousScheduleRun(plan,now);
       if(Date.parse(plan.activatedAt)>Date.parse(slot))continue;

@@ -33,7 +33,7 @@ const fakeLark = resolve(dir, 'fake-lark.cjs'), probe = resolve(dir, 'host-probe
 const firstReleased = Promise.withResolvers();
 const firstToolId = 'tool_' + randomUUID();
 const workbenchCalls = new Map();
-const activeContinuations = [], unrelatedCalls = [];
+const supplements = [], activeContinuations = [], unrelatedCalls = [];
 let child, childClosed, childError, handlerError, log = '', hostURL, hostCookie, workbenchURL;
 
 function sse(res, model, tool) {
@@ -99,8 +99,12 @@ const model = createServer(async (req, res) => {
         await submitSave(prompt);
       }
     } else if (body.tools?.length && workbenchCalls.size === 1 && workbenchCalls.has(promptPath) &&
-      input.includes(`"tool_use_id":"${firstToolId}"`)) activeContinuations.push(call);
-    // The first turn omits delivery so the workbench has a genuine failed task to retry.
+      input.includes(`"tool_use_id":"${firstToolId}"`)) {
+      const attempt = [...input.matchAll(/第([0-9]+)次补交。只使用本会话已有调研结果/g)].at(-1);
+      if (attempt) supplements.push({ attempt:Number(attempt[1]), call });
+      else activeContinuations.push(call);
+    }
+    // The first turn and both supplements omit delivery so the workbench has a genuine failed task to retry.
     sse(res, body.model);
   } catch (error) {
     handlerError ??= error;
@@ -317,8 +321,11 @@ try {
   assert.match(failed.error, /增量/);
   assert.equal(failed.nativeSessionId, active.nativeSessionId);
   const firstTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(firstTurn.turns, ['completed']);
-  assert.deepEqual(firstTurn.requestHeader, heldHeader);
+  assert.deepEqual(firstTurn.turns, ['completed','completed','completed']);
+  assert.deepEqual(supplements, [1,2].map(attempt => ({
+    attempt, call:providerCall(nextModel, providerEffort, active.nativeSessionId),
+  })));
+  assert.deepEqual(firstTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
   assert.deepEqual(activeContinuations, [firstCall], 'the active turn keeps its original model and effort after its tool call');
   await api('/api/tasks/' + created.id + '/retry', { method: 'POST', body: {stage:'research'}, status: 202 });
   const recovered = await until('the retry publishes from the same native session', async () => {
@@ -331,7 +338,7 @@ try {
   assert.deepEqual(recovered.runs.map(run => run.status), ['failed', 'completed']);
   assert.deepEqual([...workbenchCalls.values()], [firstCall, providerCall(nextModel, providerEffort, active.nativeSessionId)]);
   const retryTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(retryTurn.turns, ['completed', 'completed']);
+  assert.deepEqual(retryTurn.turns, ['completed', 'completed', 'completed', 'completed']);
   // A low payload alone could come from an explicit override. The native header must mark it as adapter-defaulted.
   assert.deepEqual(retryTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
 

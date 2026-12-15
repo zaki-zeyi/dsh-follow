@@ -271,8 +271,8 @@ export class TopicSchedules {
       this.#changeFailure(scope,key,null);
       return task;
     } catch (error) {
-      if (!this.service.store.request(key)) {
-        this.#changeFailure(scope,key,{scheduledFor,input,error:dispatchError(error),failedAt:Date.now()});
+      if (!this.service.closed && !this.service.store.request(key)) {
+        this.#changeFailure(scope,key,{scheduledFor,input,error:dispatchError(error),failedAt:Date.now(),authorization:error.status===428});
         this.service.store.runtimeLog('topic.daily.dispatch_failed',{
           code:error.code ?? 'TOPIC_SCHEDULE_FAILED',httpStatus:error.status,
         },'warn');
@@ -333,7 +333,18 @@ export class TopicSchedules {
   }
   async catchUpMissed(now = Date.now(), graceMs = 0) {
     const scope = this.scope(), failures = this.#failures(scope);
-    for (const plan of Object.values(this.all())) {
+    const plans = this.all();
+    for (const [key, failure] of Object.entries(failures)) {
+      if (!failure.authorization || !this.#missing(key, failure)) continue;
+      const id = failure.input.topic.topicId, plan = plans[scope+':'+id];
+      if (!plan?.enabled || Date.parse(plan.activatedAt) > failure.scheduledFor) continue;
+      if (this.service.closed || scope !== this.scope()) return;
+      try { await this.service.binding.requireBound(this.service.binding.applicationSnapshot(), {allowDeferred:false}); }
+      catch { return; }
+      if (this.service.closed || scope !== this.scope()) return;
+      await this.trigger(id,{scope,scheduledFor:failure.scheduledFor}).catch(() => {});
+    }
+    for (const plan of Object.values(plans)) {
       if (this.service.closed || scope !== this.scope()) return;
       if (!plan.enabled || plan.scope !== scope) continue;
       const slot = Date.parse(previousScheduleRun({...plan,kind:'daily'},now));
@@ -341,7 +352,7 @@ export class TopicSchedules {
       const day = topicScheduleDate(new Date(slot));
       const key = topicScheduleRequestKey(scope,plan.topicId,day);
       if (this.service.store.request(key) || this.#previousRequest(plan, day) ||
-          now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;
+          failures[key]?.authorization || now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;
       // A failed submission records its own reason. Continue checking other topics.
       await this.trigger(plan.topicId,{scope,scheduledFor:slot}).catch(() => {});
     }
