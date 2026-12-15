@@ -148,8 +148,13 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
  {modal?.key===key&&<TopicModal task={modal.task} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
+   if(modal.scheduled){
+     const current=store.get(key).items.find(item=>item.topic.topicId===modal.task.topic.topicId);
+     if(current)store.replaceItem(key,current.id,{id:current.id,schedule:t});
+     setAutoDailyNotice(null);
+   }
    store.reload(key,loaders,{supersede:true});
-   if(!t){setAutoDailyNotice(null);return;}
+   if(modal.scheduled)return;
     select(t.topic.topicId);
     if(t.autoDaily?.status==='unconfirmed'){
       setAutoDailyNotice({scope:selectionKey,topicId:t.topic.topicId});
@@ -574,7 +579,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    lock.current=true;setBusy(action);setError('');
    try{
      const result=await request();
-     if(live.current)onSaved(scheduled?null:result);
+     if(live.current)onSaved(result);
    }catch(e){if(live.current)setError(e.message);}
    finally{lock.current=false;if(live.current)setBusy(null);}
  }

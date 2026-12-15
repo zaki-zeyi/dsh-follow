@@ -400,11 +400,17 @@ test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保�
   const schedule = '/api/topics/'+second.topicId+'/schedule';
   let plan = {available:true,enabled:false,time:'10:00'};
   const methods = [];
-  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items:[
+  let finishReload;
+  const pendingReload = new Promise(resolve => {finishReload=resolve;});
+  await page.route(/\/api\/topics(?:\?.*)?$/,async route=>{
+    const snapshot=plan;
+    if(snapshot.enabled) await pendingReload;
+    await route.fulfill({json:{items:[
     {id:'first',topic:first,status:'ready',dailyReports:[{publication:{status:'published',url:'https://example.feishu.cn/docx/Daily'}}],
       totalReport:{publication:{url:'https://example.feishu.cn/docx/Total'}},schedule:{enabled:true,time:'09:00'}},
-    {id:'second',topic:second,status:'queued',dailyReports:[],schedule:plan},
-  ]}}));
+    {id:'second',topic:second,status:'queued',dailyReports:[],schedule:snapshot},
+    ]}});
+  });
   await page.route(url=>url.pathname===schedule,route=>{
     const request=route.request(), method=request.method();
     methods.push(method);
@@ -432,6 +438,7 @@ test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保�
   await sendTime.fill('11:35');
   await dialog.getByRole('button',{name:'完成',exact:true}).click();
   await expect(card).toContainText('每天 11:35');
+  finishReload();
   await expect(search).toHaveValue('模型');
   expect(plan.research.question).toBe(second.question);
   await settings.click();
