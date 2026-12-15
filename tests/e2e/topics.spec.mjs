@@ -982,3 +982,28 @@ test('PRD519 删除范围核对失败不能提交，可取消且不影响其他�
  await expect(dialog.getByRole('alert')).toContainText('调研正在执行');await expect(dialog.getByRole('button',{name:'确认删除',exact:true})).toBeDisabled();
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(page.locator('.topic-card')).toHaveCount(1);expect(deletes).toBe(0);
 });
+
+test('启动主题追踪展示服务端查重进度，调研会话先于日报设置完成打开',async({page})=>{
+  const task={id:'a7170000-0000-4000-8000-000000000002',topic:{topicId:'a7170000-0000-4000-8000-000000000001',question:'快速启动验证'},
+    createdAt:new Date().toISOString(),direction:'主题初始总报 · 快速启动验证',status:'queued',publication:{status:'pending'},autoDaily:{status:'pending',time:'10:00'}};
+  const gate=Promise.withResolvers();
+  await page.route('**/api/topic-starts/*',route=>route.fulfill({json:{stage:'matching'}}));
+  await page.route('**/api/topics',async route=>{
+    if(route.request().method()!=='POST') return route.fulfill({json:{items:[]}});
+    expect(route.request().headers().prefer).toBe('respond-async');
+    await gate.promise;
+    await route.fulfill({status:202,json:task});
+  });
+  await page.route('**/api/tasks/'+task.id,route=>route.fulfill({json:{task}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  await page.getByRole('button',{name:'启动主题追踪',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('调研方向',{exact:true}).fill(task.topic.question);
+  await dialog.getByRole('button',{name:'启动',exact:true}).click();
+  try { await expect(dialog.getByText('正在检查同名专题…')).toBeVisible(); }
+  finally { gate.resolve(); }
+  await expect(page.getByText('正在后台设置每日 10:00 的主题日报…')).toBeVisible();
+  task.autoDaily.status='unconfirmed';
+  await expect(page.getByRole('alert').filter({hasText:'未能确认启用主题日报'})).toBeVisible();
+});

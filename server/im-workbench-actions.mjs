@@ -69,6 +69,7 @@ function taskReply(task) {
   const tracking = [
     task.autoBriefings?.daily === 'enabled' && '已启用公司日报',
     task.autoBriefings?.weekly === 'enabled' && '已启用公司周报',
+    task.autoDaily?.status === 'pending' && '正在后台设置专题日报，请在工作台核对结果。',
     task.autoDaily?.status === 'enabled' && `已启用专题日报（${task.autoDaily.time}）`,
   ].filter(Boolean);
   const status = statusLabels[task.status] ?? '已提交';
@@ -96,6 +97,7 @@ export function createWorkbenchActions(service, url) {
     const headers = {};
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     if (start) headers[start] = 'true';
+    if (start==='X-Start-Topic-Daily') headers.Prefer = 'respond-async';
     if (key) headers['Idempotency-Key'] = key;
     const response = await fetch(new URL(path, url), {
       method, headers, redirect: 'error', body: data === undefined ? undefined : JSON.stringify(data),

@@ -642,3 +642,76 @@ test('PRD10568 跨天恢复授权后只补交当天的主题日报，发送时�
  assert.match(attempts[1],/2026-11-16$/);
  assert.deepEqual(schedules.failures().map(f=>f.date),['2026-11-15']);
 });
+
+test('启动查重只读同名专题，不进入日报，不覆盖全量缓存，并复用同一目录的列表',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-fast-')), host=mockHost({noReport:true});
+  const calls=[], question='已有方向';
+  const contents={
+    Root:[{type:'folder',token:'Topics',name:'专题追踪'}],
+    Topics:[{type:'folder',token:'Existing',name:question},{type:'folder',token:'Other',name:'无关专题'}],
+    Existing:[{type:'folder',token:'History',name:'日报'},{type:'docx',name:'初始总报',url:'https://example.feishu.cn/docx/Report'}],
+  };
+  const binding={requireBound:async()=>({openId:'ou_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,
+    publicationRun:async(_command,args)=>{
+      const token=args[args.indexOf('--folder-token')+1];
+      calls.push(token);
+      return {stdout:JSON.stringify({ok:true,data:{files:contents[token]??[],has_more:false}})};
+    }});
+  try {
+    const s=runtime.service;
+    s.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+    const post=async question=>{
+      const response=await fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','X-Start-Topic-Daily':'true'},body:JSON.stringify({...input,question})});
+      assert.equal(response.status,202);
+      return response.json();
+    };
+    const {publicationCacheKey}=await import('../server/cloud-publications.mjs');
+    const key=publicationCacheKey(s.feishuSettings(),binding.applicationSnapshot(),'topic');
+    const cache={items:[],syncedAt:'2020-01-01T00:00:00Z'};
+    s.store.saveSetting(key,cache);
+    const task=await post(question);
+    assert.equal(task.autoDaily,undefined);
+    assert.deepEqual(calls,['Root','Topics','Existing']);
+    await post('全新方向');
+    assert.deepEqual(calls,['Root','Topics','Existing']);
+    assert.deepEqual(s.store.setting(key),cache);
+    s.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Next'});
+    await post('另一目录');
+    assert.equal(calls.at(-1),'Next');
+    const next=publicationCacheKey(s.feishuSettings(),binding.applicationSnapshot(),'topic');
+    s.store.saveSetting(next,{items:[],syncedAt:new Date().toISOString()});
+    await post('近期同步');
+    assert.equal(calls.length,4);
+  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('前台显示实际启动阶段，宿主日报保存阻塞时会话已可用，重放不重复建计划',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-async-')),host=mockHost({noReport:true});
+  const listing=Promise.withResolvers(), resume=Promise.withResolvers(), saving=Promise.withResolvers(), finish=Promise.withResolvers();
+  let count=0;
+  host.schedule={async create(){count++;saving.resolve();await finish.promise;return {id:'verified'};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,
+    binding:{requireBound:async()=>({openId:'ou_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}},
+    publicationRun:async()=>{listing.resolve();await resume.promise;return {stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})};}});
+  try{
+    runtime.service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+    const post=()=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'fast-test','X-Start-Topic-Daily':'true',Prefer:'respond-async'},body:JSON.stringify(input),signal:AbortSignal.timeout(5000)}).then(r=>r.json());
+    const first=post();
+    await listing.promise;
+    assert.equal((await (await fetch(runtime.url+'/api/topic-starts/fast-test')).json()).stage,'matching');
+    resume.resolve();
+    await saving.promise;
+    const task=await first;
+    assert.equal(task.autoDaily.status,'pending');
+    const replay=await post();
+    assert.equal(replay.id,task.id);
+    assert.equal(replay.autoDaily.status,'pending');
+    const read=async()=> (await (await fetch(runtime.url+'/api/tasks/'+task.id)).json()).task;
+    assert.equal((await read()).autoDaily.status,'pending');
+    finish.resolve();
+    await runtime.service.topicSchedules.chain;
+    assert.equal((await read()).autoDaily.status,'enabled');
+    assert.equal(count,1);
+  }finally{resume.resolve();finish.resolve();await runtime.close();rmSync(dir,{recursive:true,force:true});}
+});

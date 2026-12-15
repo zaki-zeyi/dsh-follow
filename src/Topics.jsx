@@ -58,7 +58,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  }, [historyOpen]);
  const loaders={cached:()=>api('/topics'),sync:({force})=>api('/topics?refresh=true'+(force?'&force=true':''))};
  const state=useTabEntry(store,key,loaders),items=state.items;
- const active=items.some(t=>[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
+ const active=items.some(t=>t.autoDaily?.status==='pending'||[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
  const generation = state.extra?.generation;
  useTabPolling(store,key,loaders,active || digestIsActive(generation) ? 4000 : 30000);
  useEffect(() => {
@@ -133,7 +133,8 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
     await onLocationChange();
     await store.reload(key, loaders, {supersede:true});
   }} root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
-  {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。</p>}
+  {topic?.autoDaily?.status==='pending'&&<p role="status">调研已提交，正在后台设置每日 {topic.autoDaily.time} 的主题日报…</p>}
+  {selected&&(topic?.autoDaily?.status==='unconfirmed'||(autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected))&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索主题" placeholder="搜索主题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {restricted && restrictedFailures > 0 && <p role="alert" className="industry-error">
    今天有 {restrictedFailures} 期主题日报启动失败。连接飞书后可查看详情并重试。
@@ -450,6 +451,8 @@ function TopicCard({task, onSelect, onDaily, onDelete}) {
       <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
       <span className="topic-card-meta">{totalUrl?'已保存主题初始总报':'初始总报待生成'} · {dailyReports.length} 份日报</span>
       {task.dailyDispatchFailures?.length > 0 && <span className="task-status failed">{task.dailyDispatchFailures.length} 期日报启动失败</span>}
+      {!task.schedule?.enabled&&task.autoDaily?.status==='pending'&&<span className="topic-card-meta">正在设置主题日报…</span>}
+      {!task.schedule?.enabled&&task.autoDaily?.status==='unconfirmed'&&<span className="task-status failed">日报未确认启用</span>}
       {task.schedule?.enabled&&<span className="topic-card-meta">主题日报 · 每天 {task.schedule.time}（北京时间）</span>}
     </button>
     {task.deletion&&<span className="topic-deletion-note">删除未完成，请继续核对</span>}
@@ -485,12 +488,31 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
  return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}<ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
+const startStages = {
+  queued:'等待上一项提交完成…', checking:'正在核对本地专题…', authorizing:'正在核验飞书账号…',
+  directory:'正在定位飞书目录…', matching:'正在检查同名专题…', creating:'正在创建调研任务…',
+};
 function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
+ const [stage,setStage]=useState(null);
  const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);
  const [question,setQuestion]=useState(task?.topic.question??''),[sources,setSources]=useState(task?.topic.sources??[DEFAULT_RESEARCH_SOURCE]);
  const [requirements,setRequirements]=useState(task?.topic.requirements??'');
  const [time,setTime]=useState(DEFAULT_TOPIC_DAILY_TIME),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
  const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null),live=useRef(false);
+ useEffect(()=>{
+   if (busy!=='save' || scheduled) return;
+   const controller=new AbortController();
+   let timer;
+   async function poll(){
+     try {
+       const result=await api('/topic-starts/'+id.current,{signal:controller.signal});
+       if(!controller.signal.aborted && startStages[result.stage]) setStage(result.stage);
+     } catch { /* The POST remains authoritative. */ }
+     if(!controller.signal.aborted) timer=setTimeout(poll,500);
+   }
+   timer=setTimeout(poll,250);
+   return ()=>{clearTimeout(timer);controller.abort();};
+ },[busy,scheduled]);
  const schedulePath=scheduled?'/topics/'+task.topic.topicId+'/schedule':null;
  useEffect(()=>{
    let loading=true;
@@ -547,8 +569,9 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    if(lock.current||!canSubmit)return;
    const windowError=scheduled?topicRangeError(range,time):'';
    if(windowError){setError(windowError);return;}
+   setStage(null);
    return mutate('save',()=>api(schedulePath??'/topics',{
-     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true'}:{})},
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research),
    }));
  }
@@ -579,7 +602,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
        <footer>
          <span>{sources.length} 个数据源</span>
          {savedPlan?.enabled&&<button type="button" className="secondary" disabled={Boolean(busy)||!scope||!available} onClick={stop}>{busy==='stop'?'关闭中…':'关闭每日追踪'}</button>}
-         <button type="submit" className="primary" disabled={!canSubmit}>{busy==='save'?'保存中…':scheduled?'完成':'启动'}</button>
+         <button type="submit" className="primary" disabled={!canSubmit}>{busy==='save'?<span role="status">{scheduled?'正在保存日报设置…':startStages[stage]??'正在提交调研…'}</span>:scheduled?'完成':'启动'}</button>
        </footer>
      </form>
    </section>
