@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BindingDialog, OnDemandBinding } from './ReleaseFeishuBinding.jsx';
+import { BindingDialog, OnDemandBinding, canRebind } from './ReleaseFeishuBinding.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs';
 
@@ -149,11 +149,11 @@ export function FeishuStartupGate({ workspace }) {
         if (!current(id)) return;
         if (binding.bound) { await finish(id, binding); return; }
       }
-      if (binding.available === false && binding.code !== 'APP_MISMATCH_OR_MISSING') {
+      if (binding.available === false && !canRebind(binding.code)) {
         throw new Error(binding.error ?? '无法检查飞书授权');
       }
       let registration;
-      if (binding.code !== 'APP_MISMATCH_OR_MISSING' && !(binding.flowId && binding.authorizationUrl)) {
+      if (!canRebind(binding.code) && !(binding.flowId && binding.authorizationUrl)) {
         registration = await request('feishu-registration');
         if (!['idle','initializing','awaiting_scan','saving','completed','expired','failed'].includes(registration?.status)) throw new Error('无法确认应用绑定进度');
       }

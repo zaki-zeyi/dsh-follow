@@ -1,3 +1,4 @@
+import { isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,7 @@ export class FeishuRegistration {
           } });
         } });
       if (this.flow !== f || f.controller.signal.aborted) return;
+      if (isPolicyRestriction(result)) throw Object.assign(new Error(policyMessage), { code: policyCode });
       if (!f.url || !qrWork || !/^cli_[A-Za-z0-9]{5,100}$/.test(result.client_id ?? '') || typeof result.client_secret !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(result.client_secret) || !/^ou_[A-Za-z0-9_-]+$/.test(result.user_info?.open_id ?? '') || (result.user_info?.tenant_brand && result.user_info.tenant_brand !== 'feishu')) throw new Error('invalid app result');
       if (f.repairBot && result.client_id !== f.targetAppId) throw new Error('unexpected repair application');
       if (f.repairPrivateReports && result.user_info.open_id !== f.ownerOpenId) throw new Error('unexpected private report owner');
@@ -120,6 +122,10 @@ export class FeishuRegistration {
       } finally { this.binding.configuring = false; }
     } catch (error) {
       if (this.flow !== f || f.controller.signal.aborted) return;
+      if (isPolicyRestriction(error)) {
+        f.status = 'failed'; f.failureCode = policyCode; f.error = policyMessage;
+        return;
+      }
       f.status = error?.code === 'expired_token' ? 'expired' : 'failed';
       f.error = error?.code === 'access_denied' ? '已取消应用授权，可重新扫码；原绑定仍保留' : '应用绑定未完成，请检查账号的应用管理权限、网络及本机 Lark CLI 后重试；原绑定仍保留';
     } finally { clearTimeout(f.timer); }

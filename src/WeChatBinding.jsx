@@ -111,7 +111,7 @@ function WeChatDialog({ onClose, setName }) {
   const state = snapshot?.state, flow = snapshot?.flow;
   const qr = flow?.state === 'waiting' && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr) ? flow.qr : null;
   const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id }, close);
-  return <BindingDialog title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
+  return <BindingDialog feishu={false} title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
     <p role="status">{busy ? '正在处理微信绑定…' : failures[flow?.reason] ?? phases[flow?.state] ?? labels[state] ?? (readFailed ? '微信绑定状态未知。' : '正在读取微信绑定状态…')}</p>
     {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}</p>}

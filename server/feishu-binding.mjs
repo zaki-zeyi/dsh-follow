@@ -1,3 +1,4 @@
+import { hasBindingRestriction, isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
 import { observeFlow, recordTrace } from './connection-trace.mjs';
 import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
@@ -15,6 +16,12 @@ import { applicationSchema, cliFor, isRegisteredFeishuApplication, privateMessag
 export const requiredScopes = ['auth:user.id:read', 'contact:user.basic_profile:readonly', 'docx:document:create', 'docx:document:write_only', 'docx:document:readonly', 'docs:document:import', 'docs:document.media:upload', 'docs:document.media:download', 'drive:drive.metadata:readonly', 'space:document:retrieve', 'space:document:delete', 'drive:file:upload', 'drive:file:download', 'space:folder:create', 'offline_access'];
 export const optionalScopes = ['space:document:retrieve','space:document:delete'];
 export const requiredTenantScopes = ['im:message:send_as_bot'];
+function bindingFailure(error, status, fallback) {
+  return isPolicyRestriction(error)
+    ? Object.assign(new ServiceError(status, policyMessage), { code: policyCode })
+    : new ServiceError(status, fallback);
+}
+
 export class FeishuBinding {
   constructor({ command, run, store, registerApp, inspectCLI, installCLI, privateChat = false } = {}) {
     this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes;
@@ -51,7 +58,9 @@ export class FeishuBinding {
   async json(args, application = this.applicationSnapshot(), options) {
     const verify = args[0] === 'auth' && args[1] === 'status' && args.includes('--verify');
     const raw = await this.run(this.selectedArgs(args, application), verify ? { timeout: feishuVerifyTimeout, ...options } : options);
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (args[0] === 'auth' && args[1] === 'login' && isPolicyRestriction(result)) throw Object.assign(new Error(policyMessage), { code: policyCode });
+    return result;
   }
 
   bindingState(result, application, local = false) {
@@ -98,6 +107,9 @@ export class FeishuBinding {
   async status(application = this.applicationSnapshot(), { allowDeferred = true } = {}) {
     try {
       const result = await this.json(['auth', 'status', '--json', '--verify'], application);
+      if (hasBindingRestriction(result)) {
+        return { bound: false, available: false, code: policyCode, error: policyMessage };
+      }
       if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0) || !result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) throw new Error('invalid auth status');
       if (application.appId && result.appId !== application.appId) {
         if (!result.appId) throw new Error('invalid application identity');
@@ -114,6 +126,7 @@ export class FeishuBinding {
       }
       return this.bindingState(result, application);
     } catch (error) {
+      if (isPolicyRestriction(error)) return { bound: false, available: false, code: policyCode, error: policyMessage };
       // A pristine official CLI exits 3 with this structured config error. It
       // needs application registration, not CLI repair or a profile fallback.
       if (error.code === 3) {
@@ -136,7 +149,7 @@ export class FeishuBinding {
     if (state.bound) return state;
     if (this.registration.busy) throw new ServiceError(428, '飞书应用绑定二维码仍在等待扫码，请完成扫码或取消该窗口后再启动调研');
     const error = new ServiceError(428, state.error ?? '请先完成扫码登录和应用绑定，再启动调研');
-    if (['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) error.code = state.code;
+    if ([policyCode,'FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) error.code = state.code;
     throw error;
   }
   async start({ rebind = false } = {}) {
@@ -167,7 +180,7 @@ export class FeishuBinding {
       this.flow = { id: randomUUID(), deviceCode: data.device_code, url, rebind, application, appId: state.appId ?? application.appId, appName: state.appName, expires: Date.now() + Math.min(expiresIn, 1800) * 1000, directory, qrPath };
       observeFlow(this.store,this.flow);
       await this.run(this.selectedArgs(['auth', 'qrcode', url, '--output', './qrcode.png'], application), { cwd: directory }); return this.publicFlow();
-    } catch { this.clear(); throw new ServiceError(503, '无法发起飞书绑定，请检查 lark-cli 应用配置与网络后重试'); }
+    } catch (error) { this.clear(); throw bindingFailure(error, 503, '无法发起飞书绑定，请检查 lark-cli 应用配置与网络后重试'); }
   }
   publicFlow() { return { bound: false, rebind: this.flow.rebind, appId: this.flow.appId, appName: this.flow.appName, flowId: this.flow.id, authorizationUrl: this.flow.url, expiresAt: new Date(this.flow.expires).toISOString() }; }
   qr(id) {
@@ -180,7 +193,7 @@ export class FeishuBinding {
     if (this.completing) return this.completing;
     const flow = this.flow;
     this.completing = (async () => {
-      try { await this.json(['auth', 'login', '--device-code', flow.deviceCode, '--json'], flow.application); } catch { throw new ServiceError(409, '尚未完成授权或确认超时，请确认扫码账号有当前应用的使用权限；其他企业的账号请先更换对应应用再扫码'); }
+      try { await this.json(['auth', 'login', '--device-code', flow.deviceCode, '--json'], flow.application); } catch (error) { throw bindingFailure(error, 409, '尚未完成授权或确认超时，请确认扫码账号有当前应用的使用权限；其他企业的账号请先更换对应应用再扫码'); }
       // Confirming a newly authorized identity still requires online proof.
       const state = await this.requireBound(flow.application, { allowDeferred: false });
       if (flow.appId && state.appId !== flow.appId) throw new ServiceError(409, '授权应用已发生变化，请重新扫码，未完成绑定'); recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id}); this.clear(); return state;

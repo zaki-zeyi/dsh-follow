@@ -14,6 +14,7 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
     await entry.click();
     const dialog = page.getByRole('dialog', { name: '绑定微信' });
     await expect(dialog.getByRole('img', { name: '个人微信绑定二维码' })).toHaveAttribute('src', /^data:image\/png;base64,/);
+    await expect(dialog.getByRole('note', { name: '飞书账号使用提示' })).toHaveCount(0);
     await dialog.getByRole('button', { name: '关闭微信绑定' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(entry).toBeFocused();
