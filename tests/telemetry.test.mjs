@@ -340,3 +340,14 @@ test('模型按结构化信号归类且不上传非白名单原文',async t=>{
   assert.deepEqual(log.map(x=>x.model_code),cases.map(x=>x[1]));
   assert.doesNotMatch(JSON.stringify(log),/private[-_]/i);
 });
+
+test('微信推送失败按返回码分别聚合，不上报响应正文或账号',t=>{
+  const {store,start}=setup(t); start();
+  for (const errcode of [420,421,'private']) store.runtimeLog('wechat.notification.failed',
+    {ret:-1,errcode,httpStatus:200,code:'rejected',message:'private',owner:'private'});
+  const rows=store.db.prepare('SELECT body FROM diagnostic_log').all().map(r=>JSON.parse(r.body));
+  assert.equal(new Set(rows.map(r=>r.fingerprint)).size,3);
+  assert.deepEqual(rows.map(r=>r.wechat_errcode),[420,421,undefined]);
+  assert.ok(rows.every(r=>r.http_status===200 && r.wechat_ret===-1 && r.delivery_reason==='rejected'));
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+});

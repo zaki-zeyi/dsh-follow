@@ -1,3 +1,4 @@
+import { ReportDelivery } from './ReportDelivery.jsx';
 import { GettingStarted } from './GettingStarted.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -247,6 +248,7 @@ function TopicDigestHistory({scope, onBack}) {
             <a className="company-title" href={url} target="_blank" rel="noreferrer" aria-label={`打开飞书原文：${date} 汇总日报`}>
               打开飞书原文 <ArrowUpRight size={14} aria-hidden="true"/>
             </a>
+            <ReportDelivery url={url}/>
           </article>)}
         </div> : <div className="industry-empty"><h2>{result.hasConflicts ? '暂无可核对的汇总日报' : '暂无历史汇总日报'}</h2></div>}
       </>}
@@ -353,6 +355,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
         {startPending ? '正在提交…' : '生成汇总'}
       </button>}
     </div>
+    <ReportDelivery url={digest?.url}/>
     {(digestDate || generation) && <div className="topic-digest-state" role="status">
       {(digestDate || currentGeneration) && <DigestStatus label="本期任务" date={digestDate ?? currentGeneration?.date} status={currentStatus}
         retryable={digestRetryable} startIssue={currentGeneration?.startIssue} deliveryIssue={currentGeneration?.deliveryIssue}/>}
@@ -480,7 +483,7 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
   </article>;
 }
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
- return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}{t.notification?.status==='sent'&&<p>飞书机器人已通知</p>}{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
+ return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}{t.publication?.partial&&<p>部分资料缺失，详见报告</p>}<ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
 function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
  const [prefs,setPrefs]=useState(null),[savedPlan,setSavedPlan]=useState(null);

@@ -54,6 +54,7 @@ ORDER BY seq;
 | 保存反复重试 | 用 `trace_id` 跟踪单个保存作业，`task_trace_id` 关联调研任务。先看 `save_role` 和 `save_step`，再查 `failure_reason`、`vendor_code`。`status_source=workbench` 表示工作台生成的状态码，仅凭 `http_status` 无法确定飞书服务异常。 |
 | 保存卡在哪一步 | `draft_verify` 是草稿核验，`create_check` 是创建后查找，`fetch` 是读取，`revision_check` 是版本检查，`facts_verify`、`report_verify`、`index_verify` 分别核验事实与来源、正文和索引。 |
 | 模型与交付 | `turn_end` 是宿主轮次结果，`model_code` 仅保留已知错误类别。正常结束但没有有效交付时看 `supplement_count`。不采集自定义模型名、原始报错或内容。 |
+| 微信报告推送 | 在 `error_summary` 筛选 `module=wechat`、`stage=notify`。`wechat_ret` 和 `wechat_errcode` 只保留接口返回的数值码，`http_status` 可为 200。`delivery_reason` 区分拒收、凭证过期、超时、网络异常和结果未确认。旧版记录不能回填。 |
 | 绑定与监听 | `operation` 区分扫码、授权确认、监听启动、连接中断、微信连接和轮询。绑定或注册接口的 409 记录为 `FEISHU_CONFLICT`，后台核验未通过时看 `background_verify`。 |
 | 恢复情况 | `retry_state` 区分等待、暂停、耗尽和恢复。`next_retry_ms` 是首次样本预计等待时间，`retry_count` 是窗口内最高计数。`retry_failed` 表示一次重试失败，`retry_exhausted` 表示日报自动重试或原会话补交达到上限。`error_recovered.recovery_ms` 是从首次观测故障到恢复的毫秒数。 |
 

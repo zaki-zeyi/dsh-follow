@@ -1,0 +1,26 @@
+.report-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-block: 6px;
+  color: var(--tracking-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.topic-digest-card > .report-delivery { grid-column: 1/-1; }
+.report-delivery [data-state="failed"], .report-delivery [role="alert"] { color: #b44034; }
+.report-delivery [data-state="unknown"], .report-delivery [data-state="retrying"] { color: #99600c; }
+.report-delivery button {
+  font: inherit;
+  font-weight: 500;
+  color: var(--tracking-link);
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+}
+.report-delivery button:hover { text-decoration: underline; }
+.report-delivery button:disabled { opacity: .55; }
+.topic-digest-history .topic-digest-history-card:has(.report-delivery) { gap: 5px; }
+.topic-digest-history-card .report-delivery { margin: 0; }

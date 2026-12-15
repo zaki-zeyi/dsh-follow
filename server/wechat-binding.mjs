@@ -222,6 +222,7 @@ export class WeChatBinding {
           signal.throwIfAborted();
           connected = true;
           this.#state = account.context ? 'ready' : 'waiting_message';
+          if (account.context) this.onReady?.();
         }
         operation = 'wechat_poll';
         const result = await this.api.updates(account, signal);
@@ -254,6 +255,7 @@ export class WeChatBinding {
         if (failures) this.diagnose?.('wechat.restored',undefined,operation);
         failures = 0;
         this.#state = context ? 'ready' : 'waiting_message';
+        if (privateMessages.length) this.onReady?.();
         // Advance the provider cursor first, and keep each reply on its inbound route.
         for (const [message, replyContext] of privateMessages) chat.receive(message, replyContext);
         await sleep(750, undefined, { signal });
@@ -285,19 +287,20 @@ export class WeChatBinding {
     return !this.#closed && Boolean(generation) && this.generation === generation && this.#state === 'ready';
   }
 
-  async send(generation, text) {
+  async send(generation, text, onFailure) {
     if (!this.canSend(generation)) return false;
     const account = this.#account;
-    return this.#send(account, account.context, text, this.#listener.signal, true);
+    return this.#send(account, account.context, text, this.#listener.signal, true, onFailure);
   }
 
-  async #send(account, context, text, signal, report) {
+  async #send(account, context, text, signal, report, onFailure) {
     if (signal.aborted || !this.canSend(account.id)) return false;
     let sent = false;
     try {
       await this.#track(this.api.send({ ...account, context }, text, signal));
       sent = !signal.aborted;
     } catch (error) {
+      onFailure?.(error);
       if ((!report || error.expired) && !signal.aborted) this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.send',error,'wechat_send');
       if (!signal.aborted && error.expired) {
         if (report) this.#lastDelivery = 'failed';

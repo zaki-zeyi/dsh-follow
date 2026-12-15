@@ -202,3 +202,28 @@ test('公司日报先保存正文，首页与历史页保留可用链接并区�
   await expect(history.getByRole('link',{name:'打开飞书日报'})).toHaveAttribute('href',url);
   await expect(button(history,'仅重试保存')).toBeVisible();
 });
+
+test('报告卡片分开显示双端状态，微信补发须核对并确认',async({page})=>{
+  const now=new Date(), url='https://example.feishu.cn/docx/ReviewReport';
+  const task={id:'77777777-3333-4333-8333-333333333333',createdAt:now.toISOString(),direction:'公司追踪日报',status:'ready',
+    briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'published'}};
+  await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
+  let count=0;
+  await page.route('**/api/wechat/deliveries',r=>r.fulfill({json:[{link:url,version:'v1',connected:true,feishu:'sent',wechat:count?'sent':'unknown'}]}));
+  await page.route('**/api/wechat/review',r=>{
+    expect(r.request().postDataJSON()).toEqual({url,version:'v1',action:'resend'});
+    count++;
+    return r.fulfill({json:{ok:true}});
+  });
+  await page.goto('/?view=library');
+  const daily=card(page,'日报');
+  await expect(daily).toContainText('飞书机器人已通知');
+  await expect(daily).toContainText('微信 待核对');
+  await button(daily,'补发微信').click();
+  await button(daily,'取消').click();
+  expect(count).toBe(0);
+  await button(daily,'补发微信').click();
+  await button(daily,'未收到，确认补发').click();
+  await expect(daily).toContainText('微信 已发送');
+  expect(count).toBe(1);
+});

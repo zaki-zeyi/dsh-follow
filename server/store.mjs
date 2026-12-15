@@ -84,7 +84,7 @@ export class Store {
     this.telemetry?.runtime(event,details);
     const safe = {};
     details = { ...logMetadata(), ...details };
-    const allowed = ['appId','targetAppId','previousAppId','code','status','phase','profile','operation','scope','attempt','taskId','killed','credentialStatus','operationId','durationMs','rollbackDurationMs','traceId','flowId','step','pluginVersion','instanceId','platform','arch','nativeCode','requestId','httpStatus','version','candidateVersion','installedVersion','failedVersion','cached','automatic','percent','bytesReceived','bytesTotal'];
+    const allowed = ['appId','targetAppId','previousAppId','code','status','phase','profile','operation','scope','attempt','taskId','killed','credentialStatus','operationId','durationMs','rollbackDurationMs','traceId','flowId','step','pluginVersion','instanceId','platform','arch','nativeCode','ret','errcode','requestId','httpStatus','version','candidateVersion','installedVersion','failedVersion','cached','automatic','percent','bytesReceived','bytesTotal'];
     for (const key of allowed) {
       const value = details[key];
       if (typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) safe[key] = value;

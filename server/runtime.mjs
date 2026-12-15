@@ -162,6 +162,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     }
     if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
     service.recover();
+    service.wechatNotifications?.start();
     service.cloudWrites.start();
     service.queuedSaves?.start();
     service.topicSchedules.start();

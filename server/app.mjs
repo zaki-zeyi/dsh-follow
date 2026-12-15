@@ -69,6 +69,16 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     } catch (error) { next(error); } });
   }
   const empty = z.object({}).strict(), flowId = z.object({ id: z.uuid() }).strict();
+  const link = z.string().max(1400);
+  app.post('/api/wechat/deliveries', (req,res,next) => {
+    try {
+      const { urls } = z.object({urls:z.array(link).max(20)}).strict().parse(req.body);
+      res.json(service.wechatNotifications?.statuses(urls) ?? []);
+    } catch (error) { next(error); }
+  });
+  wechatMutation('post', '/api/wechat/review', z.object({
+    url:link, version:z.string().min(1).max(64), action:z.enum(['received','resend']),
+  }).strict(), (_, {url,version,action}) => service.wechatNotifications.review(url,version,action));
   wechatMutation('post', '/api/wechat/bind', empty.extend({ rebind: z.boolean().optional() }), (binding, { rebind }) => binding.begin(rebind));
   wechatMutation('post', '/api/wechat/verify', flowId.extend({ code: z.string().regex(/^\d{4,8}$/) }), (binding, { id, code }) => binding.verify(id, code));
   wechatMutation('post', '/api/wechat/cancel', flowId, (binding, { id }) => binding.cancel(id));
