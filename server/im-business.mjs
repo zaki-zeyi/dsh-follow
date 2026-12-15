@@ -37,7 +37,7 @@ export const businessTools = {
   }),
   start_digest: tool('生成专题汇总日报', {}),
   set_digest: tool('设置汇总日报其他要求 requirements 文字', { requirements: z.string().trim().max(2000) }),
-  retry_topic_daily: tool('重试失败专题日报，指定 topic 全名和 date YYYY-MM-DD，明确全部时用 all=true', { all: z.boolean().optional(), topic: name.optional(), date: z.iso.date().optional() }),
+  retry_topic_daily: tool('重试失败专题日报，指定 topic 全名和 date YYYY-MM-DD，明确全部时用 all=true，仅重试北京时间当日应发送的日报', { all: z.boolean().optional(), topic: name.optional(), date: z.iso.date().optional() }),
   list_options: tool('查看可选 field=companies 公司/dimensions 维度/sources 信源，page 可选', { field, page }),
   change_option: tool('修改可选项，field=companies/dimensions/sources，mode=add/remove，name 选项名，移除选项不会删除资料', { field, mode: z.enum(['add','remove']), name }),
   set_preferences: { help: '设置公司调研默认选项，dimensions、sources 数组至少一个', schema: preferencesSchema.partial().refine(v => v.sources || v.dimensions) },

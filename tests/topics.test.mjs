@@ -618,7 +618,7 @@ test('PRD6497 只有新建报告才使用默认标题；保留历史总报的实
  assert.equal(legacy.topic.storageRoot, '专题追踪');
 });
 
-test('跨天恢复授权后补交原日期的专题日报，每个日期只创建一次',async()=>{
+test('PRD10568 跨天恢复授权后只补交当天的主题日报，发送时间前不补昨天',async()=>{
  const values=new Map(),requests=new Map(),attempts=[];
  let authorized=false;
  const check=async()=>{if(!authorized)throw Object.assign(new Error('需要授权'),{status:428});};
@@ -635,7 +635,10 @@ test('跨天恢复授权后补交原日期的专题日报，每个日期只创�
  await schedules.catchUpMissed(first+3600000);
  assert.equal(attempts.length,1);
  authorized=true;
+ await schedules.catchUpMissed(next-3600000);
+ assert.equal(attempts.length,1);
  await schedules.catchUpMissed(next);await schedules.catchUpMissed(next);
- assert.equal(requests.size,2);assert.equal(attempts.length,3);
- assert.equal(attempts[0],attempts[1]);assert.notEqual(attempts[1],attempts[2]);
+ assert.equal(requests.size,1);assert.equal(attempts.length,2);
+ assert.match(attempts[1],/2026-11-16$/);
+ assert.deepEqual(schedules.failures().map(f=>f.date),['2026-11-15']);
 });

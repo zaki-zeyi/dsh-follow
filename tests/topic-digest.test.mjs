@@ -170,13 +170,13 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   await new Promise(resolve => server.once('listening',resolve));
   const url = 'http://127.0.0.1:' + server.address().port;
-  const retry = () => fetch(url + '/api/topics/' + id + '/daily-retry',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,date:DATE}),
+  const retry = (date=DATE) => fetch(url + '/api/topics/' + id + '/daily-retry',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,date}),
   });
   const failures = schedules.failures();
   assert.deepEqual(failures.map(failure => failure.date),[DATE,olderDate]);
   assert.equal(failures[0].error,'未找到飞书 CLI');
-  assert.deepEqual(await fetch(url+'/api/topic-daily-failures').then(res=>res.json()),{count:2});
+  assert.deepEqual(await fetch(url+'/api/topic-daily-failures').then(res=>res.json()),{count:1});
   assert.equal((await retry()).status,428);
 
   service.createAuthorized = create;
@@ -198,8 +198,10 @@ test('a pre-task failure is visible, survives restart, and can retry the origina
   const batch = await fetch(url + '/api/topics/retry-failed-dailies',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope}),
   });
-  assert.equal(batch.status,202);
-  assert.equal((await batch.json()).accepted,1);
+  assert.equal(batch.status,200);
+  assert.equal((await batch.json()).accepted,0);
+  assert.equal(store.request(olderKey),undefined);
+  assert.equal((await retry(olderDate)).status,202);
   assert.ok(store.request(olderKey));
   assert.equal(schedules.failures().length,0);
 });
@@ -795,4 +797,41 @@ test('PRD10545 巡检跳过已保存、取消和停用的日报，原账号补�
   assert.deepEqual(retries,[[last.id,'research',1]]);
   assert.equal(control.creates.length,1);
   assert.match(control.creates[0].content,/Recovered/);
+});
+
+test('PRD10568 巡检和授权恢复在北京时间跨天后不重试昨日任务，也不发送过期告警', async t => {
+  const {service,store,control,trigger} = fixture(t);
+  const task = {...await trigger(0), nativeSession:true, cloudOnly:true, status:'failed'};
+  const calls = [];
+  Object.assign(service, {
+    active:new Map(),queue:[],briefingSchedules:{catchUpMissed:async()=>{}},
+    assertStorageLocation(){},retry(id) { calls.push(id); },
+  });
+  control.now = slot('23:54');
+  const worker = new ScheduledRecovery(service,()=>control.now);
+  const bound = service.binding.requireBound;
+  service.binding.requireBound = async () => {
+    control.now = slot('00:00','2026-11-27');
+    return bound();
+  };
+  store.save(task);
+  worker.track(task);
+  control.now += 300000;
+  await worker.tick();
+  assert.equal(control.now,slot('00:00','2026-11-27'));
+  const company = {...task,topic:undefined,briefing:{kind:'daily',window:task.topic.window},
+    scheduled:{kind:'daily',scheduledFor:task.scheduled.scheduledFor}};
+  service.briefingSchedules.get = () => ({enabled:true});
+  for (const [i,report] of [task,{...task,resumeReason:'restart',status:'interrupted'},
+    {...company,resumeReason:'authorization'}, {...company,scheduled:undefined},
+    {...company,dailyRecovery:{attempts:3,key:'expired'}}].entries()) {
+    const expired = {...report,id:'expired-'+i};
+    store.save(expired);
+    worker.track(expired);
+  }
+  control.now += 300000;
+  await worker.tick();
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(control.notices,[]);
+  assert.equal(worker.pending.size,0);
 });

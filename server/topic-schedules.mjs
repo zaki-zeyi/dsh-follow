@@ -1,3 +1,4 @@
+import { isDailyForDate } from './daily-date.mjs';
 import { saveHostSchedule, removeHostSchedule, scheduleFailure } from './host-schedule.mjs';
 import { z } from 'zod';
 import { ServiceError } from './service-error.mjs';
@@ -197,13 +198,7 @@ export class TopicSchedules {
       const scheduledFor = Date.parse(date + 'T' + plan.time + ':00+08:00');
       if (!Number.isFinite(scheduledFor) || scheduledFor > now) continue;
       const input = this.#input({...plan, range:plan.range??wholeDayTopicRange(plan.lookbackDays)},scheduledFor);
-      if (card.dailyReports.some(report => {
-        const window = report.topic.window;
-        if (!report.scheduled?.scheduledFor && window.reportDate) return window.reportDate === input.topic.window.reportDate;
-        // Legacy titles encode the research window, whose end is the delivery day.
-        const at = Date.parse(report.scheduled?.scheduledFor ?? window.end);
-        return Number.isFinite(at) && topicScheduleDate(new Date(at)) === date;
-      })) continue;
+      if (card.dailyReports.some(report => isDailyForDate(report, date))) continue;
       const key = topicScheduleRequestKey(scope,id,date);
       if (!failures[key] && !this.#previousRequest(plan,date) && this.#missing(key,{input})) {
         missing.push({topicId:id, title:card.topic.question, scheduledFor, date});
@@ -324,32 +319,37 @@ export class TopicSchedules {
   recoverMissed() {
     const binding = this.service.binding;
     if (this.service.closed || binding?.completing || binding?.configuring) return;
-    this.catchingUp ??= this.catchUpMissed(Date.now(),hostTriggerGrace).catch(() => {
+    this.catchingUp ??= this.catchUpMissed(undefined,hostTriggerGrace).catch(() => {
       this.service.store.runtimeLog('topic.catchup.failed',{code:'TOPIC_SCHEDULE_FAILED'},'warn');
     }).then(() => this.reconcileBindings()).catch(() => {
       this.service.store.runtimeLog('topic.schedule.rebind_failed', { code: 'TOPIC_SCHEDULE_REBIND_FAILED' }, 'warn');
     }).finally(() => { this.catchingUp = null; });
     return this.catchingUp;
   }
-  async catchUpMissed(now = Date.now(), graceMs = 0) {
+  async catchUpMissed(at, graceMs = 0) {
+    const now = at ?? Date.now();
     const scope = this.scope(), failures = this.#failures(scope);
+    const today = topicScheduleDate(new Date(now));
+    const dayChanged = () => today !== topicScheduleDate(new Date(at ?? Date.now()));
     const plans = this.all();
     for (const [key, failure] of Object.entries(failures)) {
-      if (!failure.authorization || !this.#missing(key, failure)) continue;
+      if (!failure.authorization || failure.scheduledFor > now ||
+          topicScheduleDate(new Date(failure.scheduledFor)) !== today || !this.#missing(key, failure)) continue;
       const id = failure.input.topic.topicId, plan = plans[scope+':'+id];
       if (!plan?.enabled || Date.parse(plan.activatedAt) > failure.scheduledFor) continue;
       if (this.service.closed || scope !== this.scope()) return;
       try { await this.service.binding.requireBound(this.service.binding.applicationSnapshot(), {allowDeferred:false,background:true}); }
       catch { return; }
-      if (this.service.closed || scope !== this.scope()) return;
+      if (this.service.closed || scope !== this.scope() || dayChanged()) return;
       await this.trigger(id,{scope,scheduledFor:failure.scheduledFor}).catch(() => {});
     }
     for (const plan of Object.values(plans)) {
-      if (this.service.closed || scope !== this.scope()) return;
+      if (this.service.closed || scope !== this.scope() || dayChanged()) return;
       if (!plan.enabled || plan.scope !== scope) continue;
       const slot = Date.parse(previousScheduleRun({...plan,kind:'daily'},now));
       if (!plan.activatedAt || Date.parse(plan.activatedAt) > slot || now-slot < graceMs) continue;
       const day = topicScheduleDate(new Date(slot));
+      if (day !== today) continue;
       const key = topicScheduleRequestKey(scope,plan.topicId,day);
       if (this.service.store.request(key) || this.#previousRequest(plan, day) ||
           failures[key]?.authorization || now < (failures[key]?.failedAt ?? 0) + failureRetryDelay) continue;

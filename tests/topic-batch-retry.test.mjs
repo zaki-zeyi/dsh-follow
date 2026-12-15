@@ -5,7 +5,8 @@ import {createApp} from '../server/app.mjs';
 import {topicTask, topicScope, topicDeletionKey, topicScheduleDate} from '../server/topics.mjs';
 import {fixture} from './helpers.mjs';
 
-test('一键重试复用失败及当天中断日报的任务，并返回未提交原因', async () => {
+test('PRD10568 一键重试仅复用北京时间当天失败及中断的日报，并返回未提交原因', async t => {
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-23T04:00:00Z')});
   const f = fixture(), {service,store} = f;
   const root = service.feishuSettings(), scope = topicScope(root);
   service.drain = () => {}; // Observe the real queue without executing research.
@@ -14,7 +15,7 @@ test('一键重试复用失败及当天中断日报的任务，并返回未提�
   const retry = requestedScope => fetch(`http://127.0.0.1:${server.address().port}/api/topics/retry-failed-dailies`, {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scope:requestedScope}),
   });
-  const create = (question, {status='failed', date='2026-11-22T01:00:00Z', feishuRoot=root, feishuApp,
+  const create = (question, {status='failed', date='2026-11-23T01:00:00Z', feishuRoot=root, feishuApp,
     topicId=randomUUID(), scheduled, published=false}={}) => {
     const task = {
       ...topicTask({topicId,question,sources:['公司官网']},date),
@@ -24,7 +25,11 @@ test('一键重试复用失败及当天中断日报的任务，并返回未提�
     return store.save(task);
   };
   try {
-    const a = create('专题甲'), b = create('专题乙');
+    const a = create('专题甲'), b = create('专题乙',{scheduled:{kind:'topic',scheduledFor:'2026-11-22T16:00:00Z'}});
+    const expired = create('昨天失败',{scheduled:{kind:'topic',scheduledFor:'2026-11-22T15:59:59Z'}});
+    const future = create('明天失败',{scheduled:{kind:'topic',scheduledFor:'2026-11-23T16:00:00Z'}});
+    const legacy = create('历史整天窗口',{date:'2026-11-22T03:00:00Z'});
+    const saved = create('已经保存',{published:true});
     const busy = create('状态尚在收尾的日报');
     service.active.set(busy.id,{controller:new AbortController()});
     const otherRoot = create('其他目录的日报',{feishuRoot:{rootName:'其他目录'}});
@@ -54,7 +59,7 @@ test('一键重试复用失败及当天中断日报的任务，并返回未提�
       assert.deepEqual(saved.topic.window,task.topic.window);
     }
     assert.deepEqual(service.require(interrupted.id).scheduled,scheduled);
-    for (const task of [total,otherRoot,otherUser,done,yesterday,published,deleting]) {
+    for (const task of [total,otherRoot,otherUser,done,yesterday,published,deleting,expired,future,legacy,saved]) {
       assert.equal(service.require(task.id).status,task.status);
     }
   } finally {

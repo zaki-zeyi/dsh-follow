@@ -1,13 +1,11 @@
 import { topicMergeRules } from './library-merge-prompt.mjs';
 import { prdLibraryMergeRules, prdReportRequirements } from './prd-prompt-blocks.mjs';
+import { isDailyForDate } from './daily-date.mjs';
+
 export function canRetryTopicDaily(report, date) {
-  if (report.remoteOnly) return false;
-  if (report.status === 'failed') return true;
-  if (report.status !== 'interrupted' || report.scheduled?.kind !== 'topic' ||
-      report.publication?.status === 'published') return false;
-  const planned = Date.parse(report.scheduled.scheduledFor);
-  const midnight = Date.parse(date + 'T00:00:00+08:00');
-  return planned >= midnight && planned < midnight + 86400000;
+  if (report.remoteOnly || report.publication?.status === 'published') return false;
+  return (report.status === 'failed' || (report.status === 'interrupted' && report.scheduled?.kind === 'topic')) &&
+    isDailyForDate(report, date);
 }
 export const TOPIC_FOLDER = '主题追踪';
 export const LEGACY_TRACKING_FOLDER = '专题追踪';
