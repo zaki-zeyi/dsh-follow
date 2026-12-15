@@ -52,7 +52,8 @@ export class Store {
       try {
         const prev=this.get(task.id);
         previouslyCompleted=prev?.status===task.status && prev?.publication?.status===task.publication?.status &&
-          !prev?.publication?.partial && !prev?.publication?.noUpdates;
+          Boolean(prev?.publication?.partial)===Boolean(task.publication?.partial) &&
+          Boolean(prev?.publication?.noUpdates)===Boolean(task.publication?.noUpdates);
       } catch { /* Diagnostics only. */ }
     }
     task.updatedAt = new Date().toISOString();

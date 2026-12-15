@@ -1,3 +1,4 @@
+import { modelCategory } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -142,7 +143,7 @@ export class NativeSessions {
     this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
   }
   async send(id, text) {
-    const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.lastTurnCompletedAt = null; meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
+    const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null; meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
     try {
       const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId: newId(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
       if (receipt?.accepted === false) throw new Error('Host rejected prompt');
@@ -169,13 +170,21 @@ export class NativeSessions {
       }
       // Host-side Retry does not call send(). Clear the previous failed turn too,
       // and remember which receipt predates this turn so it cannot revive a task.
-      meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.lastTurnCompletedAt = null;
+      meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
       meta.lastTurnStartedAt = new Date().toISOString();
       try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'))); }
       catch { meta.turnInitialDeliveryKey = null; }
     }
-    else if (event.type === 'turn/end') { meta.activity = 'waiting_input'; meta.lastTurnReason = event.data?.reason?.kind; meta.lastTurnCompletedAt = new Date().toISOString(); meta.lastTurnErrorCode = turnErrorCode(event.data?.reason); }
+    else if (event.type === 'turn/end') {
+      const reason=event.data?.reason;
+      meta.activity = 'waiting_input';
+      meta.lastTurnReason = reason?.kind;
+      meta.lastTurnCompletedAt = new Date().toISOString();
+      // Keep diagnostic classification separate from the retry policy.
+      meta.lastTurnErrorCode = turnErrorCode(reason);
+      meta.modelCategory = reason?.kind === 'error' ? modelCategory(reason.error) : null;
+    }
     else return;
     this.store.saveTerminal(meta);
     if (event.type === 'turn/end' && meta.deliveryRequestId) {

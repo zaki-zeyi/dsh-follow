@@ -1,3 +1,4 @@
+import { modelCategory } from './health-metrics.mjs';
 // Only fixed categories can cross the telemetry boundary. Never forward model
 // names, raw provider messages, CLI output, document names or route parameters.
 const allowed = words => {
@@ -14,8 +15,9 @@ const policy = allowed('waiting stopped exhausted');
 export function diagnosticFields(details, error) {
   const vendor = details.nativeCode ?? error?.nativeCode;
   const cause = reason(error?.diagnosticCause) ?? reason(error?.code) ?? reason(error?.cause?.code);
-  const modelCode = model(details.modelCode) ?? model(error?.code) ??
-    (details.turnEnd==='error' && details.modelCode ? 'OTHER' : undefined);
+  const modelCode = details.turnEnd==='error'
+    ? modelCategory({code:details.modelCategory ?? details.modelCode ?? model(error?.code)})
+    : model(details.modelCode) ?? model(error?.code);
   return {
     save_role:role(details.role), save_step:step(error?.saveStep) ?? step(details.saveStep),
     failure_reason:cause, operation:operation(details.operation), retry_state:policy(details.retryState),

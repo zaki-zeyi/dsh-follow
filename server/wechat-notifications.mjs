@@ -39,11 +39,11 @@ export class WeChatNotifications {
       return true;
     };
     for (const { title, url } of docs) {
-      if (isNewReport(task, url)) await this.send(task.wechatGeneration, 'report', title, url, checkScope);
+      if (isNewReport(task, url)) await this.send(task.wechatGeneration, 'report', title, url, checkScope, task);
     }
   }
 
-  async send(generation, event, title, url, guard) {
+  async send(generation, event, title, url, guard, task) {
     if (!this.binding.canSend(generation)) return;
     const message = reportMessage(title, url);
     if (!message) return;
@@ -54,7 +54,9 @@ export class WeChatNotifications {
       // Record the attempt before any network call. An interrupted or uncertain
       // send is never repeated automatically (iLink does not deduplicate it).
       store.saveSetting(key, { attemptedAt: new Date().toISOString() });
-      const sent = await this.binding.send(generation, message.text);
+      let sent=false;
+      try { sent = await this.binding.send(generation, message.text); } catch { /* No confirmed send. */ }
+      store.telemetry?.push?.('wechat',sent,key,task ?? (event.startsWith('digest:') ? {topicDigest:true} : undefined));
       store.runtimeLog(sent ? 'wechat.notification.sent' : 'wechat.notification.failed',
         { status: sent ? 'completed' : 'failed' }, sent ? 'info' : 'warn');
     } catch { /* A notification never invalidates a saved report. */ }

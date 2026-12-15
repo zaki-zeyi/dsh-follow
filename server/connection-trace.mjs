@@ -44,11 +44,23 @@ export function observeFlow(store, flow) {
 export function recordRuntimeStart(store) {
   try {
     if (store.setting('monitor-runtime-state')?.status === 'running') recordTrace(store,'runtime.previous_unconfirmed',{status:'pending_confirmation'},'warn');
-    store.saveSetting('monitor-runtime-state',{status:'running',instanceId});
+    recordRuntimePhase(store,'starting');
   } catch {}
 }
-export function recordRuntimeStop(store) {
-  try { recordTrace(store,'runtime.stopped',{status:'completed'}); store.saveSetting('monitor-runtime-state',{status:'stopped',instanceId}); } catch {}
+export function recordRuntimePhase(store,phase,service) {
+  try {
+    const previous=phase==='starting' ? null : store.setting('monitor-runtime-state');
+    const lastAt=Date.now();
+    const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
+    const metrics=store.telemetry ? {
+      startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
+      dshVersion:store.telemetry.env?.dsh_version,active:service?.active?.size,queued:service?.queue?.length,
+    } : {};
+    store.saveSetting('monitor-runtime-state',{status,instanceId,...metrics});
+  } catch { /* Optional monitoring. */ }
+}
+export function recordRuntimeStop(store,phase='stopped') {
+  try { recordTrace(store,'runtime.stopped',{status:'completed'}); recordRuntimePhase(store,phase); } catch {}
 }
 const bindingOperations = new Map([
   ['GET /api/feishu-binding','binding_status'], ['POST /api/feishu-binding','binding_start'],

@@ -253,3 +253,90 @@ test('区分模型错误、补交耗尽和绑定冲突，忽略未知字段，�
   assert.equal(log[5].recovery_ms,5000);
   assert.doesNotMatch(JSON.stringify(log),/private[-_]/i);
 });
+
+const outcomes = store => store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'service_result:%' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+
+test('日报跨日重试沿用匿名编号，分离任务年龄和本轮耗时，重复保存只算一次', t=>{
+  const {store,start,advance}=setup(t);
+  start();
+  const daily={...task,scheduled:true,briefing:{kind:'daily'},createdAt:'2026-12-09T01:00:00Z',
+    status:'failed',publication:{status:'pending'},runs:[{startedAt:'2026-12-14T15:59:57Z',endedAt:'2026-12-14T15:59:59Z'}]};
+  store.save(daily); store.save(daily);
+  advance(3000);
+  daily.status='running'; store.save(daily);
+  daily.runs.push({startedAt:'2026-12-14T16:00:02Z',endedAt:'2026-12-14T16:00:03Z'});
+  advance(1000);
+  daily.status='ready'; daily.publication.status='published';
+  store.save(daily); store.save(daily);
+  const rows=outcomes(store);
+  assert.deepEqual(rows.map(x=>[x.report_kind,x.result,x.execution_ms,x.backlog_days,x.retry_count]),[
+    ['company_daily','failed',2000,5,0],['company_daily','success',1000,6,1]]);
+  assert.equal(rows[0].metric_id,rows[1].metric_id);
+  assert.ok(rows[1].task_age_ms>5*86400000);
+  const error=JSON.parse(store.db.prepare('SELECT body FROM diagnostic_log').get().body);
+  assert.equal(error.execution_ms,2000);
+  assert.equal(error.task_age_ms,rows[0].task_age_ms);
+  for (const [id,extra,flags] of [['a',{topic:{window:{}}},{noUpdates:true}],['b',{briefing:{kind:'weekly'}},{partial:true}],['c',{topicDigest:{}},{}]]) {
+    const saved={...task,id,...extra,publication:{status:'published',...flags}};
+    store.save(saved); store.save(saved);
+  }
+  assert.deepEqual(outcomes(store).slice(2).map(x=>[x.report_kind,x.result]),[['topic_daily','no_updates'],['company_weekly','partial'],['digest','success']]);
+});
+
+test('推送按渠道区分，重试复用编号，跳过和重复发送不计入',async t=>{
+  const {store,start}=setup(t); start();
+  const {WeChatNotifications}=await import('../server/wechat-notifications.mjs');
+  const notices=new WeChatNotifications({store},{canSend:x=>x===1,send:async(_,msg)=>{
+    if (msg.startsWith('throw')) throw Error('private-account');
+    return msg.startsWith('ok');
+  }});
+  for (const [n,title] of [[0,'skip'],[1,'ok'],[1,'ok'],[1,'throw'],[1,'reject']])
+    await notices.send(n,'report',title,'https://fixture.feishu.cn/docx/Report'+title);
+  store.save({...task,briefing:{kind:'weekly'}});
+  store.runtimeLog('feishu.notification.failed',{taskId:task.id});
+  store.runtimeLog('feishu.notification.sent',{taskId:task.id});
+  const data=outcomes(store).filter(x=>x.metric==='push');
+  assert.deepEqual(data.map(x=>[x.channel,x.result]),[['wechat','success'],['wechat','failed'],['wechat','failed'],['feishu','failed'],['feishu','success']]);
+  assert.equal(data[3].metric_id,data[4].metric_id);
+  assert.equal(data[4].retry_count,1);
+  assert.equal(data[4].report_kind,'company_weekly');
+  assert.doesNotMatch(JSON.stringify(data),/private-|fixture|Reportok/);
+});
+
+test('退出统计归属上次版本，区分关闭中断、正常退出和旧标记',async t=>{
+  const {store,start}=setup(t); const q=start();
+  const {recordRuntimeStart,recordRuntimePhase,recordRuntimeStop}=await import('../server/connection-trace.mjs');
+  recordRuntimeStart(store);
+  recordRuntimePhase(store,'closing',{active:new Map([['private-id',1]]),queue:[1,2]});
+  const previous=store.setting('monitor-runtime-state');
+  q.previousSession({...previous,version:'1.1.0',startedAt:100,lastAt:7100});
+  recordRuntimeStop(store);
+  q.previousSession(store.setting('monitor-runtime-state'));
+  q.previousSession({status:'running'});
+  q.previousSession({status:'stopped',phase:'startup_failed'});
+  const data=outcomes(store);
+  assert.deepEqual(data.map(x=>[x.last_phase,x.result]),[['closing','unclean'],['stopped','success']]);
+  assert.equal(data[0].plugin_version,'1.1.0');
+  const log=JSON.parse(store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').get().body);
+  assert.deepEqual([log.code,log.last_phase,log.uptime_ms,log.active_tasks,log.queued_tasks],['UNCLEAN_EXIT','closing',7000,1,2]);
+  assert.doesNotMatch(JSON.stringify(data),/private-/);
+});
+
+test('模型按结构化信号归类且不上传非白名单原文',async t=>{
+  const {store,start}=setup(t); const q=start();
+  const {modelCategory}=await import('../server/health-metrics.mjs');
+  const cases=[
+    [{code:'INVALID_CREDENTIAL'},'AUTHENTICATION_ERROR'],[{code:'TRANSPORT'},'NETWORK_ERROR'],
+    [{status:429},'RATE_LIMIT'],[{status:503},'SERVER_ERROR'],[{status:504},'AI_TIMEOUT'],
+    [{code:'PI_AI_ERROR',message:'429 {"code":"insufficient_quota","message":"private-text"}'},'QUOTA_EXCEEDED'],
+    [{code:'context_length_exceeded'},'CONTEXT_LENGTH_EXCEEDED'],[{code:'PRIVATE_CODE'},'OTHER'],[{},'MISSING_CODE'],
+  ];
+  for (const [error,expected] of cases) {
+    const category=modelCategory(error);
+    assert.equal(category,expected);
+    q.failure('task.failed',{turnEnd:'error',modelCategory:category,modelCode:error.code});
+  }
+  const log=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.deepEqual(log.map(x=>x.model_code),cases.map(x=>x[1]));
+  assert.doesNotMatch(JSON.stringify(log),/private[-_]/i);
+});

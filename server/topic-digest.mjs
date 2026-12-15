@@ -605,7 +605,13 @@ export class TopicDigest {
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
         if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,
           () => this.assertCurrent(scope)).catch(() => {});
-        await this.notify(context, date, url, destination);
+        try {
+          await this.notify(context, date, url, destination);
+        } catch (error) {
+          this.store.telemetry?.push?.('feishu',false,'digest:'+key,{topicDigest:true});
+          throw error;
+        }
+        this.store.telemetry?.push?.('feishu',true,'digest:'+key,{topicDigest:true});
         this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {
         const attempt = (day.attempt ?? 0) + 1;

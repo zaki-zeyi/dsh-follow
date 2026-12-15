@@ -38,7 +38,7 @@ import { AgentPublisher } from './agent-delivery.mjs';
 import { createServer } from 'node:http';
 import { mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection-trace.mjs';
+import { recordTrace, recordRuntimeStart, recordRuntimePhase, recordRuntimeStop } from './connection-trace.mjs';
 import { fileURLToPath } from 'node:url';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -68,7 +68,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   writeFileSync(fd, String(process.pid)); closeSync(fd);
   const server = createServer();
   let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat, wechatChat;
-  let imActions;
+  let imActions, heartbeat;
   const stopPrivateChats = async () => {
     await Promise.allSettled([privateReports?.close(), privateReportEvents?.close(), service?.wechatBinding?.close()]);
     await Promise.allSettled([feishuChat?.close(), wechatChat?.close()]);
@@ -81,7 +81,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     store = new Store(resolve(dataDir, 'research.sqlite'));
     if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:hostVersion(env)});
     try {
-      if (store.telemetry && store.setting('monitor-runtime-state')?.status === 'running') store.telemetry.failure('runtime.unexpected');
+      store.telemetry?.previousSession(store.setting('monitor-runtime-state'));
     } catch { /* Optional diagnostics. */ }
     recordRuntimeStart(store);
     const aiSettings = new AISettings(dataDir);
@@ -183,15 +183,24 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         });
       privateReportEvents.start();
     }
-    store.telemetry?.loaded();
+    if (store.telemetry) {
+      const beat=()=>recordRuntimePhase(store,'ready',service);
+      beat();
+      heartbeat=setInterval(beat,60000).unref();
+      store.telemetry.loaded();
+    }
   } catch (error) {
     store?.telemetry?.failure('runtime.start_failed',{},error);
-    if (store?.telemetry) recordRuntimeStop(store);
+    clearInterval(heartbeat);
+    if (store) recordRuntimeStop(store,'startup_failed');
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
     server.close(); await stopPrivateChats(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }
   let closing;
   return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
-    return closing ??= (async () => { terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+    return closing ??= (async () => {
+      clearInterval(heartbeat);
+      recordRuntimePhase(store,'closing',service);
+      terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

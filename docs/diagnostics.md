@@ -58,3 +58,20 @@ ORDER BY seq;
 | 恢复情况 | `retry_state` 区分等待、暂停、耗尽和恢复。`next_retry_ms` 是首次样本预计等待时间，`retry_count` 是窗口内最高计数。`retry_failed` 表示一次重试失败，`retry_exhausted` 表示日报自动重试或原会话补交达到上限。`error_recovered.recovery_ms` 是从首次观测故障到恢复的毫秒数。 |
 
 保存作业分开聚合，错误仍按 `occurrences` 求和。恢复事件可能先于延迟上报的摘要到达。新旧版本错误指纹可能不同，跨版本按模块、步骤和错误码比较。连接重建只说明通道恢复，不能证明此前消息已送达。微信近期消息编号仅按绑定加盐后保存在本机，不进入诊断数据。
+
+## v0.13.147 起的生成、推送和退出统计
+
+[直接打开 PostHog 七天统计表](https://us.posthog.com/project/816722/activity/events#q=%7B%22kind%22%3A%22DataTableNode%22%2C%22full%22%3Atrue%2C%22source%22%3A%7B%22kind%22%3A%22HogQLQuery%22%2C%22query%22%3A%22SELECT%20metric%2C%20segment%2C%20count%28%29%20AS%20samples%2C%20countIf%28outcome%20%3D%20'success'%29%20AS%20successes%2C%20countIf%28outcome%20%3D%20'no_updates'%29%20AS%20no_updates%2C%20countIf%28outcome%20%3D%20'partial'%29%20AS%20partial_reports%2C%20countIf%28outcome%20%3D%20'failed'%29%20AS%20failures%2C%20countIf%28outcome%20%3D%20'interrupted'%29%20AS%20interruptions%2C%20countIf%28outcome%20%3D%20'unclean'%29%20AS%20unclean_exits%2C%20round%28100.0%20*%20countIf%28outcome%20%3D%20'success'%29%20%2F%20count%28%29%2C%202%29%20AS%20success_pct%2C%20round%28100.0%20*%20countIf%28outcome%20IN%20%28'success'%2C'no_updates'%29%29%20%2F%20count%28%29%2C%202%29%20AS%20normal_pct%2C%20round%28100.0%20*%20countIf%28outcome%20%3D%20'failed'%29%20%2F%20count%28%29%2C%202%29%20AS%20failure_pct%2C%20round%28100.0%20*%20countIf%28outcome%20%3D%20'interrupted'%29%20%2F%20count%28%29%2C%202%29%20AS%20interrupted_pct%2C%20round%28100.0%20*%20countIf%28outcome%20%3D%20'unclean'%29%20%2F%20count%28%29%2C%202%29%20AS%20unclean_pct%2C%20countIf%28attempts%20%3E%201%29%20AS%20retried%2C%20round%28100.0%20*%20countIf%28attempts%20%3E%201%20AND%20outcome%20IN%20%28'success'%2C'no_updates'%29%29%20%2F%20nullIf%28countIf%28attempts%20%3E%201%29%2C%200%29%2C%202%29%20AS%20retry_success_pct%20FROM%20%28%20SELECT%20properties.metric%20AS%20metric%2C%20multiIf%28properties.metric%20%3D%20'push'%2C%20properties.channel%2C%20properties.metric%20%3D%20'generation'%2C%20properties.report_kind%2C%20'runtime'%29%20AS%20segment%2C%20properties.metric_id%20AS%20item_id%2C%20argMax%28properties.result%2C%20tuple%28timestamp%2C%20toInt%28properties.retry_count%29%29%29%20AS%20outcome%2C%20count%28%29%20AS%20attempts%20FROM%20events%20WHERE%20event%20%3D%20'service_result'%20AND%20timestamp%20%3E%3D%20now%28%29%20-%20INTERVAL%207%20DAY%20AND%20properties.metric_id%20IS%20NOT%20NULL%20GROUP%20BY%20metric%2C%20segment%2C%20item_id%20%29%20GROUP%20BY%20metric%2C%20segment%20ORDER%20BY%20metric%2C%20segment%22%7D%7D)，或在 SQL 编辑器运行 [最近 7 天统计](service-rates.sql)。按观察窗口内最后一次结果去重，先看样本量，再看百分比。无样本时没有对应行，重试分母为零则显示空值。无需把异常或重试日志加进分母。筛选计划任务时在内层加 `AND properties.trigger = 'scheduled'`，只用于生成指标。
+
+| 行 | 分母 | 分子 |
+| --- | --- | --- |
+| generation | 已有终态的公司日报、专题日报、周报、专题汇总，分别统计 | success_pct 为完整交付率，normal_pct 另含确认无更新。部分缺失、中断和失败分列 |
+| push | 微信和飞书各自进入通知流程并取得结果的报告消息 | 通道确认发送。飞书发送前授权失败计失败，未绑定而跳过的微信和去重跳过的发送不计。无法判断用户是否阅读 |
+| shutdown | 下次启动时可以确认上次阶段的运行记录，按上次插件版本归属 | success_pct 为正常退出率，unclean_pct 为未确认正常退出率。旧标记、已知启动失败和还未再次启动的实例不进分母 |
+| retry_success_pct | 窗口内同一编号观测到多次结果 | 最新结果正常，包含确认无更新 |
+
+`service_result` 每次结果独立上报，`metric_id` 为随机编号。关联状态本地保留七天，长时间未活动后再次尝试可能重新计数。生成按任务，微信按消息，飞书按通知。一份报告可能有多条通知。按结果发生时间统计，未启动、未到终态及未上报的任务不可见，不能据此推算计划覆盖率。旧版本无法回填。
+
+- `task_age_ms` 从创建到本次结果，`backlog_days` 按北京时间从创建日到本轮开始日，`execution_ms` 取最近一次执行记录的起止差，包含本轮等待和保存时间。无可信时间时留空。`run_number` 从 1 开始。原有 `duration_ms` 保留兼容。
+- `model_code` 按凭据、权限、额度、限流、上下文、输出上限、超时、网络、服务端、模型不存在、参数及内容过滤区分。宿主只给通用码时保留 PI_AI_ERROR，未知码为 OTHER，未给码为 MISSING_CODE。只上报固定分类。
+- `UNCLEAN_EXIT` 查看 `previous_version`、`last_phase`（启动、运行、关闭中）、`active_tasks` 和 `queued_tasks`。每分钟仅在本机更新一次状态。`uptime_ms` 截至最后记录，`heartbeat_gap_ms` 包含离线时间，无法单凭它认定崩溃。
