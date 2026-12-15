@@ -130,7 +130,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       // Loading a saved binding starts polling immediately, so install the
       // workspace and admission guards before accepting a WeChat message.
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options));
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, diagnose: (name,error)=>store.telemetry?.failure(name,{},error,store.telemetry.begin("wechat")), async askAgent(text, options) {
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, diagnose: (name,error,operation)=>store.telemetry?.channel?.(name,{operation},error), async askAgent(text, options) {
         store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
@@ -179,7 +179,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       });
       privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
-          onStatus: status => store.runtimeLog('feishu.private_reports.listener', { status }, status === 'connection_failed' ? 'warn' : 'info'),
+          onStatus: (status,operation) => store.runtimeLog('feishu.private_reports.listener', { status,operation }, status === 'connection_failed' ? 'warn' : 'info'),
         });
       privateReportEvents.start();
     }

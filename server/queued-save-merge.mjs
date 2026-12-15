@@ -1,3 +1,4 @@
+import { saveError } from './diagnostic-fields.mjs';
 import { escapeXml, plainXml } from './queued-save-documents.mjs';
 import { normalizedFact, saveDigest } from './queued-save-payload.mjs';
 import { ServiceError } from './service-error.mjs';
@@ -95,7 +96,7 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
       const pending = entry.pending;
       if (pending && ((!pending.supplement && !matched) ||
           (pending.supplement && missingSources.some(url => pending.sources.includes(saveDigest(url)))))) {
-        throw new ServiceError(409, '上次写入的事实或来源尚未读回，已暂停重复写入。请核对飞书文档后仅重试保存。');
+        throw saveError(new ServiceError(409, '上次写入的事实或来源尚未读回，已暂停重复写入。请核对飞书文档后仅重试保存。'),'facts_verify','PRIOR_WRITE_PENDING');
       }
       if (!alreadySaved || missingSources.length) {
         const date = '（' + fact.date + '）';
@@ -107,7 +108,7 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
         const block = '<p>' + body + '</p>';
         const currentAnchor = headingFor(doc.content, dimension);
         if (!Number.isSafeInteger(doc.revision) || doc.revision < 1)
-          throw new ServiceError(503, '飞书未返回可用于更新的文档版本');
+          throw saveError(new ServiceError(503, '飞书未返回可用于更新的文档版本'),'revision_check','MISSING_REVISION');
         check();
         // Persist only fingerprints, never report text or URLs.
         entry.pending = { supplement: alreadySaved, sources: sources.map(saveDigest) };
@@ -125,7 +126,7 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
         doc = await documents.read(app, url);
         const blocks = alreadySaved ? supplementalSources(doc.content, fact.date) : [paragraphFor(doc.content, fact)];
         if (!sources.every(url => blocks.some(block => block && hasSource(block, url)))) {
-          throw new ServiceError(503, '飞书尚未读回本次事实和来源，平台将重新核对');
+          throw saveError(new ServiceError(503, '飞书尚未读回本次事实和来源，平台将重新核对'),'facts_verify','READBACK_PENDING');
         }
         needsHeading = false;
         if (!alreadySaved) { added++; if (fact.conflict) conflicts++; }

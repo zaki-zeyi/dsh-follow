@@ -198,3 +198,58 @@ test('scheduled deliveries deduplicate service days and never count as active', 
   assert.equal(events.filter(x=>x==='service_day').length,2);
   assert.ok(!events.includes('active_day'));
 });
+
+test('保存重试按作业分组，包含阶段及业务码，关联原任务和恢复耗时，不保留原文',async t=>{
+  const {store,start,advance}=setup(t), q=start();
+  const {QueuedSaveDocuments}=await import('../server/queued-save-documents.mjs');
+  const docs=new QueuedSaveDocuments('cli',async()=>({stdout:JSON.stringify({
+    ok:false,error:{code:99991672,message:'private-client'},
+  })}));
+  const error=await docs.call({},['docs','+update','private-url']).catch(e=>e);
+  const task={id:'private-task',stage:'saving',status:'running'};
+  q.task(task);
+  const details={taskId:task.id,role:'company',saveStep:'write',retryState:'waiting',delayMs:5000};
+  q.retry('private-a','cloud.save.retry',error,1,details);
+  q.retry('private-a','cloud.save.retry',error,2,details);
+  q.retry('private-b','cloud.save.retry',error,1,details);
+  advance(12000);
+  q.retry('private-a',null,null,2);
+  q.retry('private-b','cloud.save.stopped',error,2,{...details,retryState:'stopped'});
+  const events=store.db.prepare('SELECT key,data FROM telemetry WHERE data IS NOT NULL').all();
+  const rows=name=>events.filter(r=>r.key.startsWith(name+':')).map(r=>JSON.parse(r.data));
+  const grouped=rows('error_summary').filter(e=>e.retry_state==='waiting');
+  assert.deepEqual(grouped.map(e=>e.occurrences),[2,1]);
+  assert.equal(grouped[0].retry_count,2);
+  assert.equal(grouped[0].vendor_code,'99991672');
+  assert.equal(grouped[0].status_source,'workbench');
+  assert.equal(grouped[0].save_step,'update');
+  assert.equal(grouped[0].save_role,'company');
+  assert.ok(grouped[0].task_trace_id);
+  assert.equal(grouped[0].task_trace_id,grouped[1].task_trace_id);
+  assert.notEqual(grouped[0].trace_id,grouped[1].trace_id);
+  assert.equal(rows('error_recovered')[0].recovery_ms,12000);
+  assert.equal(rows('retry_failed')[0].retry_state,'stopped');
+  assert.doesNotMatch(JSON.stringify(events),/private-/);
+});
+
+test('区分模型错误、补交耗尽和绑定冲突，忽略未知字段，连接恢复保留原追踪编号',t=>{
+  const {store,start,advance}=setup(t), q=start();
+  const task={id:'private-id',terminalId:'private-terminal',nativeSession:true,nativeSessionId:'private-session',status:'failed',stage:'research'};
+  q.task(task,new Error('private-error'),false,{id:task.terminalId,sessionId:task.nativeSessionId,taskId:task.id,lastTurnReason:'error',lastTurnErrorCode:'CONTENT_FILTER'});
+  q.task({...task,id:'private-2'},Object.assign(new Error(),{supplements:2}));
+  q.runtime('feishu.http.finished',{status:'failed',httpStatus:409,operation:'binding_complete'});
+  q.failure('task.failed',{operation:'private-route',modelCode:'PRIVATE_KEY',turnEnd:'private-data',role:'private-title',saveStep:'private-dir'});
+  q.channel('wechat.receive',{operation:'wechat_poll'});
+  advance(5000);
+  q.channel('wechat.restored');
+  const log=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.equal(log[0].model_code,'CONTENT_FILTER');
+  assert.equal(log[0].turn_end,'error');
+  assert.equal(log[1].retry_state,'exhausted');
+  assert.equal(log[1].supplement_count,2);
+  assert.equal(log[2].operation,'binding_complete');
+  assert.equal(log[2].code,'FEISHU_CONFLICT');
+  assert.equal(log[4].trace_id,log[5].trace_id);
+  assert.equal(log[5].recovery_ms,5000);
+  assert.doesNotMatch(JSON.stringify(log),/private[-_]/i);
+});

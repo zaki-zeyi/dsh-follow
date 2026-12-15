@@ -199,10 +199,12 @@ test('backs off after launch throws, asynchronous spawn errors, and process exit
   assert.equal(launches.length, 1);
   tick(1);
   children[0].emit('error', new Error('async launch failure'));
+  tick();
   tick(intervalMs - 1);
   assert.equal(launches.length, 2);
   tick(1);
   children[1].exit();
+  tick(); tick(); tick();
   tick(intervalMs - 1);
   assert.equal(launches.length, 3);
   tick(1);
@@ -264,4 +266,17 @@ test('仅明确拒绝当前应用的单聊权限才标记补授权，重连恢�
   tick();
   children[1].ready();
   assert.equal(binding.privateChatPermissionIssue, undefined);
+});
+
+test('私聊监听启动超时后先关闭旧进程，重连就绪清除断开提示',async t=>{
+  const {listener,binding,children,tick}=setup(t);
+  listener.start();
+  tick(60_000);
+  assert.deepEqual(binding.privateChatDisconnected,pinned);
+  assert.ok(children[0].stdin.writableEnded);
+  children[0].exit();
+  tick();
+  children[1].ready();
+  assert.equal(binding.privateChatDisconnected,undefined);
+  await listener.close();
 });

@@ -1091,3 +1091,41 @@ test('PRD10545 升级恢复旧平铺保存队列时，复用草稿，原总报�
     ['topicTotal','skipped','Shared',url('Original')],['report','pending','Daily',null]]);
   assert.equal(store.get(task.id).publication.url,null);
 });
+
+test('后台授权暂停不消耗保存重试次数，授权恢复后继续原作业', async t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const task={id:'waiting-auth',status:'running',stage:'saving',createdAt:new Date().toISOString(),
+    publication:{status:'publishing'},queuedSave:{ownerOpenId:'ou_one'},feishuApp:app,feishuRoot:root};
+  store.save(task);
+  let paused=false, calls=0, writes=0;
+  const binding={
+    backgroundPaused:()=>paused,
+    async requireBound(application, options){
+      calls++;
+      assert.equal(options.background,true);
+      if (calls===1) { paused=true; throw new ServiceError(428,'需重新授权'); }
+      return {openId:'ou_one'};
+    },
+  };
+  const service={binding,store,cloudWrites:{completedOperations:()=>[]},require:id=>store.get(id),save:task=>store.save(task)};
+  const queue=new QueuedSaves(service,{});
+  queue.readDraft=async()=>({});
+  queue.write=async job=>{assert.equal(job.id,'same-job');writes++;return {};};
+  queue.recordProgress=()=>{};
+  queue.finish=()=>{};
+  store.putSaveJob({taskId:task.id,id:'same-job',role:'report',status:'pending'});
+  queue.pump();
+  await until(()=>!queue.running.size);
+  assert.equal(store.saveJobs()[0].status,'pending');
+  assert.equal(store.saveJobs()[0].attempt,undefined);
+  queue.pump();queue.pump();
+  assert.equal(calls,1);
+  assert.equal(writes,0);
+  paused=false;
+  queue.pump();
+  await until(()=>!queue.running.size);
+  assert.equal(writes,1);
+  assert.equal(store.saveJobs(task.id)[0].status,'done');
+  await queue.close();
+});

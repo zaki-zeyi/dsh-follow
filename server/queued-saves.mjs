@@ -1,3 +1,4 @@
+import { saveError } from './diagnostic-fields.mjs';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { analysisLibrary, parseAnalysisManifest } from './analysis.mjs';
@@ -16,7 +17,8 @@ import { ServiceError } from './service-error.mjs';
 
 const jobRef = ref => 'save-resource:' + ref;
 const stamp = () => new Date().toISOString();
-const nextStatus = note => new ServiceError(503, note);
+const nextStatus = (step,note) => saveError(new ServiceError(503, note),step,
+  ['shutdown','legacy_lock'].includes(step) ? undefined : 'READBACK_PENDING');
 const conflict = note => new ServiceError(409, note);
 const sameDraftOwner = (record, bound) => (!record?.ownerOpenId || record.ownerOpenId === bound.openId) &&
   (!record?.appId || record.appId === bound.appId);
@@ -143,7 +145,7 @@ export class QueuedSaves {
     this.assertSubmission(task.id, requestId, terminalId, admittedTurn);
     if (!url && stage) {
       url = await this.documents.find(task.feishuApp, '', title, { draft: true });
-      if (!url) throw nextStatus('草稿创建结果尚未确认，请使用同一份增量重试提交');
+      if (!url) throw nextStatus('draft_create_check', '草稿创建结果尚未确认，请使用同一份增量重试提交');
     }
     if (!url) {
       this.store.saveSetting(stageKey, { digest, ...identity });
@@ -155,7 +157,7 @@ export class QueuedSaves {
     }
     this.store.saveSetting(stageKey, { url, digest, ...identity });
     const draft = await this.documents.read(task.feishuApp, url);
-    if (saveDigest(JSON.stringify(this.parseDraft(draft))) !== digest) throw nextStatus('飞书草稿内容尚未完整读回，请重试提交');
+    if (saveDigest(JSON.stringify(this.parseDraft(draft))) !== digest) throw nextStatus('draft_verify', '飞书草稿内容尚未完整读回，请重试提交');
     await verifyDraftOwner();
     const { task: latest, meta } = this.assertSubmission(task.id, requestId, terminalId, admittedTurn);
     if (latest.topicDigest) this.service.topicDigest.assertTask(latest);
@@ -247,7 +249,7 @@ export class QueuedSaves {
     const encoded = [...doc.content.matchAll(/<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/gi)]
       .map(match => plainXml(match[1]).replace(/\s+/g, '')).join('');
     try { return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')); }
-    catch { throw nextStatus('飞书草稿尚未完整读回'); }
+    catch { throw nextStatus('draft_verify', '飞书草稿尚未完整读回'); }
   }
 
   async readDraft(task) {
@@ -318,7 +320,7 @@ export class QueuedSaves {
         if (cleanup.target.done) return true;
         const binding = this.service.binding;
         const verifyOwner = async () => {
-          const bound = await binding.requireBound(cleanup.app);
+          const bound = await binding.requireBound(cleanup.app,{background:true});
           if (!sameDraftOwner(cleanup, bound) || bound.deletionReady === false ||
             binding.completing || binding.configuring || binding.registration?.busy) {
             throw new ServiceError(428, '恢复草稿所属飞书账号的删除权限后将继续清理');
@@ -329,7 +331,7 @@ export class QueuedSaves {
           for (const url of cleanup.unresolved) {
             if (this.closed) return false;
             const { id } = await this.documents.read(cleanup.app, url);
-            if (!id) throw nextStatus('飞书未返回可核对的文档身份');
+            if (!id) throw nextStatus('document_id', '飞书未返回可核对的文档身份');
             if (id === cleanup.target.token) {
               this.store.runtimeLog('cloud.save.draft_cleanup_skipped', { taskId: cleanup.researchTaskId, code: 'DRAFT_IS_DELIVERY' }, 'warn');
               return true;
@@ -366,7 +368,7 @@ export class QueuedSaves {
       const keys = this.keys(job);
       const busy = keys.some(key => reserved.has(key));
       for (const key of keys) reserved.add(key);
-      if (busy || (job.nextAt ?? 0) > Date.now()) continue;
+      if (busy || (job.nextAt ?? 0) > Date.now() || this.service.binding.backgroundPaused?.(task.feishuApp)) continue;
       const promise = this.run(job, task).catch(() => {
         this.store.runtimeLog('cloud.save.worker_failed', { taskId: task.id }, 'error');
       }).finally(() => {
@@ -378,7 +380,7 @@ export class QueuedSaves {
   }
 
   check(job, task, url = this.resolvedUrl(job)) {
-    if (this.closed) throw nextStatus('保存将在工作台重启后继续');
+    if (this.closed) throw nextStatus('shutdown', '保存将在工作台重启后继续');
     this.assertTask(task);
     if (url && documentDeletionState(this.store, task.feishuRoot, task.feishuApp, url)) {
       throw conflict('目标文档已删除或正在删除，请核对后重试');
@@ -387,11 +389,12 @@ export class QueuedSaves {
     const pending = this.store.setting('cloud-write-pending:' + legacy);
     if (this.service.cloudWrites.completedOperations(task, 'cloud-write-operations:' + legacy).length ||
       pending && this.store.terminal(pending.terminalId)?.activity === 'working') {
-      throw nextStatus('旧版本保存尚待核对，确认结束后平台会继续保存');
+      throw nextStatus('legacy_lock', '旧版本保存尚待核对，确认结束后平台会继续保存');
     }
   }
 
   async run(job, task) {
+    let saveStep = 'preflight';
     try {
       this.check(job, task);
       job.status = 'running';
@@ -400,8 +403,10 @@ export class QueuedSaves {
         task.stage = 'saving';
         this.service.save(task);
       }
-      const bound = await this.service.binding.requireBound(task.feishuApp);
-      if (!sameDraftOwner(task.queuedSave, bound)) throw new ServiceError(428, '请恢复提交时的飞书账号后继续保存');
+      saveStep = 'verify_owner';
+      const bound = await this.service.binding.requireBound(task.feishuApp,{background:true});
+      if (!sameDraftOwner(task.queuedSave, bound)) throw saveError(new ServiceError(428, '请恢复提交时的飞书账号后继续保存'),saveStep,'OWNER_MISMATCH');
+      saveStep = 'draft_read';
       const payload = await this.readDraft(task);
       if (job.role === 'topicTotal' && task.topic?.window) {
         // Flat queues from older versions have no independent report job.
@@ -418,7 +423,9 @@ export class QueuedSaves {
         return;
       }
       const dependency = job.depends && this.store.saveJobs(task.id).find(candidate => candidate.id === job.depends);
+      saveStep = 'write';
       const result = await this.write(job, task, payload, dependency?.result);
+      saveStep = 'commit';
       this.store.transaction(() => {
         job.result = result;
         job.status = 'done';
@@ -428,11 +435,21 @@ export class QueuedSaves {
       });
       if (job.attempt) this.store.telemetry?.retry(job.id,null,null,job.attempt);
     } catch (error) {
+      // If the original account needs authorization, keep its job intact.
+      // The pump will skip this scope until revalidation or successful binding.
+      if (saveStep==='verify_owner' && error.status===428 && this.service.binding.backgroundPaused?.(task.feishuApp)) {
+        job.status = 'pending';
+        this.store.putSaveJob(job);
+        return;
+      }
       const permanent = [400, 409].includes(error.status) || (error.status === 428 && !task.scheduled) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
       job.attempt = (job.attempt ?? 0) + 1;
       job.nextAt = Date.now() + Math.min(60_000, this.retryMs * 2 ** Math.min(6, job.attempt - 1));
       job.status = permanent ? 'failed' : 'pending';
-      if (!permanent) this.store.telemetry?.retry(job.id,'cloud.save.retry',error,job.attempt);
+      this.store.telemetry?.retry(job.id, permanent?'cloud.save.stopped':'cloud.save.retry',error,job.attempt,{
+        taskId:task.id, role:job.role, saveStep, retryState:permanent?'stopped':'waiting',
+        delayMs:Math.max(0,job.nextAt-Date.now()),
+      });
       job.error = error instanceof ServiceError ? error.message : '飞书保存暂未完成，平台将重新核对';
       this.store.putSaveJob(job);
     }
@@ -448,7 +465,7 @@ export class QueuedSaves {
     const createTitle = job.unique ? title : '行研保存 ' + job.id;
     if (job.creating || job.unique && reuse) {
       url = await this.documents.find(app, parent, createTitle);
-      if (!url && job.creating) throw nextStatus('创建请求结果尚未确认，平台将继续核对目录');
+      if (!url && job.creating) throw nextStatus('create_check', '创建请求结果尚未确认，平台将继续核对目录');
     }
     if (!url) {
       this.check(job, task);
@@ -488,7 +505,7 @@ export class QueuedSaves {
     const url = await this.ensure(job, task, content, 'markdown');
     this.check(job, task, url);
     const doc = await this.documents.read(app, url, 'markdown');
-    if (!doc.content.trim()) throw nextStatus('报告正文尚未完整读回');
+    if (!doc.content.trim()) throw nextStatus('report_verify', '报告正文尚未完整读回');
     if (!job.unique && !previous && doc.title !== job.title) await this.documents.rename(app, url, job.title);
     return { url };
   }
@@ -500,7 +517,7 @@ export class QueuedSaves {
     let url = job.url;
     if (!url && job.creating) {
       url = await this.documents.findFile(app, job.parent, title);
-      if (!url) throw nextStatus('文件上传结果尚未确认，平台将继续核对目录');
+      if (!url) throw nextStatus('upload_check', '文件上传结果尚未确认，平台将继续核对目录');
     }
     if (!url) {
       this.check(job, task);
@@ -549,7 +566,7 @@ export class QueuedSaves {
         this.store.putSaveJob(job);
       }
       await this.documents.update(app, url, doc.revision, jsonBlock({ [field]: [...current.filter(value => !matches(value)), entry] }), anchor, true);
-      if (!parse((await this.documents.read(app, url, 'markdown')).content).some(same)) throw nextStatus('索引尚未读回本次变更');
+      if (!parse((await this.documents.read(app, url, 'markdown')).content).some(same)) throw nextStatus('index_verify', '索引尚未读回本次变更');
     }
     delete job.previousIndex;
     return { url, entry };

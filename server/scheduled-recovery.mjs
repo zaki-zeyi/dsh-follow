@@ -115,7 +115,7 @@ export class ScheduledRecovery {
         if (failedDaily(t) && !inspect && !(t.dailyRecovery?.attempts >= retryLimit)) continue;
         const app = s.binding.applicationSnapshot();
         if (!this.matches(t, app, inspect)) continue;
-        const identity = await s.binding.requireBound(app, { allowDeferred:false });
+        const identity = await s.binding.requireBound(app, { allowDeferred:false,background:true });
         const latest = s.require(id);
         const owner = latest.notificationRecipient ?? latest.feishuApp?.ownerOpenId;
         if (!this.matches(latest, s.binding.applicationSnapshot(), inspect) || !owner || identity.verifyDeferred ||

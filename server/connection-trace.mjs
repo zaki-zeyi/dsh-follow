@@ -50,6 +50,12 @@ export function recordRuntimeStart(store) {
 export function recordRuntimeStop(store) {
   try { recordTrace(store,'runtime.stopped',{status:'completed'}); store.saveSetting('monitor-runtime-state',{status:'stopped',instanceId}); } catch {}
 }
+const bindingOperations = new Map([
+  ['GET /api/feishu-binding','binding_status'], ['POST /api/feishu-binding','binding_start'],
+  ['POST /api/feishu-binding/complete','binding_complete'], ['GET /api/feishu-binding/qr/:id','binding_qr'],
+  ['GET /api/feishu-registration','registration_status'], ['POST /api/feishu-registration','registration_start'],
+  ['DELETE /api/feishu-registration','registration_cancel'], ['GET /api/feishu-registration/qr/:id','registration_qr'],
+]);
 export function traceMiddleware(store) {
   return (req, res, next) => {
     if (!/^\/api\/feishu-(binding|registration)(\/|$)/.test(req.path)) return next();
@@ -65,7 +71,7 @@ export function traceMiddleware(store) {
       let finished = false;
       res.once('finish', () => {
         finished = true; clearTimeout(timer);
-        if (mutation || res.statusCode >= 400) log('feishu.http.finished', { phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode, durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
+        if (mutation || res.statusCode >= 400) log('feishu.http.finished', { operation:bindingOperations.get(req.method+' '+req.route?.path), phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode, durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
       });
       res.once('close', () => { clearTimeout(timer); if (!finished && mutation) log('feishu.http.disconnected',{phase:'http_request',status:'pending_confirmation',durationMs:Date.now()-started},'warn'); });
       next();

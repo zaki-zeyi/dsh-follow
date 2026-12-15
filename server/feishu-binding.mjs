@@ -73,12 +73,15 @@ export class FeishuBinding {
     const bound = authenticated && missingScopes.length === 0;
     const canRepairPrivateChat = bound && !local && this.registration.privateChat && isRegisteredFeishuApplication(application);
     const issue = this.privateChatPermissionIssue;
+    const offline = this.privateChatDisconnected;
+    const disconnected = canRepairPrivateChat && offline && offline.appId===application.appId &&
+      offline.profile===application.profile && offline.ownerOpenId===application.ownerOpenId;
     const missing = result.identities?.bot?.missingScopes;
     const privateChatPermissionMissing = canRepairPrivateChat && (
       (Array.isArray(missing) && missing.includes(privateMessageScope))
       || (issue && issue.appId === application.appId && issue.profile === application.profile && issue.ownerOpenId === application.ownerOpenId)
     );
-    return { ...metadata, bound, authenticated, ...(privateChatPermissionMissing ? { privateChatPermissionMissing: true } : {}), ...(canRepairPrivateChat ? { canRepairPrivateChat } : {}), importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
+    return { ...metadata, bound, authenticated, ...(disconnected ? {privateChatDisconnected:true} : {}), ...(privateChatPermissionMissing ? { privateChatPermissionMissing: true } : {}), ...(canRepairPrivateChat ? { canRepairPrivateChat } : {}), importReady:scopes.has('space:document:retrieve'),deletionReady:scopes.has('space:document:delete'), available: true, ...(bound ? { ...(/^ou_[A-Za-z0-9]+$/.test(user.openId ?? '') ? {openId:user.openId} : {}), userName: String(user.userName ?? '飞书用户').slice(0, 100) } : { missingScopes, error: authenticated ? '飞书已登录，但文档与云盘权限不完整，请补充授权后开始调研' : '请绑定飞书并授权文档与云盘访问权限后开始调研' }) };
   }
 
   async unavailableVerification(application, code, allowDeferred, online) {
@@ -104,7 +107,42 @@ export class FeishuBinding {
     return { bound: false, available: false, code: code === 'TIMEOUT' ? 'FEISHU_CHECK_TIMEOUT' : 'FEISHU_CHECK_NETWORK_ERROR', error: `${reason}，暂时无法确认飞书授权；请检查网络后重试，未更改绑定。` };
   }
 
-  async status(application = this.applicationSnapshot(), { allowDeferred = true } = {}) {
+  #checks = new Map();
+  #blocked = new Map();
+  #scope(app) {
+    return JSON.stringify([app.mode,app.profile,app.appId,app.ownerOpenId]);
+  }
+  backgroundPaused(app = this.applicationSnapshot()) {
+    const block = this.#blocked.get(this.#scope(app));
+    return Boolean(block && Date.now() < block.until);
+  }
+  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false } = {}) {
+    // Only share concurrent background probes. Interactive checks and QR
+    // confirmation always bypass the pause and can immediately lift it.
+    const key = this.#scope(application);
+    if (background && this.backgroundPaused(application)) return this.#blocked.get(key).state;
+    const pending = this.#checks.get(key);
+    if (background && pending?.background) return pending.promise;
+    const promise = this.#verify(application,background ? false : allowDeferred);
+    const check = { promise, background };
+    this.#checks.set(key,check);
+    try {
+      const state = await promise;
+      if (this.#checks.get(key) === check) {
+        const previous = this.#blocked.get(key);
+        if (state.bound && !state.verifyDeferred) {
+          if (previous?.reported) this.store?.telemetry?.authorization?.(key,true);
+          this.#blocked.delete(key);
+        } else if (!state.bound && (state.available || state.code === policyCode)) {
+          this.#blocked.set(key,{state,until:Date.now()+60_000,reported:previous?.reported});
+        }
+      }
+      return state;
+    } finally {
+      if (this.#checks.get(key) === check) this.#checks.delete(key);
+    }
+  }
+  async #verify(application, allowDeferred) {
     try {
       const result = await this.json(['auth', 'status', '--json', '--verify'], application);
       if (hasBindingRestriction(result)) {
@@ -147,6 +185,15 @@ export class FeishuBinding {
     // An abandoned application-registration QR must not block work that already
     // has a valid user token. Only report it when the binding is really absent.
     if (state.bound) return state;
+    if (options?.background) {
+      const key = this.#scope(application), block = this.#blocked.get(key);
+      if (block && !block.reported) {
+        block.reported = true;
+        const reason = state.code ?? (state.authenticated ? 'SCOPE_MISSING' :
+          state.error?.includes('不一致') ? 'ACCOUNT_MISMATCH' : 'USER_AUTH_REQUIRED');
+        this.store?.telemetry?.authorization?.(key,false,reason);
+      }
+    }
     if (this.registration.busy) throw new ServiceError(428, '飞书应用绑定二维码仍在等待扫码，请完成扫码或取消该窗口后再启动调研');
     const error = new ServiceError(428, state.error ?? '请先完成扫码登录和应用绑定，再启动调研');
     if ([policyCode,'FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) error.code = state.code;

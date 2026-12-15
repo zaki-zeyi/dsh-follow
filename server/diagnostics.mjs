@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 import { readdirSync } from 'node:fs';
 
+import { diagnosticFields } from './diagnostic-fields.mjs';
 // Only constants and typed measurements cross the diagnostic boundary.
 const catalog = new Map([
   ['runtime.start_failed', ['runtime','startup','START_FAILED','插件启动失败','P0']],
@@ -11,6 +12,7 @@ const catalog = new Map([
   ['task.failed', ['research','research','TASK_FAILED','调研执行失败','P1']],
   ['publication.failed', ['archive','publish','ARCHIVE_FAILED','报告归档失败','P1']],
   ['cloud.save.worker_failed', ['archive','worker','SAVE_WORKER_FAILED','保存队列执行失败','P1']],
+  ['cloud.save.stopped', ['archive','write','DOC_WRITE_STOPPED','文档保存已暂停','P1']],
   ['cloud.save.retry', ['archive','write','DOC_WRITE_RETRY','文档保存等待重试','P3']],
   ['topic.daily.dispatch_failed', ['topic','schedule','DAILY_DISPATCH_FAILED','专题日报调度失败','P1']],
   ['topic.digest.worker_failed', ['digest','digest','DIGEST_FAILED','汇总任务失败','P1']],
@@ -21,6 +23,7 @@ const catalog = new Map([
   ['feishu.index.failed', ['feishu','cloud_read','INDEX_FAILED','资料索引同步失败','P2']],
   ['feishu.directories.failed', ['feishu','directory','DIRECTORY_FAILED','飞书目录访问失败','P2']],
   ['feishu.registration.failed', ['feishu','registration','REGISTRATION_FAILED','飞书应用登记失败','P1']],
+  ['feishu.conflict', ['feishu','authorization','FEISHU_CONFLICT','飞书绑定或注册操作冲突','P2']],
   ['feishu.auth.failed', ['feishu','authorization','AUTH_FAILED','飞书授权失败','P1']],
   ['feishu.receive', ['feishu_chat','receive','IM_RECEIVE_FAILED','飞书监听连接失败','P2']],
   ['feishu.identity', ['feishu_chat','verify','IM_VERIFY_FAILED','私聊身份校验失败','P2']],
@@ -96,7 +99,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function failure(name, details={}, error, ctx=begin(), module) {
     if (!catalog.has(name)) return;
     const [area,stage,base,description,severity] = catalog.get(name);
-    const status = error?.status ?? details.httpStatus;
+    const status = error?.status ?? error?.httpStatus ?? details.httpStatus;
     let code = base, message = description;
     if (error?.code==='AI_TIMEOUT' || error?.name === 'TimeoutError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error?.code)) {
       code = stage === 'agent' || error?.code==='AI_TIMEOUT' ? 'AI_TIMEOUT' : 'NETWORK_TIMEOUT'; message = '等待响应超时';
@@ -106,15 +109,26 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     else if (['ECONNRESET','ENOTFOUND','EAI_AGAIN','ECONNREFUSED'].includes(error?.code)) { code='NETWORK_FAILED'; message='网络连接失败'; }
     const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
     const stack = frames(error);
-    const vendor = details.nativeCode ?? error?.nativeCode;
+    const fields = diagnosticFields(details,error);
+    if (Number.isInteger(status) && status>=400 && status<=599) {
+      if (area==='wechat' && error?.httpStatus) fields.status_source='wechat';
+      else if (name==='feishu.conflict' || name==='feishu.auth.failed' || error?.name==='ServiceError' || error?.saveStep)
+        fields.status_source='workbench';
+    }
+    const parent = details.taskId && area === 'archive' ? state('task:'+hash(details.taskId))?.ctx?.id : undefined;
+    if (parent) fields.task_trace_id = parent;
+    if (details.retryState === 'waiting') fields.next_retry_ms = number(details.delayMs);
+    if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
-    const fingerprint = hash([areaName,stage,code,type,stack[0]?.filename,stack[0]?.lineno].join('|'));
+    const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
+      fields.operation,fields.model_code,fields.turn_end,fields.failure_reason,fields.vendor_code,
+      number(status),stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
     const data = { ...env, code, stage, module:areaName, message, severity, fingerprint, trace_id:ctx.id,
       trigger:ctx.trigger, duration_ms:number(details.durationMs) ?? number(now()-ctx.start),
       retry_count:number(details.attempt) ?? 0, recovered:false, exception_type:type,
       http_status:Number.isInteger(status) && status>=400 && status<=599 ? status : undefined,
-      vendor_code:/^\d{3,9}$/.test(String(vendor)) ? String(vendor) : undefined,
+      ...fields,
       breadcrumbs:ctx.steps, stack_trace:stack, occurrences:1 };
     log(data);
     const group = db.prepare('SELECT * FROM diagnostic_group WHERE fingerprint=?').get(fingerprint);
@@ -122,21 +136,24 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (!repeat) db.prepare('INSERT OR REPLACE INTO diagnostic_group VALUES(?,?,?)').run(fingerprint,now()+300000,ctx.id);
     const until = repeat ? group.until_ms : now()+300000;
     if (repeat || severity==='P3') {
-      emit('error_summary',data,{ aggregate:fingerprint+':'+until, due:until });
+      // Save jobs have independent traces, even for the same document role.
+      const groupKey = area==='archive' || name==='task.failed' ? fingerprint+':'+ctx.id : fingerprint;
+      emit('error_summary',data,{ aggregate:version+':'+groupKey+':'+until, due:until });
     } else {
       emit('error_summary',data);
       if (type) emit('$exception',{ ...data, $exception_fingerprint:[fingerprint],
         $exception_list:[{ type, value:message, mechanism:{handled:true,type:'generic'},
           ...(stack.length ? {stacktrace:{type:'raw',frames:stack.slice().reverse()}} : {}) }] });
     }
-    return { fingerprint, trace_id:ctx.id, module:areaName, code, stage };
+    return { fingerprint, trace_id:ctx.id, module:areaName, code, stage, ...fields };
   }
-  function recover(previous,retries) {
+  function recover(previous,retries,firstFailure) {
     if (!previous) return;
-    const data={ ...previous, recovered:true, retry_count:number(retries) ?? 1, ...env };
+    const data={ ...previous, recovered:true, retry_state:'recovered', next_retry_ms:undefined,
+      recovery_ms:number(now()-firstFailure), retry_count:number(retries) ?? 1, ...env };
     log(data); emit('error_recovered',data);
   }
-  function task(t,error,previouslyCompleted=false) {
+  function task(t,error,previouslyCompleted=false,terminal) {
     const key='task:'+hash(t.id);
     const old=state(key);
     const pub=t.publication?.status;
@@ -150,46 +167,92 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (!old && result && previouslyCompleted) return;
     if (old?.result===result && (result || old?.stage===t.stage)) return;
     step(ctx,t.stage);
-    let prior=old?.prior;
+    let prior=old?.prior, firstFailure=old?.firstFailure;
     const retries=(old?.retries ?? 0)+(old?.result && !result ? 1 : 0);
     if (result) {
-      if (result==='failed') prior=failure(pub==='failed'?'publication.failed':'task.failed',{attempt:retries},error,ctx,module);
+      if (result==='failed') {
+        firstFailure ??= now();
+        const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
+        const exhausted = t.dailyRecovery?.attempts >= 3 || error?.supplements === 2;
+        prior=failure(pub==='failed'?'publication.failed':'task.failed',{
+          attempt:retries, turnEnd:turn?.lastTurnReason, modelCode:turn?.lastTurnErrorCode,
+          supplements:error?.supplements, retryState:exhausted?'exhausted':undefined,
+        },error,ctx,module);
+        if (exhausted || retries) emit(exhausted?'retry_exhausted':'retry_failed',
+          {...env,...prior,retry_count:retries,elapsed_ms:number(now()-firstFailure)});
+      }
       if (result==='success') {
         if (!t.publication.noUpdates && !t.publication.partial) {
           emit('first_report_saved',{...env,module});
           if (t.scheduled) emit('service_day',{...env,module});
         }
-        recover(prior,Math.max(1,retries)); prior=undefined;
+        recover(prior,Math.max(1,retries),firstFailure); prior=undefined; firstFailure=undefined;
       }
       emit('task_completed',{ ...env,module,trigger,result,trace_id:ctx.id,retry_count:retries,duration_ms:number(now()-ctx.start) });
     }
-    save(key,{ctx,prior,result,stage:actions.has(t.stage)?t.stage:null,retries});
+    save(key,{ctx,prior,firstFailure,result,stage:actions.has(t.stage)?t.stage:null,retries});
   }
-  function retry(key,name,error,attempt) {
+  function retry(key,name,error,attempt,details={}) {
     key='retry:'+hash(key);
     const last=state(key);
-    if (!error) { recover(last?.prior,attempt); forget(key); return; }
+    if (!error) { recover(last?.prior,attempt,last?.firstFailure); forget(key); return; }
     const ctx=last?.ctx ?? begin();
-    if (!last) emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
+    const firstFailure = last?.firstFailure ?? now();
+    if (!last && details.retryState!=='stopped') emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
     step(ctx,'retry');
-    save(key,{ctx,prior:failure(name,{attempt},error,ctx)});
+    const prior=failure(name,{...details,attempt},error,ctx);
+    if (details.retryState==='stopped' && last) emit('retry_failed',{...env,...prior,retry_count:number(attempt),elapsed_ms:number(now()-firstFailure)});
+    save(key,{ctx,prior,firstFailure});
+  }
+  function authorization(scope, restored, code) {
+    // The raw account scope is used only to select local state.
+    const key='auth:'+hash(scope);
+    const last=state(key);
+    if (restored) {
+      recover(last?.prior,1,last?.firstFailure);
+      forget(key);
+    } else if (!last) {
+      const prior=failure('feishu.auth.failed',{operation:'background_verify'},{code});
+      save(key,{prior,firstFailure:now()});
+    }
   }
   function fallback(ctx) {
     const data={...env, trace_id:ctx.id, module:'feishu_chat', breadcrumbs:ctx.steps, outcome:'fallback_sent'};
     log(data); emit('reply_fallback',data);
   }
+  // Failed connections are scoped to this listener lifetime. Do not correlate
+  // a newly bound account with the previous listener's errors.
+  const channels = new Map();
+  function channel(name,details={},error) {
+    const key = name.startsWith('wechat.')?'wechat':'feishu';
+    const last = channels.get(key);
+    if (name.endsWith('.reset') || name.endsWith('.restored')) {
+      if (last && name.endsWith('.restored')) recover(last.prior,last.count,last.ctx.start);
+      channels.delete(key);
+      return;
+    }
+    if (name!=='wechat.receive' && name!=='feishu.receive') return failure(name,details,error,begin(key));
+    const ctx=last?.ctx ?? begin(key);
+    const count=(last?.count ?? 0)+1;
+    const prior=failure(name,{...details,attempt:count-1},error,ctx);
+    channels.set(key,{ctx,count,prior});
+  }
   function runtime(name,details) {
-    if(name==='feishu.private_reports.listener' && details.status==='connection_failed') name='feishu.receive';
+    if(name==='feishu.private_reports.listener') {
+      if (details.status==='connection_failed') return channel('feishu.receive',details);
+      return channel(details.status==='ready'?'feishu.restored':'feishu.reset');
+    }
     if(name==='runtime.start_failed') return;
-    if(name==='feishu.http.finished' && details.status==='failed' && details.httpStatus>=400) name='feishu.auth.failed';
+    if(name==='feishu.http.finished' && details.status==='failed' && details.httpStatus>=400) name=details.httpStatus===409?'feishu.conflict':'feishu.auth.failed';
     if (name==='feishu.notification.sent' && details.taskId) return retry('notify:'+details.taskId,null,null,1);
     if (name==='feishu.notification.failed' && details.taskId) {
+      const key='retry:'+hash('notify:'+details.taskId);
       const prior=failure(name,details);
-      save('retry:'+hash('notify:'+details.taskId),{prior}); return;
+      save(key,{prior,firstFailure:state(key)?.firstFailure ?? now()}); return;
     }
     failure(name,details);
   }
-  return { begin, fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };

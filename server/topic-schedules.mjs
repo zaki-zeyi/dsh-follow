@@ -339,7 +339,7 @@ export class TopicSchedules {
       const id = failure.input.topic.topicId, plan = plans[scope+':'+id];
       if (!plan?.enabled || Date.parse(plan.activatedAt) > failure.scheduledFor) continue;
       if (this.service.closed || scope !== this.scope()) return;
-      try { await this.service.binding.requireBound(this.service.binding.applicationSnapshot(), {allowDeferred:false}); }
+      try { await this.service.binding.requireBound(this.service.binding.applicationSnapshot(), {allowDeferred:false,background:true}); }
       catch { return; }
       if (this.service.closed || scope !== this.scope()) return;
       await this.trigger(id,{scope,scheduledFor:failure.scheduledFor}).catch(() => {});

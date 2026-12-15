@@ -1,3 +1,4 @@
+import { saveError } from './diagnostic-fields.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
 import { listDriveFolder } from './industry.mjs';
 import { runLark } from './lark-cli.mjs';
@@ -21,9 +22,13 @@ export function documentToken(url, kind) {
   } catch {}
 }
 
+const documentSteps = new Map([['+create','create'],['+fetch','fetch'],['+update','update'],
+  ['+upload','upload'],['+update-title','rename']]);
+
 export class QueuedSaveDocuments {
   constructor(command, run) { this.command = command; this.run = run; }
   async call(app, args, input, timeout = 20_000) {
+    const step = documentSteps.get(args[1]) ?? 'response_check';
     let response;
     try {
       const result = await runLark(this.command, [...(app?.profile ? ['--profile', app.profile] : []), ...args, '--as', 'user'],
@@ -36,7 +41,7 @@ export class QueuedSaveDocuments {
       if (!response) {
         const error = new ServiceError(503, '飞书操作暂未确认，平台将重新核对');
         error.definitelyRejected = cause.code === 'ENOENT' || code === 'CLI_NOT_FOUND';
-        throw error;
+        throw saveError(error,step,cause instanceof SyntaxError?'INVALID_JSON':code);
       }
     }
     if (response?.ok === false || response?.code && Number(response.code) !== 0) {
@@ -45,13 +50,14 @@ export class QueuedSaveDocuments {
         ['PERMISSION_DENIED', 'AUTH_EXPIRED'].includes(code) ? '请恢复原飞书账号的授权后重试保存' : '飞书暂未确认操作成功');
       const type = response.error?.type;
       error.definitelyRejected = ['validation', 'auth', 'permission'].includes(type) || error.status === 428;
-      throw error;
+      throw saveError(error,step,code,response.error?.code ?? response.error_code ?? response.code);
     }
     return response?.data ?? response;
   }
   async files(app, parent) {
-    const listing = await listDriveFolder(this.run, app, parent ?? '', { command: this.command });
-    if (listing.truncated) throw new ServiceError(503, '飞书目录读取不完整，稍后重新核对保存结果');
+    const listing = await listDriveFolder(this.run, app, parent ?? '', { command: this.command })
+      .catch(error => { throw saveError(error,'directory',classifyFeishuError(error)); });
+    if (listing.truncated) throw saveError(new ServiceError(503, '飞书目录读取不完整，稍后重新核对保存结果'),'directory','TRUNCATED');
     return listing.files;
   }
   async find(app, parent, title, { draft = false } = {}) {
@@ -59,26 +65,26 @@ export class QueuedSaveDocuments {
       (draft ? file.type === 'docx' && !file.shortcut_info : ['docx', 'doc', 'wiki'].includes(file.shortcut_info?.target_type ?? file.type)) &&
       String(file.name).replace(/\.(docx?|md)$/i, '') === title);
     if (matches.length > 1) throw new ServiceError(409, '该目录存在多个同名文档，请核对后重试保存');
-    if (matches.length && !documentToken(matches[0].url, draft ? 'docx' : undefined)) throw new ServiceError(503, '飞书未返回有效文档链接');
+    if (matches.length && !documentToken(matches[0].url, draft ? 'docx' : undefined)) throw saveError(new ServiceError(503, '飞书未返回有效文档链接'),'directory','MISSING_URL');
     return matches[0]?.url;
   }
   async create(app, parent, title, content, format = 'xml') {
     const data = await this.call(app, ['docs', '+create', ...(parent ? ['--parent-token', parent] : ['--parent-position', 'my_library']),
       '--title', title, ...(content === undefined ? [] : ['--doc-format', format, '--content', '-'])], content);
     const url = data?.document?.url;
-    if (!documentToken(url)) throw new ServiceError(503, '飞书创建结果缺少链接，平台将核对目录');
+    if (!documentToken(url)) throw saveError(new ServiceError(503, '飞书创建结果缺少链接，平台将核对目录'),'create','MISSING_URL');
     return url;
   }
   async read(app, url, format = 'xml') {
     const data = await this.call(app, ['docs', '+fetch', '--doc', url, '--doc-format', format,
       ...(format === 'xml' ? ['--detail', 'with-ids'] : [])]);
     const doc = data?.document;
-    if (typeof doc?.content !== 'string') throw new ServiceError(503, '飞书未返回可核对的文档内容');
+    if (typeof doc?.content !== 'string') throw saveError(new ServiceError(503, '飞书未返回可核对的文档内容'),'fetch','MISSING_CONTENT');
     return { content: doc.content, revision: doc.revision_id,
       title: doc.title ?? plainXml(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/.exec(doc.content)?.[1] ?? ''), id: doc.document_id };
   }
   async update(app, url, revision, content, anchor, replace = false) {
-    if (!Number.isSafeInteger(revision) || revision < 1) throw new ServiceError(503, '飞书未返回可用于更新的文档版本');
+    if (!Number.isSafeInteger(revision) || revision < 1) throw saveError(new ServiceError(503, '飞书未返回可用于更新的文档版本'),'revision_check','MISSING_REVISION');
     const command = anchor ? (replace ? 'block_replace' : 'block_insert_after') : (replace ? 'overwrite' : 'append');
     await this.call(app, ['docs', '+update', '--doc', url, '--revision-id', String(revision), '--doc-format', 'xml',
       '--command', command, ...(anchor ? ['--block-id', anchor] : []), '--content', '-'], content);
@@ -94,7 +100,7 @@ export class QueuedSaveDocuments {
     if (typeof url === 'string' && /^https:\/\//.test(url)) return url;
     const uploaded = await this.findFile(app, parent, title);
     if (uploaded) return uploaded;
-    throw new ServiceError(503, '上传结果缺少链接，平台将重新核对');
+    throw saveError(new ServiceError(503, '上传结果缺少链接，平台将重新核对'),'upload','MISSING_URL');
   }
   async rename(app, url, title, extension) {
     await this.call(app, ['drive', '+update-title', '--url', url, '--title', title,

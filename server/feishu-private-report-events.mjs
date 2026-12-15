@@ -54,6 +54,15 @@ export class FeishuPrivateReportEvents {
   #current;
   #onStatus;
   #lastStatus;
+  #failedApp;
+  #failures = 0;
+  #skip = 0;
+
+  #failed(application,operation) {
+    this.#failedApp = application;
+    this.#skip = Math.min(8, 2 ** Math.min(this.#failures++,3)) - 1;
+    this.#status('connection_failed',operation);
+  }
 
   constructor(binding, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus } = {}) {
     this.#binding = binding;
@@ -63,10 +72,11 @@ export class FeishuPrivateReportEvents {
     this.#onStatus = onStatus;
   }
 
-  #status(status) {
+  #status(status,operation) {
     if (this.#closed || status === this.#lastStatus) return;
     this.#lastStatus = status;
-    this.#onStatus?.(status);
+    this.#binding.privateChatDisconnected = status==='connection_failed' ? this.#failedApp : undefined;
+    this.#onStatus?.(status,operation);
   }
 
   start() {
@@ -109,10 +119,16 @@ export class FeishuPrivateReportEvents {
   #poll() {
     const selected = this.#selected();
     const run = this.#current;
+    if (this.#failedApp && !sameBinding(this.#failedApp,selected)) {
+      this.#failedApp = undefined;
+      this.#failures = this.#skip = 0;
+      this.#status('waiting_binding');
+    }
     if (run) {
       if (!sameBinding(run.application, selected)) this.#stop(run);
     } else if (selected) {
-      this.#launch(Object.freeze(selected));
+      if (this.#skip) this.#skip--;
+      else this.#launch(Object.freeze(selected));
     } else this.#status('waiting_binding');
     this.#schedule();
   }
@@ -126,7 +142,7 @@ export class FeishuPrivateReportEvents {
         shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' },
       });
-    } catch { this.#status('connection_failed'); return; }
+    } catch { this.#failed(application,'listener_spawn'); return; }
     const run = { child, application, ready: false, stopping: false };
     run.done = new Promise(resolve => { run.resolve = resolve; });
     this.#current = run;
@@ -134,8 +150,10 @@ export class FeishuPrivateReportEvents {
     const finish = () => {
       if (this.#current !== run) return;
       this.#current = undefined;
-      if (!run.stopping) this.#status('connection_failed');
+      if (!run.stopping) this.#failed(application,run.permissionDenied?'listener_permission':
+        run.ready?'listener_disconnected':run.spawnFailed?'listener_spawn':'listener_startup');
       clearTimeout(run.killTimer);
+      clearTimeout(run.startupTimer);
       run.detachStdout();
       run.detachStderr();
       run.resolve();
@@ -144,13 +162,24 @@ export class FeishuPrivateReportEvents {
       this.#timer = undefined;
       this.#schedule();
     };
+    run.startupTimer = setTimeout(() => {
+      if (run.ready || !this.#isCurrent(run)) return;
+      this.#failed(application,run.permissionDenied?'listener_permission':'listener_startup');
+      this.#stop(run);
+    }, 60_000);
+    run.startupTimer.unref?.();
     child.once('exit', finish);
     child.once('close', finish); // Also emitted for asynchronous spawn failures.
+    const streamFailed = () => {
+      if (run.stopping || this.#current !== run) return;
+      this.#failed(application,run.ready?'listener_disconnected':'listener_startup');
+      this.#stop(run);
+    };
     child.on('error', () => {
-      if (child.pid == null && !run.stopping) finish();
-      else this.#stop(run);
+      if (child.pid == null && !run.stopping) { run.spawnFailed=true; finish(); }
+      else streamFailed();
     });
-    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on('error', () => this.#stop(run));
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on('error', streamFailed);
 
     run.detachStdout = consumeLines(child.stdout, 64 * 1024, () => run.ready && !run.stopping, line => {
       let event;
@@ -163,10 +192,16 @@ export class FeishuPrivateReportEvents {
       // Only a denial naming the exact receive scope warrants a repair prompt.
       // Do not persist CLI diagnostics, which may contain account details.
       if (line.includes(privateMessageScope) && /99991672|access denied|missing[ _-]scope|permission denied|权限不足|缺少权限|未开通/i.test(line)
-        && this.#isCurrent(run)) this.#binding.privateChatPermissionIssue = application;
+        && this.#isCurrent(run)) {
+        run.permissionDenied = true;
+        this.#binding.privateChatPermissionIssue = application;
+      }
       if (!run.ready && line === readyLine && this.#isCurrent(run)) {
         this.#binding.privateChatPermissionIssue = undefined;
         run.ready = true;
+        clearTimeout(run.startupTimer);
+        this.#failedApp = undefined;
+        this.#failures = this.#skip = 0;
         this.#status('ready');
       }
     });
@@ -182,6 +217,7 @@ export class FeishuPrivateReportEvents {
 
   #stop(run) {
     if (this.#current !== run || run.stopping) return;
+    clearTimeout(run.startupTimer);
     run.stopping = true; // Fence both streams before requesting shutdown.
     run.killTimer = setTimeout(() => {
       try { run.child.kill('SIGTERM'); } catch { /* Never replace a child that has not exited. */ }
