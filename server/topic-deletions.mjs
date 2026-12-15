@@ -32,15 +32,31 @@ export class TopicDeletions {
     const bound=await this.service.binding.requireBound(c.app);this.context(c.id,c.scope);
     if(bound?.deletionReady===false){const error=new ServiceError(428,'当前应用尚未获得删除云文档的授权，请补充删除授权后重新核对；尚未停止日报或删除文件');error.code='FEISHU_DELETE_SCOPE_REQUIRED';throw error;}
   }
-  async read(c){
-    const result=await cloudPublications(this.service,'topic',{refresh:true,run:this.publicationRun});
+  async read(c,targets){
+    // Once the targets are fixed, only inspect those immutable folders.
+    // Legacy and shared-folder documents still require the complete listing.
+    const folderTokens=targets?.length && targets.every(t=>t.type==='folder')
+      ? new Set(targets.map(t=>t.token)) : undefined;
+    const result=await cloudPublications(this.service,'topic',{refresh:true,run:this.publicationRun,folderTokens});
     this.context(c.id,c.scope);return result;
   }
   async preview(id,scope=this.scope()){
     const c=this.context(id,scope),s=this.service,old=s.store.setting(c.key);
     if(old)return {...old,targets:undefined};
     this.idle(c);await this.authorize(c);
-    const remote=await this.read(c),card=topicCards(s,remote.items).find(t=>t.topic.topicId===id);
+    // A synced card can describe the proposed scope, never authorize a write.
+    const cached=await cloudPublications(s,'topic');
+    this.context(id,scope);
+    if(cached.syncedAt && c.app.ownerOpenId){
+      const plan=this.plan(c,cached,{preview:true});
+      if(plan?.targets.length)return {...plan,fromCache:true};
+    }
+    return this.plan(c,await this.read(c));
+  }
+  plan(c,remote,{preview=false}={}){
+    const {id,scope}=c;
+    const card=topicCards(this.service,remote.items).find(t=>t.topic.topicId===id);
+    if(!card&&preview)return null;
     if(!card)throw new ServiceError(404,'当前存储位置中没有此专题');
     if(card.deletion)throw new ServiceError(409,'该专题已有删除操作，请从原专题卡片继续核对');
     if(!c.root.folderToken&&(card.totalReport?.publication?.url||card.dailyReports.length))throw new ServiceError(409,'请先确认飞书存储位置，再核对要删除的专题文件');
@@ -81,7 +97,8 @@ export class TopicDeletions {
     let operation=s.store.setting(c.key);
     if(operation?.status==='deleted')return {status:'deleted',topicId:id};
     if(!operation){
-      operation=await this.preview(id,c.scope);
+      // Always recompute the confirmation from Drive before stopping a schedule.
+      operation=this.plan(c,await this.read(c));
       if(operation.confirmation!==data.confirmation)throw new ServiceError(409,'专题内容已变化，请重新核对删除范围后确认');
       this.idle(c,operation.targets);
       operation={...operation,status:'pending',targets:operation.targets.map(t=>({...t,done:false})),createdAt:new Date().toISOString()};
@@ -95,7 +112,7 @@ export class TopicDeletions {
       operation.scheduleStopped=true;persist();this.context(id,c.scope);this.idle(c,operation.targets);
       // Recheck after an uncertain previous request; never delete by name or
       // substitute a newly created folder for the confirmed immutable token.
-      const remote=await this.read(c);
+      const remote=await this.read(c,operation.targets);
       const present=target=>remote.items.some(t=>target.type==='folder'?t.topicFolderToken===target.token:t.publication?.url===target.url);
       for(const target of operation.targets){
         if(target.done)continue;
@@ -113,7 +130,7 @@ export class TopicDeletions {
         persist();
         if(!target.done)return {status:'pending',topicId:id,message:'飞书正在处理删除，专题日报已停止。请稍后点击“继续核对”。'};
       }
-      const verified=await this.read(c);
+      const verified=await this.read(c,operation.targets);
       if(operation.targets.some(target=>verified.items.some(t=>target.type==='folder'?t.topicFolderToken===target.token:t.publication?.url===target.url)))return {status:'pending',topicId:id,message:'正在等待飞书目录确认删除，请稍后继续核对。'};
       operation.status='deleted';operation.deletedAt=new Date().toISOString();
       s.store.transaction(()=>{persist();for(const target of operation.targets)if(target.type==='folder')forgetTopicDirectory(s.store,target.parent,target.name,target.token);});

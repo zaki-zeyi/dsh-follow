@@ -1,4 +1,4 @@
-import { driveToken, driveType, folderName, matchingFolders } from './folder-identity.mjs';
+import { driveToken, driveType, folderName, matchingFolders, listInBatches } from './folder-identity.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
 import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
@@ -56,17 +56,21 @@ export function uniqueDigestDocument(files, date) {
 
 // Share the exact current and legacy archive paths with generation preflight.
 // Resolve shortcuts once per target without ensuring/creating any folder.
-export async function* digestArchiveFolders(list, rootToken, selected) {
+export async function* digestArchiveFolders(list, rootToken, selected, {parallel = false} = {}) {
   const roots = selected ? [] : await list(rootToken);
   const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
   const parents = new Set(NESTED_TOPIC_FOLDERS.flatMap(name => matchingFolders(roots, name).map(driveToken)));
   if (selected) { current.add(selected); parents.add(selected); }
   const contents = new Map();
-  for (const parent of parents) {
-    for (const folder of matchingFolders(await list(parent), TOPIC_DIGEST_FOLDER)) {
-      const token = driveToken(folder);
-      if (!contents.has(token)) contents.set(token, await list(token));
-      yield {token, legacy:!current.has(parent), files:contents.get(token)};
+  const batchSize = parallel ? 4 : 1;
+  const read = token => {
+    if (!contents.has(token)) contents.set(token, list(token));
+    return contents.get(token);
+  };
+  for await (const [parent, entries] of listInBatches([...parents], list, batchSize)) {
+    const tokens = matchingFolders(entries, TOPIC_DIGEST_FOLDER).map(driveToken);
+    for await (const [token, files] of listInBatches(tokens, read, batchSize)) {
+      yield {token, legacy:!current.has(parent), files};
     }
   }
 }

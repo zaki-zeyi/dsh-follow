@@ -1,6 +1,15 @@
 export const driveToken = file => file.shortcut_info?.target_token ?? file.token;
 export const driveType = file => String(file.shortcut_info?.target_type ?? file.type ?? '').toLowerCase();
 export const folderName = value => String(value ?? '').normalize('NFC').trim();
+// Limit concurrent CLI processes and yield in directory order.
+export async function* listInBatches(entries, read, size = 4) {
+  for (let i = 0; i < entries.length; i += size) {
+    const batch = entries.slice(i, i + size);
+    const results = await Promise.all(batch.map(read));
+    for (const [index, entry] of batch.entries()) yield [entry, results[index]];
+  }
+}
+
 export function matchingFolders(files, name) {
   const unique = new Map();
   for (const file of files) if (driveType(file) === 'folder' && folderName(file.name) === folderName(name)) {

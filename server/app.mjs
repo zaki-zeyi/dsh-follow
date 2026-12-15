@@ -224,7 +224,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.setHeader('Cache-Control', 'no-store');
       const scope = z.string().min(1).max(4000).parse(req.query.scope);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中查看历史汇总日报');
-      res.json(await service.topicDigest.history(scope));
+      res.json(await service.topicDigest.history(scope, {snapshot:req.query.snapshot === 'true'}));
     } catch (error) { next(error); }
   });
   app.post('/api/topics/digest/start', async (req, res, next) => {
