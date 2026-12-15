@@ -204,18 +204,31 @@ test('获取目录时取消不会发送创建请求', async () => {
   } finally { f.close(); }
 });
 
-test('PRD7466 缺少公司目录时创建公司追踪和全量信息，重试复用新目录', async () => {
+test('PRD7466 缺少公司目录时创建公司追踪和公司档案，重试复用新目录', async () => {
   const f = fixture({ Root: [document('全量信息库', 'NotFolder')] });
   try {
     const first = task({ industry: {} });
     await f.directories.prepare(first);
     assert.equal(first.industryLibrary.folderToken, 'Created2');
     await f.directories.prepare(task({ industry: {} }));
-    assert.deepEqual(f.creates().map(args => [args[args.indexOf('--folder-token') + 1], args[args.indexOf('--name') + 1]]), [['Root', '公司追踪'], ['Created1', '全量信息']]);
+    assert.deepEqual(f.creates().map(args => [args[args.indexOf('--folder-token') + 1], args[args.indexOf('--name') + 1]]), [['Root', '公司追踪'], ['Created1', '公司档案']]);
   } finally { f.close(); }
 });
 
-for (const secondName of ['全量信息', '全量信息库']) {
+for (const name of ['公司档案', '全量信息', '全量信息库']) {
+  test('公司档案原地使用公司追踪下的已有目录 ' + name, async () => {
+    const f = fixture({Root:[folder('公司追踪','Tracking')],Tracking:[folder(name,'Existing')]});
+    try {
+      const current = task({industry:{}});
+      await f.directories.prepare(current);
+      assert.equal(current.industryLibrary.folderToken,'Existing');
+      assert.equal(f.creates().length,0);
+      assert.equal(f.pages.get('Tracking')[0].name,name);
+    } finally { f.close(); }
+  });
+}
+
+for (const secondName of ['公司档案', '全量信息', '全量信息库']) {
   test(`PRD6771 没有已确认目录时拒绝选择多个目录（${secondName}）`, async () => {
     const f = fixture({ Root: [folder('全量信息库', 'A'), folder(secondName, 'B')] });
     try {

@@ -12,7 +12,7 @@ test('工作台侧栏标语与页面副标题', async ({page}) => {
   await expect(heading).toContainText('追踪公司最新信息，自动聚合总库，长期沉淀信息库。');
   for (const [pageName, subtitle] of [
     [/^友商分析(?: \d+)?$/, '定制比较方式，对比公司差距'],
-    [/^其他资料$/, '导入现有报告、录音、会议纪要、智能聚合到【全量信息】'],
+    [/^其他资料$/, '导入现有报告、录音、会议纪要、智能聚合到【公司档案】'],
     [/^主题追踪$/, '定制主题要求，每日追踪信息。'],
   ]) {
     await page.getByRole('navigation', {name:'研究空间'}).getByRole('button', {name:pageName}).click();
@@ -34,11 +34,11 @@ test('侧栏 Star 链接只打开 GitHub 仓库并保留工作台', async ({page
   await expect(opened).toHaveURL(repository);
   expect(await opened.evaluate(() => window.opener === null)).toBe(true);
   await expect(page).toHaveURL(workbenchUrl);
-  await expect(page.getByRole('heading', {name:'全量信息',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'公司档案',exact:true})).toBeVisible();
 });
 
 test('完整公司调研流程：默认配置、自定义持久化、Prompt 预览、文档卡片、冲突和历史',async({page,request})=>{
- await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'全量信息',exact:true})).toBeVisible();
+ await page.goto('/?view=library');await expect(page.getByRole('heading',{name:'公司档案',exact:true})).toBeVisible();
  await page.locator('.industry-heading').getByRole('button',{name:'启动公司追踪',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'启动公司追踪',exact:true});
   const companyGroup=dialog.getByRole('group',{name:'调研公司'}),sourceGroup=dialog.getByRole('group',{name:'数据源'});
@@ -55,11 +55,11 @@ test('完整公司调研流程：默认配置、自定义持久化、Prompt 预�
  await dialog.getByRole('button',{name:'关闭调研配置'}).click();await page.getByRole('button',{name:'启动公司追踪',exact:true}).first().click();await expect(dialog.getByRole('checkbox',{name:'客户与合作伙伴'})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).toBeVisible();await expect(dialog.getByRole('checkbox',{name:'公司官方网站'})).not.toBeChecked();
  await companyGroup.getByRole('button',{name:'全选',exact:true}).click();
  await dialog.getByRole('textbox',{name:'其他要求',exact:true}).fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toBeEditable();await dialog.getByRole('button',{name:'启动',exact:true}).click();
- await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
+ await expect(page.getByRole('heading',{name:'更新公司档案 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
  await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.company-monogram svg[aria-hidden="true"]')).toHaveCount(17);
  await expect(page.getByText('1 处信息冲突，请在文档中核对来源')).toBeVisible();await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await page.getByRole('textbox',{name:'搜索',exact:true}).fill('后摩');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(1);await page.reload();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17);
- await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新全量信息 · 17 家公司'})).toBeVisible();
+ await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新公司档案 · 17 家公司'})).toBeVisible();
  const tasks=await(await request.get('/api/tasks')).json();expect(tasks.items[0].status).toBe('ready');
 });
 test('PRD6834 新增公司重开仍可选，友商只能勾选已入库公司',async({page,request})=>{
@@ -226,9 +226,9 @@ async function shell(page, paths) {
  </script>`}));
  await page.goto('/picker-shell');return page.frameLocator('iframe[title="测试工作台"]');
 }
-test('PRD1622 历史任务位于全量信息页内，支持键盘切换',async({page})=>{
+test('PRD1622 历史任务位于公司档案页内，支持键盘切换',async({page})=>{
  await page.goto('/?view=library');await expect(page.locator('.industry-sidebar').getByText('历史 AI 任务')).toHaveCount(0);
- const tabs=page.getByRole('tablist',{name:'全量信息视图'});await tabs.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.getByRole('tabpanel')).toHaveAccessibleName('历史 AI 任务');
+ const tabs=page.getByRole('tablist',{name:'公司档案视图'});await tabs.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.getByRole('tabpanel')).toHaveAccessibleName('历史 AI 任务');
  await page.keyboard.press('ArrowLeft');await expect(tabs.getByRole('tab',{name:'公司档案'})).toHaveAttribute('aria-selected','true');
 });
 test('PRD1622 选择原始完整路径、取消保留原选择，启动不复制也不上传字节',async({page,request})=>{

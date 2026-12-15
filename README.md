@@ -35,13 +35,13 @@
 
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
-- [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
+- [公司追踪与公司档案](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【公司档案】。
 <img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
 
 - [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书微信。
 <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
 
-- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【全量信息库】多家公司，形成【分析报告】。
+- [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【公司档案】多家公司，形成【分析报告】。
 - [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本等文件或网络资料】，形成逐字稿、会议纪要，并聚合到【全量公司信息库】。
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
@@ -49,9 +49,11 @@
 
 
 
-## 最新版本 · v0.13.154
+## 最新版本 · v0.13.155
 
-- 「设置每日追踪」和「设置每周追踪」改用与「启动主题追踪」一致的蓝底白字，方便和历史报告入口区分。[完整发布说明](docs/release-0.13.154.md)
+- 「全量信息」更名为「公司档案」，已有飞书目录和文档继续沿用。
+- 「公司追踪日报」「公司追踪周报」卡片可直达当期 AI 会话，每日和每周追踪设置按钮改为蓝底白字。
+- 主题卡片新增「当日 AI 会话」，可以在日报发布前查看当天进度。[完整发布说明](docs/release-0.13.155.md)
 
 ## 项目 PRD 链接
 

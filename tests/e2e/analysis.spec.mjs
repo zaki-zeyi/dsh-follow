@@ -17,7 +17,7 @@ async function seedCompanies(request) {
   await waitReady(request, task.id);
 }
 
-test('友商分析：从全量信息生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
+test('友商分析：从公司档案生成报告、浏览历史卡片并回到 AI 会话', async ({ page, request }) => {
   await seedCompanies(request);
   await page.goto('/');
   await page.locator('.industry-sidebar').getByRole('button', { name: /友商分析/ }).click();
@@ -38,8 +38,8 @@ test('友商分析：从全量信息生成报告、浏览历史卡片并回到 A
   const prompt = dialog.getByRole('textbox', { name: /任务 Prompt/ });
   await expect(extra).toHaveAttribute('placeholder', `如：${requirements}`);
   await expect(extra).toHaveValue('');
-  await expect(prompt).toHaveValue(/对比报告里的数据必须严格来自【全量信息】/);
-  await expect(prompt).toHaveValue(/帮我从飞书根目录【全量信息】里，提取【后摩智能、光羽芯辰】的相关信息，在【技术路线】进行详细对比/);
+  await expect(prompt).toHaveValue(/对比报告里的数据必须严格来自【公司档案】/);
+  await expect(prompt).toHaveValue(/帮我从飞书根目录【公司档案】里，提取【后摩智能、光羽芯辰】的相关信息，在【技术路线】进行详细对比/);
   await expect(prompt).toHaveValue(new RegExp(`自动保存到飞书根目录的【友商分析】中\n${reportRequirements}$`));
   await extra.fill(` ${requirements} `);
   await expect(prompt).toHaveValue(/其他要求：使用框图对比公司营收增长趋势/);

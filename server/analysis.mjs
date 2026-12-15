@@ -99,7 +99,7 @@ export function analysisTaskInput(input) {
     : `${value.companies.slice(0, 2).join(' × ')} 等 ${value.companies.length} 家`;
   return {
     direction: `友商分析 · ${names}`.slice(0, 200),
-    sources: '全量信息',
+    sources: '公司档案',
     prompt: value.prompt ?? analysisDefaultPrompt(value.companies, value.dimensions, requirements),
     analysis: requirements ? { ...value, requirements } : value,
   };

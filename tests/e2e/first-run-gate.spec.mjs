@@ -24,7 +24,7 @@ test('云端未绑定仍能浏览工作台；深链、切换标签和后台轮�
   const requests = observeRequests(page);
   await page.goto('/?view=library#11111111-2222-4222-8222-333333333333');
   await expect(nav(page)).toBeVisible();
-  await expect(page.getByRole('heading',{name:'全量信息',exact:true,level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'公司档案',exact:true,level:1})).toBeVisible();
   await nav(page).getByRole('button',{name:/^友商分析/}).click();
   await expect(page.getByRole('heading',{name:'友商分析',level:1})).toBeVisible();
   await button(nav(page),'其他资料').click();
@@ -54,13 +54,13 @@ test('延迟的身份读取不阻挡浏览，确认已绑定后自动读取所�
   await page.goto('/'); await arrived.promise;
   try {
     await expect(nav(page)).toBeVisible(); await button(nav(page),'公司追踪').click();
-    await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'公司档案',level:1})).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(requests.business).toEqual([]);
     expect(sharedReads).toEqual([]);
   } finally {release.resolve();}
   await expect(page.getByRole('button',{name:'管理飞书绑定 · 已绑定飞书：测试账号'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'公司档案',level:1})).toBeVisible();
   await expect.poll(() => requests.business.some(([,path]) => path === '/api/industry/library')).toBe(true);
   expect(flow.writes).toEqual([]);
 });
@@ -245,7 +245,7 @@ test('确认接口先报成功，身份复核仍未通过时不恢复操作；�
   } finally { release.resolve(); }
   await sent.promise;
   await button(nav(page),'公司追踪').click();
-  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'公司档案',level:1})).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(requests.business).toEqual([]);
 });

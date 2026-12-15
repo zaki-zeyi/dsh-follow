@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-const overview = page => page.getByRole('button', { name: '返回全量信息', exact: true }).click();
+const overview = page => page.getByRole('button', { name: '返回公司档案', exact: true }).click();
 const history = (page, name) => page.getByRole('button', { name: '历史' + name, exact: true }).click();
 
 const card = (id, kind) => ({

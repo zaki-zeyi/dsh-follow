@@ -4,7 +4,7 @@ const workbenchNav = page => page.getByRole('navigation', { name: '研究空间'
 const companyNav = page => workbenchNav(page).getByRole('list', { name: '公司追踪' });
 const heading = (page, name) => page.getByRole('heading', { name, level: 1, exact: true });
 const companyViews = [
-  ['library', '全量信息', /^全量信息\s*\d+$/],
+  ['library', '公司档案', /^公司档案\s*\d+$/],
   ['analysis', '友商分析', /^友商分析\s*\d+$/],
   ['internal', '其他资料', '其他资料'],
 ];
@@ -45,7 +45,7 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   await expect(page.locator('.industry-top')).not.toContainText('资讯追踪平台 / 主题追踪');
 
   await company.press('Enter');
-  await expect(heading(page, '全量信息')).toBeVisible();
+  await expect(heading(page, '公司档案')).toBeVisible();
   for (const [, title, name] of companyViews) {
     const entry = children.getByRole('button', { name, exact: typeof name === 'string' });
     await entry.click();
@@ -129,7 +129,7 @@ test('顶部操作在窄窗口仍保持一行，并优先收短模型名称', as
   await expect(page.getByRole('dialog', { name: '设置飞书根目录', exact: true })).toBeVisible();
 });
 
-test('全量信息空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
+test('公司档案空状态可启动公司追踪，飞书根目录优先使用已有设置', async ({ page }) => {
   let feishuRoot = null;
   let discoverRoot = false;
   let discoveryScope;
@@ -146,7 +146,7 @@ test('全量信息空状态可启动公司追踪，飞书根目录优先使用�
   });
   await page.route('**/api/industry/library*', route => route.fulfill({ json: { companies: [] } }));
   await page.goto('/?view=library');
-  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 信息追踪平台 / 公司追踪 / 公司档案', { exact: true })).toBeVisible();
   await page.locator('.industry-empty').getByRole('button', { name: '启动公司追踪', exact: true }).click();
   const tracking = page.getByRole('dialog', { name: '启动公司追踪', exact: true });
   await expect(tracking).toBeVisible();
@@ -160,16 +160,16 @@ test('全量信息空状态可启动公司追踪，飞书根目录优先使用�
 
   feishuRoot = { rootName: '行研工作台' };
   await page.reload();
-  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 公司档案', { exact: true })).toBeVisible();
   await openRootSettings();
   await expect(rootSettings.getByLabel('根目录名字')).toHaveValue('行研工作台');
   discoverRoot = true;
   await page.reload();
-  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 全量信息', { exact: true })).toBeVisible();
+  await expect(page.getByText('飞书云盘 / 行研工作台 / 公司追踪 / 公司档案', { exact: true })).toBeVisible();
   expect(discoveryScope).toBeTruthy();
 });
 
-test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息中', async ({ page }) => {
+test('旧视图链接可直达，历史 AI 任务仍嵌套在公司档案中', async ({ page }) => {
   for (const [view, title, name] of companyViews) {
     await page.goto('/?view=' + view);
     await expect(heading(page, title)).toBeVisible();
@@ -178,9 +178,9 @@ test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息中', a
   for (const [view, label] of [['daily', '历史日报'], ['weekly', '历史周报']]) {
     await page.goto('/?view=' + view);
     await expect(heading(page, label)).toBeVisible();
-    await expect(companyNav(page).getByRole('button', { name: /^全量信息/ })).toHaveAttribute('aria-current', 'page');
-    await page.getByRole('button', { name: '返回全量信息' }).click();
-    await expect(heading(page, '全量信息')).toBeVisible();
+    await expect(companyNav(page).getByRole('button', { name: /^公司档案/ })).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: '返回公司档案' }).click();
+    await expect(heading(page, '公司档案')).toBeVisible();
   }
   await page.goto('/?view=topic');
   await expect(heading(page, '主题追踪')).toBeVisible();
@@ -188,8 +188,8 @@ test('旧视图链接可直达，历史 AI 任务仍嵌套在全量信息中', a
   await expect(page.getByRole('tablist', { name: '工作台设置' })).toBeVisible();
 
   await page.goto('/?view=history');
-  await expect(companyNav(page).getByRole('button', { name: /^全量信息/ })).toHaveAttribute('aria-current', 'page');
-  const libraryTabs = page.getByRole('tablist', { name: '全量信息视图' });
+  await expect(companyNav(page).getByRole('button', { name: /^公司档案/ })).toHaveAttribute('aria-current', 'page');
+  const libraryTabs = page.getByRole('tablist', { name: '公司档案视图' });
   const history = libraryTabs.getByRole('tab', { name: '历史 AI 任务' });
   await expect(history).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel', { name: '历史 AI 任务' })).toBeVisible();
@@ -204,7 +204,7 @@ test('旧任务链接打开会话并返回相应视图', async ({ page }) => {
   await page.route('**/api/tasks/' + id, route => route.fulfill({
     json: { task: { id, direction, status: 'ready', createdAt: '2026-11-12T00:00:00Z' } },
   }));
-  for (const [query, returnTitle] of [['', '全量信息'], ['?view=history', '历史 AI 任务']]) {
+  for (const [query, returnTitle] of [['', '公司档案'], ['?view=history', '历史 AI 任务']]) {
     await page.goto('/' + query + '#' + id + '/legacy');
     await expect(heading(page, direction)).toBeVisible();
     await page.getByRole('button', { name: '← 返回工作台', exact: true }).click();

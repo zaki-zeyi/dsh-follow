@@ -128,7 +128,7 @@ for (const changed of [false,true]) test(`取消重新绑定后可浏览工作�
     if (changed) flow.identity = {...bound, openId:'ou_other', userName:'另一账号'};
   } finally { release.resolve(); }
   await expect(page.getByRole('button',{name:`管理飞书绑定 · 已绑定飞书：${flow.identity.userName}`})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'全量信息',level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'公司档案',level:1})).toBeVisible();
   await expect(query).toHaveValue(changed ? '' : '保留查询');
 });
 

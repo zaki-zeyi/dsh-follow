@@ -6,13 +6,7 @@ const button = (target,name) => target.getByRole('button',{name,exact:true});
 
 test('每日和每周追踪设置与启动主题追踪同色，保留历史按钮的次要样式', async ({page}) => {
   await page.goto('/?view=library');
-  const daily = button(page,'设置每日追踪');
-  await expect(daily).toBeEnabled();
-  await expect(page.locator('.briefing-report-card .task-status').first()).not.toHaveText('正在读取…');
-  const background = await daily.evaluate(el => getComputedStyle(el).backgroundColor);
-  await daily.hover();
-  const hover = await daily.evaluate(el => getComputedStyle(el).backgroundColor);
-  await page.mouse.move(0,0);
+  const background = 'rgb(72, 104, 178)', hover = 'rgb(54, 85, 147)';
   for (const [label, history] of [['设置每日追踪','历史日报'],['设置每周追踪','历史周报']]) {
     const settings = button(page,label);
     await expect(settings).toHaveCSS('background-color',background);
@@ -35,10 +29,14 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   const task=await created.json();
   await expect.poll(async()=>(await(await request.get('/api/tasks/'+task.id)).json()).task.status).toBe('ready');
   await page.goto('/?view=library');
-  const daily=card(page,'日报'), weekly=card(page,'周报');
+  const daily=card(page,'公司追踪日报'), weekly=card(page,'公司追踪周报');
   await expect(daily.getByRole('status',{name:'当前任务状态'})).toHaveText('已完成');
   await expect(daily.getByRole('link',{name:'当日日报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
   await expect(weekly.getByRole('link',{name:'当周周报'})).toHaveCount(0);
+  await expect(button(weekly,'AI 会话详情')).toHaveCount(0);
+  await button(daily,'AI 会话详情').click();
+  await expect(page).toHaveURL(new RegExp('#'+task.id+'$'));
+  await button(page,'← 返回工作台').click();
   await expect(page.getByRole('button',{name:/^手动(每日追踪|生成周报)$/})).toHaveCount(0);
   await button(daily,'历史日报').click();
   await expect(page.getByRole('heading',{name:'历史日报',exact:true})).toBeVisible();
@@ -52,7 +50,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   expect(statusBox.y).toBeLessThan(cardBox.y+80);
   await page.getByRole('button',{name:'AI 会话详情'}).click();
   await button(page,'← 返回工作台').click();
-  await button(page,'返回全量信息').click();
+  await button(page,'返回公司档案').click();
   await button(weekly,'历史周报').click();
   await button(page,'修改存储位置').click();
   const location = page.getByRole('dialog',{name:'修改存储位置'});
@@ -60,7 +58,7 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await button(location,'取消').click();
   await expect(page.getByText(/前七个完整自然日/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'暂无周报记录'})).toBeVisible();
-  await button(page,'返回全量信息').click();
+  await button(page,'返回公司档案').click();
   await button(weekly,'设置每周追踪').click();
   const weeklySettings=page.getByRole('dialog',{name:'设置每周追踪',exact:true});
   await expect(weeklySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
@@ -124,7 +122,7 @@ test('PRD9158 已有定时配置使用只读 PRD 模板和其他要求',async({p
     return route.fulfill({json:saved});
   });
   await page.goto('/?view=library');
-  await button(card(page,'日报'),'设置每日追踪').click();
+  await button(card(page,'公司追踪日报'),'设置每日追踪').click();
   const dialog=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
   const preview = dialog.getByLabel('任务 Prompt',{exact:false});
   await expect(preview).not.toBeEditable();
@@ -172,10 +170,14 @@ test('当前报告卡片不拿旧报告冒充当期，重试原有任务',async(
   await page.route('**/api/tasks/'+failed.id,route=>route.fulfill({json:{task:running}}));
   await page.route('**/api/tasks/'+failed.id+'/retry',route=>{retried=route.request().postDataJSON();return route.fulfill({json:running});});
   await page.goto('/?view=library');
-  await expect(card(page,'日报').getByRole('status',{name:'当前任务状态'})).toHaveText('暂无任务');
-  await expect(card(page,'周报').getByRole('status',{name:'当前任务状态'})).toHaveText('失败');
+  await expect(card(page,'公司追踪日报').getByRole('status',{name:'当前任务状态'})).toHaveText('暂无任务');
+  await expect(card(page,'公司追踪周报').getByRole('status',{name:'当前任务状态'})).toHaveText('失败');
   await expect(page.getByRole('link',{name:/当日日报|当周周报/})).toHaveCount(0);
-  await button(card(page,'周报'),'重试').click();
+  await expect(button(card(page,'公司追踪日报'),'AI 会话详情')).toHaveCount(0);
+  await button(card(page,'公司追踪周报'),'AI 会话详情').click();
+  await expect(page).toHaveURL(new RegExp('#'+failed.id+'$'));
+  await button(page,'← 返回工作台').click();
+  await button(card(page,'公司追踪周报'),'重试').click();
   await expect(page).toHaveURL(new RegExp('#'+failed.id+'$'));
   expect(retried).toEqual({stage:'research'});
 });
@@ -206,24 +208,24 @@ test('重试通知缺权限时修复后自动补发，成功后卡片立即更�
  await expect(page.getByText('飞书机器人已通知')).toBeVisible();await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
 });
 
-test('公司日报先保存正文，首页与历史页保留可用链接并区分全量信息同步失败',async({page})=>{
+test('公司日报先保存正文，首页与历史页保留可用链接并区分公司档案同步失败',async({page})=>{
   const now=new Date('2026-12-15T02:00:00Z');
   await page.clock.setFixedTime(now);
   const url='https://example.feishu.cn/docx/Report';
   const task={id:'33333333-3333-4333-8333-333333333333',createdAt:now.toISOString(),direction:'公司追踪日报',status:'failed',
     stage:'waiting_save',briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'failed'},
-    dailySave:{saved:true,detail:'全量信息同步失败'}};
+    dailySave:{saved:true,detail:'公司档案同步失败'}};
   await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
   await page.goto('/?view=library');
-  const daily=card(page,'日报');
+  const daily=card(page,'公司追踪日报');
   await expect(daily.getByRole('status')).toHaveText('日报已保存');
   await expect(daily.getByRole('link',{name:'当日日报'})).toHaveAttribute('href',url);
-  await expect(daily).toContainText('全量信息同步失败');
+  await expect(daily).toContainText('公司档案同步失败');
   await expect(button(daily,'仅重试保存')).toBeVisible();
   await button(daily,'历史日报').click();
   const history=page.locator('.briefing-card');
   await expect(history).toContainText('日报已保存');
-  await expect(history).toContainText('全量信息同步失败');
+  await expect(history).toContainText('公司档案同步失败');
   await expect(history.getByRole('link',{name:'打开飞书日报'})).toHaveAttribute('href',url);
   await expect(button(history,'仅重试保存')).toBeVisible();
 });
@@ -241,7 +243,7 @@ test('报告卡片分开显示双端状态，微信补发须核对并确认',asy
     return r.fulfill({json:{ok:true}});
   });
   await page.goto('/?view=library');
-  const daily=card(page,'日报');
+  const daily=card(page,'公司追踪日报');
   await expect(daily).toContainText('飞书机器人已通知');
   await expect(daily).toContainText('微信 待核对');
   await button(daily,'补发微信').click();

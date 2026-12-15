@@ -69,7 +69,7 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
     if (entry) {
       const remote = await cloudPublications(service, 'topic');
       if (topicCards(service, remote.items).some(t => t.topicFolderToken === token))
-        throw new ServiceError(409, '不能将主题目录用作全量信息目录');
+        throw new ServiceError(409, '不能将主题目录用作公司档案目录');
       locations.library = entry;
     } else delete locations.library;
     await importLibrary(store, next, app, libraryRun, { command: binding.command, rediscover: true });

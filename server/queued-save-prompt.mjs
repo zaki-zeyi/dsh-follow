@@ -15,8 +15,13 @@ function replaceLast(prompt, block, replacement) {
   return start < 0 ? prompt : prompt.slice(0, start) + replacement + prompt.slice(start + block.length);
 }
 const previousReport = prompt => replaceLast(prompt, prdReportRequirements, previousReportRequirements);
-const previousMaterial = prompt => replaceLast(prompt, '\n' + prdLibraryMergeRules, '【全量信息合并规则】：同日报的【全量信息合并规则】。');
-const matchesDefault = (stored, current, previous) => stored === current || stored === previous(current);
+const previousMaterial = prompt => replaceLast(prompt, '\n' + prdLibraryMergeRules, '【公司档案合并规则】：同日报的【公司档案合并规则】。');
+// Older built-in snapshots use the original library name. Compare generated
+// variants only, leaving the saved task and any custom prompt untouched.
+function matchesDefault(stored, current, previous) {
+  return [current, previous(current)].some(prompt =>
+    stored === prompt || stored === prompt.replaceAll('公司档案', '全量信息'));
+}
 
 export function queuedSavePrompt(task, meta) {
   const cli = cliFor(task.feishuApp, meta);
@@ -56,7 +61,7 @@ export function queuedSavePrompt(task, meta) {
   // Defaults are PRD text. Keep the protected execution details
   // for those defaults without rewriting custom or pre-upgrade task prompts.
   if (task.industry && task.industry.prompt === undefined && matchesDefault(task.prompt, industryPrompt(task.industry), prompt => prompt + '\n' + prdReportRequirements)) {
-    instructions.push('全量信息按配置的维度合并到原位置，不新增“增量更新”章节。');
+    instructions.push('公司档案按配置的维度合并到原位置，不新增“增量更新”章节。');
   }
   const briefing = task.briefing;
   if (briefing && briefing.prompt === undefined && matchesDefault(task.prompt, briefingPrompt(briefing, briefing.window, task.direction), previousReport)) {
@@ -79,7 +84,7 @@ export function queuedSavePrompt(task, meta) {
       : '报告统计区间为 ' + window.display + '（左闭右开），注明披露日、事件发生日和资料缺口。只把区间内核验的事实纳入 facts。');
   }
   if (task.analysis) {
-    instructions.push('只读取以下所选公司的全量信息文档，比较所选维度，不补充库外事实。将资料不足的公司放进 insufficient 数组。来源配置：' +
+    instructions.push('只读取以下所选公司的公司档案文档，比较所选维度，不补充库外事实。将资料不足的公司放进 insufficient 数组。来源配置：' +
       JSON.stringify({ ...task.analysis, prompt: undefined, documents: task.analysisSources?.companies.filter(c => task.analysis.companies.includes(c.name)) }));
   }
   if (task.internal) {
