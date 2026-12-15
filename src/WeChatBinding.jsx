@@ -127,7 +127,7 @@ function WeChatDialog({ onClose, setName }) {
       <button type="submit" className="primary" disabled={busy}>提交验证码</button>
     </form>}
     {snapshot?.lastDelivery === 'sent' && <p>最近一次推送：已发送。</p>}
-    {snapshot?.lastDelivery === 'failed' && <p>最近一次推送未确认送达，不会自动重发。</p>}
+    {snapshot?.lastDelivery === 'failed' && <p>最近一次推送未确认送达。请在报告卡片查看重试状态或核对收件。</p>}
     <div className="modal-footer">
       {(state === 'unbound' || snapshot?.userName) && !active(flow) && <button type="button" className="primary" disabled={busy} onClick={() => update('/bind', 'POST', snapshot.userName ? { rebind: true } : {})}>{snapshot.userName ? '重新绑定' : '获取二维码'}</button>}
       {active(flow) && <button type="button" className="secondary" disabled={busy} onClick={() => cancel()}>取消扫码</button>}

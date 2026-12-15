@@ -575,7 +575,7 @@ export class TopicDigest {
         const existingUrl = url;
         if (!url && day.intent) {
           url = await this.reconcileCreated(context, date, day.intent, task);
-          this.save(scope, date, { url, destination, creating:undefined, intent:undefined });
+          this.save(scope, date, { url, destination, wechatGeneration, creating:undefined, intent:undefined });
         }
         if (!url) {
           let synthesis;
@@ -596,11 +596,11 @@ export class TopicDigest {
           const published = await this.publish(context, date, day, tasks, synthesis, task?.topicDigest);
           url = published.url;
           if (published.reused) {
-            this.save(scope, date, { url, sent:true, creating:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined });
+            this.save(scope, date, { url, sent:true, reused:true, creating:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined });
             if (task) this.completeSession(task.id, url, true);
             continue;
           }
-          this.save(scope, date, { url, destination, creating:undefined, intent:undefined });
+          this.save(scope, date, { url, destination, wechatGeneration, creating:undefined, intent:undefined });
         }
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
         if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,

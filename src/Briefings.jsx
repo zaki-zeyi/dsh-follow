@@ -1,3 +1,4 @@
+import { ReportDelivery } from './ReportDelivery.jsx';
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowUpRight, CalendarDays, CalendarRange, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -93,6 +94,7 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
       {task?.dailySave?.saved && <p className="daily-save-detail">{task.dailySave.detail}</p>}
       {task?.briefing.window.display && <p>{task.briefing.window.display}</p>}
     </div>
+    <ReportDelivery url={url} notification={task?.notification}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
       <button className="secondary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
@@ -156,7 +158,8 @@ function HistoryCard({ task, kind, onOpen, onRetry, onFixNotification, onUpdated
     {(publication?.partial || publication?.noUpdates) && <div className="company-dimensions briefing-signals">{publication.partial && <span>部分资料获取成功，缺口见文档</span>}{publication.noUpdates && <span>本{kind === 'daily' ? '日' : '周'}无更新</span>}</div>}
     {task.dailySave?.saved && <p className="card-meta daily-save-detail">{task.dailySave.detail}</p>}
     {(publication?.status === 'published' || task.dailySave?.saved) && publication?.url && <a className="briefing-action" href={publication.url} target="_blank" rel="noreferrer">打开飞书{name}<ArrowUpRight size={16} aria-hidden="true"/></a>}
-    {task.notification?.status === 'sent' && <><p className="card-caption">飞书机器人已通知</p>{task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}</>}
+    <ReportDelivery url={task.publication?.url} notification={task.notification}/>
+    {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
     {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15} aria-hidden="true"/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="briefings" onRepair={onFixNotification} onUpdated={onUpdated}/></div></div>}
     <footer className="document-card-footer">
       <button type="button" disabled={task.remoteOnly} title={task.remoteOnly ? '此报告没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task)}>AI 会话详情 ↗</button>

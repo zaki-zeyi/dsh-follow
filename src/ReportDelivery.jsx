@@ -1,0 +1,80 @@
+import React, { useEffect, useState } from 'react';
+import './report-delivery.css';
+
+const labels = { missing:'未推送（创建时无绑定记录）', none:'无记录', unused:'不适用', pending:'待发送', sending:'发送中', retrying:'待重试',
+  failed:'发送失败', unknown:'待核对', confirmed:'已确认收到', sent:'已发送' };
+
+async function request(path, body) {
+  const response = await fetch('/api/wechat/'+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '无法读取推送状态');
+  return result;
+}
+
+// All visible cards share a refresh, including multiple cards for the same document.
+const listeners = new Map();
+let timer, revision = 0;
+function refresh(delay = 0) {
+  clearTimeout(timer);
+  const current = ++revision;
+  if (!listeners.size) return;
+  timer = setTimeout(async () => {
+    const links = [...listeners.keys()];
+    for (let i=0; i<links.length && current===revision; i+=20) {
+      const urls = links.slice(i,i+20);
+      try {
+        const rows = await request('deliveries',{urls});
+        if (revision !== current) return;
+        for (const url of urls) listeners.get(url)?.forEach(fn => fn(rows.find(r=>r.link===url) ?? {}));
+      } catch {
+        if (revision === current) for (const url of urls) listeners.get(url)?.forEach(fn=>fn({unavailable:true}));
+      }
+    }
+    if (revision === current) refresh(15000);
+  },delay);
+}
+
+export function ReportDelivery({url, notification, label}) {
+  const link = url?.split(/[?#]/)[0].replace(/\/$/,'');
+  const [data,setData] = useState(), [busy,setBusy] = useState(false), [error,setError] = useState('');
+  const [reviewing,setReviewing] = useState();
+  useEffect(()=>{
+    setData(undefined); setError(''); setReviewing(undefined);
+    if (!link) return;
+    const group = listeners.get(link) ?? new Set();
+    group.add(setData); listeners.set(link,group); refresh();
+    return () => {
+      group.delete(setData);
+      if (!group.size) listeners.delete(link);
+      if (!listeners.size) refresh();
+    };
+  },[link]);
+  if (!link) return null;
+  const wechat = data?.wechat, feishu = data?.feishu ?? notification?.status;
+  const missing = wechat === 'missing';
+  const review = missing || ['unknown','failed'].includes(wechat);
+  async function resolve(action) {
+    setReviewing(undefined);
+    setBusy(true); setError('');
+    try { await request('review',{url:link,version:data.version,action}); }
+    catch (cause) { setError(cause.message); }
+    finally { setBusy(false); refresh(); }
+  }
+  return <div className="report-delivery">
+    {label && <strong>{label}</strong>}
+    {!label && <span data-state={feishu}>{feishu==='sent' ? '飞书机器人已通知' : '飞书 '+(labels[feishu] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
+    <span data-state={wechat}>微信 {labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中')}
+      {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>
+    {review && (reviewing && reviewing === data.version ? <>
+      {missing && <span>原接收账号无法核实。确认将报告标题和链接发至当前微信「{data.recipientLabel || '当前用户'}」？</span>}
+      <span>请核对微信聊天记录，重复补发会收到两条消息。</span>
+      <button type="button" disabled={busy || !data.connected} onClick={()=>resolve('resend')}>未收到，确认补发</button>
+      <button type="button" onClick={()=>setReviewing(undefined)}>取消</button>
+    </> : <>
+      {!missing && <button type="button" disabled={busy} onClick={()=>resolve('received')}>确认已收到</button>}
+      <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
+      {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
+    </>)}
+    {error && <span role="alert">{error}</span>}
+  </div>;
+}

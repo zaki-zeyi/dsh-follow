@@ -111,6 +111,17 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
     const stack = frames(error);
     const fields = diagnosticFields(details,error);
+    if (name === 'wechat.notification.failed') {
+      if (['digest','topic_daily','company_daily','company_weekly'].includes(details.reportKind)) fields.report_kind = details.reportKind;
+      for (const key of ['ret','errcode']) {
+        if (Number.isInteger(details[key]) && Math.abs(details[key]) < 1e10) fields['wechat_'+key] = details[key];
+      }
+      if (['rejected','timeout','network','unconfirmed','expired'].includes(details.code)) fields.delivery_reason = details.code;
+      if (Number.isInteger(status) && status >= 100 && status <= 599) {
+        fields.http_status = status;
+        fields.status_source = 'wechat';
+      }
+    }
     if (Number.isInteger(status) && status>=400 && status<=599) {
       if (area==='wechat' && error?.httpStatus) fields.status_source='wechat';
       else if (name==='feishu.conflict' || name==='feishu.auth.failed' || error?.name==='ServiceError' || error?.saveStep)
@@ -127,7 +138,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
       fields.operation,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.vendor_code,
-      number(status),stack[0]?.filename,stack[0]?.lineno].join('|'));
+      number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
+      stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
     const data = { ...env, code, stage, module:areaName, message, severity, fingerprint, trace_id:ctx.id,
       trigger:ctx.trigger, duration_ms:number(details.durationMs) ?? number(now()-ctx.start),

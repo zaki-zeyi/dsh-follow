@@ -287,3 +287,153 @@ test('微信重连和重启不重放同一消息，失效凭证重启后也不�
     assert.equal(await binding.send(binding.generation,'test'),false);
   } finally {await binding.close();}
 });
+
+function deliveryFixture(t, send) {
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const task = {id:'daily',createdAt:'2026-12-15',status:'ready',publication,direction:'当日日报',
+    notification:{status:'sent'},wechatGeneration:'original'};
+  store.save(task);
+  let time = 0;
+  const binding = { generation:'original', online:true, canSend(id){ return this.online && this.generation===id; }, send };
+  const service = {store};
+  const open = () => new WeChatNotifications(service,binding,()=>time);
+  const api = open();
+  return { store, task, binding, service, open, api, tick:ms=>{time+=ms;}, status:()=>api.statuses([publication.url])[0] };
+}
+
+test('微信明确拒收时按退避时间重试三次，跨重启去重且保留飞书状态', async t=>{
+  let count = 0;
+  const {api,task,tick,status,open,store} = deliveryFixture(t,async()=>{
+    count++;
+    throw Object.assign(new Error('private'),{rejected:true,ret:-1,errcode:12345,httpStatus:200});
+  });
+  await api.report(task);
+  assert.equal(status().wechat,'retrying');
+  assert.equal(status().feishu,'sent');
+  assert.equal(status().code,12345);
+  const resumed = open();
+  for (const delay of [30000,120000,600000]) {
+    const before=count;
+    tick(delay-1);
+    await resumed.recover();
+    assert.equal(count,before);
+    tick(1);
+    await Promise.all([resumed.recover(),api.recover()]);
+    assert.equal(count,before+1);
+  }
+  tick(3600000);
+  await resumed.recover();
+  assert.equal(count,4);
+  assert.equal(status().wechat,'failed');
+  const log=JSON.parse(store.db.prepare('SELECT details FROM runtime_logs LIMIT 1').get().details);
+  assert.deepEqual([log.ret,log.errcode,log.httpStatus],[-1,12345,200]);
+  assert.doesNotMatch(JSON.stringify(log),/private|feishu.cn|日报/);
+});
+
+test('离线登记，恢复后只补发一次，切换微信后不投递历史报告',async t=>{
+  let count=0;
+  const {task,binding,api,status} = deliveryFixture(t,async()=>{count++;return true;});
+  binding.online=false;
+  api.start();
+  t.after(()=>api.close());
+  await api.report(task);
+  assert.equal(status().wechat,'pending');
+  binding.generation='other'; binding.online=true;
+  await api.recover();
+  assert.equal(count,0);
+  binding.generation='original';
+  binding.onReady();
+  await until(()=>status().wechat==='sent');
+  await api.recover();
+  assert.equal(count,1);
+});
+
+test('网络超时或旧版仅有尝试标记时等待人工核对，过时的核对请求不能重复发送',async t=>{
+  let count=0;
+  const {store,task,api,status,tick,open} = deliveryFixture(t,async()=>{
+    if (++count===1) throw new DOMException('private','TimeoutError');
+    return true;
+  });
+  await api.report(task);
+  assert.equal(status().wechat,'unknown');
+  tick(3600000);
+  await open().recover();
+  assert.equal(count,1);
+  const key=store.db.prepare("SELECT key FROM settings WHERE key GLOB 'wechat-attempt:*'").get().key;
+  store.saveSetting(key,{attemptedAt:'2026-12-15T00:00:00Z'});
+  const {version,link}=status();
+  assert.equal(status().wechat,'unknown');
+  await assert.rejects(api.review('https://fixture.feishu.cn/docx/B',version,'resend'));
+  await api.review(link,version,'resend');
+  await assert.rejects(api.review(link,version,'resend'));
+  assert.equal(status().wechat,'sent');
+  store.saveSetting(key,{attemptedAt:'2026-12-15T01:00:00Z'});
+  await api.review(link,status().version,'received');
+  assert.equal(status().wechat,'confirmed');
+  assert.equal(count,2);
+});
+
+test('汇总日报离线时入队，连接恢复后按当前归档核对链接',async t=>{
+  const sent=[];
+  const {api,service,binding,status}=deliveryFixture(t,async(_,text)=>{sent.push(text);return true;});
+  const day={url:publication.url,sent:true,wechatGeneration:'original'};
+  service.topicDigest={context:()=>({scope:'current'}),days:()=>({'2026-12-15':day}),assertCurrent(){}};
+  binding.online=false;
+  await api.send('original','digest:current:2026-12-15','汇总日报',publication.url);
+  binding.online=true;
+  await api.recover();
+  assert.equal(status().wechat,'sent');
+  assert.deepEqual(sent,['汇总日报 · 2026-12-15\nhttps://fixture.feishu.cn/docx/ReportA']);
+});
+
+test('微信响应只提取数值错误码，网关错误和畸形回执不作为明确拒收',async()=>{
+  const send=(data,status)=>createWeChatApi(async()=>Response.json(data,{status})).send({base:confirmed.baseurl},'test');
+  await assert.rejects(send({ret:-1,errcode:'456',errmsg:'private'},200),error=>
+    error.rejected && error.ret===-1 && error.errcode===456 && !JSON.stringify(error).includes('private'));
+  await assert.rejects(send({ret:-1},503),error=>!error.rejected && error.httpStatus===503);
+  await assert.rejects(send({ret:'private'},200),error=>!error.rejected && !JSON.stringify(error).includes('private'));
+  await assert.rejects(send({},429),error=>error.rejected && error.httpStatus===429);
+});
+
+test('离线期间被删除或更换飞书账号的报告不补发',async t=>{
+  const {store,task,binding,service,api}=deliveryFixture(t,async()=>assert.fail('unexpected delivery'));
+  let app={profile:'current',ownerOpenId:'a'};
+  service.binding={applicationSnapshot:()=>app};
+  task.feishuApp=app;
+  store.save(task);
+  binding.online=false;
+  await api.report(task);
+  binding.online=true;
+  app={...app,ownerOpenId:'b'};
+  await api.recover();
+  app=task.feishuApp;
+  store.db.prepare('DELETE FROM tasks WHERE id=?').run(task.id);
+  await api.recover();
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM runtime_logs').get().n,0);
+});
+
+test('旧任务没有绑定快照和尝试记录，需人工确认当前微信，换绑后旧确认失效',async t=>{
+  const recipients=[];
+  const {task,binding,store,api,status,open}=deliveryFixture(t,async(id)=>{recipients.push(id);return true;});
+  delete task.wechatGeneration;
+  store.save(task);
+  await api.report(task);
+  await api.recover();
+  assert.deepEqual(recipients,[]);
+  const first=status();
+  assert.equal(first.wechat,'missing');
+  assert.equal(first.feishu,'sent');
+  binding.generation='new';
+  await assert.rejects(api.review(first.link,first.version,'resend'));
+  const current=status();
+  await assert.rejects(api.review(current.link,current.version,'received'));
+  await api.review(current.link,current.version,'resend');
+  assert.equal(status().wechat,'sent');
+  binding.generation='later';
+  await open().recover();
+  assert.equal(status().wechat,'sent');
+  await assert.rejects(api.review(current.link,current.version,'resend'));
+  assert.deepEqual(recipients,['new']);
+  assert.equal(store.get(task.id).wechatGeneration,undefined);
+});

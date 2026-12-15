@@ -41,13 +41,22 @@ export function createWeChatApi(fetchImpl = fetch) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }).catch(error => {
       if (signal?.aborted || error.name === 'TimeoutError') throw error;
-      throw Object.assign(new Error('WeChat network unavailable'), { transient: true, cause: error });
+      const notConnected = ['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
+      throw Object.assign(new Error('WeChat network unavailable'), { transient: true, notConnected, cause: error });
     });
-    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { expired: [401, 403].includes(response.status), transient: response.status >= 500, httpStatus: response.status });
-    const result = await response.json();
-    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Invalid WeChat response');
-    const code = [result.ret, result.errcode].find(value => value !== undefined && value !== 0 && value !== '0');
-    if (code !== undefined) throw Object.assign(new Error('WeChat rejected the request'), { expired: [result.ret,result.errcode].some(value => String(value)==='-14'), rejected: true });
+    const result = await response.json().catch(error => {
+      if (response.ok) throw Object.assign(error, { httpStatus: response.status });
+    });
+    const numeric = value => /^-?\d{1,10}$/.test(String(value)) && ['number','string'].includes(typeof value) ? Number(value) : undefined;
+    const codes = { httpStatus:response.status, ret:numeric(result?.ret), errcode:numeric(result?.errcode) };
+    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { ...codes,
+      expired: [401, 403].includes(response.status), transient: response.status >= 500,
+      rejected: [400,401,403,404,405,413,415,422,429].includes(response.status) });
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), { httpStatus:response.status });
+    if (['ret','errcode'].some(key => key in result && codes[key] === undefined))
+      throw Object.assign(new Error('Invalid WeChat response code'), { httpStatus:response.status });
+    if (codes.ret || codes.errcode) throw Object.assign(new Error('WeChat rejected the request'), {
+      ...codes, expired: [codes.ret,codes.errcode].includes(-14), rejected: true });
     return result;
   }
   return {
