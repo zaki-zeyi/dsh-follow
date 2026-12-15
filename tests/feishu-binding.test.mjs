@@ -287,3 +287,37 @@ test('PRD519 删除权限为可选能力，旧绑定仍可调研，已有授权�
   try{const state=await binding.requireBound();assert.equal(state.bound,true);assert.equal(state.deletionReady,expected);}finally{binding.close();}
  }
 });
+
+test('后台共享核验，失效暂停只针对原账号，手动核验成功立即继续', async () => {
+  let valid=false, calls=0;
+  const binding=new FeishuBinding({run:async()=>{
+    calls++;
+    const state=status(valid);
+    state.appId=selected.appId;
+    state.identities.user.openId=selected.ownerOpenId;
+    return state;
+  }});
+  try {
+    const probe=()=>binding.requireBound(selected,{background:true});
+    const results=await Promise.allSettled([probe(),probe()]);
+    assert.ok(results.every(r=>r.reason?.status===428));
+    assert.equal(calls,1);
+    assert.ok(binding.backgroundPaused(selected));
+    assert.equal(binding.backgroundPaused({...selected,ownerOpenId:'ou_other'}),false);
+    await assert.rejects(probe(),{status:428});
+    assert.equal(calls,1);
+    valid=true;
+    assert.equal((await binding.status(selected)).bound,true);
+    assert.equal(binding.backgroundPaused(selected),false);
+    assert.equal((await probe()).openId,selected.ownerOpenId);
+    assert.equal(calls,3);
+  } finally {binding.close();}
+});
+
+test('联网核验超时不会被当作飞书账号失效',async()=>{
+  const binding=new FeishuBinding({run:async()=>{throw Object.assign(new Error('timeout'),{code:'ETIMEDOUT'});}});
+  try {
+    await assert.rejects(binding.requireBound(selected,{background:true}),{status:428});
+    assert.equal(binding.backgroundPaused(selected),false);
+  } finally {binding.close();}
+});

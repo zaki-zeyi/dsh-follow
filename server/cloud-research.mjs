@@ -97,9 +97,9 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
         }
       }
     }
-    if (state.lastTurnCompletedAt) throw new Error(meta.queuedSavePath ?
+    if (state.lastTurnCompletedAt) throw Object.assign(new Error(meta.queuedSavePath ?
       '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试' :
-      '本轮会话已结束但未交付飞书报告链接，请在原生会话核对后重试');
+      '本轮会话已结束但未交付飞书报告链接，请在原生会话核对后重试'), {supplements});
     await pause(150, null, { signal });
   }
   sessions.cancel(meta.id);

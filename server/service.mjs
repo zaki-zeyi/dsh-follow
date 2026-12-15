@@ -83,7 +83,7 @@ export class ResearchService {
   }
   async createAuthorized(input, key, metadata = {}) {
     const reportApp = this.cloudOnly && isStandaloneReport(input) ? this.binding.applicationSnapshot?.() : undefined;
-    const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false} : undefined) : null;
+    const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false,background:true} : undefined) : null;
     if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot();
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
@@ -194,7 +194,7 @@ export class ResearchService {
           this.save(t);
         }
         if (t.cloudOnly) {
-          const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled ? {allowDeferred:false} : undefined);
+          const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled ? {allowDeferred:false,background:true} : undefined);
           if (scheduledReport(t) && (identity.verifyDeferred || (t.notificationRecipient && identity.openId !== t.notificationRecipient)
               || (t.notificationApp?.appId && identity.appId !== t.notificationApp.appId))) {
             throw new ServiceError(428, '请恢复定时任务的原飞书账号后继续');

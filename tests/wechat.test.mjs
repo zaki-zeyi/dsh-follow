@@ -251,3 +251,39 @@ test('PNG failure falls back to a locally rendered SVG', async t => {
     assert.match(Buffer.from(flow.qr.split(',')[1], 'base64').toString(), /<svg.*<path/);
   } finally { await binding.close(); }
 });
+
+test('微信重连和重启不重放同一消息，失效凭证重启后也不会继续轮询', async t=>{
+  const path=fixture(t);
+  let connects=0, polls=0, asks=0, expired=false;
+  const events=[];
+  const options={diagnose:name=>events.push(name),askAgent:async()=>{asks++;return 'ok';},api:{
+    begin:async()=>initial,login:async()=>confirmed,send:async()=>{},connect:async()=>{connects++;},
+    updates:async()=>{
+      polls++;
+      if (polls===1) throw new Error('offline');
+      if (expired) throw Object.assign(new Error(),{expired:true});
+      return {msgs:[{message_id:'raw-secret-id',message_type:1,from_user_id:confirmed.ilink_user_id,
+        context_token:'route',item_list:[{type:1,text_item:{text:'private text'}}]}]};
+    },
+  }};
+  let binding=new WeChatBinding(path,options);
+  try {
+    await binding.begin();
+    await until(()=>asks===1);
+    assert.equal(connects,2);
+    assert.ok(events.includes('wechat.restored'));
+    await binding.close();
+    assert.doesNotMatch(readFileSync(join(path,'wechat-binding.json'),'utf8'),/raw-secret-id|private text/);
+    binding=new WeChatBinding(path,options);
+    await until(()=>polls>=3);
+    expired=true;
+    await until(()=>binding.status().state==='expired');
+    assert.equal(asks,1);
+    await binding.close();
+    const before=connects;
+    binding=new WeChatBinding(path,options);
+    assert.equal(binding.status().state,'expired');
+    assert.equal(connects,before);
+    assert.equal(await binding.send(binding.generation,'test'),false);
+  } finally {await binding.close();}
+});

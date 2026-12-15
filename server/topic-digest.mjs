@@ -167,7 +167,7 @@ export class TopicDigest {
     const {app, root} = this.context(), {binding, directories} = this.service;
     if (!root.folderToken) throw new ServiceError(409, '请先确认飞书存储位置，再查看历史汇总日报');
     async function requireOwner() {
-      const bound = await binding.requireBound(app);
+      const bound = await binding.requireBound(app,{background:true});
       if (!bound.openId || !bound.appId || app?.ownerOpenId && app.ownerOpenId !== bound.openId || app?.appId && app.appId !== bound.appId) {
         throw new ServiceError(428, '请恢复当前飞书账号的授权后再查看历史汇总日报');
       }
@@ -220,7 +220,7 @@ export class TopicDigest {
   async setRequirements(scope, requirements) {
     const context = this.context();
     if (context.scope !== scope || !context.root.folderToken) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
-    await this.service.binding.requireBound(context.app);
+    await this.service.binding.requireBound(context.app,{background:true});
     this.assertCurrent(scope);
     this.store.saveSetting('topic-digest-prompt:' + scope, {requirements});
     return this.settings(scope);
@@ -267,7 +267,7 @@ export class TopicDigest {
     if (day?.taskId) {
       const task = this.store.get(day.taskId);
       if (task?.topicDigest?.scope === scope && task.topicDigest.date === date) {
-        const same = await this.service.binding.requireBound(task.feishuApp);
+        const same = await this.service.binding.requireBound(task.feishuApp,{background:true});
         this.assertCurrent(scope);
         if (!same.openId || same.openId !== task.notificationRecipient || task.notificationApp?.appId && same.appId !== task.notificationApp.appId) {
           throw new ServiceError(428, '请恢复本次汇总绑定的飞书账号后重试');
@@ -291,7 +291,7 @@ export class TopicDigest {
     const context = this.context();
     if (context.scope !== scope) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     if (!context.root.folderToken) throw new ServiceError(409, '请先确认飞书存储位置，再生成日报汇总');
-    await this.service.binding.requireBound(context.app);
+    await this.service.binding.requireBound(context.app,{background:true});
     if (this.context().scope !== scope) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     if (this.closed || this.service.closed) throw new ServiceError(503, '工作台正在停止，请稍后再试');
 
@@ -428,7 +428,7 @@ export class TopicDigest {
   }
 
   async checkTaskOwner(task) {
-    const bound = await this.service.binding.requireBound(task.feishuApp);
+    const bound = await this.service.binding.requireBound(task.feishuApp,{background:true});
     this.assertTask(task);
     return Boolean(bound.openId && bound.openId === task.notificationRecipient &&
       (!task.notificationApp?.appId || bound.appId === task.notificationApp.appId));
@@ -655,7 +655,7 @@ export class TopicDigest {
   }
 
   async requireSourceOwner({ app, scope }, tasks) {
-    const bound = await this.service.binding.requireBound(app);
+    const bound = await this.service.binding.requireBound(app,{background:true});
     this.assertCurrent(scope);
     if (!bound.openId || tasks.some(task => (task.notificationRecipient ?? task.feishuApp?.ownerOpenId) !== bound.openId ||
       task.notificationApp?.appId && task.notificationApp.appId !== bound.appId)) {

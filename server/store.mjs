@@ -62,7 +62,13 @@ export class Store {
       this.telemetry?.failure('runtime.storage',{},cause);
       throw cause;
     }
-    this.telemetry?.task(task,error,previouslyCompleted);
+    if (this.telemetry) {
+      let terminal;
+      if (task.nativeSession && task.terminalId && task.status==='failed') {
+        try { terminal=this.terminal(task.terminalId); } catch { /* Optional diagnostic context. */ }
+      }
+      this.telemetry.task(task,error,previouslyCompleted,terminal);
+    }
     return task;
   }
   event(id, type, data) { const event = { type, data, at: new Date().toISOString() }; const r = this.db.prepare('INSERT INTO events(task_id,body) VALUES(?,?)').run(id, JSON.stringify(event)); return { ...event, seq: Number(r.lastInsertRowid) }; }

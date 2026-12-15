@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -34,8 +34,10 @@ export class WeChatBinding {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
       this.#account = { id: data.id, userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
-        cursor: string(data.cursor, 65_536), context: string(data.context, 8192) };
-      this.#startListener();
+        cursor: string(data.cursor, 65_536), context: string(data.context, 8192),
+        recent: Array.isArray(data.recent) ? data.recent.slice(-256).filter(id => typeof id==='string' && /^[a-f0-9]{64}$/.test(id)) : [] };
+      if (data.expired === true) this.#state = 'expired';
+      else this.#startListener();
     } catch (error) {
       if (error.code !== 'ENOENT') this.#state = 'error';
     }
@@ -191,6 +193,7 @@ export class WeChatBinding {
   #startListener() {
     const controller = new AbortController();
     this.#listener = controller;
+    this.diagnose?.('wechat.reset');
     const account = this.#account, { signal } = controller;
     this.#state = account.context ? 'offline' : 'waiting_message';
     const ask = this.askAgent && ((text, options) => this.askAgent(text, { ...options, generation: account.id,
@@ -202,9 +205,17 @@ export class WeChatBinding {
     }));
   }
 
+  #expire(account) {
+    if (account !== this.#account) return;
+    this.#state = 'expired';
+    this.#listener.abort();
+    try { this.#save({...account, expired:true}); } catch { /* Remain stopped even on a read-only disk. */ }
+  }
+
   async #listen(account, signal, chat) {
-    let connected = false;
+    let connected = false, failures = 0;
     while (!signal.aborted) {
+      let operation = 'wechat_connect';
       try {
         if (!connected) {
           await this.api.connect(account, signal);
@@ -212,34 +223,50 @@ export class WeChatBinding {
           connected = true;
           this.#state = account.context ? 'ready' : 'waiting_message';
         }
+        operation = 'wechat_poll';
         const result = await this.api.updates(account, signal);
+        operation = 'wechat_dispatch';
         signal.throwIfAborted();
         const cursor = string(result.get_updates_buf, 65_536) || account.cursor;
         let context = account.context;
         const privateMessages = [];
+        const recent = new Set(account.recent);
         // Use only private messages from the owner confirmed by the QR scan.
         for (const message of Array.isArray(result.msgs) ? result.msgs : []) {
           if (message?.message_type !== 1 || message.from_user_id !== account.owner || message.group_id) continue;
           const replyContext = string(message.context_token, 8192);
           if (!replyContext) continue;
+          const id = message.message_id ?? message.client_id;
+          if (this.askAgent && ['string','number'].includes(typeof id) && String(id) && String(id).length <= 128) {
+            const key = createHash('sha256').update(account.id+'|'+id).digest('hex');
+            if (recent.has(key)) continue;
+            recent.add(key);
+          }
           context = replyContext;
           privateMessages.push([message, replyContext]);
         }
-        if (context !== account.context || cursor !== account.cursor) {
-          this.#save({ ...account, context, cursor });
-          Object.assign(account, { context, cursor });
+        if (context !== account.context || cursor !== account.cursor || recent.size !== (account.recent?.length ?? 0)) {
+          // Persist cursor and the bounded replay window together, before dispatch.
+          const progress = { context, cursor, recent:[...recent].slice(-256) };
+          this.#save({ ...account, ...progress });
+          Object.assign(account, progress);
         }
+        if (failures) this.diagnose?.('wechat.restored',undefined,operation);
+        failures = 0;
         this.#state = context ? 'ready' : 'waiting_message';
         // Advance the provider cursor first, and keep each reply on its inbound route.
         for (const [message, replyContext] of privateMessages) chat.receive(message, replyContext);
         await sleep(750, undefined, { signal });
       } catch (error) {
         if (signal.aborted) return;
-        if (error.name !== 'TimeoutError') this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.receive',error);
-        if (error.expired) { this.#state = 'expired'; return; }
-        if (error.name === 'TimeoutError') continue;
+        if (error.name !== 'TimeoutError' || operation!=='wechat_poll') this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.receive',error,operation);
+        if (error.expired) { this.#expire(account); return; }
+        // An empty long poll may time out normally. A connect timeout must back off.
+        if (error.name === 'TimeoutError' && operation==='wechat_poll') continue;
         this.#state = 'offline';
-        await sleep(5000, undefined, { signal }).catch(() => {});
+        connected = false;
+        const delay = Math.min(60_000, 1000 * 2 ** Math.min(6,failures++));
+        await sleep(delay, undefined, { signal }).catch(() => {});
       }
     }
   }
@@ -271,11 +298,10 @@ export class WeChatBinding {
       await this.#track(this.api.send({ ...account, context }, text, signal));
       sent = !signal.aborted;
     } catch (error) {
-      if (!report && !signal.aborted) this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.send',error);
+      if ((!report || error.expired) && !signal.aborted) this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.send',error,'wechat_send');
       if (!signal.aborted && error.expired) {
-        this.#state = 'expired';
         if (report) this.#lastDelivery = 'failed';
-        this.#listener.abort();
+        this.#expire(account);
       }
     }
     if (report && !signal.aborted) this.#lastDelivery = sent ? 'sent' : 'failed';

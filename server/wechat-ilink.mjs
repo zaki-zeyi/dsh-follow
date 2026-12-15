@@ -47,7 +47,7 @@ export function createWeChatApi(fetchImpl = fetch) {
     const result = await response.json();
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Invalid WeChat response');
     const code = [result.ret, result.errcode].find(value => value !== undefined && value !== 0 && value !== '0');
-    if (code !== undefined) throw Object.assign(new Error('WeChat rejected the request'), { expired: String(code) === '-14', rejected: true });
+    if (code !== undefined) throw Object.assign(new Error('WeChat rejected the request'), { expired: [result.ret,result.errcode].some(value => String(value)==='-14'), rejected: true });
     return result;
   }
   return {

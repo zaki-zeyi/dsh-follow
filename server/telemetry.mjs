@@ -79,8 +79,9 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
       const at=now(), uuid=randomUUID();
       let key=single.has(event) ? event : event+':'+(aggregate ?? uuid);
       if (event==='active_day'||event==='service_day') key+=':'+new Date(at+28800000).toISOString().slice(0,10);
-      if (aggregate && db.prepare(`UPDATE telemetry SET data=json_set(data,'$.occurrences',json_extract(data,'$.occurrences')+1)
-        WHERE key=? AND attempt=0`).run(key).changes) return;
+      if (aggregate && db.prepare(`UPDATE telemetry SET data=json_set(data,'$.occurrences',json_extract(data,'$.occurrences')+1,
+          '$.retry_count',max(coalesce(json_extract(data,'$.retry_count'),0),?))
+        WHERE key=? AND attempt=0`).run(data.retry_count ?? 0,key).changes) return;
       const result=db.prepare('INSERT OR IGNORE INTO telemetry(key,uuid,at,version,data,due) VALUES(?,?,?,?,?,?)')
         .run(key,uuid,new Date(at).toISOString(),version,JSON.stringify(data),due);
       if (result.changes) schedule();
