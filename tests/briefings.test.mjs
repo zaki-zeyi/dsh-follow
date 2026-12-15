@@ -249,3 +249,21 @@ test('PRD1767 切换应用后历史任务不向旧账号发送通知',async()=>{
 test('PRD1814 服务重启后补发定时日报的机器人消息',async()=>{const f=await setup();try{f.failNotice(true);const t=await f.service.createAuthorized(briefingTask(input),'scheduled-notification-retry',{scheduled:{kind:'daily',scheduledFor:'2026-11-04T01:00:00.000Z'}});await until(()=>f.service.require(t.id).status==='ready'&&f.service.require(t.id).notification?.status==='failed');f.failNotice(false);f.service.recover();await until(()=>f.service.require(t.id).notification?.status==='sent');assert.equal(f.messages.length,1);assert.equal(f.service.require(t.id).scheduled.kind,'daily');assert.equal(f.service.require(t.id).runs.length,1);}finally{await f.close();}});
 
 test('不合法的已发布回执不能绕过缺口校验并发送无更新通知',async()=>{const f=await setup(false,{noUpdates:true,partial:true});try{const t=await f.service.createAuthorized(briefingTask(input));await until(()=>f.service.require(t.id).status==='failed');assert.equal(f.messages.length,0);assert.match(f.service.require(t.id).error,/缺口/);}finally{await f.close();}});
+
+test('飞书恢复授权后自动补发定时日报通知，不重做调研或重复推送',async()=>{
+  const f=await setup();
+  try {
+    const s=f.service, send=s.binding.json;
+    let blocked=true;
+    s.binding.json=async(args,app)=>blocked && args[0]==='auth' ? {identities:{user:{available:false}}} : send(args,app);
+    const t=await s.createAuthorized(briefingTask(input),'scheduled-auth-recovery',{scheduled:{kind:'daily',scheduledFor:new Date().toISOString()}});
+    await until(()=>s.require(t.id).notification?.status==='failed');
+    assert.equal(f.messages.length,0);
+    blocked=false;
+    await Promise.all([s.scheduledRecovery.tick(),s.scheduledRecovery.tick()]);
+    await until(()=>s.require(t.id).notification?.status==='sent');
+    await s.scheduledRecovery.tick();
+    assert.equal(f.messages.length,1);
+    assert.equal(s.require(t.id).runs.length,1);
+  } finally {await f.close();}
+});

@@ -218,7 +218,7 @@ export class NativeSessions {
 export class NativeResearcher {
   transport = 'dsh-native';
   constructor(sessions, { timeoutMs = RESEARCH_TIMEOUT_MS, legacy } = {}) { this.sessions = sessions; this.timeoutMs = timeoutMs; this.legacy = legacy; }
-  async run(task, { signal, terminal, session, checkpoint, beforePrompt, onPromptAccepted }) {
+  async run(task, { signal, terminal, session, checkpoint, beforePrompt, beforeSupplement, onPromptAccepted }) {
     if (!task.nativeSession && this.legacy) return this.legacy.run(task, { signal, terminal, session, checkpoint });
     const meta = await this.sessions.create(task); terminal(meta.id); session(meta.sessionId);
     const cancel = () => { try { this.sessions.cancel(meta.id); } catch {} }; signal.addEventListener('abort', cancel, { once: true });
@@ -228,7 +228,7 @@ export class NativeResearcher {
       const retry = onPromptAccepted ? '这是对同一任务的重试。' : '';
       await this.sessions.send(meta.id, `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`);
       onPromptAccepted?.();
-      if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs });
+      if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs, beforeSupplement });
       const start = Date.now(); let previous, invalid, report;
       while (Date.now() - start <= this.timeoutMs) {
         signal.throwIfAborted();

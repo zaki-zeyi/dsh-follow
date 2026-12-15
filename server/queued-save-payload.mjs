@@ -33,7 +33,10 @@ export const companyResource = (folder, name) => 'company:' + folder + ':' + nam
 export function validateSavePayload(task, input) {
   const payload = savePayloadSchema.parse(input);
   const research = companyResearch(task);
-  if (payload.noUpdates && (payload.partial || payload.facts.length)) throw new ServiceError(400, '有事实增量或资料缺口时不能标记为无更新');
+  if (payload.noUpdates && (payload.partial || payload.facts.length || payload.insufficient.length)) throw new ServiceError(400, '有事实增量或资料缺口时不能标记为无更新');
+  if (payload.noUpdates && (task.briefing || task.topic?.window) && !payload.report) {
+    payload.report = task.briefing?.kind === 'weekly' ? '本周无更新' : '本日无更新';
+  }
   if (!task.industry && (!task.topic || task.topic.window) && !payload.report) throw new ServiceError(400, '缺少报告正文');
   if (task.industry && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '请提交公司事实或明确报告资料状态');
   if (task.briefing && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '日报或周报请提交公司事实或明确报告资料状态');

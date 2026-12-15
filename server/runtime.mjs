@@ -1,3 +1,4 @@
+import { ScheduledRecovery } from './scheduled-recovery.mjs';
 import { DocumentDeletions } from './document-deletions.mjs';
 import { InternalReconciliation } from './internal-reconciliation.mjs';
 import { TopicDeletions } from './topic-deletions.mjs';
@@ -159,12 +160,14 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       service.workbenchModels = workbenchModels;
       nativeSessions.paused = false;
     }
+    if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
     service.recover();
     service.cloudWrites.start();
     service.queuedSaves?.start();
     service.topicSchedules.start();
     service.topicDigest?.start();
-    void service.briefingSchedules.catchUpMissed().catch(() => {});
+    if (service.scheduledRecovery) service.scheduledRecovery.start();
+    else void service.briefingSchedules.catchUpMissed().catch(() => {});
     recordTrace(store,'runtime.started',{status:'ready',phase:service.mode});
 
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));

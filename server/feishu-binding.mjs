@@ -135,7 +135,9 @@ export class FeishuBinding {
     // has a valid user token. Only report it when the binding is really absent.
     if (state.bound) return state;
     if (this.registration.busy) throw new ServiceError(428, '飞书应用绑定二维码仍在等待扫码，请完成扫码或取消该窗口后再启动调研');
-    throw new ServiceError(428, state.error ?? '请先完成扫码登录和应用绑定，再启动调研');
+    const error = new ServiceError(428, state.error ?? '请先完成扫码登录和应用绑定，再启动调研');
+    if (['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) error.code = state.code;
+    throw error;
   }
   async start({ rebind = false } = {}) {
     if (this.registration.busy || this.configuring) throw new ServiceError(409, '飞书应用配置正在处理中，请稍后再试');

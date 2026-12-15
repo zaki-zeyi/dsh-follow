@@ -91,3 +91,20 @@ test('重发指令先清除上一轮完成时间，不把继续会话误判成�
  const f=fixture(),host=mockHost(),sessions=new NativeSessions(f.store,host,{workRoot:resolve(f.dir,'sessions')});
  try{const task={id:randomUUID()},meta=await sessions.create(task);meta.lastTurnCompletedAt='2026-11-02T00:00:00Z';meta.lastTurnReason='completed';f.store.saveTerminal(meta);host.sessionController.prompt=async()=>({accepted:true});await sessions.send(meta.id,'继续处理已有资料');assert.equal(sessions.get(meta.id).lastTurnCompletedAt,null);assert.equal(sessions.get(meta.id).activity,'working');}finally{sessions.close();await f.close();}
 });
+
+test('回执二次检查避免重复补交，未收到时最多补交两次', async () => {
+  for (const late of [true,false]) {
+    const meta = { id:'terminal', taskId:'task', sessionId:'session', deliveryRequestId:'request', queuedSavePath:'client' };
+    const task = {status:'running',terminalId:'terminal'};
+    let sends = 0, time = 0;
+    const sessions = {
+      get:()=>({...meta,turnSequence:sends+1,activity:'waiting_input',lastTurnCompletedAt:'done',lastTurnReason:'completed'}),
+      store:{get:()=>task},send:async()=>{sends++;},
+    };
+    const work = waitCloudDelivery(sessions,meta,{signal:new AbortController().signal,
+      now:()=>time,pause:async n=>{time+=n;if(late) task.queuedSave={requestId:'request'};},beforeSupplement:async()=>{}});
+    if (late) assert.deepEqual(await work,{queuedSave:true});
+    else await assert.rejects(work,/未收到可保存/);
+    assert.equal(sends,late?0:2);
+  }
+});

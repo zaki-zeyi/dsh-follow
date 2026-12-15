@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { briefingKey } from '../server/briefings.mjs';
+import { briefingKey, previousScheduleRun } from '../server/briefings.mjs';
 import { library, libraryKey, parseLibraryManifest } from '../server/industry.mjs';
 import { QueuedSaveDocuments, plainXml } from '../server/queued-save-documents.mjs';
 import { QueuedSaves } from '../server/queued-saves.mjs';
@@ -836,4 +836,78 @@ test('公司正文完成后仍等待本任务报告，所有交付写完才写�
     await runtime.close();
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('日报未交付时自动复用原会话和提交键，明确无更新可完成交付', async () => {
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'supplement-'));
+  const host = mockHost(), fixture = cliFixture();
+  const runtime = await runtimeFor(dataDir, fixture, host, new Map(), new Set());
+  const seen = [];
+  host.sessionController.prompt = async request => {
+    const task = runtime.service.store.list().find(t => t.nativeSessionId === request.sessionId);
+    const meta = runtime.service.store.terminal(task.terminalId);
+    seen.push([request.sessionId,meta.deliveryRequestId]);
+    host.emit(request.sessionId,'turn/start');
+    if (seen.length === 2) {
+      assert.match(request.content[0].text,/不重新调研/);
+      // The host may close the turn while Feishu is still creating the draft.
+      const docs = runtime.service.queuedSaves.documents;
+      const create = docs.create.bind(docs);
+      docs.create = async (...args) => {
+        docs.create = create;
+        host.emit(request.sessionId,'turn/end',{kind:'completed'});
+        return create(...args);
+      };
+      assert.deepEqual(await runClient(meta,{noUpdates:true}),{accepted:true});
+    } else host.emit(request.sessionId,'turn/end',{kind:'completed'});
+    return {accepted:true};
+  };
+  try {
+    const t = await createTask(runtime,'补交','daily');
+    await until(()=>runtime.service.require(t.id).status==='ready',10000);
+    assert.equal(seen.length,2);
+    assert.deepEqual(seen[1],seen[0]);
+    assert.equal(runtime.service.require(t.id).publication.noUpdates,true);
+    assert.equal(runtime.service.require(t.id).runs.length,1);
+  } finally { await runtime.close(); rmSync(dataDir,{recursive:true,force:true}); }
+});
+
+test('周报重启后等待原账号恢复，复用任务和会话，手动取消不再恢复', async () => {
+  const dataDir = mkdtempSync(resolve(tmpdir(),'restart-weekly-'));
+  const fixture = cliFixture(), host = mockHost(), calls=[];
+  let runtime = await runtimeFor(dataDir,fixture,host,new Map(),new Set());
+  try {
+    const {service:s} = runtime;
+    const plan = { enabled:true,kind:'weekly',time:'09:00',weekday:5,activatedAt:'2026-11-01T00:00:00Z',
+      research:{companies:[nameA],dimensions:['技术路线'],sources:['来源'],requirements:''} };
+    s.store.saveSetting('briefing-schedule',{plans:{weekly:plan}});
+    host.sessionController.prompt = async req => {
+      calls.push(req.sessionId); host.emit(req.sessionId,'turn/start'); return {accepted:true};
+    };
+    const t = await s.briefingSchedules.trigger('weekly',{scheduledFor:previousScheduleRun(plan)});
+    await until(()=>calls.length===1);
+    await runtime.close();
+    const store = new Store(resolve(dataDir,'research.sqlite'));
+    assert.equal(store.get(t.id).resumeReason,'restart');
+    store.close();
+    const binding = { applicationSnapshot:()=>app, async requireBound(){throw new ServiceError(428,'授权过期');}, close(){} };
+    runtime = await startRuntime({dataDir,port:0,env:{RESEARCH_MODE:'native'},host,binding,
+      directories:{prepare:async()=>{}},queuedDocuments:fixture.adapter});
+    const service=runtime.service;
+    await service.scheduledRecovery.tick();
+    binding.requireBound=async()=>({openId:'ou_other'});
+    await service.scheduledRecovery.tick();
+    assert.equal(calls.length,1);
+    binding.requireBound=async()=>({openId:app.ownerOpenId});
+    await Promise.all([service.scheduledRecovery.tick(),service.scheduledRecovery.tick()]);
+    await until(()=>calls.length===2);
+    assert.equal(calls[0],calls[1]);
+    assert.equal(service.store.list().length,1);
+    service.cancel(t.id);
+    await until(()=>!service.active.has(t.id));
+    service.recover();
+    await service.scheduledRecovery.tick();
+    assert.equal(service.require(t.id).status,'interrupted');
+    assert.equal(calls.length,2);
+  } finally {await runtime.close(); rmSync(dataDir,{recursive:true,force:true});}
 });

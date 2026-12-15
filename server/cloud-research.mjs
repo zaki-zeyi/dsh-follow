@@ -36,8 +36,9 @@ ${task.feishuRoot.folderToken ? `目标文件夹 ID：${task.feishuRoot.folderTo
 失败回传（已取得目录 ID 时带 folderToken；尚未取得时省略该字段） {"requestId":"${meta.deliveryRequestId}","status":"failed","folderToken":"实际目标目录ID","error":"不含正文与凭据的失败原因及下一步"}
 不把报告正文写到回执、其他本地文件或对话输出。成功或失败后结束当前轮次，保持会话供用户继续提出要求，不重复调研。`;
 }
-export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RESEARCH_TIMEOUT_MS, now = Date.now, pause = delay }) {
+export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RESEARCH_TIMEOUT_MS, now = Date.now, pause = delay, beforeSupplement }) {
   const started = now();
+  let supplements = 0, lastTurn;
   while (now() - started <= timeoutMs) {
     if (meta.queuedSavePath && sessions.store.get(meta.taskId)?.queuedSave?.requestId === meta.deliveryRequestId) return { queuedSave: true };
     signal.throwIfAborted();
@@ -54,6 +55,40 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
       if (receipt.status === 'failed') throw new Error(receipt.error);
     }
     const state = sessions.get(meta.id);
+    // The queue acknowledgement can race turn/end. A supplement is only a
+    // handoff in this exact session, never a second research or cloud write.
+    if (state.lastTurnCompletedAt && meta.queuedSavePath && beforeSupplement &&
+        state.activity === 'waiting_input' && state.lastTurnReason === 'completed') {
+      const turn = state.turnSequence ?? state.lastTurnCompletedAt;
+      if (turn !== lastTurn) {
+        await pause(1200, null, { signal });
+        signal.throwIfAborted();
+        const current = () => {
+          const t = sessions.store.get(meta.taskId), m = sessions.get(meta.id);
+          return t?.status === 'running' && t.terminalId === meta.id && !t.queuedSave &&
+            m.sessionId === meta.sessionId && m.deliveryRequestId === meta.deliveryRequestId &&
+            m.activity === 'waiting_input' && m.lastTurnReason === 'completed' &&
+            (m.turnSequence ?? m.lastTurnCompletedAt) === turn;
+        };
+        if (!current()) {
+          if (sessions.store.get(meta.taskId)?.queuedSave?.requestId === meta.deliveryRequestId) return { queuedSave:true };
+          throw new Error('原会话状态已变化，停止自动补交');
+        }
+        if (supplements < 2 && now() - started < timeoutMs) {
+          await beforeSupplement();
+          signal.throwIfAborted();
+          if (!current() || now() - started >= timeoutMs) continue;
+          lastTurn = turn;
+          await sessions.send(meta.id, [
+            '第' + (++supplements) + '次补交。只使用本会话已有调研结果，不重新调研、不直接写入飞书。',
+            '读取 ' + JSON.stringify(meta.promptPath) + ' 的交付协议，按原格式用同一配置提交；已有提交文件时复用原内容。',
+            '仅在已核实无更新且协议允许时提交 noUpdates:true，日报或周报此时可省略正文。资料不足不得伪报无更新。',
+            '只有收到 accepted:true 才结束交付。'
+          ].join('\n'));
+          continue;
+        }
+      }
+    }
     if (state.lastTurnCompletedAt) throw new Error(meta.queuedSavePath ?
       '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试' :
       '本轮会话已结束但未交付飞书报告链接，请在原生会话核对后重试');
