@@ -242,7 +242,7 @@ export class NativeResearcher {
         if (state.lastTurnCompletedAt && state.lastTurnReason !== 'error') throw invalid ?? new Error('本轮会话已结束，但未生成完整报告；请查看原生会话或重试，历史记录已保留');
         await delay(150, null, { signal });
       }
-      cancel(); throw new Error('等待宿主会话报告超时；会话与草稿已保留');
+      cancel(); throw Object.assign(new Error('等待宿主会话报告超时；会话与草稿已保留'),{code:'AI_TIMEOUT'});
     } finally { signal.removeEventListener('abort', cancel); }
   }
 }

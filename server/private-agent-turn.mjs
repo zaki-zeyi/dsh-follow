@@ -32,7 +32,7 @@ function isolateTools(tools, agent, denial) {
 export async function runPrivateAgentTurn(host, text, { channel, title, prompt, history = [], signal, timeoutMs = 60_000 }) {
   const toolsDisabled = `Tools are disabled for ${channel === 'feishu' ? 'Feishu' : 'WeChat'} private replies.`;
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), timeoutMs);
+  const timer = setTimeout(() => timeout.abort(Object.assign(new Error("Agent timeout"), {name:"AbortError", code:"AI_TIMEOUT"})), timeoutMs);
   const stop = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
   let handle;
   try {

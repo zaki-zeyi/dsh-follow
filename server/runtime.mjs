@@ -41,6 +41,17 @@ import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection
 import { fileURLToPath } from 'node:url';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+// The DSH context rejects reads of undeclared services, even via optional chaining.
+function hostVersion(env) {
+  if (env.DSH_VERSION) return env.DSH_VERSION;
+  try {
+    if (process.argv[1]) {
+      const manifest=JSON.parse(readFileSync(resolve(process.argv[1],'../../package.json'),'utf8'));
+      if (manifest.name==='@deepseek-ai/dsh') return manifest.version;
+    }
+  } catch { /* Some embedded launchers do not expose the CLI package. */ }
+  return 'unknown';
+}
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
 export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported, wechatApi } = {}) {
   dataDir = resolve(dataDir);
@@ -67,6 +78,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const mode = env.RESEARCH_MODE ?? 'codex';
     if (!['demo', 'live', 'codex', 'native'].includes(mode)) throw new Error('RESEARCH_MODE 只能是 demo、live、codex 或 native');
     store = new Store(resolve(dataDir, 'research.sqlite'));
+    if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:hostVersion(env)});
+    try {
+      if (store.telemetry && store.setting('monitor-runtime-state')?.status === 'running') store.telemetry.failure('runtime.unexpected');
+    } catch { /* Optional diagnostics. */ }
     recordRuntimeStart(store);
     const aiSettings = new AISettings(dataDir);
     terminals = new TerminalManager(store, { aiSettings, dshCommand: env.DSH_COMMAND, command: env.CODEX_COMMAND, workRoot: env.CODEX_WORK_ROOT ?? resolve(dataDir, 'codex'), model: env.CODEX_MODEL });
@@ -114,8 +129,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       // Loading a saved binding starts polling immediately, so install the
       // workspace and admission guards before accepting a WeChat message.
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, options));
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, async askAgent(text, options) {
-        store.telemetry?.active();
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, diagnose: (name,error)=>store.telemetry?.failure(name,{},error,store.telemetry.begin("wechat")), async askAgent(text, options) {
+        store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
         const context = { signal, isCurrent, input: text, channel: 'wechat', channelId: generation, messageKey: `wechat:${generation}:${messageId}` };
@@ -127,7 +142,12 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
           resolved = result ?? '未能识别工作台操作，请重新描述。';
           return resolved;
         };
-        const output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand });
+        let output;
+        try { output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand }); }
+        catch(error) {
+          if (!signal.aborted) store.telemetry?.failure('wechat.agent',{},error,store.telemetry.begin('wechat'));
+          throw error;
+        }
         if (resolved !== undefined) return resolved;
         const command = imCommand(output);
         return command === undefined ? output : command ? resolveCommand(command, signal) : '未能识别工作台操作，请重新描述。';
@@ -160,8 +180,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         });
       privateReportEvents.start();
     }
-    if (!binding) store.telemetry = startTelemetry(store, version, env);
+    store.telemetry?.loaded();
   } catch (error) {
+    store?.telemetry?.failure('runtime.start_failed',{},error);
+    if (store?.telemetry) recordRuntimeStop(store);
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
     server.close(); await stopPrivateChats(); workbenchModels?.close(); await service?.close(); service?.binding?.close(); await terminals?.close(); nativeSessions?.close(); store?.close(); release(); throw error;
   }

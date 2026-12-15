@@ -327,3 +327,19 @@ test('原生宿主无需试用环境变量即可监听，独立模式不启动�
     }
   });
 });
+
+test('私聊诊断区分模型超时、兜底送达及消息发送失败，不上传会话内容', async () => {
+  const { startTelemetry }=await import('../server/telemetry.mjs');
+  const f=setup(async()=>{ throw new DOMException('private-prompt','TimeoutError'); });
+  try {
+    f.store.telemetry=startTelemetry(f.store,'1.0.1',{RESEARCH_MODE:'native'},{send:async()=>{throw Error('offline');}});
+    await f.handler.handle(command('private-input'),app);
+    f.service.binding.json=async()=>{throw Error('private-token');};
+    await f.handler.handle(command('private-message'),app);
+    const rows=f.store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+    assert.deepEqual(rows.map(r=>r.code??r.outcome),['AI_TIMEOUT','fallback_sent','AI_TIMEOUT','IM_SEND_FAILED']);
+    assert.equal(rows[2].trace_id,rows[3].trace_id);
+    assert.notEqual(rows[0].trace_id,rows[2].trace_id);
+    assert.doesNotMatch(JSON.stringify(rows),/private-(prompt|input|token|message)/);
+  } finally { await f.close(); }
+});

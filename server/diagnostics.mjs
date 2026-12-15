@@ -1,0 +1,196 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { release } from 'node:os';
+import { readdirSync } from 'node:fs';
+
+// Only constants and typed measurements cross the diagnostic boundary.
+const catalog = new Map([
+  ['runtime.start_failed', ['runtime','startup','START_FAILED','插件启动失败','P0']],
+  ['runtime.unexpected', ['runtime','shutdown','UNCLEAN_EXIT','上次运行未正常关闭','P0']],
+  ['runtime.storage', ['storage','write','DATABASE_WRITE_FAILED','本地写入失败','P0']],
+  ['runtime.request', ['runtime','request','REQUEST_FAILED','工作台请求异常','P2']],
+  ['task.failed', ['research','research','TASK_FAILED','调研执行失败','P1']],
+  ['publication.failed', ['archive','publish','ARCHIVE_FAILED','报告归档失败','P1']],
+  ['cloud.save.worker_failed', ['archive','worker','SAVE_WORKER_FAILED','保存队列执行失败','P1']],
+  ['cloud.save.retry', ['archive','write','DOC_WRITE_RETRY','文档保存等待重试','P3']],
+  ['topic.daily.dispatch_failed', ['topic','schedule','DAILY_DISPATCH_FAILED','专题日报调度失败','P1']],
+  ['topic.digest.worker_failed', ['digest','digest','DIGEST_FAILED','汇总任务失败','P1']],
+  ['topic.digest.retry', ['digest','retry','DIGEST_RETRY','汇总任务等待重试','P3']],
+  ['topic.catchup.failed', ['topic','schedule','CATCHUP_FAILED','补发调度失败','P1']],
+  ['briefing.schedule.auto_enable.failed', ['briefing','schedule','SCHEDULE_FAILED','简报计划启用失败','P1']],
+  ['topic.schedule.auto_enable.failed', ['topic','schedule','SCHEDULE_FAILED','专题计划启用失败','P1']],
+  ['feishu.index.failed', ['feishu','cloud_read','INDEX_FAILED','资料索引同步失败','P2']],
+  ['feishu.directories.failed', ['feishu','directory','DIRECTORY_FAILED','飞书目录访问失败','P2']],
+  ['feishu.registration.failed', ['feishu','registration','REGISTRATION_FAILED','飞书应用登记失败','P1']],
+  ['feishu.auth.failed', ['feishu','authorization','AUTH_FAILED','飞书授权失败','P1']],
+  ['feishu.receive', ['feishu_chat','receive','IM_RECEIVE_FAILED','飞书监听连接失败','P2']],
+  ['feishu.identity', ['feishu_chat','verify','IM_VERIFY_FAILED','私聊身份校验失败','P2']],
+  ['feishu.command', ['feishu_chat','command','IM_COMMAND_FAILED','工作台指令执行失败','P2']],
+  ['feishu.agent', ['feishu_chat','agent','AI_CALL_FAILED','AI 会话调用失败','P2']],
+  ['feishu.parse', ['feishu_chat','parse','IM_PARSE_FAILED','无法解析模型指令','P2']],
+  ['feishu.send', ['feishu_chat','send','IM_SEND_FAILED','飞书私聊发送失败','P2']],
+  ['feishu.unconfirmed', ['feishu_chat','confirm','IM_SEND_UNCONFIRMED','飞书未确认送达','P2']],
+  ['feishu.notification.failed', ['feishu','notify','NOTIFICATION_FAILED','飞书报告通知失败','P1']],
+  ['wechat.notification.failed', ['wechat','notify','NOTIFICATION_FAILED','微信报告通知失败','P2']],
+  ['wechat.agent', ['wechat','agent','AI_CALL_FAILED','微信 AI 会话调用失败','P2']],
+  ['wechat.session', ['wechat','session','WECHAT_SESSION_EXPIRED','微信会话失效','P1']],
+  ['wechat.receive', ['wechat','receive','IM_RECEIVE_FAILED','微信消息接收失败','P2']],
+  ['wechat.send', ['wechat','send','IM_SEND_FAILED','微信消息发送失败','P2']],
+]);
+const knownFiles = new Set();
+try {
+  for (const name of readdirSync(new URL('.', import.meta.url))) if (/^[a-z0-9-]+\.mjs$/.test(name)) knownFiles.add(name);
+} catch { /* Omit frames if the source directory is unavailable. */ }
+const actions = new Set('receive verify command agent parse send confirm fallback sent queued running research dispatch saving report publish agent_delivery done failed ready interrupted retry schedule startup shutdown request write notify worker directory authorization registration cloud_read digest session'.split(' '));
+const features = new Set('task company topic analysis material briefing digest retry publish schedule feishu_chat wechat'.split(' '));
+const triggers = new Set(['manual','scheduled','feishu','wechat','system']);
+const safeVersion = value => typeof value === 'string' && /^v?\d{1,4}\.\d{1,4}\.\d{1,5}(?:-(?:rc|beta|alpha)\.?\d{1,4})?$/.test(value) ? value : 'unknown';
+const number = n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647 ? n : undefined;
+const hash = text => createHash('sha256').update(text).digest('hex').slice(0,24);
+export function taskModule(task) {
+  return task.topicDigest ? 'digest' : task.briefing ? 'briefing' : task.internal ? 'material' :
+    task.analysis ? 'analysis' : task.topic ? 'topic' : task.industry ? 'company' : 'task';
+}
+function frames(error) {
+  if (!(error instanceof Error)) return [];
+  const list = [];
+  for (const line of String(error.stack ?? '').slice(0,16384).split('\n').slice(1)) {
+    const m = line.match(/^\s+at .*[/\\]server[/\\]([a-z0-9-]+\.mjs):(\d{1,6}):(\d{1,6})\)?$/);
+    if (m && knownFiles.has(m[1])) list.push({ filename:m[1], lineno:+m[2], colno:+m[3], in_app:true, platform:'node' });
+    if (list.length === 10) break;
+  }
+  return list;
+}
+
+export function diagnostics(db, { now, emit, version, dshVersion }) {
+  db.exec(`CREATE TABLE IF NOT EXISTS diagnostic_log(seq INTEGER PRIMARY KEY, at INTEGER, trace TEXT, body TEXT, bytes INTEGER);
+    CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(at);
+    CREATE TABLE IF NOT EXISTS diagnostic_group(fingerprint TEXT PRIMARY KEY, until_ms INTEGER, first_trace TEXT);
+    CREATE TABLE IF NOT EXISTS diagnostic_state(key TEXT PRIMARY KEY, at INTEGER, body TEXT);`);
+  const state = key => JSON.parse(db.prepare('SELECT body FROM diagnostic_state WHERE key=?').get(key)?.body ?? 'null');
+  const save = (key,data) => db.prepare('INSERT OR REPLACE INTO diagnostic_state VALUES(?,?,?)').run(key,now(),JSON.stringify(data));
+  const forget = key => db.prepare('DELETE FROM diagnostic_state WHERE key=?').run(key);
+  const env = { plugin_version:safeVersion(version), dsh_version:safeVersion(dshVersion),
+    node_version:process.versions.node, os:process.platform, arch:process.arch, os_version:release().match(/^\d+(?:\.\d+){0,3}/)?.[0] };
+  const guard = fn => (...args) => { try { return fn(...args); } catch { /* Diagnostics must never break an operation. */ } };
+  const limit = 50 * 1024 * 1024;
+  function prune() {
+    db.prepare('DELETE FROM diagnostic_log WHERE at < ?').run(now()-30*86400000);
+    db.prepare('DELETE FROM diagnostic_state WHERE at < ?').run(now()-7*86400000);
+    db.prepare('DELETE FROM diagnostic_group WHERE until_ms <= ?').run(now());
+  }
+  prune();
+  function log(data) {
+    const body = JSON.stringify(data);
+    db.prepare('INSERT INTO diagnostic_log(at,trace,body,bytes) VALUES(?,?,?,?)').run(now(),data.trace_id,body,Buffer.byteLength(body));
+    if (db.prepare('SELECT sum(bytes) AS n FROM diagnostic_log').get().n > limit)
+      db.exec('DELETE FROM diagnostic_log WHERE seq IN (SELECT seq FROM diagnostic_log ORDER BY seq LIMIT 512)');
+  }
+  function begin(trigger='system') {
+    return { id:randomUUID(), start:now(), trigger:triggers.has(trigger)?trigger:'system', steps:[] };
+  }
+  function step(ctx,action) {
+    if (!ctx || !actions.has(action) || ctx.steps.at(-1)?.action === action) return;
+    ctx.steps.push({action, ms:Math.max(0,now()-ctx.start)});
+    ctx.steps = ctx.steps.slice(-20);
+  }
+  function failure(name, details={}, error, ctx=begin(), module) {
+    if (!catalog.has(name)) return;
+    const [area,stage,base,description,severity] = catalog.get(name);
+    const status = error?.status ?? details.httpStatus;
+    let code = base, message = description;
+    if (error?.code==='AI_TIMEOUT' || error?.name === 'TimeoutError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error?.code)) {
+      code = stage === 'agent' || error?.code==='AI_TIMEOUT' ? 'AI_TIMEOUT' : 'NETWORK_TIMEOUT'; message = '等待响应超时';
+    } else if (status === 429) { code='RATE_LIMIT'; message='请求被限流'; }
+    else if (status === 403) { code='PERMISSION_DENIED'; message='访问被拒绝'; }
+    else if (error?.code === 'ENOSPC') { code='DISK_FULL'; message='磁盘空间不足'; }
+    else if (['ECONNRESET','ENOTFOUND','EAI_AGAIN','ECONNREFUSED'].includes(error?.code)) { code='NETWORK_FAILED'; message='网络连接失败'; }
+    const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
+    const stack = frames(error);
+    const vendor = details.nativeCode ?? error?.nativeCode;
+    const areaName = features.has(module) ? module : area;
+    const fingerprint = hash([areaName,stage,code,type,stack[0]?.filename,stack[0]?.lineno].join('|'));
+    step(ctx,stage);
+    const data = { ...env, code, stage, module:areaName, message, severity, fingerprint, trace_id:ctx.id,
+      trigger:ctx.trigger, duration_ms:number(details.durationMs) ?? number(now()-ctx.start),
+      retry_count:number(details.attempt) ?? 0, recovered:false, exception_type:type,
+      http_status:Number.isInteger(status) && status>=400 && status<=599 ? status : undefined,
+      vendor_code:/^\d{3,9}$/.test(String(vendor)) ? String(vendor) : undefined,
+      breadcrumbs:ctx.steps, stack_trace:stack, occurrences:1 };
+    log(data);
+    const group = db.prepare('SELECT * FROM diagnostic_group WHERE fingerprint=?').get(fingerprint);
+    const repeat = group && group.until_ms>now();
+    if (!repeat) db.prepare('INSERT OR REPLACE INTO diagnostic_group VALUES(?,?,?)').run(fingerprint,now()+300000,ctx.id);
+    const until = repeat ? group.until_ms : now()+300000;
+    if (repeat || severity==='P3') {
+      emit('error_summary',data,{ aggregate:fingerprint+':'+until, due:until });
+    } else {
+      emit('error_summary',data);
+      if (type) emit('$exception',{ ...data, $exception_fingerprint:[fingerprint],
+        $exception_list:[{ type, value:message, mechanism:{handled:true,type:'generic'},
+          ...(stack.length ? {stacktrace:{type:'raw',frames:stack.slice().reverse()}} : {}) }] });
+    }
+    return { fingerprint, trace_id:ctx.id, module:areaName, code, stage };
+  }
+  function recover(previous,retries) {
+    if (!previous) return;
+    const data={ ...previous, recovered:true, retry_count:number(retries) ?? 1, ...env };
+    log(data); emit('error_recovered',data);
+  }
+  function task(t,error,previouslyCompleted=false) {
+    const key='task:'+hash(t.id);
+    const old=state(key);
+    const pub=t.publication?.status;
+    if (pub==='published' && (t.publication.noUpdates || t.publication.partial)) return;
+    const result = pub==='failed'||t.status==='failed' ? 'failed' :
+      t.status==='ready' && pub==='published' ? 'success' : t.status==='interrupted' ? 'interrupted' : null;
+    const trigger = t.scheduled ? 'scheduled' : 'manual';
+    const ctx = old?.ctx ?? begin(trigger);
+    if (!old && Number.isFinite(Date.parse(t.createdAt))) ctx.start=Math.min(now(),Date.parse(t.createdAt));
+    const module = taskModule(t);
+    if (!old && result && previouslyCompleted) return;
+    if (old?.result===result && (result || old?.stage===t.stage)) return;
+    step(ctx,t.stage);
+    let prior=old?.prior;
+    const retries=(old?.retries ?? 0)+(old?.result && !result ? 1 : 0);
+    if (result) {
+      if (result==='failed') prior=failure(pub==='failed'?'publication.failed':'task.failed',{attempt:retries},error,ctx,module);
+      if (result==='success') {
+        if (!t.publication.noUpdates && !t.publication.partial) {
+          emit('first_report_saved',{...env,module});
+          if (t.scheduled) emit('service_day',{...env,module});
+        }
+        recover(prior,Math.max(1,retries)); prior=undefined;
+      }
+      emit('task_completed',{ ...env,module,trigger,result,trace_id:ctx.id,retry_count:retries,duration_ms:number(now()-ctx.start) });
+    }
+    save(key,{ctx,prior,result,stage:actions.has(t.stage)?t.stage:null,retries});
+  }
+  function retry(key,name,error,attempt) {
+    key='retry:'+hash(key);
+    const last=state(key);
+    if (!error) { recover(last?.prior,attempt); forget(key); return; }
+    const ctx=last?.ctx ?? begin();
+    if (!last) emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
+    step(ctx,'retry');
+    save(key,{ctx,prior:failure(name,{attempt},error,ctx)});
+  }
+  function fallback(ctx) {
+    const data={...env, trace_id:ctx.id, module:'feishu_chat', breadcrumbs:ctx.steps, outcome:'fallback_sent'};
+    log(data); emit('reply_fallback',data);
+  }
+  function runtime(name,details) {
+    if(name==='feishu.private_reports.listener' && details.status==='connection_failed') name='feishu.receive';
+    if(name==='runtime.start_failed') return;
+    if(name==='feishu.http.finished' && details.status==='failed' && details.httpStatus>=400) name='feishu.auth.failed';
+    if (name==='feishu.notification.sent' && details.taskId) return retry('notify:'+details.taskId,null,null,1);
+    if (name==='feishu.notification.failed' && details.taskId) {
+      const prior=failure(name,details);
+      save('retry:'+hash('notify:'+details.taskId),{prior}); return;
+    }
+    failure(name,details);
+  }
+  return { begin, fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+    prune:guard(prune), env, feature:guard((module,trigger) => {
+      if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
+    }) };
+}

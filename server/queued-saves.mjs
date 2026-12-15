@@ -408,11 +408,13 @@ export class QueuedSaves {
         this.store.putSaveJob(job);
         this.recordProgress(task.id, job);
       });
+      if (job.attempt) this.store.telemetry?.retry(job.id,null,null,job.attempt);
     } catch (error) {
       const permanent = [400, 409, 428].includes(error.status) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
       job.attempt = (job.attempt ?? 0) + 1;
       job.nextAt = Date.now() + Math.min(60_000, this.retryMs * 2 ** Math.min(6, job.attempt - 1));
       job.status = permanent ? 'failed' : 'pending';
+      if (!permanent) this.store.telemetry?.retry(job.id,'cloud.save.retry',error,job.attempt);
       job.error = error instanceof ServiceError ? error.message : '飞书保存暂未完成，平台将重新核对';
       this.store.putSaveJob(job);
     }

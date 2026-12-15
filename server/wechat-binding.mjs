@@ -25,10 +25,11 @@ export class WeChatBinding {
   #jobs = new Set();
   #lastDelivery;
 
-  constructor(dataDir, { api = createWeChatApi(), askAgent } = {}) {
+  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose } = {}) {
     this.path = resolve(dataDir, 'wechat-binding.json');
     this.api = api;
     this.askAgent = askAgent;
+    this.diagnose = diagnose;
     try {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
@@ -234,6 +235,7 @@ export class WeChatBinding {
         await sleep(750, undefined, { signal });
       } catch (error) {
         if (signal.aborted) return;
+        if (error.name !== 'TimeoutError') this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.receive',error);
         if (error.expired) { this.#state = 'expired'; return; }
         if (error.name === 'TimeoutError') continue;
         this.#state = 'offline';
@@ -269,6 +271,7 @@ export class WeChatBinding {
       await this.#track(this.api.send({ ...account, context }, text, signal));
       sent = !signal.aborted;
     } catch (error) {
+      if (!report && !signal.aborted) this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.send',error);
       if (!signal.aborted && error.expired) {
         this.#state = 'expired';
         if (report) this.#lastDelivery = 'failed';
