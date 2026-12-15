@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { topicDailyPrompt, withTopicTotalMerge, normalizeTopicPrompt } from '../server/topic-defaults.mjs';
+import { topicDailyPrompt, independentDailyPrompt, normalizeTopicPrompt } from '../server/topic-defaults.mjs';
 import { topicTask, topicPrompt, rememberTopic, topicScope, topicDocumentKey, topicFolderKey, topicDailyDocumentKey, topicCards } from '../server/topics.mjs';
 import { TopicSchedules, topicScheduleInput } from '../server/topic-schedules.mjs';
 import { wholeDayTopicRange } from '../server/topic-window.mjs';
@@ -13,7 +13,7 @@ import { cloudPrompt } from '../server/cloud-research.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { createSchema } from '../server/service.mjs';
-import { libraryMergeBlock, reportRequirements } from './fixtures/prd-9159-prompts.mjs';
+import { reportRequirements } from './fixtures/prd-9159-prompts.mjs';
 const id='11111111-1111-4111-8111-111111111111',input={question:'中国推理芯片的市场机会有哪些？',sources:['公司官网'],requirements:'给出来源'};
 test('FR05 配置校验、可编辑 Prompt、日报完整自然日及互斥任务类型',()=>{
  assert.throws(()=>topicTask({...input,question:''}));assert.throws(()=>topicTask({...input,sources:[]}));
@@ -21,12 +21,12 @@ test('FR05 配置校验、可编辑 Prompt、日报完整自然日及互斥任�
  assert.equal(t.topic.window.start,'2026-11-13T16:00:00.000Z');assert.equal(t.topic.topicId,id);assert.equal(t.prompt,'自定义任务，请特别关注产品性能');
  assert.throws(()=>createSchema.parse({...t,industry:{companies:['A'],dimensions:['产品'],sources:['官网']}}));
  const p=cloudPrompt({...t,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id,writeClientPath:'/tmp/lock',writeConfigPath:'/tmp/config'});
- assert.match(p,/保存锁/);assert.match(p,/资料不足/);assert.match(p,/每期日报一个独立文档/);assert.match(p,/每日日报信息去重合并保存到【本专题追踪】的总报/);assert.match(p,/禁止整篇替换/);assert.match(p,/两份文档都读回/);assert.equal(t.topic.totalMergeRequired,true);assert.match(p,/不存本地正文/);
+ assert.match(p,/保存锁/);assert.match(p,/资料不足/);assert.match(p,/每期日报一个独立文档/);assert.doesNotMatch(p,/topicTotalUrl|增量合并/);assert.equal(t.topic.totalMergeRequired,undefined);assert.match(p,/不存本地正文/);
 });
 test('PRD9159 主题追踪与日报默认 Prompt 逐字展开引用，并代入配置或字段名',()=>{
  const research={question:'推理芯片',sources:['全网','公司官网'],requirements:'列出发布时间'};
- const total=`帮我对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。自动去重合并保存到飞书云盘【主题追踪】中的【特定调研专提】的【总报】。并呈现本次更新摘要。\n${reportRequirements}`;
- const daily=range=>`帮我在【${range}】对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】，每日日报信息去重增量合并保存到【本主题追踪】的总报。\n${libraryMergeBlock}\n${reportRequirements}`;
+ const total=`帮我对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成初始总报（每个信息条目带信息来源链接，链接紧随信息条目正文后）。并呈现本次更新摘要。\n${reportRequirements}`;
+ const daily=range=>`帮我在【${range}】对【推理芯片】在【全网、公司官网】进行调研，并满足【列出发布时间】，生成调研报告（每个信息条目带信息来源链接，链接紧随信息条目正文后）。保存日报飞书文档到日报的【存储位置】。\n${reportRequirements}`;
  assert.equal(topicPrompt(research),total);
  assert.equal(topicTask(research).prompt,total);
  assert.equal(topicDailyPrompt(research),daily('调研时间范围'));
@@ -34,7 +34,7 @@ test('PRD9159 主题追踪与日报默认 Prompt 逐字展开引用，并代入�
  assert.equal(run.prompt,daily('2026-11-30 18:30 至 2026-12-01 08:45（北京时间，结束时间不含）'));
  assert.equal(run.topic.prompt,undefined);
  assert.equal(run.topic.storageRoot,'主题追踪');
- assert.equal(run.topic.totalMergeRequired,true);
+ assert.equal(run.topic.totalMergeRequired,undefined);
  const fields=text=>text.replace('【推理芯片】','【调研方向】').replace('【全网、公司官网】','【数据源】').replace('【列出发布时间】','【无】');
  for(const blank of ['', ' \n\t ']) {
   const empty={question:blank,sources:[],requirements:blank};
@@ -43,9 +43,9 @@ test('PRD9159 主题追踪与日报默认 Prompt 逐字展开引用，并代入�
  }
  const runtimePrompt=cloudPrompt({...run,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
  assert.ok(runtimePrompt.startsWith(run.prompt));
- assert.match(runtimePrompt,/禁止把本次调研摘要或专题日报整体追加到专题总报/);
+ assert.doesNotMatch(runtimePrompt,/总报合并规则|topicTotalUrl/);
  assert.match(runtimePrompt,/每期日报一个独立文档/);
- assert.match(runtimePrompt,/已有总报必须复用原链接/);
+ assert.match(runtimePrompt,/不得创建、合并或修改初始总报/);
 });
 
 test('PRD5633 多日按北京时间自然日计算，不同报告日期即使开始日相同也各自保存',()=>{
@@ -548,11 +548,14 @@ test('专题日报使用新版官方 Schedule 请求，更新失败保留原任�
  rejectSave=false;await plans.save(id,{time:'11:00',research:input});assert.deepEqual(calls,['create','update','update']);assert.equal(plans.get(id).time,'11:00');assert.equal(records.size,1);
 });
 
-test('PRD497 日报必须确认总报合并，拒绝漏合并、换总报和总报日报同链，失败保留链接',()=>{
+test('PRD10545 日报独立交付，兼容旧版回执且禁止覆盖初始总报',()=>{
  const values=new Map(),tasks=[],service={store:{list:()=>tasks,setting:k=>values.get(k),saveSetting:(k,v)=>values.set(k,v)},feishuSettings:()=>({rootName:'研究',folderToken:'Root'}),binding:{applicationSnapshot:()=>({})}};
  const task={...topicTask({...input,topicId:id},'2026-11-16T01:00:00Z'),id:'daily-first',createdAt:'2026-11-16T01:00:00Z',status:'ready',nativeSessionId:'session-daily',feishuRoot:service.feishuSettings(),feishuApp:{}};
  const receipt={status:'published',topicRootFolderToken:'Topics',topicFolderToken:'Topic',topicDailyFolderToken:'Daily',reportFolderToken:'Daily',url:'https://example.feishu.cn/docx/Day'};
- assert.throws(()=>rememberTopic(service,task,receipt),/尚未确认/);assert.equal(values.has(topicDailyDocumentKey(task)),false);
+ rememberTopic(service,task,receipt);
+ assert.equal(values.get(topicDailyDocumentKey(task)).url,receipt.url);
+ assert.equal(values.has(topicDocumentKey(task)),false);
+ task.topic.totalMergeRequired=true; // A stored task may receive a late legacy receipt.
  assert.throws(()=>rememberTopic(service,task,{...receipt,topicTotalUrl:receipt.url}),/分别保存/);
  const totalUrl='https://example.feishu.cn/docx/Total';
  rememberTopic(service,task,{...receipt,status:'publishing',topicTotalUrl:totalUrl});
@@ -566,13 +569,13 @@ test('PRD497 日报必须确认总报合并，拒绝漏合并、换总报和总�
  const next={...task,...topicTask({...input,topicId:id},'2026-11-17T01:00:00Z'),id:'daily-next'};
  assert.throws(()=>rememberTopic(service,next,{...receipt,url:totalUrl,topicTotalUrl:totalUrl}),/分别保存/);
 });
-test('PRD497 旧版自定义日报提示自动补充增量合并，不重复追加，不改手动总报',()=>{
+test('PRD10545 自定义要求保留，不再注入总报合并指令',()=>{
  const custom='自定义研究要求：关注融资；不覆盖总报或其他日期的日报。';
- const upgraded=withTopicTotalMerge(custom);assert.match(upgraded,/自定义研究要求：关注融资/);assert.doesNotMatch(upgraded,/不覆盖总报/);assert.equal(withTopicTotalMerge(upgraded),upgraded);
- assert.match(topicDailyPrompt(input),/每日日报信息去重增量合并保存到【本主题追踪】的总报/);
+ const upgraded=independentDailyPrompt(custom);assert.match(upgraded,/自定义研究要求：关注融资/);assert.equal(upgraded,custom);assert.equal(independentDailyPrompt(upgraded),upgraded);
+ assert.doesNotMatch(topicDailyPrompt(input),/总报|合并规则/);
  const task=topicTask({...input,prompt:custom},'2026-11-16T01:00:00Z');
  const prompt=cloudPrompt({...task,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
- assert.match(prompt,/自定义研究要求：关注融资/);assert.doesNotMatch(prompt,/不覆盖总报或/);assert.match(prompt,/topicTotalUrl/);
+ assert.match(prompt,/自定义研究要求：关注融资/);assert.match(prompt,/不覆盖总报或/);assert.doesNotMatch(prompt,/topicTotalUrl/);
  const manual=topicTask({...input,prompt:custom});assert.equal(manual.prompt,custom);assert.equal(manual.topic.totalMergeRequired,undefined);
  // Runs created before this update keep their original receipt contract on restart.
  delete task.topic.totalMergeRequired;
@@ -589,7 +592,7 @@ test('PRD501 专题不强制固定维度，旧模板在新任务和历史任务�
    const task=topicTask({...input,prompt:legacy},when);assert.equal(task.prompt,normalized);assert.equal(task.topic.prompt,normalized);
    // Retry of a task persisted by an earlier version bypasses topicTask.
    const prompt=cloudPrompt({...task,prompt:legacy,feishuApp:{},publication:{}},meta);
-   assert.doesNotMatch(prompt,/【调研(?:问题|方向)】【调研结论】【调研依据】/);assert.match(prompt,/实际内容选择报告章节和维度/);assert.match(prompt,/保留原有事实、来源与人工内容/);assert.match(prompt,/重点研究算力成本/);
+   assert.doesNotMatch(prompt,/【调研(?:问题|方向)】【调研结论】【调研依据】/);assert.match(prompt,/实际内容选择报告章节和维度/);assert.match(prompt,when ? /不得创建、合并或修改初始总报/ : /保留原有事实、来源与人工内容/);assert.match(prompt,/重点研究算力成本/);
   }
  }
  for(const prompt of [topicPrompt(input),topicDailyPrompt(input)])assert.doesNotMatch(prompt,/【调研结论】|【调研依据】/);
@@ -600,18 +603,18 @@ test('PRD6497 只有新建报告才使用默认标题；保留历史总报的实
  const research={question:'推理产业',sources:['官网']};
  const render=task=>cloudPrompt({...task,feishuApp:{},publication:{}},{deliveryPath:'/tmp/receipt',deliveryRequestId:id});
  const prompt=render(topicTask(research));
- assert.match(prompt,/推理产业主题追踪总报/);
+ assert.match(prompt,/推理产业主题追踪初始总报/);
  assert.match(prompt,/已有报告一律按保存锁返回的链接复用，只更新内容，保留实际标题和位置/);
  assert.match(prompt,/禁止改名、搬迁/);assert.doesNotMatch(prompt,/原地重命名|将其移动到当前专题目录/);
  const daily=render(topicTask(research,'2026-11-16T01:00:00Z'));
- assert.match(daily,/唯一【推理产业主题追踪总报】/);
+ assert.doesNotMatch(daily,/topicTotalUrl|推理产业主题追踪总报/);
  const old=topicTask({...research,topicId:id},undefined,undefined,{rootName:'专题调研',replay:true});
  const oldText=render({...old,topicDocument:{url:'https://example.feishu.cn/docx/Original'}});
  assert.match(oldText,/【专题调研】/);assert.match(oldText,/原位置更新该链接/);
  assert.match(oldText,/\/docx\/Original/);assert.doesNotMatch(oldText,/原地重命名|将其移动到当前专题目录/);
  const legacy = topicTask(research, undefined, undefined, {rootName:'专题追踪'});
  assert.equal(legacy.prompt, topicPrompt(research));
- assert.match(render(legacy), /推理产业专题追踪总报/);
+ assert.match(render(legacy), /推理产业主题追踪初始总报/);
  assert.equal(legacy.topic.storageRoot, '专题追踪');
 });
 

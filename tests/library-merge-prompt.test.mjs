@@ -5,7 +5,7 @@ import { industryCloudPrompt } from '../server/industry-prompt.mjs';
 import { briefingPrompt } from '../server/briefing-prompt.mjs';
 import { companyTaskInput, industryPrompt } from '../server/industry.mjs';
 import { internalMaterialPrompt, internalMaterialCloudPrompt } from '../server/internal-materials.mjs';
-import { topicDailyPrompt, withTopicTotalMerge } from '../server/topic-defaults.mjs';
+import { topicDailyPrompt, independentDailyPrompt } from '../server/topic-defaults.mjs';
 import { topicTask, topicCloudPrompt } from '../server/topics.mjs';
 import { libraryMergeRules, topicMergeRules, withLibraryMergeRules, withTopicMergeRules } from '../server/library-merge-prompt.mjs';
 import { BriefingSchedules, briefingTask } from '../server/briefings.mjs';
@@ -100,9 +100,6 @@ test('原生重试保留旧版默认 Prompt 快照和执行约束', () => {
     ['materials', { internal, prompt:internalMaterialPrompt(internal) },
       prompt => prompt.replace(`\n${libraryMergeBlock}`, '【全量信息合并规则】：同日报的【全量信息合并规则】。'),
       '若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。'],
-    ['topic daily', topic, prompt => prompt.replace(reportRequirements, oldReportReferences)
-      .replace(`\n${libraryMergeBlock}`, '【合并规则】同【全量信息合并规则】。'),
-      '本期日报单独成文；如有总报，先只读核对既有事实。由平台将新事实按条目去重合并到已有总报，保留原文和人工内容，不把日报整篇追加到总报。'],
   ];
   const exec = task => queuedSavePrompt({ feishuApp:{ mode:'default' }, ...task }, { queuedSavePath:'submit.mjs', queuedSaveConfig:'save.json' });
   for (const [kind, task, previous, guard] of cases) {
@@ -129,29 +126,21 @@ test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则
   assert.match(final,/无命中不创建全量信息目录/);
 });
 
-test('PRD4821 专题日报将完整规则应用于总报，保留自定义要求、原链接与独立日报', () => {
+test('PRD10545 旧版日报的合并要求不再进入实际调研和保存协议', () => {
   const v={question:'agent harness',sources:['公司官网'],requirements:'比较运行成本'};
   const generated=topicDailyPrompt(v);
-  assert.ok(generated.includes(`。\n${libraryMergeBlock}\n${reportRequirements}`));
-  assert.ok(!generated.includes(topicMergeRules.trim()));
-  const old='调研 {{时间范围}}，重点比较运行成本。\n每日日报信息去重增量保存到【本专题调研】的总报。';
-  const upgraded=withTopicTotalMerge(old);
-  assert.equal(withTopicTotalMerge(upgraded),upgraded);
-  assert.match(upgraded,/重点比较运行成本/);assert.match(upgraded,/去重合并保存/);
+  assert.ok(generated.endsWith(reportRequirements));
+  const old='调研 {{时间范围}}，重点比较运行成本。\n每日日报信息去重增量保存到【本专题调研】的总报。'+topicMergeRules;
+  const upgraded=independentDailyPrompt(old);
+  assert.equal(independentDailyPrompt(upgraded),upgraded);
+  assert.match(upgraded,/重点比较运行成本/);
   const task={...topicTask({...v,prompt:old},new Date('2026-11-16T01:00:00Z')),feishuApp:{},publication:{}};
-  const actual=topicCloudPrompt(task,meta);
-  assert.ok(actual.includes(topicMergeRules.trim()));
-  assert.match(actual,/必须先完整读取目标专题总报/);
-  assert.match(actual,/禁止把本次调研摘要或专题日报整体追加到专题总报/);
-  assert.match(actual,/已有总报必须复用原链接/);
-  assert.match(actual,/两份文档都读回核对后才能回传 published/);
-  assert.doesNotMatch(actual,/确认后才更新公司索引/);
-  const configured=topicCloudPrompt({...task,prompt:generated},meta);
-  assert.equal(configured.split(topicMergeRules.trim()).length-1,1);
-  const newDaily=topicTask(v,new Date('2026-11-16T01:00:00Z'));
-  const queued = daily => queuedSavePrompt({...daily,feishuApp:{mode:'default'}}, {queuedSavePath:'submit.mjs',queuedSaveConfig:'save.json'});
-  assert.match(queued(newDaily), /由平台将新事实按条目去重合并到已有总报/);
-  assert.doesNotMatch(queued(task), /由平台将新事实按条目去重合并到已有总报/);
+  const queued = daily => queuedSavePrompt(daily, {queuedSavePath:'submit.mjs',queuedSaveConfig:'save.json'});
+  for (const prompt of [topicCloudPrompt(task,meta), queued({...task,prompt:old}), queued(task)]) {
+    assert.match(prompt,/重点比较运行成本/);
+    assert.doesNotMatch(prompt,/专题总报合并规则|topicTotalUrl|去重增量保存/);
+    assert.match(prompt,/初始总报/);
+  }
 });
 
 test('PRD4821 旧定时配置不覆盖默认模板，保留其他要求、启停和时间', () => {

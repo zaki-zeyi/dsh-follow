@@ -1,13 +1,13 @@
 import { driveToken, driveType, folderName, matchingFolders } from './folder-identity.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
-import { topicTotalTitle } from './topic-defaults.mjs';
+import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
 import { LEGACY_TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, NESTED_TOPIC_FOLDERS, TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicFolderKey, topicScope } from './topics.mjs';
 
 const isDocument = file => ['docx', 'doc', 'wiki'].includes(driveType(file));
 const dateInTitle = /^汇总日报 · (\d{4}-\d{2}-\d{2})(?:\.docx?)?$/i;
-const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), topicTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TOPIC_FOLDER),
-  topicTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TRACKING_FOLDER), '总报',
+const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), legacyTotalTitle(TOPIC_DIGEST_FOLDER), legacyTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TOPIC_FOLDER),
+  legacyTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TRACKING_FOLDER), '总报',
   '专题总报 · ' + TOPIC_DIGEST_FOLDER, '专题调研 · ' + TOPIC_DIGEST_FOLDER, TOPIC_DIGEST_FOLDER]);
 
 export function isDigestDate(date) {

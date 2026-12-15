@@ -70,9 +70,8 @@ test('topic switch isolates original total, scheduled daily jobs and restoring t
     topic:{...old.topic,totalMergeRequired:true,window:{reportDate:'2026-12-14'}}};
   await new FeishuDirectories(store,{run}).resolve(daily);
   const jobs=new QueuedSaves(service,{}).plan(daily,{facts:[]});
-  assert.deepEqual(jobs.map(j=>j.parent),['Custom','Daily']);
-  assert.equal(jobs[0].url,doc('NewTotal').url);
-  assert.equal(jobs[1].url,undefined);
+  assert.deepEqual(jobs.map(j=>[j.role,j.parent,j.url]),[['report','Daily',undefined]]);
+  assert.equal(store.setting(topicDocumentKey(daily)).url,doc('NewTotal').url);
   assert.equal(store.setting(topicDocumentKey(old)).url,old.publication.url);
   files.Ambiguous=[doc('One'),doc('Two')];
   await assert.rejects(change(folder('Ambiguous'),topicId),/多份总报/);

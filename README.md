@@ -1,16 +1,21 @@
 # 你关注的，才是重要的！
 
-# 基于Agent的全网资讯追踪平台 
-**一句话设定主题，每日追踪全网动态。微信飞书自动推送，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
+# dsh-follow：基于AI Agent的全网资讯追踪平台
+**一句话设定主题，每日追踪全网动态。微信飞书操控Agent和推送日报，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
 
 **【如：追踪股票公司信息，最新AI模型发布、找工作岗位发布、行业资讯、热门游戏短剧动漫发布、最新AI技术、热词搜索趋势等。一切皆可自定义】**
 <img width="2550" height="1352" alt="image" src="https://github.com/user-attachments/assets/70c6fcc9-2b88-4879-9329-46b37d04cbd5" />
 **【关键词：每日全网关注追踪｜最新资讯｜新闻动态｜飞书微信推送｜沉淀聚合总库｜录音转录聚合总库】**
 
 ## 安装和更新
+安装：
+- 先下载安装打开 DeepSeek harness： https://www.deepseek.com/harness
+- npm安装（推荐）：在 DSH（DeepSeek harness）「插件 → 添加插件」输入 `dsh-follow` 安装。
+- 安装包安装：也可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或按[安装与发布说明](docs/plugin-install.md)使用固定 Git 提交。旧安装可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据。
 
-- 在 DSH「插件 → 添加插件」输入 `dsh-follow` 安装。npm 安装的版本可在「插件 → 已安装 → 资讯追踪平台」详情页更新。
-- 也可从 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 下载 ZIP，或按[安装与发布说明](docs/plugin-install.md)使用固定 Git 提交。旧安装可按[迁移指引](docs/official-git-update.md#从旧安装迁移)保留数据。
+更新：
+- 安装npm 安装的版本可在「插件 → 已安装 → 资讯追踪平台」详情页更新。
+
 
 ## 问题反馈和交流
 | QQ 群 | 客服微信 |
@@ -28,7 +33,7 @@
 
 - <img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
 
-- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：【指定主题】生成【主题日报】，聚合【主题总报】（长期持续沉淀主题信息），推送飞书微信。
+- [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
 - [公司追踪与全量信息库](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【全量公司信息库】。
 <img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
@@ -44,9 +49,9 @@
 
 
 
-## 最新版本 · v0.13.141
+## 最新版本 · v0.13.142
 
-- 飞书绑定弹窗常驻账号使用提示。遇到安全策略错误 21001 时，可按提示切换账号并重新绑定。[完整发布说明](docs/release-0.13.141.md)
+- 主题日报独立保存，保留初始总报。每 5 分钟巡检失败日报，最多自动重试 3 次，仍失败时通过飞书提醒。[完整发布说明](docs/release-0.13.142.md)
 
 ## 使用统计与诊断
 
@@ -65,6 +70,8 @@ DSH 原生插件启动时默认启用使用统计和诊断，数据通过 HTTPS 
 <details>
 <summary>查看历史版本更新</summary>
 
+- [0.13.141](docs/release-0.13.141.md) 飞书绑定弹窗常驻账号使用提示。遇到安全策略错误 21001 时，可按提示切换账号并重新绑定。
+- [0.13.140](docs/release-0.13.140.md) 区分请求参数错误与内容过滤，未提交保存的模型错误可在新会话重试。
 - [0.13.139](docs/release-0.13.139.md) 报告缺失时自动请求补交，重启或飞书授权恢复后补执行定时任务。飞书私聊支持临时故障重试。
 - [0.13.137](docs/release-0.13.137.md) 新增功能使用、自动交付与任务结果统计。私聊和报告归档失败可按执行阶段排查。
 

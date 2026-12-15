@@ -43,7 +43,7 @@ test('主题详情单独切换位置，空文件夹可生成总报', async ({pag
   await page.getByLabel('飞书文件夹链接').fill(url);
   await page.getByText('保存并刷新').click();
   await expect(page.getByRole('link',{name:/指定主题文件夹/})).toHaveAttribute('href',url);
-  await expect(page.getByRole('button',{name:'生成主题总报'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'生成主题初始总报'})).toBeVisible();
   await checkStorageLayout(page);
 });
 

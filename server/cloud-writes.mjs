@@ -141,7 +141,7 @@ export class CloudWrites {
     if(t.internal)t.internalFolders=s.store.setting(internalFolderKey(t))??{};
     if(t.topic){
       const folders=topicFolderRecord(s.store,t);
-      t.topicLibrary={...folders,totalTitle:topicTotalTitle(t.topic.question,folders.rootName)};
+      t.topicLibrary={...folders,totalTitle:topicTotalTitle(t.topic.question)};
       t.topicDocument=topicTotalDocument(s.store,t);
       if(t.topic.window)t.topicDailyDocument=s.store.setting(topicDailyDocumentKey(t))??{};
     }

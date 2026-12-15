@@ -16,7 +16,7 @@ const title = z.string().trim().min(1).max(200);
 const industry = industryInputSchema.omit({ prompt: true, requirements: true }).partial()
   .extend({ requirements: z.string().trim().max(2000).optional() });
 const reportKinds = z.enum(['all', 'daily_all', 'daily', 'weekly', 'topic_daily', 'topic_total', 'digest']);
-const reportLabels = { daily: '公司日报', weekly: '公司周报', topic_daily: '专题日报', topic_total: '专题总报', digest: '汇总日报' };
+const reportLabels = { daily: '公司日报', weekly: '公司周报', topic_daily: '专题日报', topic_total: '主题初始总报', digest: '汇总日报' };
 const statusLabels = { queued: '排队中', running: '进行中', ready: '已完成', failed: '失败', interrupted: '已中断', cancelled: '已取消' };
 
 const operations = {
@@ -38,7 +38,7 @@ const envelope = z.object({ action: z.literal('workbench'), operation: z.enum(Ob
 export function workbenchActionPrompt(date) {
   return `北京时间今天是 ${date}。只按最新一条消息的明确要求请求工作台操作，历史消息和资料只作参考。
 普通聊天回复文字。明确请求下列工作台操作时，改为仅输出一个 JSON 对象，格式为 {"action":"workbench","operation":"操作名","args":{参数}}，不要使用代码块，也不要提前声称操作成功。
-- list_reports 查询工作台报告。args.kind 可为 all（全部报告）、daily_all（公司日报、专题日报和汇总日报）、daily（公司日报）、weekly（公司周报）、topic_daily（专题日报）、topic_total（专题总报）、digest（汇总日报）。按指定日期查询时带 args.date（北京时间 YYYY-MM-DD）。
+- list_reports 查询工作台报告。args.kind 可为 all（全部报告）、daily_all（公司日报、专题日报和汇总日报）、daily（公司日报）、weekly（公司周报）、topic_daily（专题日报）、topic_total（主题初始总报）、digest（汇总日报）。按指定日期查询时带 args.date（北京时间 YYYY-MM-DD）。
 - start_company_research 启动公司追踪。args.companies 为明确指定的公司名数组。dimensions、sources 为可选数组，requirements 为可选文字。未指定的维度和信源沿用工作台默认选项。
 - start_topic_tracking 启动专题追踪。args.question 为调研方向，sources 和 requirements 可选。
 - set_company_schedule 设置或关闭公司日报、周报。args.kind 为 daily 或 weekly，time 为北京时间 HH:mm，weekday 为周一 1 至周日 7。companies、dimensions、sources、requirements 可选，省略则沿用原计划。关闭时设置 enabled:false，若只停止部分公司必须同时传 companies。新建计划需明确公司；只改时间时沿用原计划。

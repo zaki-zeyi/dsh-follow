@@ -1,5 +1,5 @@
 import { TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
-import { topicTotalTitle } from './topic-defaults.mjs';
+import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
 import { createHash } from 'node:crypto';
 import { runLark } from './lark-cli.mjs';
 import { folderCacheKey } from './feishu-folder.mjs';
@@ -243,15 +243,15 @@ export class FeishuDirectories {
         const parentKey=topicRootKey(task,rootName),parent=store.setting(parentKey);
         // Never let a same-name folder or the current default supersede an
         // already confirmed path for this topic, even across a restart.
-        const topicsFolderToken=root.locations?.topics?.token??previous.topicsFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
+        const topicsFolderToken=root.locations?.topics?.token??previous.topicsFolderToken??previous.flatFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
           ??await get(root.folderToken,rootName);
         if(!previous.topicsFolderToken)store.saveSetting(parentKey,{rootFolderToken:root.folderToken,folderToken:topicsFolderToken});
         const folderToken=previous.folderToken??await get(topicsFolderToken,previous.name);
         const dailyFolderToken=previous.dailyFolderToken??await get(folderToken,'日报');
         task.topicLibrary=store.saveSetting(key,{...previous,rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken});
-        if(!topicTotalDocument(store,task).url){
+        if(!task.topic.window&&!topicTotalDocument(store,task).url){
           let url;
-          if(rootName===TOPIC_FOLDER||rootName===LEGACY_TRACKING_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
+          if(rootName===TOPIC_FOLDER||rootName===LEGACY_TRACKING_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question))??await this.index(app,folderToken,legacyTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
           else {
             const totals=(await this.list(app,folderToken)).filter(f=>['doc','docx','wiki'].includes(typeOf(f)));
             if(totals.length>1)throw failure('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档；未新建总报');

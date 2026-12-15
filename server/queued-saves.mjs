@@ -7,7 +7,7 @@ import { serializeTrash, trashTarget } from './cloud-trash.mjs';
 import { canonicalDocumentUrl, assertDocumentAvailable, documentDeletionState, documentRemoved } from './document-deletion-state.mjs';
 import { library, libraryNamespaceKey, mergeCompanyDelivery, parseLibraryManifest } from './industry.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
-import { assertTopicAvailable, topicDailyDocumentKey, topicDailyPeriod, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
+import { assertTopicAvailable, upgradeFlatDaily, topicDailyDocumentKey, topicDailyPeriod, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
 import { documentToken, jsonBlock, plainXml } from './queued-save-documents.mjs';
 import { mergeQueuedFacts } from './queued-save-merge.mjs';
@@ -216,15 +216,14 @@ export class QueuedSaves {
     if (task.topic) {
       const modern = task.topic.workflowVersion === 468;
       const folders = topicFolderRecord(store, task);
-      const daily = modern && task.topic.window;
-      const totalKey = topicDocumentKey(task);
-      const total = {
-        parent: folders.folderToken, title: modern ? topicTotalTitle(task.topic.question, folders.rootName) : task.direction,
-        ref: 'topic-total:' + (modern ? folders.folderToken : totalKey), url: topicTotalDocument(store, task).url,
-        unique: modern,
-      };
-      if (!daily || task.topic.totalMergeRequired) add('topicTotal', total);
-      if (!daily) return jobs;
+      if (!task.topic.window) {
+        add('topicTotal', {
+          parent: folders.folderToken, title: modern ? topicTotalTitle(task.topic.question) : task.direction,
+          ref: 'topic-total:' + (modern ? folders.folderToken : topicDocumentKey(task)),
+          url: topicTotalDocument(store, task).url, unique: modern,
+        });
+        return jobs;
+      }
       parent = folders?.dailyFolderToken;
       primaryRef = 'topic-daily:' + parent + ':' + topicDailyPeriod(task.topic.window);
       primaryUnique = true;
@@ -404,6 +403,20 @@ export class QueuedSaves {
       const bound = await this.service.binding.requireBound(task.feishuApp);
       if (!sameDraftOwner(task.queuedSave, bound)) throw new ServiceError(428, '请恢复提交时的飞书账号后继续保存');
       const payload = await this.readDraft(task);
+      if (job.role === 'topicTotal' && task.topic?.window) {
+        // Flat queues from older versions have no independent report job.
+        // Reuse their verified draft, never the total's target or create intent.
+        upgradeFlatDaily(this.store, task);
+        await this.service.directories.prepare(task);
+        const report = this.plan(task, payload).find(item => item.role === 'report');
+        this.store.transaction(() => {
+          this.store.putSaveJob({...job,status:'skipped'});
+          this.store.putSaveJob(report);
+          this.service.save(task);
+        });
+        this.finish(task.id);
+        return;
+      }
       const dependency = job.depends && this.store.saveJobs(task.id).find(candidate => candidate.id === job.depends);
       const result = await this.write(job, task, payload, dependency?.result);
       this.store.transaction(() => {
@@ -550,8 +563,7 @@ export class QueuedSaves {
     if (job.role === 'topicTotal') {
       const key = topicDocumentKey(task);
       this.store.saveSetting(key, { ...this.store.setting(key), url: job.result.url });
-      if (!task.topic.window || task.topic.workflowVersion !== 468) task.publication.url = job.result.url;
-      else task.publication.topicTotalUrl = job.result.url;
+      task.publication.url = job.result.url;
     }
     if (job.role === 'companyIndex') {
       const { taskId: sourceTaskId, ...entry } = job.result.entry;
@@ -565,6 +577,14 @@ export class QueuedSaves {
     const task = this.service.require(id);
     if (task.status !== 'running') return;
     const jobs = this.store.saveJobs(id);
+    // Pre-upgrade daily queues may still contain an uncommitted total write.
+    if (task.topic?.window && jobs.some(job => job.role === 'report')) {
+      for (const job of jobs) {
+        if (job.role !== 'topicTotal' || ['done','skipped'].includes(job.status)) continue;
+        job.status = 'skipped';
+        this.store.putSaveJob(job);
+      }
+    }
     const failed = jobs.find(job => job.status === 'failed');
     const reachable = job => job.status !== 'failed' && prerequisites(job, jobs).every(reachable);
     const canProgress = jobs.some(job => ['running', 'pending'].includes(job.status) && reachable(job));
@@ -610,8 +630,8 @@ export class QueuedSaves {
     // A company-only run can legitimately have no verified change and no document.
     const delivery = details.url ? agentDeliverySchema.parse({ ...details, status: 'published' }) : { ...details, status: 'published' };
     // creating persists across a lost create response and reconciliation.
-    // Reused URLs, including a daily run's existing total, have no create intent.
-    const reports = jobs.filter(job => job.creating && ['report', 'company', 'topicTotal', 'minutes'].includes(job.role) && job.result?.url)
+    // Reused URLs have no create intent.
+    const reports = jobs.filter(job => !(task.topic?.window && job.role === 'topicTotal') && job.creating && ['report', 'company', 'topicTotal', 'minutes'].includes(job.role) && job.result?.url)
       .map(job => ({ title: job.title, url: job.result.url }));
     task.newReportUrls = reports.map(report => canonicalDocumentUrl(report.url));
     // Commit publication and the cleanup intent together. Never remove a draft
