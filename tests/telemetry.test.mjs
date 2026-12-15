@@ -351,3 +351,92 @@ test('微信推送失败按返回码分别聚合，不上报响应正文或账�
   assert.ok(rows.every(r=>r.http_status===200 && r.wechat_ret===-1 && r.delivery_reason==='rejected'));
   assert.doesNotMatch(JSON.stringify(rows),/private/);
 });
+
+test('提交脚本、服务端校验和回执按尝试关联，失败不泄露正文或本地编号',async t=>{
+  const {randomUUID}=await import('node:crypto');
+  const {spawn}=await import('node:child_process');
+  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {store,start}=setup(t);
+  start('offline');
+  const terminalId=randomUUID(),requestId=randomUUID(),taskId=randomUUID();
+  store.save({...task,id:taskId,status:'running',terminalId,publication:{},runs:[{}]});
+  store.saveTerminal({id:terminalId,taskId,deliveryRequestId:requestId,queuedSavePath:'private-file'});
+  const service={store,queuedSaves:{async submit(id,{input},validated){
+    if (!input.report) throw Object.assign(Error('private-validation'),{status:400});
+    validated();
+    if (input.conflict) throw Object.assign(Error('private-conflict'),{status:409});
+    return {accepted:true};
+  }}};
+  const server=createApp(service).listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  const dir=mkdtempSync(join(tmpdir(),'diagnostics-'));
+  t.after(()=>{server.close();rmSync(dir,{recursive:true,force:true});});
+  const url='http://127.0.0.1:'+server.address().port;
+  const endpointFile=join(dir,'endpoint.json'),config=join(dir,'config.json');
+  writeFileSync(endpointFile,JSON.stringify({url}));
+  writeFileSync(config,JSON.stringify({terminalId,taskId,requestId,endpointFile,diagnostics:true}));
+  const send=input=>new Promise((resolve,reject)=>{
+    const child=spawn(process.execPath,['server/queued-save-client.mjs',config]);
+    child.once('error',reject);
+    child.once('close',resolve);
+    child.stdin.end(input);
+  });
+  assert.equal(await send('{"report":"private-content"}'),0);
+  assert.equal(await send('{}'),1);
+  assert.equal(await send('{"report":"private-content","conflict":true}'),1);
+  assert.equal(await send('{'),1);
+  const rows=()=>store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'report_submission:%'").all().map(r=>JSON.parse(r.data));
+  const events=rows();
+  assert.equal(events.length,14);
+  assert.equal(new Set(events.map(e=>e.trace_id)).size,1);
+  assert.equal(new Set(events.map(e=>e.submission_id)).size,4);
+  const accepted=events.find(e=>e.outcome==='accepted');
+  assert.equal(accepted.validation_result,'passed');
+  assert.ok(events.some(e=>e.submission_id===accepted.submission_id && e.ack_received===true));
+  assert.ok(events.some(e=>e.validation_result==='failed' && e.rejection_reason==='business_rule'));
+  assert.ok(events.some(e=>e.rejection_reason==='conflict' && e.http_status===409));
+  assert.ok(events.some(e=>e.outcome==='invalid_json' && e.ack_received===false));
+  for (const value of [taskId,terminalId,requestId,'private-']) assert.ok(!JSON.stringify(events).includes(value));
+  store.telemetry.submission(taskId,{terminalId,requestId:randomUUID(),outcome:'started'},'client');
+  assert.equal(rows().length,14);
+});
+
+test('模型分步耗时和重试仅保留公开枚举，下一轮清空上次工具',async t=>{
+  const {observeResearch,researchFields}=await import('../server/research-trace.mjs');
+  const meta={};
+  const event=(type,data,time)=>observeResearch(meta,{type,data},time);
+  event('turn/start');
+  event('request/context',{provider:'deepseek',model:'deepseek-chat'});
+  event('tool/call',{name:'bash',arguments:'private-args'});
+  event('step/start',{},10);
+  event('assistant/attempt',{stream:'private-stream'},20);
+  event('assistant/message',{},42);
+  assert.deepEqual(researchFields(meta),{model_provider:'deepseek',model_name:'deepseek-chat',last_tool:'bash',
+    model_step_ms:32,model_retry_count:1,host_error_code:undefined});
+  event('turn/start');
+  assert.equal(researchFields(meta).last_tool,undefined);
+  event('request/header',{header:{config:{provider:'private-account',model:'private-model'}}});
+  event('tool/call',{name:'private-tool'});
+  const {store,start}=setup(t);
+  const q=start('offline');
+  q.task({...task,status:'failed',publication:{},terminalId:'binding',nativeSessionId:'session'},Error('private'),false,
+    {...meta,taskId:task.id,id:'binding',sessionId:'session',lastTurnReason:'error',lastTurnErrorCode:'SECRET'});
+  const row=JSON.parse(store.db.prepare('SELECT body FROM diagnostic_log').get().body);
+  assert.equal(row.model_name,'other');
+  assert.equal(row.host_error_code,'OTHER');
+  assert.doesNotMatch(JSON.stringify(row),/private|SECRET/);
+});
+
+test('任务和生成指标区分取消、关闭、重启恢复及未知中断',t=>{
+  const {store,start}=setup(t);
+  start('offline');
+  for (const reason of ['user_cancel','session_cancel','plugin_shutdown','restart_recovery','private-cause']) {
+    store.save({...task,id:reason,topicDigest:{},status:'interrupted',publication:{}},undefined,reason);
+  }
+  const expected=['user_cancel','session_cancel','plugin_shutdown','restart_recovery','unknown'];
+  assert.deepEqual(outcomes(store).map(r=>r.interrupt_reason),expected);
+  assert.deepEqual(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'task_completed:%' ORDER BY rowid").all()
+    .map(r=>JSON.parse(r.data).interrupt_reason),expected);
+});

@@ -96,9 +96,10 @@ export class QueuedSaves {
     this.retry(task);
   }
 
-  async submit(id, { requestId, terminalId, input }) {
+  async submit(id, { requestId, terminalId, input }, validated) {
     const task = this.service.require(id);
     const payload = task.topicDigest ? this.service.topicDigest.validateSubmission(input, task) : validateSavePayload(task, input);
+    validated?.();
     const digest = saveDigest(JSON.stringify(payload));
     if (task.queuedSave?.requestId === requestId && task.terminalId === terminalId) {
       if (task.queuedSave.digest !== digest) throw conflict('本轮已提交另一份增量');
@@ -701,7 +702,7 @@ export class QueuedSaves {
     task.status = 'interrupted';
     task.stage = 'waiting_save';
     task.publication = { ...task.publication, status: 'interrupted' };
-    this.service.save(task);
+    this.service.save(task,undefined,'user_cancel');
     return task;
   }
 

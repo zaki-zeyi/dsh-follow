@@ -30,7 +30,7 @@ export class ResearchService {
   }
   require(id) { const t = this.store.get(id); if (!t) throw new ServiceError(404, '调研任务不存在'); return t; }
   event(id, type, data) { const e = this.store.event(id, type, data); this.bus.emit(id, e); return e; }
-  save(task, error) { this.store.save(task,error); this.scheduledRecovery?.track(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
+  save(task, error, interruption) { this.store.save(task,error,interruption); this.scheduledRecovery?.track(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
     const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
@@ -300,7 +300,9 @@ export class ResearchService {
         }
         else if (!signal.aborted && e.status === 428) t.resumeReason = 'authorization';
       }
-      this.save(t,e); this.event(id, 'error', message);
+      const interruption = signal.aborted ? (signal.reason?.code === 'RUNTIME_STOP' ? 'plugin_shutdown' : 'user_cancel')
+        : cancelled ? 'session_cancel' : undefined;
+      this.save(t,e,interruption); this.event(id, 'error', message);
     }
   }
   assertStorageLocation(t) {
@@ -524,7 +526,7 @@ export class ResearchService {
     const t = this.require(id); const active = this.active.get(id);
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.cancel(t);
     if (active) active.controller.abort();
-    else { const index = this.queue.findIndex(x => x.id === id); if (index < 0) throw new ServiceError(409, '任务当前未在执行'); this.queue.splice(index, 1); t.status = 'interrupted'; t.stage = 'queued'; this.save(t); }
+    else { const index = this.queue.findIndex(x => x.id === id); if (index < 0) throw new ServiceError(409, '任务当前未在执行'); this.queue.splice(index, 1); t.status = 'interrupted'; t.stage = 'queued'; this.save(t,undefined,'user_cancel'); }
     return this.require(id);
   }
   recover() {
@@ -544,16 +546,16 @@ export class ResearchService {
       }
       if (t.status === 'running' && this.queuedSaves?.recover(t)) continue;
       if (t.status === 'queued' && scheduledReport(t) && this.scheduledRecovery) {
-        t.status = 'interrupted'; t.resumeReason = 'restart'; this.save(t);
+        t.status = 'interrupted'; t.resumeReason = 'restart'; this.save(t,undefined,'restart_recovery');
       }
       else if (t.status === 'queued') this.enqueue(t.id, 'research');
       else if (t.status === 'running' && t.topicDigest) {
         t.status = 'failed'; t.error = '工作台重启导致汇总会话中断，将复用原会话重试';
         const run = t.runs.at(-1);
         if (run) { run.status = 'interrupted'; run.endedAt = new Date().toISOString(); }
-        this.save(t);
+        this.save(t,undefined,'restart_recovery');
       }
-      else if (t.status === 'running') { if (scheduledReport(t)) t.resumeReason = 'restart'; t.status = 'interrupted'; t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试'; const run = t.runs.at(-1); if (run) run.status = 'interrupted'; this.save(t); this.event(t.id, 'system', t.error); }
+      else if (t.status === 'running') { if (scheduledReport(t)) t.resumeReason = 'restart'; t.status = 'interrupted'; t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试'; const run = t.runs.at(-1); if (run) run.status = 'interrupted'; this.save(t,undefined,'restart_recovery'); this.event(t.id, 'system', t.error); }
       else if (t.report && t.publication.owner === 'agent' && t.publication.requestId && t.publication.status === 'publishing') { t.publication.status = 'failed'; t.publication.error = '服务重启导致上传中断，报告已保留，请点击重试上传，由 Agent 先核对已有文档。'; this.save(t); }
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');

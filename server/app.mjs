@@ -50,12 +50,28 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     });
     next();
   });
+  app.post('/api/tasks/:id/queued-save/receipt', express.json({limit:'1kb'}), (req,res) => {
+    const receipt=z.object({requestId:z.uuid(),terminalId:z.uuid(),attempt:z.uuid(),
+      outcome:z.enum(['started','invalid_json','transport_error','invalid_response','rejected','acknowledged'])}).strict().safeParse(req.body);
+    if (receipt.success) service.store?.telemetry?.submission?.(req.params.id,receipt.data,'client');
+    res.sendStatus(204);
+  });
   app.post('/api/tasks/:id/queued-save', express.json({ limit: '2mb' }), async (req, res, next) => {
+    let validated=false;
+    const attempt=req.get('X-Submission-Id');
+    const record=(outcome,error) => service.store?.telemetry?.submission?.(req.params.id,
+      {attempt,requestId:req.body?.requestId,terminalId:req.body?.terminalId,outcome},'server',error);
+    record('received');
     try {
       if (!service.queuedSaves) throw new ServiceError(404, '当前运行模式未启用保存队列');
       const submission = z.object({ requestId: z.uuid(), terminalId: z.uuid(), input: z.unknown() }).strict().parse(req.body);
-      res.status(202).json(await service.queuedSaves.submit(req.params.id, submission));
-    } catch (error) { next(error); }
+      const result=await service.queuedSaves.submit(req.params.id, submission, () => { validated=true; });
+      record('accepted');
+      res.status(202).json(result);
+    } catch (error) {
+      record(validated ? 'rejected' : 'invalid_payload',error);
+      next(error);
+    }
   });
   app.use(express.json({ limit: '32kb' }));
   app.use(traceMiddleware(service.store));

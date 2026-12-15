@@ -1,5 +1,5 @@
 import { modelCategory } from './health-metrics.mjs';
-// Only fixed categories can cross the telemetry boundary. Never forward model
+// Only fixed categories can cross the telemetry boundary. Never forward custom model
 // names, raw provider messages, CLI output, document names or route parameters.
 const allowed = words => {
   const values = new Set(words.split(' '));
