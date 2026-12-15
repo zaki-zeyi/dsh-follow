@@ -54,12 +54,12 @@ export class DocumentDeletions {
     let plan;
     if(kind==='company'){
       const index=library(s.store,c.root,c.app),company=index.companies.find(v=>canonicalDocumentUrl(v.url)===c.target);
-      if(!company)throw new ServiceError(404,'当前全量信息中没有此公司资料');
+      if(!company)throw new ServiceError(404,'当前公司档案中没有此公司资料');
       plan={companyName:company.name,title:company.name,aliases:[c.target],documents:[]};this.idle(c,plan);
       const {flat,nested}=await companyTrackingChildren(token=>this.list(c,token),c.root.folderToken);
       // A shortcut does not prove the target is actually within this root.
       const directFolders=[...actualFolders(flat),...nested];
-      if(!index.folderToken||!matchingLibraryFolders(directFolders).has(index.folderToken))throw new ServiceError(409,'全量信息目录未确认，未执行删除');
+      if(!index.folderToken||!matchingLibraryFolders(directFolders).has(index.folderToken))throw new ServiceError(409,'公司档案目录未确认，未执行删除');
       const wanted={...resource(company.url),label:'公司资料 · '+company.name,parent:index.folderToken};
       if((await this.list(c,index.folderToken)).some(f=>sameFile(f,wanted)))plan.documents.push(wanted);
     }else if(kind==='internal'){

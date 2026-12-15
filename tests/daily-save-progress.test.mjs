@@ -12,9 +12,9 @@ test('公司日报进度以已核对的报告任务为准，周报、已完成�
   const progress = () => dailySaveProgress(store,task);
   assert.deepEqual(progress(),{saved:false,detail:'日报保存排队中'});
   Object.assign(report,{status:'done',result:{url:'url'}});
-  assert.deepEqual(progress(),{saved:true,detail:'全量信息同步进行中'});
+  assert.deepEqual(progress(),{saved:true,detail:'公司档案同步进行中'});
   company.attempt=1;
-  assert.equal(progress().detail,'全量信息同步重试中');
+  assert.equal(progress().detail,'公司档案同步重试中');
   company.status='done';
   index.status='failed';
   task.status='failed';

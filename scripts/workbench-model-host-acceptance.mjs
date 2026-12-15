@@ -352,7 +352,7 @@ try {
     if (await preview.waitFor({ timeout: 5000 }).then(() => true, () => false)) await preview.click();
     await page.getByRole('button', { name: '资讯追踪平台', exact: true }).click({ timeout: 25000 });
     const workbench = page.frameLocator('iframe[title="资讯追踪平台"]');
-    await workbench.getByRole('button', { name: /^全量信息\s*\d+$/ }).click();
+    await workbench.getByRole('button', { name: /^公司档案\s*\d+$/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
     await workbench.locator('#task-card-' + created.id).getByRole('button', { name: /继续会话/ }).click();
     const detail = page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true });

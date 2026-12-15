@@ -16,7 +16,7 @@ for(const kind of ['analysis','daily','weekly'])test('PRD4896 '+kind+'删除入�
  await page.goto('/?view='+kind);
  const trigger=page.getByRole('button',{name:'删除'+label+'：'+title,exact:true});await trigger.click();
  const dialog=page.getByRole('dialog',{name:'删除'+label+'？'});await expect(dialog.getByRole('link',{name:'查看'})).toHaveAttribute('href',url);
- await expect(dialog).toContainText('保留全量信息中的公司资料和已有定时设置');await dialog.getByRole('button',{name:'取消',exact:true}).click();expect(deletes).toBe(0);await expect(trigger).toBeVisible();
+ await expect(dialog).toContainText('保留公司档案中的公司资料和已有定时设置');await dialog.getByRole('button',{name:'取消',exact:true}).click();expect(deletes).toBe(0);await expect(trigger).toBeVisible();
  await trigger.click();await dialog.getByRole('button',{name:'确认删除',exact:true}).click();await expect(dialog.getByRole('button',{name:'继续核对',exact:true})).toBeVisible();await expect(trigger).toHaveCount(1);
  await dialog.getByRole('button',{name:'继续核对',exact:true}).click();await expect(dialog).toHaveCount(0);await expect(trigger).toHaveCount(0);
  await page.getByRole('button',{name:kind==='analysis'?'刷新列表':'刷新',exact:true}).click();await expect(trigger).toHaveCount(0);expect(deletes).toBe(2);

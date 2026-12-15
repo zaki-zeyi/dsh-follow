@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('全量信息切换文件夹后刷新仍保留，支持恢复默认位置', async ({ page }) => {
+test('公司档案切换文件夹后刷新仍保留，支持恢复默认位置', async ({ page }) => {
   await page.goto('/?view=library');
   const edit = page.getByRole('button',{name:'修改存储位置'});
   await edit.click();
@@ -10,11 +10,11 @@ test('全量信息切换文件夹后刷新仍保留，支持恢复默认位置',
   await dialog.getByText('保存并刷新').click();
   await expect(dialog).toBeHidden();
   await page.reload();
-  await expect(page.getByRole('link',{name:'指定全量信息文件夹'})).toHaveAttribute('href',url);
+  await expect(page.getByRole('link',{name:'指定公司档案文件夹'})).toHaveAttribute('href',url);
   await edit.click();
   await dialog.getByText('恢复默认位置').click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator('.storage-overview')).toContainText('公司追踪 / 全量信息');
+  await expect(page.locator('.storage-overview')).toContainText('公司追踪 / 公司档案');
 });
 
 test('主题详情单独切换位置，空文件夹可生成总报', async ({page}) => {

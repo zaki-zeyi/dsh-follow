@@ -370,17 +370,47 @@ test('专题卡片直达总报和最近发布的日报，打开报告仍停留�
  await expect(emptyCard.getByText('暂无日报',{exact:true})).toBeVisible();
 });
 
+test('PRD10673 当日 AI 会话只打开本期本地任务，日报仍打开最新已发布文档', async ({page}) => {
+  const digestDate = '2026-12-16', url = 'https://example.feishu.cn/docx/Yesterday';
+  const today = { id:'12400000-0000-4000-8000-000000000001', direction:'今天的追踪', createdAt:'2026-12-15T16:30:00Z', status:'running',
+    scheduled:{scheduledFor:'2026-12-15T16:30:00Z'}, topic:{window:{reportDate:'2026-12-15'}} };
+  const yesterday = { id:'12400000-0000-4000-8000-000000000002', status:'ready',
+    topic:{window:{reportDate:'2026-12-15'}}, publication:{status:'published',url} };
+  const remote = {...today,id:'cloud-summary',remoteOnly:true};
+  const items = [['当天追踪',[remote,today,yesterday]],['历史追踪',[remote,yesterday]]].map(([question,dailyReports],index) => ({
+    id:'entry-'+index,topic:{topicId:'topic-'+index,question},status:'ready',dailyReports,
+  }));
+  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items,digestDate}}));
+  await page.route('**/api/tasks/'+today.id,route=>route.fulfill({json:{task:today}}));
+  await page.goto('/?view=topic');
+  await expect(page.getByRole('link',{name:'当天追踪 · 打开最新日报'})).toHaveAttribute('href',url);
+  await expect(page.getByRole('button',{name:/当日 AI 会话/})).toHaveCount(1);
+  const chat = page.getByRole('button',{name:'当天追踪 · 当日 AI 会话'});
+  await page.setViewportSize({width:375,height:812});
+  await expect(chat).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await chat.click();
+  await expect(page).toHaveURL(new RegExp('#'+today.id+'$'));
+  await expect(page.getByRole('heading',{name:today.direction})).toBeVisible();
+});
+
 test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保留列表搜索', async ({page}, testInfo) => {
   const first = {topicId:'11111111-2222-4333-8444-000000000001',question:'推理芯片进展',sources:['全网']};
   const second = {...first,topicId:'11111111-2222-4333-8444-000000000002',question:'模型发布时间'};
   const schedule = '/api/topics/'+second.topicId+'/schedule';
   let plan = {available:true,enabled:false,time:'10:00'};
   const methods = [];
-  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items:[
+  let finishReload;
+  const pendingReload = new Promise(resolve => {finishReload=resolve;});
+  await page.route(/\/api\/topics(?:\?.*)?$/,async route=>{
+    const snapshot=plan;
+    if(snapshot.enabled) await pendingReload;
+    await route.fulfill({json:{items:[
     {id:'first',topic:first,status:'ready',dailyReports:[{publication:{status:'published',url:'https://example.feishu.cn/docx/Daily'}}],
       totalReport:{publication:{url:'https://example.feishu.cn/docx/Total'}},schedule:{enabled:true,time:'09:00'}},
-    {id:'second',topic:second,status:'queued',dailyReports:[],schedule:plan},
-  ]}}));
+    {id:'second',topic:second,status:'queued',dailyReports:[],schedule:snapshot},
+    ]}});
+  });
   await page.route(url=>url.pathname===schedule,route=>{
     const request=route.request(), method=request.method();
     methods.push(method);
@@ -408,6 +438,7 @@ test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保�
   await sendTime.fill('11:35');
   await dialog.getByRole('button',{name:'完成',exact:true}).click();
   await expect(card).toContainText('每天 11:35');
+  finishReload();
   await expect(search).toHaveValue('模型');
   expect(plan.research.question).toBe(second.question);
   await settings.click();

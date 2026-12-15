@@ -51,26 +51,26 @@ test('手动更新全量信息库时使用同一套原地合并规则', () => {
   check(industryCloudPrompt(task, meta));
 });
 
-test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用全量信息', () => {
+test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用公司档案', () => {
   const input = { companies: ['后摩智能'], dimensions: ['融资'], sources: ['全网'], requirements: '' };
   const tasks = [industryPrompt(input), ...['daily', 'weekly'].map(kind => briefingPrompt({ ...input, kind }, { display: '测试区间' }))];
   for (const prompt of tasks) {
-    assert.match(prompt, /自动去重合并保存到飞书云盘.*【全量信息】/);
+    assert.match(prompt, /自动去重合并保存到飞书云盘.*【公司档案】/);
     assert.doesNotMatch(prompt, /全量信息库/);
   }
-  assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【全量信息】对应的公司资料中/);
+  assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【公司档案】对应的公司资料中/);
   assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
-  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【全量信息】中。并呈现本次更新摘要`;
+  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【公司档案】中。并呈现本次更新摘要`;
   assert.equal(industryPrompt(input), expected);
   assert.equal(companyTaskInput(input).prompt, expected);
   assert.equal(companyTaskInput({...input,prompt:'自定义：只补融资并保留来源链接。'}).prompt, '自定义：只补融资并保留来源链接。');
-  assert.equal(companyTaskInput(input).direction, '更新全量信息 · 1 家公司');
+  assert.equal(companyTaskInput(input).direction, '更新公司档案 · 1 家公司');
 });
 
 test('PRD4821 原文默认提示和原生保存约束分开，旧任务与自定义不被替换', () => {
   const input={companies:['后摩智能'],dimensions:['融资'],sources:['公司官网'],requirements:'保留人工备注'};
   const exec = task => queuedSavePrompt({feishuApp:{mode:'default'}, ...task}, {queuedSavePath:'submit.mjs',queuedSaveConfig:'save.json'});
-  assert.match(exec(companyTaskInput(input)), /全量信息按配置的维度合并到原位置/);
+  assert.match(exec(companyTaskInput(input)), /公司档案按配置的维度合并到原位置/);
   for (const kind of ['daily','weekly']) {
     const task=briefingTask({...input,kind},new Date('2026-11-07T02:00:00Z'));
     const native = exec(task);
@@ -93,17 +93,20 @@ test('原生重试保留旧版默认 Prompt 快照和执行约束', () => {
   const topic = topicTask({ question:'推理芯片', sources:['公司官网'], requirements:'列出发布时间' }, now);
   const cases = [
     ['company', companyTaskInput(research), prompt => prompt + '\n' + reportRequirements,
-      '全量信息按配置的维度合并到原位置，不新增“增量更新”章节。'],
+      '公司档案按配置的维度合并到原位置，不新增“增量更新”章节。'],
     ...['daily','weekly'].map(kind => [kind, briefingTask({ ...research, kind }, now),
       prompt => prompt.replace(reportRequirements, oldReportReferences),
       '按公司和配置维度分条组织动态，每条紧跟原始来源链接，保留披露日、事件发生日和入库日。无更新的公司不列出；标明资料缺口，不把资料不足误作无更新。已有公司文档先只读核对，提交独立新事实；平台按原位置合并并核对，保留历史、来源及人工备注。飞书通知由工作台发送，不自行发消息。']),
     ['materials', { internal, prompt:internalMaterialPrompt(internal) },
-      prompt => prompt.replace(`\n${libraryMergeBlock}`, '【全量信息合并规则】：同日报的【全量信息合并规则】。'),
+      prompt => prompt.replace(`\n${libraryMergeBlock}`, '【公司档案合并规则】：同日报的【公司档案合并规则】。'),
       '若涉及已配置的公司，先只读核对已有可访问的公司资料，逐条提交事实及来源，保留有冲突的双方证据；平台按原位置合并，不把逐字稿或会议纪要整体追加到公司文档。'],
   ];
   const exec = task => queuedSavePrompt({ feishuApp:{ mode:'default' }, ...task }, { queuedSavePath:'submit.mjs', queuedSaveConfig:'save.json' });
   for (const [kind, task, previous, guard] of cases) {
-    const prompt = previous(task.prompt);
+    const beforeRename = task.prompt.replaceAll('公司档案','全量信息');
+    const replay = exec({...task,prompt:beforeRename});
+    assert.ok(replay.startsWith(beforeRename + '\n\n') && replay.includes(guard),kind);
+    const prompt = previous(task.prompt).replaceAll('公司档案','全量信息');
     assert.notEqual(prompt, task.prompt, kind);
     const stored = Object.freeze({ ...task, prompt });
     const retry = exec(stored);
@@ -123,7 +126,7 @@ test('PRD4821 内部资料自定义及旧提示词不能漏过完整合并规则
   const final=internalMaterialCloudPrompt({...task,prompt:generated},meta);
   assert.equal(final.split(libraryMergeRules.trim()).length-1,1);
   assert.equal(withLibraryMergeRules(withLibraryMergeRules(custom)),withLibraryMergeRules(custom));
-  assert.match(final,/无命中不创建全量信息目录/);
+  assert.match(final,/无命中不创建公司档案目录/);
 });
 
 test('PRD10545 旧版日报的合并要求不再进入实际调研和保存协议', () => {
@@ -159,13 +162,13 @@ test('PRD4821 旧定时配置不覆盖默认模板，保留其他要求、启停
 });
 
 test('PRD4896 新状态附时间及来源链接，上一版完整规则原位升级且保留用户要求',()=>{
-  const legacy=libraryMergeRules.replace('【全量信息合并规则】','【全量信息库合并规则】');
+  const legacy=libraryMergeRules.replace('【公司档案合并规则】','【全量信息库合并规则】');
   const oldest=legacy.replace('【全量信息库合并规则】','【全量信息库合并规则（强制）】').replace('同时写入新状态、时间和来源','同时写入新状态和时间').replace('每条条目紧跟来源链接及对应时间，保留已有人工备注。\n','');
-  for (const old of [legacy, oldest]) {
+  for (const old of [libraryMergeRules.replace('公司档案合并规则','全量信息合并规则'), legacy, oldest]) {
     const prompt=withLibraryMergeRules('重点研究产品历史。\n'+old+'\n保留原始要求。');
     assert.match(prompt,/重点研究产品历史/);assert.match(prompt,/保留原始要求/);
     assert.match(prompt,/同时写入新状态、时间和来源/);assert.match(prompt,/每条条目紧跟来源链接及对应时间/);
-    assert.doesNotMatch(prompt,/全量信息库|（强制）/);assert.equal(prompt.split('【全量信息合并规则】').length-1,1);
+    assert.doesNotMatch(prompt,/全量信息库|（强制）/);assert.equal(prompt.split('【公司档案合并规则】').length-1,1);
     assert.equal(withLibraryMergeRules(prompt),prompt);
   }
   const previousTopic=topicMergeRules.replace('【专题总报合并规则】','【专题总报合并规则（强制）】').replace('同时写入新状态、时间和来源','同时写入新状态和时间').replace('每条条目紧跟来源链接及对应时间，保留已有人工备注。\n','');

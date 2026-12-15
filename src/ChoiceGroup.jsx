@@ -21,7 +21,7 @@ export function ChoiceGroup({ title, values, legacy = [], selected, onChange, on
   return <fieldset className="industry-choices" aria-label={title}>
     <legend>{title}<button type="button" disabled={!selectable.length} onClick={() => onChange(allSelected ? [] : selectable)}>{allSelected ? '清空' : '全选'}</button></legend>
     <div>{displayed.map(v => {
-      const option = <label key={v} title={unavailable?.has(v) ? '尚无全量信息报告' : !catalog.has(v) ? '仅保留在此配置中' : undefined}>
+      const option = <label key={v} title={unavailable?.has(v) ? '尚无公司档案报告' : !catalog.has(v) ? '仅保留在此配置中' : undefined}>
         <input type="checkbox" disabled={unavailable?.has(v)} checked={selected.includes(v)} onChange={e => onChange(e.target.checked ? [...selected,v] : selected.filter(x => x !== v))}/>{v}
       </label>;
       return onRemove && catalog.has(v) ? <span className="industry-removable-choice" key={v}>

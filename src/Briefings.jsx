@@ -59,11 +59,11 @@ function useReportClock() {
   return now;
 }
 
-export function BriefingReportCards({ restricted, config, onHistory, onSchedule, onRetry }) {
+export function BriefingReportCards({ restricted, config, onHistory, onSchedule, onRetry, onOpen }) {
   const now = useReportClock();
-  return <section className="briefing-report-cards" aria-label="日报与周报">
+  return <section className="briefing-report-cards" aria-label="公司日报与周报">
     {Object.keys(reportInfo).map(kind => config
-      ? <CurrentBriefing key={scopeKey(kind, config)} {...{ kind, config, now, onHistory, onSchedule, onRetry }}/>
+      ? <CurrentBriefing key={scopeKey(kind, config)} {...{ kind, config, now, onHistory, onSchedule, onRetry, onOpen }}/>
       : <CurrentBriefingCard key={kind} {...{ kind, onHistory }} onSchedule={restricted ? onSchedule : null} loading={!restricted} restricted={restricted}/>)}
   </section>;
 }
@@ -76,7 +76,7 @@ function CurrentBriefing({ kind, config, now, ...actions }) {
   return <CurrentBriefingCard kind={kind} task={task} loading={state.status !== 'ready'} error={state.error} {...actions}/>;
 }
 
-function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory, onSchedule, onRetry }) {
+function CurrentBriefingCard({ kind, onOpen, task, loading, error, restricted, onHistory, onSchedule, onRetry }) {
   const { name, current, icon: Icon } = reportInfo[kind];
   const url = currentBriefingLink(task);
   const label = task ? statusLabel(task) : loading ? '正在读取…' : error ? '读取失败' : restricted ? '未读取' : '暂无任务';
@@ -84,7 +84,7 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
     <div className="company-top">
       <div className="briefing-report-title">
         <span className={'company-monogram' + (kind === 'weekly' ? ' color-1' : '')}><Icon size={18} aria-hidden="true"/></span>
-        <h2 id={'briefing-report-' + kind}>{name}</h2>
+        <h2 id={'briefing-report-' + kind}>公司追踪{name}</h2>
       </div>
       <span className={'task-status ' + (task?.status ?? (error ? 'failed' : ''))} role="status" aria-label="当前任务状态">{label}</span>
     </div>
@@ -97,7 +97,8 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
     <ReportDelivery url={url} notification={task?.notification}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
-      <button className="secondary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
+      <button className="primary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
+      {task && <button className="secondary" type="button" onClick={() => onOpen(task)}>AI 会话详情</button>}
       {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>{task.dailySave ? '仅重试保存' : '重试'}</button>}
     </div>
   </article>;
@@ -107,7 +108,7 @@ export function Briefings({ kind, config, onBack, restricted, onRead, ...props }
   const name = reportInfo[kind].name;
   return <section className="industry-content briefing-history">
     <p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 02</p>
-    {onBack && <button type="button" className="secondary briefing-history-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>返回全量信息</button>}
+    {onBack && <button type="button" className="secondary briefing-history-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>返回公司档案</button>}
     <div className="industry-heading"><div><h1>历史{name}</h1><p>查看已归档的报告，随时回到对应的原生会话继续研究。</p></div></div>
     {config ? <BriefingHistory key={scopeKey(kind, config)} {...{ kind, config, ...props }}/>
       : restricted ? <div className="industry-empty"><p>绑定飞书后可查看历史{name}。</p><button className="secondary" onClick={onRead}>查看历史{name}</button></div> : <div className="industry-empty" role="status"><LoaderCircle className="spin" aria-hidden="true"/>正在读取{name}…</div>}

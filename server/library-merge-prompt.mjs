@@ -12,10 +12,11 @@ const legacyLibraryRules = previousLibraryRules
   .replace('【全量信息库合并规则（强制）】','【全量信息库合并规则】')
   .replace('同时写入新状态和时间','同时写入新状态、时间和来源')
   .replace('修改完成后重新读取受影响的章节','每条条目紧跟来源链接及对应时间，保留已有人工备注。\n修改完成后重新读取受影响的章节');
-export const libraryMergeRules = legacyLibraryRules.replace('【全量信息库合并规则】', '【全量信息合并规则】');
+const priorLibraryRules = legacyLibraryRules.replace('【全量信息库合并规则】', '【全量信息合并规则】');
+export const libraryMergeRules = legacyLibraryRules.replace('【全量信息库合并规则】', '【公司档案合并规则】');
 
 const forTopic = rules => rules
-  .replace(/【全量信息库?合并规则(（强制）)?】/, '【专题总报合并规则$1】')
+  .replace(/【(?:公司档案|全量信息库?)合并规则(（强制）)?】/, '【专题总报合并规则$1】')
   .replaceAll('公司文档', '专题总报')
   .replace('也禁止写入日报/周报正文', '也禁止写入专题日报正文')
   .replace('禁止把本次调研摘要整体追加到专题总报', '禁止把本次调研摘要或专题日报整体追加到专题总报')
@@ -26,7 +27,8 @@ export const topicMergeRules=forTopic(libraryMergeRules);
 // policy. A custom prompt containing only its heading must not bypass it.
 export function withLibraryMergeRules(prompt) {
   const text=prompt.replaceAll(previousLibraryRules.trim(),libraryMergeRules.trim())
-    .replaceAll(legacyLibraryRules.trim(),libraryMergeRules.trim());
+    .replaceAll(legacyLibraryRules.trim(),libraryMergeRules.trim())
+    .replaceAll(priorLibraryRules.trim(),libraryMergeRules.trim());
   return text.includes(libraryMergeRules.trim()) ? text : text + libraryMergeRules;
 }
 export function withTopicMergeRules(prompt) {

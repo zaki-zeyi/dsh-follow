@@ -50,9 +50,9 @@ test('PRD6771 公司回收接受新旧目录名，但只在已确认的实际目
   assert.equal((await f.preview('company',companyUrl)).documents[0].parent,'Library');
   f.files.Root=f.files.Root.filter(item=>item.token!=='Library');
   f.files.Root.push({name:'全量信息库',type:'shortcut',token:'Shortcut',shortcut_info:{target_type:'folder',target_token:'Library'}});
-  await assert.rejects(f.preview('company',companyUrl),e=>e.status===409&&/全量信息目录未确认/.test(e.message));
+  await assert.rejects(f.preview('company',companyUrl),e=>e.status===409&&/公司档案目录未确认/.test(e.message));
   assert.equal(f.calls.length,0);
-  f.files.Root.push(folder('全量信息','Library'));
+  f.files.Root.push(folder('公司档案','Library'));
   const plan=await f.preview('company',companyUrl);
   assert.equal(plan.documents[0].parent,'Library');
   assert.equal((await f.s.documentDeletions.remove('company',f.body(plan))).status,'deleted');

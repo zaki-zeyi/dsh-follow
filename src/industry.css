@@ -514,15 +514,17 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .topic-card-meta{display:block;font-size:11px;line-height:1.8;color:var(--tracking-muted);margin-bottom:7px}
 .topic-card-wrap .topic-card-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;margin:0;padding:9px 14px;border-top:1px solid var(--tracking-line)}
 .topic-report-shortcut,.topic-report-unavailable{display:inline-flex;align-items:center;gap:5px;padding:7px 9px;border-radius:5px;font-size:12px;white-space:nowrap}
-.topic-report-shortcut{background:var(--tracking-soft);color:var(--tracking-link);font-weight:600;text-decoration:none}
-.topic-report-shortcut:hover{background:var(--tracking-selected);text-decoration:underline}
+.topic-card-footer .topic-report-shortcut{border:0;background:var(--tracking-soft);color:var(--tracking-link);font-weight:600;text-decoration:none}
+.topic-card-footer .topic-report-shortcut:hover{background:var(--tracking-selected);text-decoration:underline}
 .topic-report-unavailable{color:var(--tracking-muted)}
+.topic-card-footer .topic-management{display:flex;align-items:center;gap:inherit;flex:auto}
+.topic-card-footer button.topic-report-shortcut{font-size:12px;line-height:16px}
 .topic-card-footer .topic-daily-settings{
   padding:7px 10px;border:0;border-radius:5px;white-space:nowrap;
   background:var(--tracking-button);color:#fff;font-size:12px;font-weight:600;line-height:16px
 }
 .topic-card-footer .topic-daily-settings:hover:not(:disabled){background:var(--tracking-button-hover)}
-@container (max-width:310px){
+@container (max-width:390px){
   .topic-card-wrap .topic-card-footer{gap:5px;padding-inline:8px}
   .topic-report-shortcut,.topic-report-unavailable{padding-inline:5px;gap:2px}
   .topic-card-footer .topic-daily-settings{padding-inline:7px}
