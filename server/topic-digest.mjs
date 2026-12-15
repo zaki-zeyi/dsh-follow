@@ -3,6 +3,7 @@ import { notificationContext } from './notification-context.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
 import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDate, mergeDigestHistory, ownsLegacyDigestTopic, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
+import { SYNC_TTL_MS } from './sync-once.mjs';
 import { ServiceError } from './service-error.mjs';
 import { reportCitationLabel } from './report-format.mjs';
 import { digestPromptForRequirements } from './topic-digest-prompt.mjs';
@@ -162,7 +163,14 @@ export class TopicDigest {
     return state ? { date, url: state.url } : null;
   }
 
-  async history(scope) {
+  // Keep only the last complete listing in memory. Rebuild the visible cards
+  // against current receipts, in-progress publications and legacy ownership.
+  rememberArchive(scope, {appId, openId}, folders) {
+    if (!appId || !openId) return;
+    this.archiveSnapshot = {scope, appId, openId, folders, at:this.now()};
+  }
+
+  async history(scope, {snapshot = false} = {}) {
     this.assertCurrent(scope);
     const {app, root} = this.context(), {binding, directories} = this.service;
     if (!root.folderToken) throw new ServiceError(409, '请先确认飞书存储位置，再查看历史汇总日报');
@@ -174,13 +182,22 @@ export class TopicDigest {
       return bound;
     }
     const owner = await requireOwner();
+    this.assertCurrent(scope);
+    const cached = this.archiveSnapshot;
+    if (snapshot && cached?.scope === scope && cached.appId === owner.appId && cached.openId === owner.openId) {
+      const age = this.now() - cached.at;
+      if (age >= 0 && age < 15 * SYNC_TTL_MS) {
+        const history = this.historyCards(scope, root, app, owner, cached.folders);
+        return age < SYNC_TTL_MS ? history : {...history, refresh:true};
+      }
+    }
     const list = async token => {
       this.assertCurrent(scope);
       try { return await directories.list(app, token); }
       catch { throw new ServiceError(502, '未能完整读取飞书汇总归档，请检查目录访问权限后重试'); }
     };
     const folders = [];
-    for await (const folder of digestArchiveFolders(list, root.folderToken, root.locations?.topics?.token)) folders.push(folder);
+    for await (const folder of digestArchiveFolders(list, root.folderToken, root.locations?.topics?.token, {parallel:true})) folders.push(folder);
     this.assertCurrent(scope);
     // The default CLI profile can change user without changing the stored
     // application snapshot. Do not return links if the user changed mid-read.
@@ -188,6 +205,11 @@ export class TopicDigest {
     this.assertCurrent(scope);
     if (live.openId !== owner.openId || live.appId !== owner.appId) throw new ServiceError(409, '读取期间飞书账号已变化，请重试');
 
+    this.rememberArchive(scope, owner, folders);
+    return this.historyCards(scope, root, app, owner, folders);
+  }
+
+  historyCards(scope, root, app, owner, folders) {
     const tasks = this.store.list(), days = this.days(scope), archive = [], stored = [];
     for (const {token, legacy, files} of folders) {
       const topic = ownsLegacyDigestTopic(this.store, root, app, token, files, tasks);

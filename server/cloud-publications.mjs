@@ -4,7 +4,7 @@ import { digestFileDate, digestTitleDate, ownsLegacyDigestTopic } from './topic-
 import { createHash } from 'node:crypto';
 import { libraryKey, listDriveFolder } from './industry.mjs';
 import { LibraryRefreshError } from './library-errors.mjs';
-import { matchingFolders, driveToken, folderName } from './folder-identity.mjs';
+import { matchingFolders, driveToken, folderName, listInBatches } from './folder-identity.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, configuredMaterialDirectory, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 import { companyTrackingChildren } from './company-tracking-folders.mjs';
 import { documentRemoved } from './document-deletion-state.mjs';
@@ -15,7 +15,7 @@ const isDocument = file => ['docx', 'doc'].includes(file.type) && /^https:\/\//.
 const idFor = url => 'cloud-' + createHash('sha256').update(url).digest('hex').slice(0, 24);
 async function readFolders(tokens, read) {
   const results = [];
-  for (let i = 0; i < tokens.length; i += 4) results.push(...await Promise.all(tokens.slice(i, i + 4).map(read)));
+  for await (const [, files] of listInBatches(tokens, read)) results.push(files);
   return results.flat();
 }
 const timestamp = file => {
@@ -56,7 +56,7 @@ export function createTopicLookup(service, run) {
 
 // Read only metadata, on tab entry/manual refresh. Polling serves the cache.
 // Never re-create tasks or send notifications for a document found in Drive.
-export async function cloudPublications(service, kind, { refresh = false, run } = {}) {
+export async function cloudPublications(service, kind, { refresh = false, run, folderTokens } = {}) {
   const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
   const directoryName = configuredMaterialDirectory(service.store);
   const key = publicationCacheKey(root, app, kind, directoryName);
@@ -70,7 +70,7 @@ export async function cloudPublications(service, kind, { refresh = false, run } 
     return result.files;
   };
   const children = async (parents, name) => [...new Set(await readFolders(parents, async parent => matchingFolders(await list(parent), name).map(driveToken)))];
-  if(kind==='topic')return readTopicPublications(service,{root,app,key,list});
+  if(kind==='topic')return readTopicPublications(service,{root,app,key,list,folderTokens});
   const selected = root.locations?.[kind]?.token;
   const { flat, nested } = selected ? { flat: [], nested: [] } : await companyTrackingChildren(list, root.folderToken, { nested: kind !== 'internal' || isDefaultMaterialDirectory(directoryName) });
   const roots = [...flat, ...nested];
@@ -117,7 +117,7 @@ export function mergePublicationCards(local, remote) {
   return [...local, ...remote.filter(t => !urls.has(t.publication.url))];
 }
 
-async function readTopicPublications(service,{root,app,key,list,question}){
+async function readTopicPublications(service,{root,app,key,list,question,folderTokens}){
   const selected = root.locations?.topics?.token;
   const roots=selected ? [] : await list(root.folderToken,true);
   const parents = new Map();
@@ -125,6 +125,8 @@ async function readTopicPublications(service,{root,app,key,list,question}){
   for(const name of [...NESTED_TOPIC_FOLDERS,LEGACY_FLAT_TOPIC_FOLDER])
     for(const folder of matchingFolders(roots,name))if(!parents.has(driveToken(folder)))parents.set(driveToken(folder),name);
   const scope=topicScope(root,app);
+  const archives=[];
+  let completeArchive=true;
   const items=[],digests=new Map(),known=service.store.list().filter(t=>t.topic&&t.feishuRoot&&topicScope(t.feishuRoot,t.feishuApp)===scope),uuid=seed=>{
     const hash=createHash('sha256').update(seed).digest('hex');return hash.slice(0,8)+'-0000-4000-8000-'+hash.slice(8,20);
   };
@@ -145,12 +147,19 @@ async function readTopicPublications(service,{root,app,key,list,question}){
     const reservedName = folder => nestedRoot && folderName(folder.name) === TOPIC_DIGEST_FOLDER;
     const folders = question ? matchingFolders(files,question) : files.filter(file => file.type === 'folder' && !reservedName(file));
     if (!question && nestedRoot) folders.push(...matchingFolders(files, TOPIC_DIGEST_FOLDER));
-    for(const folder of folders){
+    const visible=folders.filter(folder=>{
       const token=driveToken(folder);
-      if (parent !== null && custom.some(([,v]) => v.original === token || v.token === token)) continue;
-      const content=await list(token);
+      if (folderTokens && !folderTokens.has(token)) return false;
+      if (parent === null || !custom.some(([,v]) => v.original === token || v.token === token)) return true;
+      if (reservedName(folder)) completeArchive=false;
+      return false;
+    });
+    // Read siblings in bounded batches, preserving Drive order for grouping.
+    for await (const [folder,content] of listInBatches(visible,folder=>list(driveToken(folder)))){
+      const token=driveToken(folder);
       const previous=known.find(t=>!t.feishuRoot.locations?.[t.topic.topicId]&&t.topic.workflowVersion===468&&[t.topicLibrary?.folderToken,t.publication?.topicFolderToken,service.store.setting(topicFolderKey(t))?.folderToken].includes(token));
       if (folderName(folder.name) === TOPIC_DIGEST_FOLDER && nestedRoot) {
+        if (parent !== null) archives.push({token, legacy:rootName !== TOPIC_FOLDER, files:content});
         const legacy = ownsLegacyDigestTopic(service.store, root, app, token, content, known);
         let hasDigestTitles = false;
         for (const report of content) {
@@ -189,6 +198,8 @@ async function readTopicPublications(service,{root,app,key,list,question}){
     }
   }
   if(publicationCacheKey(service.feishuSettings(),service.binding?.applicationSnapshot?.(),'topic')!==key)throw new LibraryRefreshError('LIBRARY_CHANGED','同步期间专题目录或账号已变化，请刷新重试',409);
+  // A deletion recheck is partial. Do not alter the shared listing or document mappings.
+  if (folderTokens) return {items};
   for(const item of items){
     if(topicDeletionState(service.store,root,app,item.topic.topicId,item.topicFolderToken,item.publication?.url))continue;
     const task={...item,feishuRoot:root,feishuApp:app};
@@ -212,5 +223,9 @@ async function readTopicPublications(service,{root,app,key,list,question}){
   if (question) return {items};
   const [date, urls] = [...digests].filter(([, urls]) => urls.size === 1 && !urls.has(null)).sort(([a], [b]) => b.localeCompare(a))[0] ?? [];
   const result={items,digest:urls ? { date, url: [...urls][0] } : null,syncedAt:new Date().toISOString()};
-  service.store.saveSetting(key,result);return result;
+  service.store.saveSetting(key,result);
+  if (completeArchive && app?.ownerOpenId) {
+    service.topicDigest?.rememberArchive?.(scope, {appId:app.appId, openId:app.ownerOpenId}, archives);
+  }
+  return result;
 }

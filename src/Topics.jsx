@@ -224,8 +224,14 @@ function TopicDigestHistory({scope, onBack}) {
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     const controller = new AbortController(), {signal} = controller;
-    api('/topics/digest/history?' + new URLSearchParams({scope}), {signal}).then(data => {
-      if (!signal.aborted) setResult(data);
+    const read = params => api('/topics/digest/history?' + new URLSearchParams({scope, ...params}), {signal});
+    read(attempt ? {} : {snapshot:'true'}).then(async data => {
+      if (signal.aborted) return;
+      setResult(data);
+      if (data.refresh) {
+        const latest = await read({});
+        if (!signal.aborted) setResult(latest);
+      }
     }).catch(failure => {
       if (!signal.aborted) setError(failure.message);
     });
@@ -241,6 +247,7 @@ function TopicDigestHistory({scope, onBack}) {
     </div></div>
     {error ? <div role="alert" className="industry-error">{error}<button type="button" onClick={() => {setError('');retry(n => n + 1);}}>重试读取</button></div>
       : !result ? <p role="status">正在读取历史汇总日报…</p> : <>
+        {result.refresh && <p role="status">正在同步最新汇总日报…</p>}
         {result.hasConflicts && <p role="status" className="industry-error">发现日期或文档链接无法核对的汇总，已略过，请在飞书中核对。</p>}
         {result.items.length ? <div className="industry-cards">
           {result.items.map(({date, url}) => <article className="industry-company topic-digest-history-card" key={date}>
@@ -251,7 +258,7 @@ function TopicDigestHistory({scope, onBack}) {
             </a>
             <ReportDelivery url={url}/>
           </article>)}
-        </div> : <div className="industry-empty"><h2>{result.hasConflicts ? '暂无可核对的汇总日报' : '暂无历史汇总日报'}</h2></div>}
+        </div> : !result.refresh && <div className="industry-empty"><h2>{result.hasConflicts ? '暂无可核对的汇总日报' : '暂无历史汇总日报'}</h2></div>}
       </>}
   </section>;
 }
@@ -649,5 +656,5 @@ function TopicDeleteModal({task,scope,onClose,onDeleted,onRebind}){
    if(result.status==='deleted'){await onDeleted();return;}
    if(live.current){setMessage(result.message??'飞书正在处理删除，请稍后继续核对。');setPlan({...plan,status:'pending'});}
  }catch(e){if(live.current){setError(e.message);setNeedsAuthorization(e.code==='FEISHU_DELETE_SCOPE_REQUIRED');setPlan(null);}}finally{locked.current=false;if(live.current)setBusy(false);}}
- return <div className="industry-modal-backdrop"><section ref={dialog} className="industry-modal topic-delete-modal" role="dialog" aria-modal="true" aria-labelledby="topic-delete-title"><header><span>主题管理</span><button aria-label="关闭删除确认" disabled={busy} onClick={onClose}>×</button></header><h2 id="topic-delete-title">删除主题？</h2><p className="topic-delete-name">{task.topic.question}</p><p>将停止该主题的日报，并将核对后的主题内容移入飞书回收站。若有独立主题目录，目录及其中所有内容一并移入。</p>{loading?<p role="status">正在核对删除范围…</p>:plan&&<p className="topic-delete-summary">已保存初始总报 {plan.totalCount} 份 · 日报 {plan.dailyCount} 份</p>}{message&&<p role="status">{message}</p>}{error&&<p role="alert" className="industry-error">{error}</p>}<footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><div>{needsAuthorization&&<button type="button" className="secondary" disabled={busy} onClick={onRebind}>补充删除授权</button>}{error&&!needsAuthorization&&<button type="button" className="secondary" disabled={busy||loading} onClick={read}>重新核对</button>}<button type="button" className="topic-confirm-delete" disabled={busy||loading||!plan} onClick={remove}>{busy?'处理中…':plan?.status==='pending'?'继续核对':'确认删除'}</button></div></footer></section></div>;
+ return <div className="industry-modal-backdrop"><section ref={dialog} className="industry-modal topic-delete-modal" role="dialog" aria-modal="true" aria-labelledby="topic-delete-title"><header><span>主题管理</span><button aria-label="关闭删除确认" disabled={busy} onClick={onClose}>×</button></header><h2 id="topic-delete-title">删除主题？</h2><p className="topic-delete-name">{task.topic.question}</p><p>将停止该主题的日报，并将核对后的主题内容移入飞书回收站。若有独立主题目录，目录及其中所有内容一并移入。</p>{loading?<p role="status">正在核对删除范围…</p>:plan&&<p className="topic-delete-summary">已保存初始总报 {plan.totalCount} 份 · 日报 {plan.dailyCount} 份{plan.fromCache && <><br/>以上为上次同步结果，确认后将重新核对。</>}</p>}{message&&<p role="status">{message}</p>}{error&&<p role="alert" className="industry-error">{error}</p>}<footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><div>{needsAuthorization&&<button type="button" className="secondary" disabled={busy} onClick={onRebind}>补充删除授权</button>}{error&&!needsAuthorization&&<button type="button" className="secondary" disabled={busy||loading} onClick={read}>重新核对</button>}<button type="button" className="topic-confirm-delete" disabled={busy||loading||!plan} onClick={remove}>{busy?'处理中…':plan?.status==='pending'?'继续核对':'确认删除'}</button></div></footer></section></div>;
 }

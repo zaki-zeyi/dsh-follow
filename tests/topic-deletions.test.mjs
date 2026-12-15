@@ -13,7 +13,7 @@ const folder=(name,token)=>({name,token,type:'folder'}),doc=(name,token)=>({name
 async function fixture(){
  const dir=mkdtempSync(resolve(tmpdir(),'topic-delete-')),host=mockHost(),calls=[];
  const files={Root:[folder('专题调研','Topics'),folder('全量信息库','Library')],Topics:[folder('测试专题','Topic'),folder('其他专题','Other')],Topic:[doc('总报','Total'),folder('日报','Daily')],Daily:[doc('专题日报 · 测试专题 · 2026-11-16','Day')],Other:[doc('总报','OtherTotal')]};
- const state={mode:'sync',stopFails:false,reading:null};
+ const state={mode:'sync',stopFails:false,reading:null,reads:[]};
  const trash=()=>{files.Topics=files.Topics.filter(f=>f.token!=='Topic');};
  const application={mode:'custom',appId:'cli_testapp',profile:'isolated',ownerOpenId:'ou_test'};
  const binding={applicationSnapshot:()=>application,requireBound:async()=>({openId:'ou_test'}),close(){},async json(args,app){
@@ -31,6 +31,7 @@ async function fixture(){
  host.schedule={async create(){throw new Error('no new schedules during deletion');},async delete({id:record}){calls.push(['stop',record]);if(state.stopFails)throw new Error('host failure');return {deleted:true};}};
  const run=async(command,args)=>{
   assert.equal(args[0],'--profile');const parent=args[args.indexOf('--folder-token')+1];
+  state.reads.push(parent);
   if(state.reading)await state.reading;
   return {stdout:JSON.stringify({ok:true,data:{files:files[parent]??[],has_more:false}})};
  };
@@ -50,6 +51,7 @@ test('PRD519 确认后仅回收目标专题目录，先停止日报，刷新与�
   const url=f.runtime.url+'/api/topics/'+id;
   let r=await fetch(url,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({...f.body(plan),confirmed:false})});assert.equal(r.status,400);assert.equal(f.calls.length,0);
   r=await fetch(url,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(f.body(plan))});assert.equal(r.status,200);assert.equal((await r.json()).status,'deleted');
+  assert.equal(f.state.reads.filter(token=>token==='Other').length,2); // cold preview + full preflight only
   assert.deepEqual(f.calls.map(a=>a[0]),['stop','drive']);assert.equal(f.files.Topics.length,1);assert.equal(f.files.Topics[0].token,'Other');assert.equal(f.s.topicSchedules.get(id).enabled,false);
   for(const suffix of ['','?refresh=true&force=true']){const list=await(await fetch(f.runtime.url+'/api/topics'+suffix)).json();assert.equal(list.items.some(t=>t.topic.topicId===id),false);assert.equal(list.items.length,1);}
   assert.equal(f.s.store.setting(topicDeletionKey(f.task.feishuRoot,f.task.feishuApp,id)).status,'deleted');
@@ -60,6 +62,24 @@ test('PRD519 确认后仅回收目标专题目录，先停止日报，刷新与�
   await assert.rejects(f.s.createAuthorized(topicTask({question:'测试专题',sources:['官网'],topicId:id})),/已删除/);
   f.s.recover();assert.equal(f.s.queue.length,0);
   const repeat=await f.s.topicDeletions.remove(id,f.body(plan));assert.equal(repeat.status,'deleted');assert.equal(f.calls.filter(a=>a.includes('+delete')).length,1);
+ }finally{await f.close();}
+});
+test('已同步的删除预览无需列目录，授权和提交时的实时核对仍生效',async()=>{
+ const f=await fixture();try{
+  await cloudPublications(f.s,'topic',{refresh:true,run:f.run});
+  f.state.reads.length=0;
+  const plan=await f.preview();
+  assert.equal(plan.fromCache,true);
+  assert.deepEqual(f.state.reads,[]);
+  const authorize=f.s.binding.requireBound;
+  f.s.binding.requireBound=async()=>({deletionReady:false});
+  await assert.rejects(f.preview(),{code:'FEISHU_DELETE_SCOPE_REQUIRED'});
+  f.s.binding.requireBound=authorize;
+  f.files.Daily.push(doc('专题日报 · 测试专题 · 2026-11-15','DayOld'));
+  await assert.rejects(f.s.topicDeletions.remove(id,f.body(plan)),/内容已变化/);
+  assert.ok(f.state.reads.includes('Daily'));
+  assert.deepEqual(f.calls,[]);
+  assert.equal((await f.preview()).dailyCount,2);
  }finally{await f.close();}
 });
 test('PRD519 拒绝账号/目录切换、内容变化和运行中专题，不调用删除',async()=>{

@@ -397,6 +397,9 @@ test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保�
   const card=page.locator('.topic-card-wrap').filter({has:settings});
   await expect(settings).toBeVisible();
   await expect(settings).toHaveCSS('color','rgb(255, 255, 255)');
+  const primary = await page.getByRole('button',{name:'启动主题追踪',exact:true}).evaluate(button => getComputedStyle(button).backgroundColor);
+  await expect(settings).toHaveCSS('background-color',primary);
+  await expect(page.getByRole('button',{name:'联系我们',exact:true})).toHaveCSS('background-color',primary);
   await testInfo.attach('主题列表日报设置',{body:await page.locator('.industry-cards').filter({has:settings}).screenshot(),contentType:'image/png'});
   await search.fill('模型');
   await settings.click();
@@ -873,7 +876,8 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
     items:[{id:'history-topic',topic,status:'ready',totalReport:null,dailyReports:[daily]}],
     digest:items[0], digestDate:'2026-11-26', digestPrompt:digestDefaultPrompt,
   }}));
-  let requests = 0, start;
+  let requests = 0, start, finishRefresh;
+  const refreshing = new Promise(resolve => { finishRefresh = resolve; });
   const gate = new Promise(resolve => { start = resolve; });
   await page.route('**/api/topics/digest/history?*', async route => {
     expect(route.request().method()).toBe('GET');
@@ -881,6 +885,14 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
     if (++requests === 1) {
       await gate;
       return route.fulfill({status:502,json:{error:'未能完整读取飞书汇总归档'}});
+    }
+    if (requests === 3) {
+      expect(new URL(route.request().url()).searchParams.get('snapshot')).toBe('true');
+      return route.fulfill({json:{items,hasConflicts:false,refresh:true}});
+    }
+    if (requests === 4) {
+      expect(new URL(route.request().url()).searchParams.has('snapshot')).toBe(false);
+      await refreshing;
     }
     return route.fulfill({json:requests === 2 ? {items, hasConflicts:true} : {items:[], hasConflicts:false}});
   });
@@ -932,11 +944,14 @@ test('PRD7466 历史汇总日报与专题详情分离，保留顶部汇总和飞
   await expect(query).toHaveValue('市场');
   await expect(top.getByRole('link',{name:'打开最新日报汇总'})).toHaveAttribute('href',items[0].url);
   await entry.click();
+  await expect(cards).toHaveCount(2);
+  await expect(history.getByRole('status')).toContainText('正在同步最新汇总日报');
+  finishRefresh();
   await expect(page.getByRole('heading',{name:'暂无历史汇总日报',exact:true})).toBeVisible();
   await back.click();
   await page.getByRole('button',{name:'查看主题：'+topic.question,exact:true}).click();
   await expect(page.getByRole('link',{name:'打开主题日报',exact:false})).toHaveAttribute('href',daily.publication.url);
-  expect(requests).toBe(3);
+  expect(requests).toBe(4);
 });
 
 for(const asynchronous of [false,true])test(`PRD519 删除专题确认、取消、整卡点击隔离与${asynchronous?'异步续查':'刷新竞态'}`,async({page})=>{

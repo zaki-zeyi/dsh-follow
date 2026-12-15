@@ -1,6 +1,7 @@
 import { ScheduledRecovery } from '../server/scheduled-recovery.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cloudPublications } from '../server/cloud-publications.mjs';
 import { createApp } from '../server/app.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { REPORT_FORMAT } from '../server/report-format.mjs';
@@ -724,6 +725,38 @@ test('PRD 7466 reads current, legacy and same-scope summary archives without wri
   assert.deepEqual([f.control.paths, f.control.creates, f.control.notices], [[], [], []]);
 });
 
+test('历史汇总复用完整主题同步，重新核对归属和本地回执，过期后刷新', async t => {
+  const {service, control, scope} = fixture(t);
+  service.cloudOnly = true;
+  const files = {
+    Root:[{type:'folder', name:'主题追踪', token:'Topics'}],
+    Topics:[{type:'folder', name:'汇总日报', token:'Archive'}],
+    Archive:[{type:'docx', name:'汇总日报 · '+DATE, url:digestUrl}],
+  };
+  const run = async (_, args) => {
+    const parent = args[args.indexOf('--folder-token')+1];
+    return {stdout:JSON.stringify({ok:true,data:{files:files[parent],has_more:false}})};
+  };
+  await cloudPublications(service,'topic',{refresh:true,run});
+  const worker = service.topicDigest;
+  let reads = 0;
+  service.directories.list = async () => {reads++;return [];};
+  const snapshot = () => worker.history(scope,{snapshot:true});
+  assert.deepEqual((await snapshot()).items,[{date:DATE,url:digestUrl}]);
+  worker.save(scope, DATE, {url:reportUrl('Conflict')});
+  assert.deepEqual(await snapshot(),{items:[],hasConflicts:true});
+  control.user = 'ou_other';
+  await assert.rejects(snapshot(),{status:428});
+  control.user = APP.ownerOpenId;
+  control.now += 61000;
+  assert.equal((await snapshot()).refresh,true);
+  assert.equal(reads,0);
+  const fresh = await worker.history(scope);
+  assert.deepEqual(fresh.items,[{date:DATE,url:reportUrl('Conflict')}]);
+  assert.deepEqual(await snapshot(),fresh);
+  assert.equal(reads,1);
+});
+
 test('PRD 7466 requires authorization and rejects scope or CLI identity changes while reading', async t => {
   const f = fixture(t), worker = f.service.topicDigest;
   const history = () => worker.history(f.scope);
@@ -757,7 +790,7 @@ test('PRD 7466 requires authorization and rejects scope or CLI identity changes 
   assert.deepEqual(await worker.history(scope), {items:[{date:'2026-11-25',url:reportUrl('ConfirmedOwner')}],hasConflicts:false});
   f.service.directories.list = async () => { f.control.user = 'ou_replacement'; return []; };
   await assert.rejects(worker.history(scope), {status:409});
-  assert.deepEqual(await worker.history(scope), {items:[],hasConflicts:false});
+  assert.deepEqual(await worker.history(scope,{snapshot:true}), {items:[],hasConflicts:false});
 });
 
 test('PRD10545 巡检跳过已保存、取消和停用的日报，原账号补齐后自动恢复一次汇总', async t => {
