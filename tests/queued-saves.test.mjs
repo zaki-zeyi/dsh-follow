@@ -14,7 +14,7 @@ import { ServiceError } from '../server/service-error.mjs';
 import { modelIssue } from '../server/native-model-failure.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { defaultDigestPrompt } from '../server/topic-digest.mjs';
-import { topicTask, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
+import { topicTask, topicDocumentKey, topicFolderKey, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
 
@@ -176,13 +176,18 @@ test('PRD 6497 queued topic saves keep confirmed history and name new totals in 
   const legacy = task('专题调研', {topicFolderToken:'OldTopic', topicDailyFolderToken:'OldDaily', topicTotalUrl:url('oldTotal')});
   const flat = task('专题调研库', {reportFolderToken:'FlatArchive', url:url('flatTotal')});
   const jobs = candidate => queue.plan(candidate,{facts:[]});
-  assert.deepEqual(jobs(fresh).map(job => [job.role,job.parent,job.url]), [['topicTotal','NewTopic',undefined],['report','NewDaily',undefined]]);
-  assert.equal(jobs(fresh)[0].title,'测试历史专题主题追踪总报');
-  assert.deepEqual(jobs(legacy).map(job => [job.role,job.parent,job.url]), [['topicTotal','OldTopic',url('oldTotal')],['report','OldDaily',undefined]]);
-  assert.deepEqual(jobs(flat).map(job => [job.role,job.parent,job.url]), [['topicTotal','FlatArchive',url('flatTotal')]]);
-  const flatPrompt = queuedSavePrompt(flat,{queuedSavePath:'save.mjs',queuedSaveConfig:'save.json'});
-  assert.match(flatPrompt,/工作台不另建日报，不改名或移动原文档/);
-  assert.doesNotMatch(flatPrompt,/report 为完整 Markdown 正文/);
+  const initial = {...fresh, ...topicTask(research)};
+  assert.equal(jobs(initial)[0].title,'测试历史专题主题追踪初始总报');
+  for (const [candidate, parent] of [[fresh,'NewDaily'], [legacy,'OldDaily'], [flat,'FlatDaily']]) {
+    if (candidate === flat) {
+      assert.equal(flat.topic.workflowVersion,468);
+      flat.publication = {topicDailyFolderToken:parent};
+    }
+    assert.deepEqual(jobs(candidate).map(job => [job.role,job.parent,job.url]), [['report',parent,undefined]]);
+    const prompt = queuedSavePrompt(candidate,{queuedSavePath:'save.mjs',queuedSaveConfig:'save.json'});
+    assert.match(prompt,/不创建或修改初始总报/);
+    assert.doesNotMatch(prompt,/用于合并总报|工作台不另建日报/);
+  }
 });
 
 test('PRD 6282 digest creation shares readiness, fixed template and the retry session', async () => {
@@ -993,4 +998,91 @@ test('专题日报连续遇到参数错误和内容过滤时保留原日期，�
     assert.equal(host.permissions.length, 2);
     assert.equal(result.queuedSave, undefined);
   } finally { await runtime.close(); rmSync(dir, {recursive:true,force:true}); }
+});
+
+test('PRD10545 公司日报按五分钟巡检，自动重试跨重启最多三次，失败通知独立去重', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(),'daily-inspection-')), host = mockHost(), fixture = cliFixture();
+  let runtime, now = Date.now();
+  const sessions = [], alerts = [];
+  const open = async () => {
+    runtime = await runtimeFor(dir,fixture,host,new Map(),new Set());
+    const { service:s } = runtime;
+    s.scheduledRecovery.now = () => now;
+    s.scheduledRecovery.nextInspection = now + 300000;
+    s.binding.json = async args => {
+      if (args[0] === 'auth') return { identities:{
+        user:{available:true,verified:true,openId:app.ownerOpenId},bot:{available:true,verified:true}} };
+      alerts.push(args);
+      return {ok:alerts.length > 1};
+    };
+    host.sessionController.prompt = async ({sessionId}) => {
+      sessions.push(sessionId);
+      host.emit(sessionId,'turn/start');
+      host.emit(sessionId,'turn/end',{kind:'error',error:{code:sessions.length === 1 ? 'INVALID_REQUEST' : 'TRANSPORT'}});
+      return {accepted:true};
+    };
+  };
+  const advance = async ms => {
+    now += ms;
+    const recovery = runtime.service.scheduledRecovery;
+    await Promise.all([recovery.tick(),recovery.tick()]);
+    while (recovery.running) await recovery.running;
+  };
+  try {
+    await open();
+    const {id} = await createTask(runtime,'自动巡检','daily');
+    const failed = () => until(() => runtime.service.require(id).status === 'failed' && !runtime.service.active.has(id));
+    await failed();
+    await advance(299999);
+    assert.equal(sessions.length,1);
+    await advance(1);
+    await failed();
+    assert.equal(sessions.length,2);
+    assert.notEqual(sessions[0],sessions[1]);
+    await runtime.close();
+    await open();
+    for (const n of [2,3]) {
+      await advance(300000);
+      await failed();
+      assert.equal(runtime.service.require(id).dailyRecovery.attempts,n);
+      assert.equal(sessions[n],sessions[1]);
+    }
+    for (let i=0;i<3;i++) await advance(300000);
+    assert.equal(sessions.length,4);
+    assert.equal(alerts.length,2);
+    assert.deepEqual(alerts[0],alerts[1]);
+    assert.notEqual(alerts[0].at(-1),id);
+    assert.ok(alerts[0].includes(app.ownerOpenId));
+    assert.match(alerts[0][alerts[0].indexOf('--text')+1],/公司日报.*测试区间.*3 次.*手动重试/);
+    assert.equal(runtime.service.require(id).dailyRecovery.notified,true);
+  } finally { await runtime.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('PRD10545 升级恢复旧平铺保存队列时，复用草稿，原总报不写入', async t => {
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const input = topicTask({question:'历史平铺专题',sources:['全网']},new Date('2026-12-15T02:00:00Z'));
+  delete input.topic.workflowVersion;
+  delete input.topic.storageRoot;
+  const task = {...input,id:'flat',feishuApp:app,feishuRoot:root,createdAt:new Date().toISOString(),
+    status:'running',stage:'waiting_save',queuedSave:{ownerOpenId:app.ownerOpenId},
+    publication:{status:'publishing',url:url('Original'),reportFolderToken:'Shared'}};
+  store.save(task);
+  const queue = new QueuedSaves({
+    store, save:task=>store.save(task), require:id=>store.get(id),
+    binding:{requireBound:async()=>({openId:app.ownerOpenId})},
+    cloudWrites:{completedOperations:()=>[]},
+    directories:{prepare:async task=>{
+      store.saveSetting(topicFolderKey(task),{...store.setting(topicFolderKey(task)),
+        topicsFolderToken:'Shared',folderToken:'Nested',dailyFolderToken:'Daily'});
+    }}
+  },{});
+  queue.readDraft=async()=>({facts:[],report:'日报正文'});
+  const old={taskId:task.id,id:'oldJob',role:'topicTotal',status:'pending',parent:'Shared',url:url('Original')};
+  store.putSaveJob(old);
+  await queue.run(old,task);
+  assert.equal(store.setting(topicDocumentKey(task)).url,url('Original'));
+  assert.deepEqual(store.saveJobs(task.id).map(j=>[j.role,j.status,j.parent,j.url]),[
+    ['topicTotal','skipped','Shared',url('Original')],['report','pending','Daily',null]]);
+  assert.equal(store.get(task.id).publication.url,null);
 });

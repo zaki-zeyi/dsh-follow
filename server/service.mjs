@@ -3,7 +3,7 @@ import { scheduledReport } from './scheduled-recovery.mjs';
 import { locationKey } from './storage-locations.mjs';
 import { isNewReport, newReceiptUrls } from './new-reports.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
-import { topicMetadata, rememberTopic, assertTopicAvailable } from './topics.mjs';
+import { topicMetadata, upgradeFlatDaily, rememberTopic, assertTopicAvailable } from './topics.mjs';
 import {CloudWrites} from './cloud-writes.mjs';
 import { briefingInput, briefingKey } from './briefings.mjs';
 import { RESEARCH_TIMEOUT_MS } from './cloud-research.mjs';
@@ -177,6 +177,7 @@ export class ResearchService {
     try {
       if (stage === 'research') {
         if (t.privateBriefingRetry) assertPrivateBriefingScope(this, t);
+        upgradeFlatDaily(this.store, t);
         const dispatchingRetry = t.nativeSession && Boolean(t.runs.length || t.nativeSessionId) &&
           Boolean(t.topicDigest || t.topic?.window || t.briefing?.kind === 'daily');
         t.status = 'running'; t.stage = dispatchingRetry ? 'dispatch' : 'research'; t.error = null;
@@ -286,9 +287,10 @@ export class ResearchService {
       this.event(id, 'system', t.publication.owner === 'agent' ? (t.publication.status === 'published' ? '终端 Agent 已回传飞书文档链接。' : '报告已生成并保留副本，可点击“上传飞书”交给终端 Agent 保存。') : t.publication.target === 'local' ? '报告已保存到本地文档。' : t.publication.target === 'feishu' ? '报告已成功保存到飞书。' : '报告已保存到本地演示文档。真实模式会返回飞书链接。');
     } catch (e) {
       if (t.cloudOnly && this.require(id).queuedSave) return;
+      const cancelled = e.code === 'USER_CANCELLED';
       const message = signal.aborted ? '执行已中断，已保留内容和记录' : (e.message ?? '任务执行失败');
       if (t.stage === 'publish') { t.publication.status = signal.aborted ? 'interrupted' : 'failed'; t.publication.error = message; }
-      else { t.status = signal.aborted && !(this.closed && t.topicDigest) ? 'interrupted' : 'failed'; t.error = message; const run = t.runs.at(-1); if (run) { run.status = t.status; run.endedAt = new Date().toISOString(); if(t.nativeSession&&t.terminalId)run.failedTurnSequence=this.store.terminal(t.terminalId)?.turnSequence??0; } }
+      else { t.status = (cancelled || signal.aborted && !(this.closed && t.topicDigest)) ? 'interrupted' : 'failed'; t.error = message; const run = t.runs.at(-1); if (run) { run.status = t.status; run.endedAt = new Date().toISOString(); if(t.nativeSession&&t.terminalId)run.failedTurnSequence=this.store.terminal(t.terminalId)?.turnSequence??0; } }
       if (t.cloudOnly) { const saved = this.require(id); if (saved.feishuRoot?.folderToken) t.feishuRoot = saved.feishuRoot; }
       if (scheduledReport(t) && !t.queuedSave) {
         if (signal.aborted && signal.reason?.code === 'RUNTIME_STOP') {
@@ -307,7 +309,7 @@ export class ResearchService {
     if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
-  retry(id, stage, { privateBriefing = false } = {}) {
+  retry(id, stage, { privateBriefing = false, dailyRecovery } = {}) {
     const t = this.require(id);
     if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.topicDigest) {
@@ -315,6 +317,8 @@ export class ResearchService {
       else this.topicDigest.assertTask(t);
     }
     this.assertStorageLocation(t);
+    // Save the inspection count in the same write that activates the retry.
+    if (dailyRecovery) t.dailyRecovery = dailyRecovery;
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.retry(t);
     if (this.queuedSaves?.submissions?.has(id)) throw new ServiceError(409, '正在确认保存结果，请稍后再试');
     assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);

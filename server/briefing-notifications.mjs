@@ -10,7 +10,7 @@ export const hasReportNotification = task => !task.topicDigest && Boolean(task.b
 
 function reportNotificationText(task) {
   if (isStandaloneReport(task)) {
-    const name = task.analysis ? '友商分析' : `主题总报 · ${task.topic.question}`;
+    const name = task.analysis ? '友商分析' : `主题初始总报 · ${task.topic.question}`;
     return `${name}已完成\n${task.publication.url}`;
   }
   const b = task.briefing ?? { kind: 'daily', window: task.topic.window };

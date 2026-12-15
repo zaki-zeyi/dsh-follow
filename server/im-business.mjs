@@ -142,7 +142,7 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
         const data = isTopic ? { scope: space } : { scope: scope(), target };
         const plan = await get(path + (isTopic ? '/deletion?' : '?') + new URLSearchParams(data));
         if (!plan.confirmation || plan.scope !== data.scope) return '删除范围无法确认，请在工作台核对。';
-        const detail = isTopic ? '将停止专题日报，删除总报 ' + plan.totalCount + ' 份、日报 ' + plan.dailyCount + ' 份'
+        const detail = isTopic ? '将停止专题日报，删除初始总报 ' + plan.totalCount + ' 份、日报 ' + plan.dailyCount + ' 份'
           : '关联文档 ' + plan.documents.length + ' 份' + (args.kind === 'company' ? '，保留公司日报和周报计划' : '');
         return propose(ctx, '删除「' + args.name + '」？' + detail + '，涉及的云文档将移入飞书回收站。', async current => {
           const result = await askPath(current, path, { method: 'DELETE', data: { ...data, confirmation: plan.confirmation, confirmed: true } });

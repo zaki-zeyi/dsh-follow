@@ -1,3 +1,4 @@
+import { ScheduledRecovery } from '../server/scheduled-recovery.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.mjs';
@@ -755,4 +756,43 @@ test('PRD 7466 requires authorization and rejects scope or CLI identity changes 
   f.service.directories.list = async () => { f.control.user = 'ou_replacement'; return []; };
   await assert.rejects(worker.history(scope), {status:409});
   assert.deepEqual(await worker.history(scope), {items:[],hasConflicts:false});
+});
+
+test('PRD10545 巡检跳过已保存、取消和停用的日报，原账号补齐后自动恢复一次汇总', async t => {
+  const {service,store,control,trigger,record} = fixture(t);
+  const first = await trigger(0), last = await trigger(1);
+  record(first,'Saved','## 摘要\n第一份。');
+  const retries = [];
+  Object.assign(service, {
+    active:new Map(),queue:[],briefingSchedules:{catchUpMissed:async()=>{}},
+    assertStorageLocation(){},
+    retry(id,stage,{dailyRecovery}) {
+      retries.push([id,stage,dailyRecovery.attempts]);
+      record({...store.get(id),dailyRecovery},'Recovered','## 摘要\n第二份。');
+    }
+  });
+  const worker = new ScheduledRecovery(service,()=>control.now);
+  const failed = {...last,status:'failed',nativeSession:true,cloudOnly:true};
+  const inspect = async task => {
+    store.save(task);
+    worker.track(task);
+    control.now += 300000;
+    await worker.tick();
+  };
+  await inspect({...failed, status:'interrupted'});
+  await inspect({...failed, publication:{status:'failed',url:reportUrl('AlreadySaved')}});
+  const plans=store.setting('topic-schedules'), key=service.topicSchedules.scope()+':'+last.topic.topicId;
+  store.saveSetting('topic-schedules',{...plans,[key]:{...plans[key],enabled:false}});
+  await inspect(failed);
+  store.saveSetting('topic-schedules',plans);
+  control.user='ou_someone_else';
+  await inspect(failed);
+  assert.deepEqual(retries,[]);
+  assert.equal(control.creates.length,0);
+  control.user=APP.ownerOpenId;
+  await inspect(failed);
+  await worker.tick();
+  assert.deepEqual(retries,[[last.id,'research',1]]);
+  assert.equal(control.creates.length,1);
+  assert.match(control.creates[0].content,/Recovered/);
 });

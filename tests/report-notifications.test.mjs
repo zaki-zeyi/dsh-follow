@@ -32,7 +32,7 @@ function connect(f) {
   return { sent, state };
 }
 
-test('重启恢复已提交的总报通知，沿用幂等键并跳过历史报告', async () => {
+test('重启恢复已提交的初始总报通知，沿用幂等键并跳过历史报告', async () => {
   const f = fixture(), { sent } = connect(f);
   try {
     const pending = total({ notification: { status: 'pending' } });
@@ -46,13 +46,13 @@ test('重启恢复已提交的总报通知，沿用幂等键并跳过历史报�
     assert.deepEqual(sent.map(item => item.key).sort(), [pending.id, sending.id].sort());
     for (const item of sent) {
       assert.equal(item.to, app.ownerOpenId);
-      assert.equal(item.text, `主题总报 · 测试主题已完成\n${pending.publication.url}`);
+      assert.equal(item.text, `主题初始总报 · 测试主题已完成\n${pending.publication.url}`);
     }
     assert.equal(f.store.get(history.id).notification, undefined);
   } finally { await f.close(); }
 });
 
-test('总报通知可单独重试，但不能切换接收人或重新生成报告', async () => {
+test('初始总报通知可单独重试，但不能切换接收人或重新生成报告', async () => {
   const f = fixture(), { sent, state } = connect(f);
   const server = createApp(f.service).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));

@@ -2,7 +2,7 @@ import { isNewReport } from './new-reports.mjs';
 import { createHash } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
-import { assertTopicAvailable, topicRootName } from './topics.mjs';
+import { assertTopicAvailable } from './topics.mjs';
 import { topicTotalTitle } from './topic-defaults.mjs';
 
 function reportMessage(title, url) {
@@ -25,11 +25,11 @@ export class WeChatNotifications {
     if (!this.binding.canSend(task.wechatGeneration) || task.topicDigest || task.status !== 'ready' ||
         publication?.target !== 'feishu' || publication.status !== 'published') return;
     const total = task.topic?.workflowVersion === 468
-      ? task.topicLibrary?.totalTitle ?? topicTotalTitle(task.topic.question, topicRootName(task.topic)) : undefined;
+      ? task.topicLibrary?.totalTitle ?? topicTotalTitle(task.topic.question) : undefined;
     const docs = documents ?? (task.industry ? (publication.companies ?? []).map(({ name, url }) => ({ title: name, url })) : [{
       title: task.analysisReport?.title ?? (!task.topic?.window ? total : undefined) ?? task.report?.title ?? task.direction,
       url: publication.url,
-    }, ...(task.topic?.window && total && publication.topicTotalUrl ? [{ title: total, url: publication.topicTotalUrl }] : []),
+    },
     ...(task.internal && publication.minutesUrl ? [{ title: `会议纪要 · ${publication.sourceTitle || task.direction}`, url: publication.minutesUrl }] : [])]);
     const checkScope = () => {
       const activeApp = this.service.binding?.applicationSnapshot?.();
