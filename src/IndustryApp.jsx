@@ -317,12 +317,12 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         </ul>
       </nav>
       <div className="industry-side-bottom">
+        <p className="industry-side-tagline">你关注的，才是重要的！</p>
+        <small>DSH · News Tracking</small>
         <button type="button" className="industry-contact" aria-label="联系我们" title="联系我们" onClick={() => {
           navigate('settings');
           setFeedbackRequest(n => n + 1);
-        }}><MessagesSquare size={16} aria-hidden="true"/><span>联系我们</span></button>
-        <p className="industry-side-tagline">你关注的，才是重要的！</p>
-        <small>DSH · News Tracking</small>
+        }}><MessagesSquare size={14} aria-hidden="true"/><span>联系我们</span></button>
       </div>
     </aside>
     <main className="industry-main">

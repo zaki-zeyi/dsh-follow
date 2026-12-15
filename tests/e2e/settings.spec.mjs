@@ -68,6 +68,11 @@ test('PRD10605 联系我们直达反馈区，平台日志及窄屏也能键盘�
   const contact = page.getByRole('button', {name:'联系我们',exact:true});
   const feedback = page.getByRole('region', {name:'问题反馈与交流'});
   await expect(contact).toBeVisible();
+  await expect(page.locator('.industry-side-bottom small + .industry-contact:last-child')).toBeVisible();
+  const bounds = await contact.boundingBox();
+  expect(bounds.width).toBeLessThanOrEqual(100);
+  expect(bounds.height).toBeLessThanOrEqual(32);
+  expect(page.viewportSize().height - bounds.y - bounds.height).toBeLessThanOrEqual(24);
   await contact.click();
   await expect(feedback).toBeFocused();
   await expect(feedback.getByRole('img')).toHaveCount(2);
