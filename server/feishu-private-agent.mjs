@@ -8,7 +8,7 @@ const role = `你是 DSH 工作台的飞书私聊助手。按用户的语言回�
 当用户只输入一个六位数字确认码时，返回 {"action":"confirm_retry"}。不要生成或猜测确认码。
 其他情况返回 {"action":"reply","text":"给用户的简短答复"}。只输出一个 JSON 对象，不使用代码块或附加文字。`;
 
-export function askFeishuPrivateAgent(host, text, date, { signal, timeoutMs, workbench } = {}) {
+export function askFeishuPrivateAgent(host, text, date, { signal, timeoutMs, workbench, route } = {}) {
   const instructions = workbench ? workbenchActionPrompt(date) : `北京时间今天是 ${date}。`;
-  return runPrivateAgentTurn(host, text, { channel: 'feishu', title: '飞书私聊', prompt: `${role}\n${instructions}`, signal, timeoutMs });
+  return runPrivateAgentTurn(host, text, { channel: 'feishu', title: '飞书私聊', prompt: `${role}\n${instructions}`, signal, timeoutMs, route });
 }

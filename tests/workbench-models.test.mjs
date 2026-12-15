@@ -133,3 +133,21 @@ test('older hosts are not mutated and model write failures do not leak sensitive
   start(owner, 3); claim(owner, 3);
   assert.deepEqual(writes, [['existing', flash]]);
 });
+
+test('PRD10620 解绑后不再把本轮的工作台模型写入原会话，兼容模式仅接收模型参数', async t => {
+  const { models, agent, start, claim, writes } = setup(t);
+  const session = agent('wechat-before-rebind');
+  let bound = true;
+  models.ownsSession = id => bound && id === session.session.id;
+  assert.equal(models.selectedRoute(), undefined);
+  await models.save(pro);
+  assert.deepEqual(models.selectedRoute(), pro);
+  start(session, 1);
+  bound = false;
+  claim(session, 1);
+  assert.deepEqual(writes, []);
+  bound = true;
+  start(session, 2);
+  claim(session, 2);
+  assert.deepEqual(writes, [[session.session.id, pro]]);
+});

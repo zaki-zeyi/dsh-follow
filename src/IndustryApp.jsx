@@ -18,7 +18,7 @@ import { DEFAULT_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from '../server/pr
 import { InternalMaterials } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History, Send } from 'lucide-react';
+import { MessagesSquare, Library, Plus, Search, ArrowUpRight, RefreshCw, X, Sparkles, LoaderCircle, Folder, Building2, Check, AlertCircle, FileText, GitCompare, Settings as SettingsIcon, Trash2, History, Send } from 'lucide-react';
 import { DEFAULT_RESEARCH_SOURCE, industryPrompt } from '../server/industry-defaults.mjs';
 import { analysisDefaultPrompt, cleanAnalysisTitle } from '../server/analysis-defaults.mjs';
 import { hostOrigin } from './host-origin.mjs';
@@ -78,7 +78,12 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     if (config.cloudOnly) void onCheck({ previousView:manualSuspended ? null : { tab, query, filter } });
     else { void refreshBinding(); void load(); }
   }
-  const setTab = next => { selectTab(next); onTabChange(next); };
+  const [feedbackRequest, setFeedbackRequest] = useState(0);
+  const setTab = next => {
+    if (next !== 'settings') setFeedbackRequest(0);
+    selectTab(next);
+    onTabChange(next);
+  };
   const [entry, setEntry] = useState(initialIntent);
   // Children consume their initial action only on this mount, not on a later tab visit.
   useEffect(() => { setEntry(null); }, []);
@@ -312,6 +317,10 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         </ul>
       </nav>
       <div className="industry-side-bottom">
+        <button type="button" className="industry-contact" aria-label="联系我们" title="联系我们" onClick={() => {
+          navigate('settings');
+          setFeedbackRequest(n => n + 1);
+        }}><MessagesSquare size={16} aria-hidden="true"/><span>联系我们</span></button>
         <p className="industry-side-tagline">你关注的，才是重要的！</p>
         <small>DSH · News Tracking</small>
       </div>
@@ -341,7 +350,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">所选应用已保留，但个人授权尚未完成。{binding.operation.error}</div>}
     {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{syncError || reportSyncError || error}<button onClick={() => setModal('cli-setup')}>检查飞书环境</button><button aria-label="关闭错误" onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button></div>}
     {syncNotice && <div className="industry-success" role="status"><Check size={17}/>{syncNotice}<button aria-label="关闭提示" onClick={() => setSyncNotice('')}><X size={16}/></button></div>}
-    {selected ? <section className="industry-content"><button className="secondary" onClick={back}>← 返回工作台</button><div className="industry-heading"><div><p className="industry-eyebrow">RESEARCH SESSION</p><h1>{selected.direction}</h1><p>{status(selected)} · {time(selected.createdAt)}</p></div>{['failed', 'interrupted'].includes(selected.status) && <button className="primary" onClick={() => retry(selected)}>重试任务</button>}</div>{selected.error && <div role="alert" className="industry-error">{selected.error}</div>}{selected.nativeSession ? <Conversation task={selected}/> : <div className="industry-empty"><Sparkles/><h2>{config?.mode === 'demo' ? '离线流程演示' : '请从 DSH 打开原生会话'}</h2><p>当前任务状态：{status(selected)}。演示不会检索真实资料或上传飞书。</p></div>}</section> : tab === 'topic' ? <Topics setup={setup} onLocationChange={loadConfig} restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry} config={scopedConfig} onRebind={()=>setModal('binding-rebind')} onOpen={open} onRetry={retry} onFixNotification={repairNotification}/> : tab === 'settings' ? <Settings restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry}/> : isBriefingView(tab) ? <Briefings restricted={restricted} onRead={() => requireFeishu('read')} key={tab} focusRequest={cardTarget} kind={tab} config={briefingConfig} onBack={() => navigate('library')} onOpen={open} onRetry={retry} onFixNotification={repairNotification} onRebind={()=>setModal('binding-rebind')} notificationRevision={notificationRevision}/> : tab === 'internal' ? <InternalMaterials restricted={restricted} requireFeishu={requireFeishu} onRebind={()=>setModal('binding-rebind')} focusRequest={cardTarget} config={scopedConfig} onCreate={beginInternal} onOpen={open} onRetry={retry} onFixNotification={repairNotification} notificationRevision={notificationRevision}/> : <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / {tab === 'analysis' ? '02' : '01'}</p><div className="industry-heading"><div><h1>{pageName}</h1><p>{pageIntro}</p></div><button className="primary" disabled={primaryDisabled} title={primaryDisabled && tab === 'analysis' ? '至少需要 2 家已有全量信息报告的公司' : undefined} onClick={tab === 'analysis' ? beginAnalysis : begin}>{tab === 'analysis' ? <GitCompare size={17}/> : <Plus size={17}/>} {primaryLabel}</button></div>
+    {selected ? <section className="industry-content"><button className="secondary" onClick={back}>← 返回工作台</button><div className="industry-heading"><div><p className="industry-eyebrow">RESEARCH SESSION</p><h1>{selected.direction}</h1><p>{status(selected)} · {time(selected.createdAt)}</p></div>{['failed', 'interrupted'].includes(selected.status) && <button className="primary" onClick={() => retry(selected)}>重试任务</button>}</div>{selected.error && <div role="alert" className="industry-error">{selected.error}</div>}{selected.nativeSession ? <Conversation task={selected}/> : <div className="industry-empty"><Sparkles/><h2>{config?.mode === 'demo' ? '离线流程演示' : '请从 DSH 打开原生会话'}</h2><p>当前任务状态：{status(selected)}。演示不会检索真实资料或上传飞书。</p></div>}</section> : tab === 'topic' ? <Topics setup={setup} onLocationChange={loadConfig} restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry} config={scopedConfig} onRebind={()=>setModal('binding-rebind')} onOpen={open} onRetry={retry} onFixNotification={repairNotification}/> : tab === 'settings' ? <Settings key={feedbackRequest} focusFeedback={feedbackRequest > 0} restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry}/> : isBriefingView(tab) ? <Briefings restricted={restricted} onRead={() => requireFeishu('read')} key={tab} focusRequest={cardTarget} kind={tab} config={briefingConfig} onBack={() => navigate('library')} onOpen={open} onRetry={retry} onFixNotification={repairNotification} onRebind={()=>setModal('binding-rebind')} notificationRevision={notificationRevision}/> : tab === 'internal' ? <InternalMaterials restricted={restricted} requireFeishu={requireFeishu} onRebind={()=>setModal('binding-rebind')} focusRequest={cardTarget} config={scopedConfig} onCreate={beginInternal} onOpen={open} onRetry={retry} onFixNotification={repairNotification} notificationRevision={notificationRevision}/> : <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / {tab === 'analysis' ? '02' : '01'}</p><div className="industry-heading"><div><h1>{pageName}</h1><p>{pageIntro}</p></div><button className="primary" disabled={primaryDisabled} title={primaryDisabled && tab === 'analysis' ? '至少需要 2 家已有全量信息报告的公司' : undefined} onClick={tab === 'analysis' ? beginAnalysis : begin}>{tab === 'analysis' ? <GitCompare size={17}/> : <Plus size={17}/>} {primaryLabel}</button></div>
     {tab === 'library' && <BriefingReportCards restricted={restricted} config={briefingConfig} onHistory={kind => restricted ? requireFeishu('history-' + kind, () => navigate(kind)) : navigate(kind)} onSchedule={schedule} onRetry={retry}/>}
     {['library','history'].includes(tab) && <div role="tablist" aria-label="全量信息视图" className="industry-library-tabs" onKeyDown={event => {
       const keys = ['ArrowLeft','ArrowRight','Home','End']; if (!keys.includes(event.key)) return;

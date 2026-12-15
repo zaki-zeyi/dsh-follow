@@ -33,6 +33,7 @@ export async function createFeishuNativeChat(host, service, url) {
   };
   const native = await createNativeImChat(host, { nativeSessions, store, setting: 'feishu-native-session', activeScope, definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) } });
   return {
+    ownsSession: native.ownsSession,
     pinCurrent: native.pinCurrent,
     ask(text, date, { signal, app, root, isCurrent, resolveCommand }) {
       // Actual confirmation digits stay with the original Feishu dispatcher.

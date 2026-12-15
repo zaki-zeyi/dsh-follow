@@ -5,7 +5,7 @@ import { parse } from 'node:path';
 import { askFeishuPrivateAgent } from '../server/feishu-private-agent.mjs';
 import { askWeChatAgent } from '../server/wechat-chat.mjs';
 
-function fixture({ run, schemas = [], toolApi = 'presentation', prompt = /北京时间今天是 2026-12-12/ } = {}) {
+function fixture({ run, route, schemas = [], toolApi = 'presentation', prompt = /北京时间今天是 2026-12-12/ } = {}) {
   const bus = new EventEmitter(), calls = [];
   let preStep, createdAgent, submitted;
   const host = {
@@ -15,7 +15,7 @@ function fixture({ run, schemas = [], toolApi = 'presentation', prompt = /北京
     agents: { async create({ sessionId, meta, agentOptions, setup }) {
       const session = { id: sessionId }, emit = (type, data) => bus.emit('session/event', session, { type, data });
       assert.deepEqual(meta, { origin: 'subagent', cwd: parse(process.execPath).root });
-      assert.deepEqual(agentOptions, { provider: 'fixture', model: 'test-model', maxTokens: 2048 });
+      assert.deepEqual(agentOptions, { ...(route ?? {provider:'fixture', model:'test-model'}), maxTokens: 2048 });
       const ctx = {
         on(name, hook, options) {
           assert.equal(name, 'agent/pre-step'); assert.deepEqual(options, { prepend: true }); preStep = hook;
@@ -141,4 +141,19 @@ test('模型等待超时或服务关闭时释放 Agent 和监听器', async () =
   await assert.rejects(askFeishuPrivateAgent(closing.host, '你好', date, { signal: stop.signal }), { name: 'AbortError' });
   assert.equal(closing.bus.listenerCount('session/event'), 0);
   assert.deepEqual(closing.calls.at(-1), ['dispose']);
+});
+
+test('PRD10620 兼容模式的飞书、微信私聊也沿用工作台选定的模型和推理等级', async () => {
+  const route = { provider:'chat-provider', model:'chat-model', reasoningEffort:'high' };
+  for (const channel of ['feishu','wechat']) {
+    const f = fixture({ route, prompt:/兼容模式限制/, run(emit, message) {
+      emit('turn/start', {turn:2});
+      emit('user/message',message);
+      emit('assistant/message',output);
+      emit('turn/end',{turn:2,reason:{kind:'completed'}});
+    } });
+    const reply = channel === 'feishu' ? await askFeishuPrivateAgent(f.host,'你好',date,{route})
+      : await askWeChatAgent(f.host,'你好',{date,route});
+    assert.equal(reply,'答复');
+  }
 });

@@ -16,6 +16,7 @@ export async function createWeChatNativeChat(host, service, url) {
   const native = await createNativeImChat(host, { nativeSessions, store, setting: 'wechat-native-session', definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) },
     activeScope: () => service.wechatBinding?.generation });
   return {
+    ownsSession: native.ownsSession,
     pinCurrent: native.pinCurrent,
     ask(text, { signal, generation, isCurrent, date, resolveCommand }) {
       return native.ask(text, { signal, scope: generation, isCurrent, resolveCommand, context: date });

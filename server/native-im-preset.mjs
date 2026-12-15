@@ -34,14 +34,22 @@ function localInput(message) {
     && Object.keys(message.source).every(key => key === 'kind' || key === 'rpcId' || key === 'clientTimeZone');
 }
 
+// Only use native chat when the host can compose its standard tools and
+// validate the current channel session. Never register an empty stand-in.
+export function supportsNativeIm(host) {
+  const presets = host.agentPresets;
+  return Boolean(host.sessionPersistence?.stat && presets?.presetForSession && presets.register &&
+    presets.acquireScope && presets.composedPreset && host.agents?.list && host.on &&
+    Array.isArray(presets.definitions?.get('standard')?.config?.plugins));
+}
+
 /** Guard fresh and resumed native Sessions before the host releases queued
  * work. The channel supplies the current binding and marks its exact input. */
 export async function registerNativeImPreset(ctx, definition, canChat) {
   const { id: presetId, isSessionId, label, title, basePrompt, localPrompt, bridgePrompt, workspacePrompt, validContext } = definition;
   const denial = `This ${label} session is unavailable.`;
   const presets = ctx.agentPresets;
-  if (typeof canChat !== 'function' || !presets?.register || !presets.acquireScope || !presets.composedPreset || !presets.presetForSession
-    || !ctx.agents?.list || typeof ctx.on !== 'function') throw new Error(denial);
+  if (typeof canChat !== 'function' || !supportsNativeIm(ctx)) throw new Error(denial);
   const states = new WeakMap();
   const live = new Set();
   let revision, enabled = false, unregister, stopCreated, stopFallback, stopStream, logWatcher;
@@ -204,8 +212,8 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     }, { prepend: true });
     // Keep existing session headers. Copy parsed rows, preserving DSH's platform
     // expressions (the public YAML export serializes them as !!js).
-    const plugins = presets.definitions?.get('standard')?.config?.plugins;
-    unregister = await presets.register({ id: presetId, name: title, plugins: plugins ?? [] });
+    const { plugins } = presets.definitions.get('standard').config;
+    unregister = await presets.register({ id: presetId, name: title, plugins });
     const lease = await presets.acquireScope(presetId);
     revision = lease.key;
     await lease[Symbol.asyncDispose]();

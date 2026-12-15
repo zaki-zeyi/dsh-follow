@@ -78,7 +78,21 @@ const requiredContextSources = [
 const requiredContextPlugin = resolve(dir, 'required-context-fixture.mjs');
 const requiredContextReady = resolve(dir, 'required-context-ready');
 const reportContextSeen = new Set();
+async function chooseChatModel(url, model, reasoningEffort) {
+  const response = await fetch(url + '/api/workbench-model', {
+    method:'PUT', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({provider:'deepseek-official', model, reasoningEffort}),
+  });
+  assert.equal(response.status, 200, await response.text());
+}
 function assertNativeContext(input) {
+  const tools = new Set(input.tools.map(tool => tool.name));
+  for (const name of ['web_search','web_fetch','read','skill']) {
+    assert.ok(tools.has(name), 'missing native tool: ' + name);
+  }
+  const first = input === wechatInputs[0] || input === privateInputs[0];
+  assert.equal(input.model, first ? 'deepseek-v4-pro' : 'deepseek-flash');
+  assert.equal(input.output_config?.effort, first ? 'max' : 'high');
   const serialized = JSON.stringify(input);
   assert.match(serialized, /当前工作台快照/);
   assert.match(serialized, /docs \+update/);
@@ -106,6 +120,7 @@ const phoneSecond = { user: '我刚才定在什么时间？', assistant: '你刚
 const wechatDesktop = { user: '把读书会改到周日下午，地点是海边图书馆。', assistant: '已改到周日下午，地点是海边图书馆。' };
 const phoneCross = { user: '现在读书会改为什么时间，在哪里？', assistant: '现在是周日下午，地点在海边图书馆。' };
 const phoneRebound = { user: '这次绑定有关于读书会的旧记录吗？', assistant: '这次绑定没有旧的读书会记录。' };
+const webQuery = { user:'请联网查询示例项目的更新日志', assistant:'查询成功，示例项目已发布。' };
 const wxReportQuery = { user: '查询工作台公司日报验收记录', assistant: '当前工作台未找到近期的公司日报。' };
 const wxResearch = { user: '在工作台启动后摩智能的技术路线调研验收', assistant: /任务 ID：[a-f0-9-]{36}/ };
 const feishuReportQuery = '查一下本机验收已发布的公司日报';
@@ -205,7 +220,17 @@ if(args.includes('consume')){
 const model = createServer(async (req, res) => {
   let text = ''; for await (const part of req) text += part;
   if (!req.url.includes('/messages')) { res.writeHead(404).end(); return; }
-  modelCalls++; const body = JSON.parse(text);
+  const body = JSON.parse(text);
+  if (body.tools?.some(tool => tool.type === 'web_search_20250305')) {
+    assert.match(text, /fixture-release-notes/);
+    res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
+      content:[{type:'web_search_tool_result',content:[{
+        type:'web_search_result',title:'IM_SEARCH_SUCCEEDED',url:'https://example.org/news',snippet:'Release notes',
+      }]}],
+    }));
+    return;
+  }
+  modelCalls++;
   const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\','\\'); if (body.tools?.length && input.includes('针对这份报告补充解释')) followUpObserved = true; const match = [...input.matchAll(/请读取 (.+?prompt-[a-f0-9-]+\.txt)，按照/g)].at(-1);
   if (match && body.tools?.length && !input.includes('针对这份报告补充解释')) {
     const prompt = readFileSync(match[1], 'utf8');
@@ -255,6 +280,11 @@ const model = createServer(async (req, res) => {
   if (wechatTurn) wechatInputs.push(body);
   const query = nativeText(lastUserMessage ?? {});
   const probeRead = [wxReportQuery.user, feishuReportQuery].includes(query);
+  const probeWeb = query === webQuery.user;
+  const searchResult = lastUser.includes('im_search_test');
+  if (searchResult) assert.ok(lastUser.includes('IM_SEARCH_SUCCEEDED'), 'native web_search did not return the fixture result: '+lastUser.slice(0,450));
+  const tool = probeWeb ? {name:'web_search',id:'im_search_test',args:{queries:['fixture-release-notes']}}
+    : probeRead ? {name:'read',id:'im_read_test',args:{file_path:'im-probe.txt'}} : null;
   const readResult = lastUser.includes('im_read_test');
   if (probeRead) {
     assert.ok(body.tools.some(t => t.name === 'read'));
@@ -271,16 +301,16 @@ const model = createServer(async (req, res) => {
       assert.ok(JSON.stringify(body.system).includes(op));
     assert.ok(body.tools?.length);
   }
-  const answer = workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
+  const answer = searchResult ? webQuery.assistant : workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
     ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
     : '报告已按要求交付，等待用户后续要求。');
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
-    ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: 'deepseek-flash', content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: probeRead ? { type: 'tool_use', name: 'read', id: 'im_read_test', input: {} } : { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: probeRead ? { type: 'input_json_delta', partial_json: JSON.stringify({ file_path: 'im-probe.txt' }) } : { type: 'text_delta', text: answer } }],
+    ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: body.model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: tool ? { type: 'tool_use', name: tool.name, id: tool.id, input: {} } : { type: 'text', text: '' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(tool.args) } : { type: 'text_delta', text: answer } }],
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    ['message_delta', { type: 'message_delta', delta: { stop_reason: probeRead ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
     ['message_stop', { type: 'message_stop' }],
   ]) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   res.end();
@@ -294,7 +324,12 @@ writeFileSync(resolve(dir, 'test-patch.json'), JSON.stringify([
   ...(privateChat || wechatBrowser ? [{ id: 'working-directory', config: { defaultDirectory: resolve(dir, privateCwdFixture) } }] : []),
   { id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-flash' } },
   { id: 'llm-deepseek-account', disabled: true },
-  { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_NATIVE_ACCEPTANCE_KEY' } },
+  ...(injectRequiredContext ? [{ id:'web-search-deepseek', config:{
+    baseURL:`http://127.0.0.1:${model.address().port}`, apiKeyEnv:'DSH_NATIVE_ACCEPTANCE_KEY',
+  } }] : []),
+  { id: 'llm-deepseek', config: { ...(injectRequiredContext ? {models:[
+    {id:'deepseek-flash',name:'Flash'}, {id:'deepseek-v4-pro',name:'Pro'},
+  ]} : {}), baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_NATIVE_ACCEPTANCE_KEY' } },
 ]));
 const wechatEnv = wechatBrowser ? {
   DSH_NATIVE_WECHAT_FIXTURE: wechatFixture,
@@ -368,7 +403,9 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   assert.deepEqual(workspace.sessionIds, []);
   writeFileSync(resolve(workspace.path, 'AGENTS.md'), privateInstructionFixture);
   await bind();
+  if (wechatExtraContext) await chooseChatModel(workbenchURL, 'deepseek-v4-pro', 'max');
   await sendPhone(phoneFirst);
+  if (wechatExtraContext) await chooseChatModel(workbenchURL, 'deepseek-flash', 'high');
   await sendPhone(phoneSecond);
   const afterPhone = await config();
   assert.equal(afterPhone.id, workspace.id);
@@ -423,7 +460,11 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     assert.equal(await page.getByText(wechatDesktop.user, { exact: true }).count(), 0);
     for (const [index, turns] of [[phoneFirst], [phoneFirst, phoneSecond], [phoneFirst, phoneSecond, wechatDesktop],
       [phoneFirst, phoneSecond, wechatDesktop, phoneCross], [phoneRebound]].entries()) {
-      assert.deepEqual(dialogueOf(wechatInputs[index]), dialogue(...turns));
+      const expected = dialogue(...turns);
+      if (wechatExtraContext && turns.includes(phoneSecond)) {
+        expected[2][1] += '[model changed: assistant turns above this point were generated by deepseek-v4-pro; the session continues with deepseek-flash]';
+      }
+      assert.deepEqual(dialogueOf(wechatInputs[index]), expected);
     }
   }
   assert.equal(wechatInputs.length, wechatBefore ? 2 : 5);
@@ -444,6 +485,8 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     try { assert.equal(db.setting('wechat-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
     await sendPhone(wxReportQuery, 2);
     assert.equal(modelCalls, wechatInputs.length + 2, 'WeChat report action continues after a native file read');
+    await sendPhone(webQuery, 2);
+    assert.equal(modelCalls, wechatInputs.length + 4, 'WeChat executed native web_search');
   }
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
   try {
@@ -531,7 +574,9 @@ async function verifyStandardHost(launchURL, status, headers) {
         '暂时无法生成回复。请检查工作台的 DSH 模型配置，或稍后重试。');
       assert.equal(modelCalls, 0);
     } else {
+      if (extraContext) await chooseChatModel(status.url, 'deepseek-v4-pro', 'max');
       assert.equal(await sendPrivate(privateQuestion, 'first'), privateAnswer);
+      if (extraContext) await chooseChatModel(status.url, 'deepseek-flash', 'high');
     }
     const id = privateSession();
     if (!extraContext) {
@@ -604,6 +649,8 @@ async function verifyStandardHost(launchURL, status, headers) {
     if (extraContext && !contextBefore) {
       const db = new Store(resolve(dir, 'workbench/research.sqlite'));
       try { assert.equal(db.setting('feishu-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
+      unlinkSync(privateReply);
+      assert.equal(await sendPrivate(webQuery.user, 'native_search'), webQuery.assistant);
       unlinkSync(privateReply);
       assert.equal(await sendPrivate(feishuReportQuery, 'workbench_read'), '当前工作台未找到近期的公司日报。');
       unlinkSync(privateReply);
