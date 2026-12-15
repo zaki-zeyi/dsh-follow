@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { policyCode, policyTitle, policyAdvice, policyMessage } from '../server/feishu-policy.mjs';
 import { Library, X } from 'lucide-react';
 import { newConnectionTrace, connectionEvent, tracedConnectionRequest } from './connection-trace.mjs';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
+
+export function canRebind(code) {
+  return code === 'APP_MISMATCH_OR_MISSING' || code === policyCode;
+}
+
+function PolicyAlert() {
+  return <div className="form-error binding-policy-error" role="alert"><strong>{policyTitle}</strong>{policyAdvice}</div>;
+}
 
 // Adapter for the manual device-flow API in release@59371f1.
 export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, repair, initialAction, onLocateTask, onOpenTask }) {
@@ -44,12 +53,16 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
   const repairingPrivateChat = registrationAction === 'repair-private-chat';
   if (registrationAction) return <Registration action={registrationAction} onLocateTask={onLocateTask} onOpenTask={onOpenTask} trace={trace.current}
     repairBot={Boolean(repair) && !repairingPrivateChat} repairPrivateReports={repairingPrivateChat}
-    onClose={() => setRegistrationAction(undefined)} onSaved={async () => {
+    onClose={() => setRegistrationAction(undefined)} onSaved={async application => {
       setRegistrationAction(undefined);
       if (repairingPrivateChat) setPrivateRepairSubmitted(true);
       else if (repair) { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); if (value.bound && onRepaired) await onRepaired(value); }
-      else await authorize();
+      else { setState({ appId: application.appId }); await authorize(); }
     }}/>;
+  if (state?.code === policyCode || error?.code === policyCode) return <Dialog title="绑定飞书" onClose={onClose} busy={busy}>
+    <PolicyAlert/>
+    <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button></div>
+  </Dialog>;
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
     {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
     <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换飞书应用</button></section>
@@ -67,18 +80,18 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
 export function OnDemandBinding({ binding, registration, onBound, onRetry, onClose }) {
   const resumeRegistration = registration && registration.status !== 'completed' &&
     (registration.status !== 'idle' || !binding.appId);
-  const [step, setStep] = useState(binding.code === 'APP_MISMATCH_OR_MISSING' ? 'mismatch' : resumeRegistration ? 'registration' : 'personal');
+  const [step, setStep] = useState(canRebind(binding.code) ? 'mismatch' : resumeRegistration ? 'registration' : 'personal');
   const [registrationState, setRegistrationState] = useState(registration);
   const [state, setState] = useState(binding), [error, setError] = useState(null), [busy, setBusy] = useState(false);
   const [trace] = useState(() => newConnectionTrace('bind'));
   const lock = useRef(false), live = useRef(true);
   const api = (path, body) => tracedConnectionRequest(path, body, 'POST', trace);
-  async function checkBeforeChange({ allowMismatchedApp = false } = {}) {
+  async function checkBeforeChange({ allowRebind = false } = {}) {
     const current = await api('/feishu-binding');
     if (!live.current) return false;
     if (current.bound === true) { onBound(current); return false; }
-    const canReplace = allowMismatchedApp && current.code === 'APP_MISMATCH_OR_MISSING';
-    if (current.bound !== false || (current.available === false && !canReplace)) throw new Error(current.error ?? '无法确认飞书绑定状态');
+    const canReplace = allowRebind && canRebind(current.code);
+    if (current.bound !== false || (current.available === false && !canReplace)) throw Object.assign(new Error(current.error ?? '无法确认飞书绑定状态'), { code: current.code });
     return true;
   }
   async function personal(action = 'resume') {
@@ -91,7 +104,12 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
       if (next.bound === true) { onBound(next); return; }
       if (!next.flowId || !next.authorizationUrl) throw new Error(next.error ?? '未能获取个人授权二维码，请重试');
       setState(next);
-    } catch (e) { if (live.current) setError(e); }
+    } catch (e) {
+      if (live.current) {
+        if (e.code === policyCode) setStep('mismatch');
+        setError(e);
+      }
+    }
     finally { lock.current = false; if (live.current) setBusy(false); }
   }
   useEffect(() => {
@@ -101,20 +119,23 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   }, [step]);
   async function replaceApplication() {
     if (lock.current) return;
-    lock.current = true; setBusy(true); setError(null);
+    lock.current = true; setBusy(true);
     try {
-      if (!await checkBeforeChange({ allowMismatchedApp: true })) return;
+      if (!await checkBeforeChange({ allowRebind: true })) return;
+      setError(null);
       setRegistrationState(null); setStep('registration');
     } catch (e) { if (live.current) setError(e); }
     finally { lock.current = false; if (live.current) setBusy(false); }
   }
   if (step === 'registration') return <Registration trace={trace} onClose={onClose} initialState={registrationState} onSaved={application => {
     setState({ appId: application.appId }); setStep('personal');
-  }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowMismatchedApp: true })}/>;
+  }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowRebind: true })}/>;
+  const restricted = binding.code === policyCode || error?.code === policyCode;
   if (step === 'mismatch') return <Dialog title="需要确认飞书应用" onClose={onClose}>
-    <p role="alert">{error?.message || binding.error || '当前应用配置与绑定记录不一致。'}</p>
-    <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>
-    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>更换应用</button></div>
+    {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
+      <p role="alert">{binding.error || '当前应用配置与绑定记录不一致。'}</p>}
+    {!restricted && <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>}
+    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>{restricted ? '重新绑定飞书' : '更换应用'}</button></div>
   </Dialog>;
   return <Dialog title="完成个人文档授权" onClose={onClose}>
     <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。</p>
@@ -200,6 +221,7 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
 }
 
 function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
+  if (error?.code === policyCode || error === policyMessage || error?.message === policyMessage) return <PolicyAlert/>;
   const reasons={queued:'排队中',researching:'调研中',waiting_save:'等待保存',uploading:'上传中',upload_pending:'上传待确认',finishing:'正在收尾'};
   const blockers=(onLocateTask || onOpenTask) && error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
   return <div className="form-error binding-task-error" role="alert"><p>{typeof error==='string'?error:error.message}</p>
@@ -211,7 +233,7 @@ function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   </div>;
 }
 
-function Dialog({ title, children, onClose, busy, closeLabel = '关闭飞书绑定', Icon = Library }) {
+function Dialog({ title, children, onClose, busy, feishu = true, closeLabel = '关闭飞书绑定', Icon = Library }) {
   const container = useRef(null), first = useRef(null);
   useEffect(() => { const previous = document.activeElement; first.current?.focus(); return () => previous?.focus(); }, []);
   useEffect(() => {
@@ -227,7 +249,12 @@ function Dialog({ title, children, onClose, busy, closeLabel = '关闭飞书绑�
     document.addEventListener('keydown', keyDown);
     return () => document.removeEventListener('keydown', keyDown);
   }, [onClose, busy]);
-  return <div className="modal-backdrop"><section ref={container} className="modal binding-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><Icon size={24}/><button ref={first} className="icon-button" aria-label={closeLabel} disabled={busy} onClick={onClose}><X size={20}/></button></div><h2>{title}</h2>{children}</section></div>;
+  return <div className="modal-backdrop"><section ref={container} className="modal binding-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><Icon size={24}/><button ref={first} className="icon-button" aria-label={closeLabel} disabled={busy} onClick={onClose}><X size={20}/></button></div><h2>{title}</h2>
+    {feishu && <aside className="feishu-account-hint" role="note" aria-label="飞书账号使用提示">
+      <strong><span aria-hidden="true">⚠️</span> 飞书账号使用提示：</strong>
+      <p>豆包个人账号可能受飞书平台限制，导致无法自动读写飞书文档。请使用飞书企业或飞书个人账号扫码。</p>
+    </aside>}
+    {children}</section></div>;
 }
 
 export { Dialog as BindingDialog };

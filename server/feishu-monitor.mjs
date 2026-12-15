@@ -1,3 +1,4 @@
+import { hasBindingRestriction, isPolicyRestriction, policyCode } from './feishu-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { traceContext, nativeDiagnostic } from './connection-trace.mjs';
 
@@ -12,6 +13,7 @@ export function verificationTransportCode(error) {
 }
 
 export function classifyFeishuError(error) {
+  if (isPolicyRestriction(error)) return policyCode;
   const text = [error?.code, error?.message, error?.stdout, error?.stderr, error?.cause?.message].filter(Boolean).join('\n');
   if (/unique app-id|already used by profile|already exists/i.test(text)) return 'PROFILE_CONFLICT';
   if (/0x80090016|(?:DPoP|keychain|keystore).{0,100}(?:unavailable|missing|inconsistent|invalid|failed|error)|key unavailable/i.test(text)) return 'LOCAL_KEY_UNAVAILABLE';
@@ -52,10 +54,11 @@ export function installFeishuMonitor(binding) {
       const raw = await run(args, options);
       let value; try { value = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch {}
       const rejected = value?.ok === false || (typeof value?.code === 'number' && value.code !== 0);
-      let code = rejected ? classifyFeishuError({ message: JSON.stringify(value) }) : 'OK';
+      let code = isPolicyRestriction(value) ? policyCode : rejected ? classifyFeishuError({ message: JSON.stringify(value) }) : 'OK';
       if (!rejected && phase === 'identity_check') {
         const user = value?.identities?.user;
-        if (!value?.appId) code = 'APP_MISMATCH_OR_MISSING';
+        if (hasBindingRestriction(value)) code = policyCode;
+        else if (!value?.appId) code = 'APP_MISMATCH_OR_MISSING';
         else if (['missing', 'unavailable', 'invalid', 'inconsistent', 'error'].includes(String(value?.dpopKeyStatus ?? '').toLowerCase()) ||
           classifyFeishuError({ message: user?.message }) === 'LOCAL_KEY_UNAVAILABLE') code = 'LOCAL_KEY_UNAVAILABLE';
         else if (user?.available !== true || user?.verified !== true) code = (user?.status === 'verify_failed' && verificationTransportCode(user)) || 'USER_AUTH_REQUIRED';
@@ -116,10 +119,10 @@ export function installFeishuMonitor(binding) {
           add('application', Boolean(result?.appId) && (app.mode !== 'custom' || result.appId === app.appId), 'APP_MISMATCH_OR_MISSING');
           const key = String(result?.dpopKeyStatus ?? '').toLowerCase();
           if (key) add('local_key', ['available', 'ready', 'present'].includes(key), 'LOCAL_KEY_UNAVAILABLE');
-          add('user_authorization', user?.available === true && user?.verified === true, (user?.status === 'verify_failed' && verificationTransportCode(user)) || 'USER_AUTH_REQUIRED');
+          add('user_authorization', user?.available === true && user?.verified === true, isPolicyRestriction(user) || isPolicyRestriction(result) ? policyCode : (user?.status === 'verify_failed' && verificationTransportCode(user)) || 'USER_AUTH_REQUIRED');
           add('document_permissions', missing.length === 0, 'SCOPE_MISSING');
           if (app.ownerOpenId) add('account', user?.openId === app.ownerOpenId, 'ACCOUNT_MISMATCH');
-          add('bot_identity', bot?.available === true && bot?.verified === true, 'BOT_NOT_READY');
+          add('bot_identity', bot?.available === true && bot?.verified === true, isPolicyRestriction(bot) ? policyCode : 'BOT_NOT_READY');
           const snapshot = { checkedAt: new Date().toISOString(), durationMs: Date.now() - started, appId: result?.appId, checks, missingScopes: missing, status: checks.every(c => c.status === 'ok') ? 'ok' : 'error' };
           for (const c of checks) log('feishu.monitor.check', { operationId, phase: c.phase, code: c.code, status: c.status, appId: snapshot.appId, durationMs: snapshot.durationMs }, c.status === 'ok' ? 'info' : 'warn');
           return snapshot;
