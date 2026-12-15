@@ -180,3 +180,25 @@ test('重试通知缺权限时修复后自动补发，成功后卡片立即更�
  done=true;await expect.poll(()=>sends).toBe(2);await expect(page.getByRole('dialog')).toHaveCount(0);
  await expect(page.getByText('飞书机器人已通知')).toBeVisible();await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
 });
+
+test('公司日报先保存正文，首页与历史页保留可用链接并区分全量信息同步失败',async({page})=>{
+  const now=new Date('2026-12-15T02:00:00Z');
+  await page.clock.setFixedTime(now);
+  const url='https://example.feishu.cn/docx/Report';
+  const task={id:'33333333-3333-4333-8333-333333333333',createdAt:now.toISOString(),direction:'公司追踪日报',status:'failed',
+    stage:'waiting_save',briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'failed'},
+    dailySave:{saved:true,detail:'全量信息同步失败'}};
+  await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
+  await page.goto('/?view=library');
+  const daily=card(page,'日报');
+  await expect(daily.getByRole('status')).toHaveText('日报已保存');
+  await expect(daily.getByRole('link',{name:'当日日报'})).toHaveAttribute('href',url);
+  await expect(daily).toContainText('全量信息同步失败');
+  await expect(button(daily,'仅重试保存')).toBeVisible();
+  await button(daily,'历史日报').click();
+  const history=page.locator('.briefing-card');
+  await expect(history).toContainText('日报已保存');
+  await expect(history).toContainText('全量信息同步失败');
+  await expect(history.getByRole('link',{name:'打开飞书日报'})).toHaveAttribute('href',url);
+  await expect(button(history,'仅重试保存')).toBeVisible();
+});

@@ -5,6 +5,7 @@ import { topicDeletionInput } from './topic-deletions.mjs';
 import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
 import { canRetryTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
+import { dailySaveProgress } from './daily-save-progress.mjs';
 import { cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
 import { createScopedSync } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
@@ -420,7 +421,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const results=await Promise.all(kinds.map(k=>readPublications(k,{refresh:req.query.refresh==='true',force:req.query.force==='true'})));
     if(documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.())!==scope)throw new ServiceError(409,'读取期间飞书账号或存储位置已变化，请刷新');
     const remote=results.flatMap(v=>v.items).filter(t=>!documentRemoved(service.store,root,account,t.publication?.url));
-    const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,publication:t.publication,notification:t.notification}));
+    const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,dailySave:dailySaveProgress(service.store,t),publication:t.publication,notification:t.notification}));
     res.json({items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
   }catch(error){next(libraryReadError(error));} });
   app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});

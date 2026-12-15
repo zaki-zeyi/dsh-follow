@@ -36,5 +36,6 @@ export function selectCurrentBriefing(items, kind, now = new Date()) {
 }
 
 export function currentBriefingLink(task) {
+  if (task?.briefing?.kind === 'daily' && task.dailySave?.saved) return task.publication?.url || null;
   return task?.status === 'ready' && task.publication?.status === 'published' ? task.publication.url || null : null;
 }

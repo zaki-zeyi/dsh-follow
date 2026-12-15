@@ -11,6 +11,38 @@ const links = (fact, urls) => urls.map(url => {
 }).join('');
 const paragraphs = content => [...content.matchAll(/<(p|li)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)].map(match => match[2]);
 
+// Only remove trailing citations for URLs that will be rendered separately.
+// Preserve descriptive link text in the middle of a sentence.
+function separateCitations(fact) {
+  let text = fact.text.trim();
+  const labels = { ...fact.sourceLabels };
+  for (;;) {
+    const source = fact.sources.find(url => text.endsWith('](' + url + ')'));
+    if (!source) break;
+    const prefix = text.slice(0, -source.length - 3);
+    const start = prefix.lastIndexOf('[');
+    if (start < 0 || !prefix.slice(0, start).trim() || prefix.slice(start).includes(']')) break;
+    const label = /^(.+)-(\d{4})(\d{2})(\d{2})$/.exec(prefix.slice(start + 1));
+    if (!label && !/\s$/.test(prefix.slice(0, start))) break;
+    if (label && !labels[source]) labels[source] = { name: label[1], date: label.slice(2).join('-') };
+    text = prefix.slice(0, start).trimEnd();
+  }
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (link, label, url) => fact.sources.includes(url) ? label : link);
+  return { ...fact, text, sourceLabels: labels };
+}
+
+function hasSource(block, url) {
+  for (const match of block.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)) {
+    if (plainXml(match[2]) === url) return true;
+  }
+  return false;
+}
+
+function supplementalSources(content, date) {
+  return paragraphs(content).filter(block => plainXml(block).trimStart().startsWith('补充来源（' + date + '）'));
+}
+
 function paragraphFor(content, fact) {
   const expected = normalizedFact(fact.text);
   // Compare within one block so unrelated facts elsewhere in the document do not
@@ -36,7 +68,8 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
   const key = 'save-facts:' + (doc.id || url);
   const recorded = store.setting(key) ?? {};
   const dimensions = new Map();
-  for (const fact of facts) {
+  for (const input of facts) {
+    const fact = separateCitations(input);
     const entries = dimensions.get(fact.dimension) ?? [];
     entries.push(fact);
     dimensions.set(fact.dimension, entries);
@@ -51,9 +84,19 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
       const entry = recorded[identity] ?? { variants: [], sources: [] };
       const matched = paragraphFor(doc.content, fact);
       const alreadySaved = Boolean(matched) || entry.variants.includes(variant) || entry.variants.length > 0 && !fact.conflict;
-      const missingSources = fact.sources.filter(url => !entry.sources.includes(saveDigest(url)) &&
-        !matched?.includes('href="' + escapeXml(url) + '"') &&
-        !doc.content.includes(escapeXml('补充来源（' + fact.date + '）') + ' <a href="' + escapeXml(url) + '"'));
+      let supplements;
+      const missingSources = fact.sources.filter(url => {
+        if (matched ? hasSource(matched, url) : entry.sources.includes(saveDigest(url))) return false;
+        supplements ??= supplementalSources(doc.content, fact.date);
+        return !supplements.some(block => hasSource(block, url));
+      });
+      // A lost response or a stale read is not evidence that the write failed.
+      // Check the remote document first, including after a process restart.
+      const pending = entry.pending;
+      if (pending && ((!pending.supplement && !matched) ||
+          (pending.supplement && missingSources.some(url => pending.sources.includes(saveDigest(url)))))) {
+        throw new ServiceError(409, '上次写入的事实或来源尚未读回，已暂停重复写入。请核对飞书文档后仅重试保存。');
+      }
       if (!alreadySaved || missingSources.length) {
         const date = '（' + fact.date + '）';
         const text = alreadySaved ? '补充来源' : factLine(fact);
@@ -63,16 +106,31 @@ export async function mergeQueuedFacts({ documents, store, task, url, facts, che
           : escapeXml(text + date) + links(fact, sources);
         const block = '<p>' + body + '</p>';
         const currentAnchor = headingFor(doc.content, dimension);
+        if (!Number.isSafeInteger(doc.revision) || doc.revision < 1)
+          throw new ServiceError(503, '飞书未返回可用于更新的文档版本');
         check();
-        await documents.update(app, url, doc.revision, (needsHeading && !currentAnchor ? '<h2>' + escapeXml(dimension) + '</h2>' : '') + block, currentAnchor);
+        // Persist only fingerprints, never report text or URLs.
+        entry.pending = { supplement: alreadySaved, sources: sources.map(saveDigest) };
+        recorded[identity] = entry;
+        store.saveSetting(key, recorded);
+        try {
+          await documents.update(app, url, doc.revision, (needsHeading && !currentAnchor ? '<h2>' + escapeXml(dimension) + '</h2>' : '') + block, currentAnchor);
+        } catch (error) {
+          if (error.definitelyRejected) {
+            delete entry.pending;
+            store.saveSetting(key, recorded);
+          }
+          throw error;
+        }
         doc = await documents.read(app, url);
-        if (!alreadySaved && !paragraphFor(doc.content, fact) ||
-          alreadySaved && !missingSources.every(url => doc.content.includes('href="' + escapeXml(url) + '"'))) {
-          throw new ServiceError(503, '飞书尚未读回本次事实，平台将重新核对');
+        const blocks = alreadySaved ? supplementalSources(doc.content, fact.date) : [paragraphFor(doc.content, fact)];
+        if (!sources.every(url => blocks.some(block => block && hasSource(block, url)))) {
+          throw new ServiceError(503, '飞书尚未读回本次事实和来源，平台将重新核对');
         }
         needsHeading = false;
         if (!alreadySaved) { added++; if (fact.conflict) conflicts++; }
       }
+      delete entry.pending;
       entry.variants = [...new Set([...entry.variants, variant])];
       entry.sources = [...new Set([...entry.sources, ...fact.sources.map(saveDigest)])];
       recorded[identity] = entry;

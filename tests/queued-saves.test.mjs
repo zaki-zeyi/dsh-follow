@@ -494,6 +494,11 @@ test('同一公司按文档排队且重启后去重，其他公司和日报周�
     await until(() => runtime.service.require(weekly.id).status === 'ready');
     assert.equal(runtime.service.require(daily.id).stage, 'waiting_save');
     assert.ok(runtime.service.require(daily.id).publication.url);
+    const dailyList = await (await fetch(runtime.url + '/api/briefings?kind=daily')).json();
+    const dailyCard = dailyList.items.find(item => item.id === daily.id);
+    assert.equal(dailyCard.dailySave.saved, true);
+    assert.match(dailyCard.dailySave.detail, /全量信息/);
+    assert.equal(dailyCard.queuedSave, undefined);
     const dailyDraft = runtime.service.require(daily.id).queuedSave.url;
     assert.ok(fixture.docs.has(dailyDraft), 'the report alone is not enough while its index or facts are pending');
     const weeklySaved = runtime.service.require(weekly.id);

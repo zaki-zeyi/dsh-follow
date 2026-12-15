@@ -22,7 +22,8 @@ async function api(path) {
   if (!response.ok) throw new Error(value.error ?? '无法读取报告记录');
   return value;
 }
-const statusLabel = task => task.status === 'running' && task.stage === 'dispatch' ? '等待发送重试 Prompt' :
+const statusLabel = task => task.dailySave ? (task.dailySave.saved ? '日报已保存' : task.dailySave.detail) :
+  task.status === 'running' && task.stage === 'dispatch' ? '等待发送重试 Prompt' :
   task.status === 'running' && task.stage === 'waiting_save' ? '等待保存' :
   task.status === 'running' && task.stage === 'saving' ? '正在保存' :
   ({ ready: '已完成', failed: '失败', interrupted: '已中断', queued: '排队中', running: '调研中' })[task.status] ?? task.status;
@@ -88,13 +89,14 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
     </div>
     <div className="briefing-report-current">
       {url ? <a href={url} target="_blank" rel="noreferrer">{current}<ArrowUpRight size={16} aria-hidden="true"/></a>
-        : <span>{loading && !task ? `正在读取${current}…` : error && !task ? `无法读取${current}` : restricted ? `绑定后可查看${current}` : `${current}尚未发布`}</span>}
+        : <span>{loading && !task ? `正在读取${current}…` : error && !task ? `无法读取${current}` : restricted ? `绑定后可查看${current}` : task?.dailySave ? '日报已生成，待保存到飞书' : `${current}尚未发布`}</span>}
+      {task?.dailySave?.saved && <p className="daily-save-detail">{task.dailySave.detail}</p>}
       {task?.briefing.window.display && <p>{task.briefing.window.display}</p>}
     </div>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
       <button className="secondary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
-      {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>重试</button>}
+      {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>{task.dailySave ? '仅重试保存' : '重试'}</button>}
     </div>
   </article>;
 }
@@ -152,12 +154,13 @@ function HistoryCard({ task, kind, onOpen, onRetry, onFixNotification, onUpdated
     <h2 title={task.direction}>{task.direction}</h2>
     {task.briefing?.window?.display && <p className="card-meta">{task.briefing.window.display}</p>}
     {(publication?.partial || publication?.noUpdates) && <div className="company-dimensions briefing-signals">{publication.partial && <span>部分资料获取成功，缺口见文档</span>}{publication.noUpdates && <span>本{kind === 'daily' ? '日' : '周'}无更新</span>}</div>}
-    {publication?.status === 'published' && publication.url && <a className="briefing-action" href={publication.url} target="_blank" rel="noreferrer">打开飞书{name}<ArrowUpRight size={16} aria-hidden="true"/></a>}
+    {task.dailySave?.saved && <p className="card-meta daily-save-detail">{task.dailySave.detail}</p>}
+    {(publication?.status === 'published' || task.dailySave?.saved) && publication?.url && <a className="briefing-action" href={publication.url} target="_blank" rel="noreferrer">打开飞书{name}<ArrowUpRight size={16} aria-hidden="true"/></a>}
     {task.notification?.status === 'sent' && <><p className="card-caption">飞书机器人已通知</p>{task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}</>}
     {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15} aria-hidden="true"/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="briefings" onRepair={onFixNotification} onUpdated={onUpdated}/></div></div>}
     <footer className="document-card-footer">
       <button type="button" disabled={task.remoteOnly} title={task.remoteOnly ? '此报告没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task)}>AI 会话详情 ↗</button>
-      {isRetryable(task) && <button type="button" onClick={() => onRetry(task)}>重试</button>}
+      {isRetryable(task) && <button type="button" onClick={() => onRetry(task)}>{task.dailySave ? '仅重试保存' : '重试'}</button>}
       <button type="button" className="document-delete" aria-label={'删除' + name + '：' + task.direction} title={'删除' + name} onClick={onDelete}><Trash2 size={15} aria-hidden="true"/></button>
     </footer>
   </article>;
