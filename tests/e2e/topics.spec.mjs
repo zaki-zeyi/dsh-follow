@@ -370,6 +370,62 @@ test('专题卡片直达总报和最近发布的日报，打开报告仍停留�
  await expect(emptyCard.getByText('暂无日报',{exact:true})).toBeVisible();
 });
 
+test('PRD10559 卡片设置日报只修改所选主题，保存和停用后保留列表搜索', async ({page}, testInfo) => {
+  const first = {topicId:'11111111-2222-4333-8444-000000000001',question:'推理芯片进展',sources:['全网']};
+  const second = {...first,topicId:'11111111-2222-4333-8444-000000000002',question:'模型发布时间'};
+  const schedule = '/api/topics/'+second.topicId+'/schedule';
+  let plan = {available:true,enabled:false,time:'10:00'};
+  const methods = [];
+  await page.route(/\/api\/topics(?:\?.*)?$/,route=>route.fulfill({json:{items:[
+    {id:'first',topic:first,status:'ready',dailyReports:[{publication:{status:'published',url:'https://example.feishu.cn/docx/Daily'}}],
+      totalReport:{publication:{url:'https://example.feishu.cn/docx/Total'}},schedule:{enabled:true,time:'09:00'}},
+    {id:'second',topic:second,status:'queued',dailyReports:[],schedule:plan},
+  ]}}));
+  await page.route(url=>url.pathname===schedule,route=>{
+    const request=route.request(), method=request.method();
+    methods.push(method);
+    if(method==='PUT') plan={...plan,...request.postDataJSON()};
+    if(method==='DELETE') plan={...plan,enabled:false};
+    return route.fulfill({json:plan});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+  const settings=page.getByRole('button',{name:'设置日报：'+second.question,exact:true});
+  const search=page.getByRole('textbox',{name:'搜索主题'});
+  const dialog=page.getByRole('dialog',{name:'设置主题追踪日报'});
+  const sendTime=dialog.getByLabel('发送时间（北京时间）');
+  const card=page.locator('.topic-card-wrap').filter({has:settings});
+  await expect(settings).toBeVisible();
+  await expect(settings).toHaveCSS('color','rgb(255, 255, 255)');
+  await testInfo.attach('主题列表日报设置',{body:await page.locator('.industry-cards').filter({has:settings}).screenshot(),contentType:'image/png'});
+  await search.fill('模型');
+  await settings.click();
+  await expect(dialog.getByLabel('调研方向',{exact:true})).toHaveValue(second.question);
+  await expect(sendTime).toBeEnabled();
+  await sendTime.fill('11:35');
+  await dialog.getByRole('button',{name:'完成',exact:true}).click();
+  await expect(card).toContainText('每天 11:35');
+  await expect(search).toHaveValue('模型');
+  expect(plan.research.question).toBe(second.question);
+  await settings.click();
+  await expect(sendTime).toHaveValue('11:35');
+  await dialog.getByRole('button',{name:'关闭每日追踪',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).not.toContainText('每天 11:35');
+  await expect(search).toHaveValue('模型');
+  expect(methods).toEqual(['GET','PUT','GET','DELETE']);
+  await search.clear();
+  await expect(page.getByText('主题日报 · 每天 09:00（北京时间）',{exact:true})).toBeVisible();
+  await page.setViewportSize({width:375,height:812});
+  await expect(settings).toBeVisible();
+  await testInfo.attach('窄屏主题卡片',{body:await card.screenshot(),contentType:'image/png'});
+  await settings.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeFocused();
+});
+
 test('PRD 6004 专题列表置顶显示已完成的日报汇总并打开飞书文档', async ({page, context}) => {
   const url = 'https://example.feishu.cn/docx/TopicDigest';
   const date = '2026-11-26';

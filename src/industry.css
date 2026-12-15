@@ -496,7 +496,7 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 @media(max-width:760px){.topic-digest-card{grid-template-columns:minmax(0,1fr)}.topic-digest-actions{justify-content:flex-start}}
 .topic-digest-card .topic-digest-feedback{grid-column:1/-1;margin:0;color:var(--tracking-muted);font-size:13px;line-height:1.5}
 .topic-digest-card .topic-digest-error{color:#a24e3b}
-.industry-shell .topic-card-wrap{display:flex;flex-direction:column;min-width:0;padding:0}
+.industry-shell .topic-card-wrap{container-type:inline-size;display:flex;flex-direction:column;min-width:0;padding:0}
 .industry-shell .topic-card{display:flex;flex:1;flex-direction:column;align-items:stretch;width:100%;padding:23px 22px 16px;background:transparent;border:0;text-align:left;color:inherit}
 .topic-card:hover{background:var(--tracking-canvas)}
 .industry-shell .topic-card:focus-visible{outline-offset:-4px}
@@ -507,6 +507,16 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .topic-report-shortcut{background:var(--tracking-soft);color:var(--tracking-link);font-weight:600;text-decoration:none}
 .topic-report-shortcut:hover{background:var(--tracking-selected);text-decoration:underline}
 .topic-report-unavailable{color:var(--tracking-muted)}
+.topic-card-footer .topic-daily-settings{
+  padding:7px 10px;border:0;border-radius:5px;white-space:nowrap;
+  background:var(--tracking-link);color:#fff;font-size:12px;font-weight:600;line-height:16px
+}
+.topic-card-footer .topic-daily-settings:hover:not(:disabled){background:var(--tracking-button-hover)}
+@container (max-width:310px){
+  .topic-card-wrap .topic-card-footer{gap:5px;padding-inline:8px}
+  .topic-report-shortcut,.topic-report-unavailable{padding-inline:5px;gap:2px}
+  .topic-card-footer .topic-daily-settings{padding-inline:7px}
+}
 .topic-range-fields{margin:0;padding:12px 14px;border:1px solid var(--tracking-line);border-radius:8px;min-width:0}
 .topic-range-fields legend{padding:0 5px;font-weight:650}
 .topic-range-fields p{margin:0 0 10px}
