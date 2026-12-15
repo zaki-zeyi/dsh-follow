@@ -1,3 +1,4 @@
+import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { topicDailyDocumentKey, assertTopicAvailable } from './topics.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
@@ -56,12 +57,16 @@ export class ScheduledRecovery {
     });
     return this.running;
   }
+  inRetryWindow(t) {
+    return t.briefing?.kind === 'weekly' || isDailyForDate(t, beijingDate(new Date(this.now())));
+  }
   matches(t, app, inspect) {
     const s = this.service;
     if (!app || !t.feishuApp || s.closed || s.binding.completing || s.binding.configuring) return false;
     if (['mode','profile','appId','ownerOpenId'].some(k => t.feishuApp[k] !== app[k])) return false;
     if (t.feishuRoot?.folderToken !== s.feishuSettings(app).folderToken) return false;
     if (needsNotice(t)) return true;
+    if (!this.inRetryWindow(t)) return false;
     if (s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
     if (failedDaily(t)) {
       if (!inspect && !(t.dailyRecovery?.attempts >= retryLimit)) return false;
@@ -110,7 +115,7 @@ export class ScheduledRecovery {
       if (s.closed) return;
       try {
         const t = s.store.get(id);
-        if (!t) { this.pending.delete(id); continue; }
+        if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); continue; }
         this.track(t);
         if (failedDaily(t) && !inspect && !(t.dailyRecovery?.attempts >= retryLimit)) continue;
         const app = s.binding.applicationSnapshot();

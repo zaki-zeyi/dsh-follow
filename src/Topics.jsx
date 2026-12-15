@@ -77,8 +77,9 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  });
  const refresh=()=>restricted ? requireFeishu('read') : store.refresh(key,loaders);
  const total=topic?.totalReport;
- const hasRetryableDaily = items.some(group => !group.deletion &&
-   (group.dailyReports?.some(report => canRetryTopicDaily(report,state.extra?.digestDate)) || group.dailyDispatchFailures?.length));
+ const deliveryDate = state.extra?.digestDate;
+ const hasRetryableDaily = deliveryDate && items.some(group => !group.deletion &&
+   (group.dailyReports?.some(report => canRetryTopicDaily(report,deliveryDate)) || group.dailyDispatchFailures?.some(f => f.date === deliveryDate)));
  const digestRetryable = state.extra?.digestRetryable;
  const canRetry = Boolean(config?.topicScope && (hasRetryableDaily || state.extra?.missingDailyCount || digestRetryable));
  const batch = batchRetry?.key === key ? batchRetry : null;
@@ -114,7 +115,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
    setHistoryKey(null);
  }}/>;
  return <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / 05</p>{selected&&<button className="secondary" onClick={()=>select(null)}>← 返回主题列表</button>}<div className="industry-heading"><div><h1>{selected?topic?.topic.question??'正在读取主题…':'主题追踪'}</h1><p>{selected?'主题初始总报与每期日报，分别保留研究成果和对应会话。':'定制主题要求，每日追踪信息。'}</p></div>{selected&&topic?<button className="primary" onClick={()=>editDaily(topic)}>设置日报</button>:<div>
-   <button type="button" className="secondary" disabled={Boolean(batch?.pending)||(!restricted&&!canRetry)} onClick={() => requireFeishu('topic-retry', retryFailedDailies)}>
+   <button type="button" className="secondary" title="仅重试今天应发送的主题日报和汇总（北京时间）" disabled={Boolean(batch?.pending)||(!restricted&&!canRetry)} onClick={() => requireFeishu('topic-retry', retryFailedDailies)}>
      {batch?.pending?'正在提交重试…':'日报一键重试'}
    </button>
    <button className="primary" onClick={begin}>启动主题追踪</button>
@@ -134,7 +135,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
   {selected&&autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label="搜索主题" placeholder="搜索主题" value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?'同步中…':'刷新'}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{error||state.error||state.syncError}<button onClick={refresh}>重试同步</button></div>}
  {restricted && restrictedFailures > 0 && <p role="alert" className="industry-error">
-   {restrictedFailures} 期主题日报启动失败。连接飞书后可查看详情并重试。
+   今天有 {restrictedFailures} 期主题日报启动失败。连接飞书后可查看详情并重试。
  </p>}
  {batch?.error&&<p role="alert" className="industry-error">{batch.error}</p>}
  {batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}

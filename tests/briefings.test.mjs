@@ -229,6 +229,7 @@ test('PRD1687 DSH服务重启错过定时时间后补发一次，已有任务和
   await schedules.save({kind:'daily',time:'09:00',enabled:true,research});
   const saved=f.service.store.setting('briefing-schedule');
   saved.plans.daily.activatedAt='2026-11-03T00:00:00.000Z';f.service.store.saveSetting('briefing-schedule',saved);
+  assert.deepEqual(await schedules.catchUpMissed(Date.parse('2026-11-03T16:00:00Z')),[]);
   const first=await schedules.catchUpMissed(Date.parse('2026-11-04T01:30:00Z'));
   assert.equal(first.length,1);assert.equal(first[0].briefing.kind,'daily');
   assert.equal(f.service.require(first[0].id).briefing.window.end,'2026-11-03T16:00:00.000Z');
@@ -266,4 +267,17 @@ test('飞书恢复授权后自动补发定时日报通知，不重做调研或�
     assert.equal(f.messages.length,1);
     assert.equal(s.require(t.id).runs.length,1);
   } finally {await f.close();}
+});
+
+test('PRD10568 飞书授权跨天恢复时跳过往期公司日报，保留当日日报和周报补发',async()=>{
+ const activatedAt='2026-11-01T00:00:00Z';
+ const plans=Object.fromEntries(['daily','weekly'].map(kind=>[kind,{kind,enabled:true,time:'09:00',weekday:1,activatedAt}]));
+ const waiting={expired:{kind:'daily',activation:activatedAt,at:'2026-11-03T01:00:00Z'}};
+ const schedules=new BriefingSchedules({store:{
+  setting:key=>key==='briefing-schedule'?{plans}:waiting,request:()=>undefined,
+ }});
+ schedules.trigger=async(kind,{scheduledFor})=>[kind,new Date(scheduledFor).toISOString()];
+ assert.deepEqual(await schedules.catchUpMissed(Date.parse('2026-11-04T01:30:00Z')),[
+  ['daily','2026-11-04T01:00:00.000Z'],['weekly','2026-11-02T01:00:00.000Z'],
+ ]);
 });

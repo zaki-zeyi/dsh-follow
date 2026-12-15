@@ -182,6 +182,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.json(await changeLocation(service, req.body, { libraryRun: libraryImportRun ?? libraryRun, publicationRun }));
     } catch (error) { next(error); }
   });
+  const currentDeliveryDate = () => service.topicDigest?.date() ?? topicScheduleDate(new Date());
   app.get('/api/topics',async(req,res,next)=>{try{
     res.setHeader('Cache-Control','no-store');
     const currentScope = () => topicScope(service.feishuSettings(), service.binding?.applicationSnapshot?.());
@@ -199,7 +200,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const digest = !cloud || (local?.date ?? '') >= cloud.date ? local ?? null : cloud;
     const digestGeneration = service.topicDigest?.manualStatus(scope) ?? null;
     const digestSettings = service.topicDigest?.settings(scope) ?? {prompt:defaultDigestPrompt, requirements:''};
-    res.json({...remote,items,digest,digestGeneration,digestDate:service.topicDigest?.date() ?? topicScheduleDate(new Date()),
+    res.json({...remote,items,digest,digestGeneration,digestDate:currentDeliveryDate(),
       companyDailyEnabled: service.briefingSchedules?.get?.('daily')?.enabled === true,
       missingDailyCount:service.topicSchedules?.missingToday?.(cards,scope).length ?? 0,
       digestPrompt:digestSettings.prompt, digestRequirements:digestSettings.requirements,
@@ -309,7 +310,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/topic-daily-failures', (_req, res, next) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.json({count: service.topicSchedules?.failures?.().length ?? 0});
+      const date = currentDeliveryDate();
+      res.json({count: service.topicSchedules?.failures?.().filter(f => f.date === date).length ?? 0});
     } catch (error) { next(error); }
   });
   app.post('/api/topics/:id/daily-retry', async (req, res, next) => {
@@ -342,7 +344,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const missing = service.topicSchedules?.missingToday?.(cards,scope) ?? [];
       // Tell the digest about every slot before launching any of the reports.
       for (const {date,topicId} of missing) service.topicDigest?.expect(scope,date,topicId);
-      const date = service.topicDigest?.date() ?? topicScheduleDate(new Date());
+      const date = currentDeliveryDate();
       const candidates = cards.filter(group => !group.deletion)
         .flatMap(group => group.dailyReports.filter(report => canRetryTopicDaily(report,date)));
       const rejected = [];
@@ -359,6 +361,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         }
       }
       for (const failure of service.topicSchedules?.failures?.(scope) ?? []) {
+        if (failure.date !== currentDeliveryDate()) continue;
         if (service.closed || scope !== currentScope()) break;
         try {
           const submitted = await service.topicSchedules.retryFailure(scope,failure.topicId,failure.date);

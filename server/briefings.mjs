@@ -1,3 +1,4 @@
+import { beijingDate } from './daily-date.mjs';
 import { saveHostSchedule, removeHostSchedule } from './host-schedule.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -174,7 +175,7 @@ export class BriefingSchedules {
     const plan = this.get(kind);
     if (!plan.enabled || this.service.closed) throw Object.assign(new Error('定时任务未启用'),{status:409});
     const when = new Date(scheduledFor);
-    const date = new Date(when.getTime()+8*3600000).toISOString().slice(0,10);
+    const date = beijingDate(when);
     const key = 'briefing:' + kind + ':' + date;
     const prior = this.service.store.request(key);
     if (prior) return this.service.require(prior.task_id);
@@ -222,10 +223,12 @@ export class BriefingSchedules {
     }
     if(migrated)this.service.store.saveSetting('briefing-schedule',{...saved,plans});
     const created=[];
-    // Retry explicitly blocked slots even if the next daily/weekly slot is due.
+    const today = beijingDate(new Date(now));
+    // Older blocked weekly slots can still be recovered.
     const waiting = this.service.store.setting('briefing-pending-authorization') ?? {};
     for (const item of Object.values(waiting)) {
       const plan = plans[item.kind];
+      if (item.kind === 'daily' && beijingDate(new Date(item.at)) !== today) continue;
       if (this.service.closed || !plan?.enabled || item.activation !== plan.activatedAt ||
           Date.parse(item.at) >= Date.parse(previousScheduleRun(plan,now))) continue;
       try { created.push(await this.trigger(item.kind,{scheduledFor:item.at})); }
@@ -236,7 +239,8 @@ export class BriefingSchedules {
       const plan=plans[kind];if(!plan?.enabled)continue;
       const slot=previousScheduleRun(plan,now);
       if(Date.parse(plan.activatedAt)>Date.parse(slot))continue;
-      const date=new Date(Date.parse(slot)+8*3600000).toISOString().slice(0,10);
+      const date=beijingDate(new Date(slot));
+      if(kind==='daily' && date!==today)continue;
       if(this.service.store.request(`briefing:${kind}:${date}`))continue;
       try{
         created.push(await this.trigger(kind,{scheduledFor:Date.parse(slot)}));

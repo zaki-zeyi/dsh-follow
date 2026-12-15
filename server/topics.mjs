@@ -9,7 +9,7 @@ import { reportWindow } from './briefing-prompt.mjs';
 import { topicMinuteTitle, topicMinuteWindow } from './topic-window.mjs';
 import { ServiceError } from './service-error.mjs';
 export const TOPIC_DIGEST_FOLDER = '汇总日报';
-export const topicScheduleDate = date => new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+export { beijingDate as topicScheduleDate } from './daily-date.mjs';
 export const topicScheduleRequestKey = (scope, id, date) => 'topic:' + scope + ':' + id + ':' + date;
 export const topicInput = z.object({
   question: z.string().trim().min(2).max(200).refine(v=>!/[\x00-\x1f\x7f]/.test(v),'调研方向不能包含控制字符'),

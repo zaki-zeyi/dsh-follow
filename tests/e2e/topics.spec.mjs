@@ -780,8 +780,8 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
  const scope = (await (await page.request.get('/api/config')).json()).topicScope;
  const topic = {topicId:'66666666-6666-4666-8666-666666666666',question:'日报一键重试验收',workflowVersion:468};
  const day = '2026-11-22';
- const daily = {id:'batch-daily',topic:{...topic,window:{display:day}},direction:'专题日报 · '+day,status:'failed',publication:{status:'failed'}};
- const blocked = {...daily,id:'blocked-daily',direction:'专题日报 · 2026-11-21',topic:{...topic,window:{display:'2026-11-21'}}};
+ const daily = {id:'batch-daily',topic:{...topic,window:{display:day,reportDate:day}},direction:'专题日报 · '+day,status:'failed',publication:{status:'failed'}};
+ const blocked = {...daily,id:'blocked-daily',direction:'专题日报 · 任务乙',topic:{...topic,window:{display:'任务乙',reportDate:day}}};
  const archive = {date:'2026-11-21',url:'https://example.feishu.cn/docx/PriorDigest'};
  const archivedTask = {id:'62640000-0000-4000-8000-000000000004',direction:'上一期汇总日报',status:'ready',
    createdAt:archive.date+'T01:00:00Z',nativeSession:true,nativeSessionId:'archived-digest-native-session'};
@@ -815,7 +815,7 @@ for (const digestWaiting of [false, true]) test(`专题列表一键重试显示�
    await expect(result).not.toContainText('汇总');
  }
  await page.getByText('查看未提交原因',{exact:true}).click();
- await expect(page.getByText('专题日报 · 2026-11-21：任务正在执行，请勿重复重试',{exact:true})).toBeVisible();
+ await expect(page.getByText('专题日报 · 任务乙：任务正在执行，请勿重复重试',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'查看主题：'+topic.question,exact:true}).click();
  await expect(page.locator('.topic-report-card').filter({hasText:day}).locator('.task-status')).toHaveText('排队中');
  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toHaveCount(0);
@@ -841,7 +841,7 @@ test('专题日报启动失败显示原因并按原计划日期提交重试', as
   await page.route(/\/api\/topics(?:\?.*)?$/, route => route.fulfill({json:{items:[{
     id:'failed-dispatch',topic,status:'ready',totalReport:null,dailyDispatchFailures:submitted?[]:[failure],
     dailyReports:submitted?[{id:'recovered-daily',topic:{...topic,window:{display:window}},status:'queued'}]:[],
-  }]}}));
+  }],digestDate:'2026-12-09'}}));
   await page.route('**/api/topics/'+topicId+'/daily-retry', route => {
     expect(route.request().postDataJSON()).toEqual({scope,date});
     submitted = true;
@@ -849,7 +849,7 @@ test('专题日报启动失败显示原因并按原计划日期提交重试', as
   });
   await page.goto('/');
   await page.getByRole('button',{name:'主题追踪',exact:true}).click();
-  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'日报一键重试',exact:true})).toBeDisabled();
   const card = page.getByRole('button',{name:'查看主题：'+topic.question,exact:true});
   await expect(card).toContainText('1 期日报启动失败');
   await card.click();

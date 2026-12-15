@@ -122,13 +122,13 @@ function runClient(meta, payload) {
   });
 }
 
-function createTask(runtime, topic, kind) {
+function createTask(runtime, topic, kind, window = { start: '2026-11-20T00:00:00Z', end: '2026-11-21T00:00:00Z', display: '测试区间' }) {
   return runtime.service.createAuthorized({
     direction: kind ? (kind === 'daily' ? '日报' : '周报') + ' · ' + topic : topic,
     sources: '来源',
     prompt: '测试交付持久化任务 ' + topic,
     ...(kind ? { briefing: { kind, companies: [nameA, nameB], dimensions: ['技术路线'], sources: ['来源'],
-      requirements: '', window: { start: '2026-11-20T00:00:00Z', end: '2026-11-21T00:00:00Z', display: '测试区间' } } }
+      requirements: '', window } }
       : { industry: { companies: [nameA, nameB], dimensions: ['技术路线'], sources: ['来源'], requirements: '' } }),
   });
 }
@@ -314,7 +314,7 @@ test('PRD 6282 digest creation shares readiness, fixed template and the retry se
     // Keep the real retry queue but gate execution so this test controls publication.
     const drain = service.drain;
     service.drain = () => {};
-    store.save({ ...task, status:'failed', runs:[] });
+    store.save({ ...task, status:'failed', publication:{status:'failed'}, runs:[] });
     assert.equal((await retryTask()).status,409); // The digest must wait for the source.
     const response = await retry();
     assert.equal(response.status, 202);
@@ -1007,7 +1007,8 @@ test('专题日报连续遇到参数错误和内容过滤时保留原日期，�
 
 test('PRD10545 公司日报按五分钟巡检，自动重试跨重启最多三次，失败通知独立去重', async () => {
   const dir = mkdtempSync(resolve(tmpdir(),'daily-inspection-')), host = mockHost(), fixture = cliFixture();
-  let runtime, now = Date.now();
+  const midnight = Date.parse(topicScheduleDate(new Date()) + 'T00:00:00+08:00');
+  let runtime, now = midnight + 12 * 3600000;
   const sessions = [], alerts = [];
   const open = async () => {
     runtime = await runtimeFor(dir,fixture,host,new Map(),new Set());
@@ -1035,7 +1036,9 @@ test('PRD10545 公司日报按五分钟巡检，自动重试跨重启最多三�
   };
   try {
     await open();
-    const {id} = await createTask(runtime,'自动巡检','daily');
+    const {id} = await createTask(runtime,'自动巡检','daily',{
+      start:new Date(midnight-86400000).toISOString(),end:new Date(midnight).toISOString(),display:'测试区间',
+    });
     const failed = () => until(() => runtime.service.require(id).status === 'failed' && !runtime.service.active.has(id));
     await failed();
     await advance(299999);
