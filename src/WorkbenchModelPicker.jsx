@@ -92,7 +92,7 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
     <dialog ref={dialog} className="workbench-model-dialog" aria-labelledby="workbench-model-title" onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => pendingLoad.current?.abort()}>
       <form onSubmit={save}>
         <h2 id="workbench-model-title">选择模型</h2>
-        <p>仅影响工作台。新会话和已有会话的下一轮会使用所选模型和推理等级，不打断正在运行的任务。</p>
+        <p>工作台的调研、飞书和微信会话均使用所选模型和推理等级。新会话立即生效，已有会话从下一轮生效，不打断正在运行的任务。</p>
         {current && <p>当前工作台模型：<strong>{current.name}</strong></p>}
         {loading ? <p role="status">正在读取 DSH 模型列表…</p> : <>
           {partial && <p role="status">部分模型服务暂不可用，仍可选择已加载的模型。</p>}

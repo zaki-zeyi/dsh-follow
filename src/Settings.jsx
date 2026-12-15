@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import qqGroup from '../docs/qq-group.jpg';
 import wechatSupport from '../docs/wechat-support.jpg';
 import { ShieldCheck } from 'lucide-react';
 import { PlatformLogs } from './RuntimeLogs.jsx';
 
-function VersionSettings() {
+function VersionSettings({ feedbackRef }) {
   const [version, setVersion] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -19,9 +19,9 @@ function VersionSettings() {
       <div className="settings-version-number">{version ?? '—'}</div>
       <p>通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。</p>
     </section>
-    <section className="settings-card settings-feedback" aria-labelledby="feedback-heading">
+    <section ref={feedbackRef} tabIndex={-1} className="settings-card settings-feedback" aria-labelledby="feedback-heading">
       <div className="settings-card-heading">
-        <div><h2 id="feedback-heading">问题反馈和交流</h2><p>加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。</p></div>
+        <div><h2 id="feedback-heading">问题反馈与交流</h2><p>加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。</p></div>
       </div>
       <div className="feedback-channels">
         <figure><figcaption>QQ 群</figcaption><img src={qqGroup} alt="资讯追踪平台交流 QQ 群二维码"/></figure>
@@ -31,8 +31,14 @@ function VersionSettings() {
   </>;
 }
 
-export function Settings({ restricted, requireFeishu, initialIntent }) {
-  const [tab, setTab] = useState(initialIntent === 'settings-logs' ? 'logs' : 'version');
+export function Settings({ restricted, requireFeishu, initialIntent, focusFeedback }) {
+  const feedbackRef = useRef(null);
+  useEffect(() => {
+    if (!focusFeedback || !feedbackRef.current) return;
+    feedbackRef.current.focus({ preventScroll:true });
+    feedbackRef.current.scrollIntoView({ block:'start' });
+  }, [focusFeedback]);
+  const [tab, setTab] = useState(!focusFeedback && initialIntent === 'settings-logs' ? 'logs' : 'version');
   const choose = value => value === 'logs' && restricted ? requireFeishu('settings-logs') : setTab(value);
   const tabs = [['version', '版本信息'], ['logs', '平台日志']];
   return <section className="industry-content settings-page">
@@ -42,6 +48,6 @@ export function Settings({ restricted, requireFeishu, initialIntent }) {
       const next = event.key === 'Home' ? 'version' : event.key === 'End' ? 'logs' : tab === 'version' ? 'logs' : 'version';
       choose(next); event.currentTarget.querySelector('#settings-' + next)?.focus();
     }}>{tabs.map(([value, label]) => <button key={value} id={'settings-' + value} role="tab" aria-selected={tab === value} aria-controls="settings-panel" tabIndex={tab === value ? 0 : -1} onClick={() => choose(value)}>{label}</button>)}</div>
-    <div id="settings-panel" role="tabpanel" aria-labelledby={'settings-' + tab}>{tab === 'version' ? <VersionSettings/> : <PlatformLogs embedded/>}</div>
+    <div id="settings-panel" role="tabpanel" aria-labelledby={'settings-' + tab}>{tab === 'version' ? <VersionSettings feedbackRef={feedbackRef}/> : <PlatformLogs embedded/>}</div>
   </section>;
 }

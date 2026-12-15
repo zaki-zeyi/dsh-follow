@@ -48,7 +48,7 @@ test('嵌入宿主时只读工作台版本，不请求任何插件更新接口',
 
 test('版本下方展示随插件打包的 QQ 群与客服微信二维码，窄屏不溢出', async ({ page }) => {
   await page.goto('/?view=settings');
-  const feedback = page.getByRole('region', { name: '问题反馈和交流' });
+  const feedback = page.getByRole('region', { name: '问题反馈与交流' });
   await expect(feedback).toBeVisible();
   for (const [name, file] of [['QQ 群', 'qq-group'], ['客服微信', 'wechat-support']]) {
     const img = feedback.getByRole('img', { name: new RegExp(name + '.*二维码') });
@@ -61,4 +61,30 @@ test('版本下方展示随插件打包的 QQ 群与客服微信二维码，窄�
   expect(await feedback.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.getByRole('tab', { name: '平台日志' }).click();
   await expect(feedback).toHaveCount(0);
+});
+
+test('PRD10605 联系我们直达反馈区，平台日志及窄屏也能键盘进入', async ({page}) => {
+  await page.goto('/?view=topic');
+  const contact = page.getByRole('button', {name:'联系我们',exact:true});
+  const feedback = page.getByRole('region', {name:'问题反馈与交流'});
+  await expect(contact).toBeVisible();
+  await expect(page.locator('.industry-side-bottom small + .industry-contact:last-child')).toBeVisible();
+  const bounds = await contact.boundingBox();
+  expect(bounds.width).toBeLessThanOrEqual(100);
+  expect(bounds.height).toBeLessThanOrEqual(32);
+  expect(page.viewportSize().height - bounds.y - bounds.height).toBeLessThanOrEqual(24);
+  await contact.click();
+  await expect(feedback).toBeFocused();
+  await expect(feedback.getByRole('img')).toHaveCount(2);
+  await page.getByRole('tab',{name:'平台日志'}).click();
+  await page.setViewportSize({width:480,height:600});
+  await expect(contact).toBeInViewport();
+  await contact.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab',{name:'版本信息'})).toHaveAttribute('aria-selected','true');
+  await expect(feedback).toBeFocused();
+  await expect(feedback.getByRole('heading')).toBeInViewport();
+  await contact.click();
+  await expect(feedback).toBeFocused();
+  await expect(page.locator('body')).toHaveJSProperty('scrollWidth',480);
 });

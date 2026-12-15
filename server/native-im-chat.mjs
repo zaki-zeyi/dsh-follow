@@ -3,11 +3,15 @@ import { registerNativeImPreset } from './native-im-preset.mjs';
 
 export async function createNativeImChat(host, { nativeSessions, store, setting, activeScope, definition }) {
   const { id: presetId, title, label, isSessionId, makeSessionId } = definition;
-  const preset = await registerNativeImPreset(host, definition, id => {
+  // A saved channel session can resume directly from the desktop before the
+  // first incoming message. Recheck ownership after every account change.
+  const ownsSession = id => {
+    if (!isSessionId(id)) return false;
     const record = store.setting(setting), workspace = nativeSessions.workspaceState();
-    return record?.id === id && record.scope === activeScope()
+    return record?.id === id && Boolean(record.scope) && record.scope === activeScope()
       && workspace?.id === record.workspaceId && workspace.sessionIds.includes(id);
-  });
+  };
+  const preset = await registerNativeImPreset(host, definition, ownsSession);
 
   function validateHeader(header, id, cwd) {
     if (header?.id !== id || header.cwd !== cwd || header.origin || header.parentSession || header.isSeeded
@@ -76,7 +80,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
   }
 
   return {
-    pinCurrent,
+    ownsSession, pinCurrent,
     async ask(text, { scope, isCurrent, signal, context, resolveCommand }) {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
       const stillCurrent = () => !stop.aborted && scope === activeScope() && isCurrent();

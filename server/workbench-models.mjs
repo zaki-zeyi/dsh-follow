@@ -62,6 +62,11 @@ export class WorkbenchModels {
     ] : [];
   }
 
+  selectedRoute() {
+    const selection = this.enabled && this.store.setting(setting);
+    return selection ? modelRoute(selection) : undefined;
+  }
+
   status() {
     return { available: this.enabled, selection: publicSelection(this.store.setting(setting)) };
   }
@@ -97,7 +102,7 @@ export class WorkbenchModels {
     if (start?.turn !== turn) return;
     this.#turns.delete(agent.session);
     const selection = start.selection;
-    if (!selection) return;
+    if (!selection || !this.ownsSession(String(agent.session.id))) return;
     const key = `${setting}:applied:${agent.session.id}`;
     try {
       if (this.store.setting(key) === selection.revision) return;

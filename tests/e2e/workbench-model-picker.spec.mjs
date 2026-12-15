@@ -5,6 +5,7 @@ test('lists DSH models by provider, switches workbench choice, and remembers it 
   const picker = page.getByRole('button', { name: '选择模型', exact: true });
   await picker.click();
   const dialog = page.getByRole('dialog', { name: '选择模型', exact: true });
+  await expect(dialog).toContainText('调研、飞书和微信会话');
   const model = dialog.getByRole('combobox', { name: '模型', exact: true });
   await expect(model.locator('optgroup[label="DeepSeek"] option')).toHaveText(['DeepSeek Flash', 'DeepSeek Pro']);
   await model.selectOption({ label: 'DeepSeek Pro' });
