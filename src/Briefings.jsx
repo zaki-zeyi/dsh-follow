@@ -97,7 +97,7 @@ function CurrentBriefingCard({ kind, task, loading, error, restricted, onHistory
     <ReportDelivery url={url} notification={task?.notification}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
-      <button className="secondary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
+      <button className="primary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>
       {isRetryable(task) && <button className="secondary" type="button" onClick={() => onRetry(task)}>{task.dailySave ? '仅重试保存' : '重试'}</button>}
     </div>
   </article>;

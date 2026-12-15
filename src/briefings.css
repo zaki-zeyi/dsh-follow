@@ -77,8 +77,13 @@
   border: 0;
 }
 
+.briefing-report-actions button.primary,
 .briefing-report-actions button.secondary {
   padding: 6px 10px;
+}
+
+.briefing-report-actions button.primary {
+  border: 1px solid transparent;
 }
 
 .briefing-history .briefing-history-back {

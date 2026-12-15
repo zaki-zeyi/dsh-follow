@@ -4,6 +4,31 @@ import {reportWindow} from '../../src/briefing-prompt.mjs';
 const card = (page,name) => page.getByRole('article',{name,exact:true});
 const button = (target,name) => target.getByRole('button',{name,exact:true});
 
+test('每日和每周追踪设置与启动主题追踪同色，保留历史按钮的次要样式', async ({page}) => {
+  await page.goto('/?view=library');
+  const daily = button(page,'设置每日追踪');
+  await expect(daily).toBeEnabled();
+  await expect(page.locator('.briefing-report-card .task-status').first()).not.toHaveText('正在读取…');
+  const background = await daily.evaluate(el => getComputedStyle(el).backgroundColor);
+  await daily.hover();
+  const hover = await daily.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.mouse.move(0,0);
+  for (const [label, history] of [['设置每日追踪','历史日报'],['设置每周追踪','历史周报']]) {
+    const settings = button(page,label);
+    await expect(settings).toHaveCSS('background-color',background);
+    await expect(settings).toHaveCSS('color','rgb(255, 255, 255)');
+    await expect(button(page,history)).not.toHaveCSS('background-color',background);
+    await settings.hover();
+    await expect(settings).toHaveCSS('background-color',hover);
+  }
+  await page.mouse.move(0,0);
+  await button(page,'主题追踪').click();
+  const primary = button(page,'启动主题追踪');
+  await expect(primary).toHaveCSS('background-color',background);
+  await primary.hover();
+  await expect(primary).toHaveCSS('background-color',hover);
+});
+
 test('公司日报周报：顶部卡片展示当期状态，历史独立且支持续聊与定时',async({page,request})=>{
   const created=await request.post('/api/briefings',{data:{kind:'daily',companies:['后摩智能'],dimensions:['技术路线'],sources:['全网']}});
   expect(created.status()).toBe(202);
