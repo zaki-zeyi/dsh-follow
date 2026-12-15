@@ -4,10 +4,10 @@
 
 1. 打开 [PostHog Activity](https://us.posthog.com/project/816722/activity/events)，筛选 `error_summary`。先看 P0、P1，再按 `fingerprint` 聚合同类错误。展开一条记录，保存其发生时间、`plugin_version`、`trace_id`、`stage`、`code` 与 `stack_trace`。
 2. 清除事件名筛选，保留 `trace_id` 过滤，按时间排序。检查 `breadcrumbs` 的动作和相对毫秒数、`retry_count`、`error_recovered` 与 `reply_fallback`。程序异常另有 `$exception`，不要在计数时加两次。
-3. 查当时版本对应的代码。以下用 v0.13.136 和示例行号演示，实际请替换为事件中的版本、文件名和行号。
+3. 查当时版本对应的代码。以下用 v0.13.137 和示例行号演示，实际请替换为事件中的版本、文件名和行号。
 
 ```sh
-git show v0.13.136:server/feishu-private-reports.mjs | nl -ba | sed -n '130,190p'
+git show v0.13.137:server/feishu-private-reports.mjs | nl -ba | sed -n '130,190p'
 ```
 
 4. 用相同版本、操作系统和触发条件复现。先用模拟的超时、权限拒绝或无效回执写一条能失败的测试，修好后再跑相邻流程、完整测试及双平台验收。不要把客户正文、凭证或完整数据库带进测试。

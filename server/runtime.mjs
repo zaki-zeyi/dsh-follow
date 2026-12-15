@@ -41,6 +41,17 @@ import { recordTrace, recordRuntimeStart, recordRuntimeStop } from './connection
 import { fileURLToPath } from 'node:url';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+// The DSH context rejects reads of undeclared services, even via optional chaining.
+function hostVersion(env) {
+  if (env.DSH_VERSION) return env.DSH_VERSION;
+  try {
+    if (process.argv[1]) {
+      const manifest=JSON.parse(readFileSync(resolve(process.argv[1],'../../package.json'),'utf8'));
+      if (manifest.name==='@deepseek-ai/dsh') return manifest.version;
+    }
+  } catch { /* Some embedded launchers do not expose the CLI package. */ }
+  return 'unknown';
+}
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
 export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported, wechatApi } = {}) {
   dataDir = resolve(dataDir);
@@ -67,7 +78,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const mode = env.RESEARCH_MODE ?? 'codex';
     if (!['demo', 'live', 'codex', 'native'].includes(mode)) throw new Error('RESEARCH_MODE 只能是 demo、live、codex 或 native');
     store = new Store(resolve(dataDir, 'research.sqlite'));
-    if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:env.DSH_VERSION ?? host?.version});
+    if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:hostVersion(env)});
     try {
       if (store.telemetry && store.setting('monitor-runtime-state')?.status === 'running') store.telemetry.failure('runtime.unexpected');
     } catch { /* Optional diagnostics. */ }
