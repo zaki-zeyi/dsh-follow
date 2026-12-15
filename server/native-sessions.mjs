@@ -1,3 +1,4 @@
+import { observeResearch } from './research-trace.mjs';
 import { modelCategory } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ const workspaceTitle = 'dsh-follow';
 export class NativeSessions {
   constructor(store, host, { workRoot, pollMs = 200, paused = false } = {}) {
     this.paused = paused;
+    this.turnTraces = new Map();
     this.store = store; this.host = host; this.workRoot = workRoot; this.bySession = new Map(); this.boundSessionIds = new Set(); this.closed = false;
     for (const meta of store.terminalList()) if (meta.agent === 'dsh-native') this.bySession.set(meta.sessionId, meta.id);
     this.disposeEvent = host.on('session/event', (session, event) => this.observeEvent(String(session.id), event));
@@ -131,7 +133,7 @@ export class NativeSessions {
       meta.queuedSaveConfig = resolve(cwd, `queued-save-${id}.json`);
       copyFileSync(new URL('./queued-save-client.mjs', import.meta.url), meta.queuedSavePath);
       writeFileSync(meta.queuedSaveConfig, JSON.stringify({ taskId: task.id, terminalId: id,
-        requestId: meta.deliveryRequestId, endpointFile: resolve(this.workRoot, 'briefing-endpoint.json') }));
+        requestId: meta.deliveryRequestId, diagnostics: Boolean(this.store.telemetry), endpointFile: resolve(this.workRoot, 'briefing-endpoint.json') }));
     } else if(task.cloudOnly){meta.writeClientPath=resolve(cwd,'cloud-write-client.mjs');meta.writeConfigPath=resolve(cwd,`cloud-write-config-${id}.json`);meta.writeGuard={taskId:task.id,terminalId:id,requestId:meta.deliveryRequestId,endpointFile:resolve(this.workRoot,'briefing-endpoint.json'),leasePath:resolve(cwd,`write-lease-${id}.json`),operationDirectory:resolve(cwd,`write-operations-${id}`)};mkdirSync(meta.writeGuard.operationDirectory,{recursive:true});copyFileSync(new URL('./cloud-write-client.mjs',import.meta.url),meta.writeClientPath);writeFileSync(meta.writeConfigPath,JSON.stringify(meta.writeGuard));}
     prepareLarkAgent(meta, this.larkCommand);
     writeFileSync(meta.promptPath, task.cloudOnly ? cloudPrompt(task, meta) : `${executionPrompt(task)}\n\n请将完整报告 JSON 保存到 ${meta.reportPath}。本轮只生成报告，完成后立即结束当前轮次并等待用户新要求，不重复调研。平台会在本轮结束后自动发送保存指令；收到该独立指令后再执行保存或授权。`);
@@ -143,7 +145,10 @@ export class NativeSessions {
     this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
   }
   async send(id, text) {
-    const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null; meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
+    const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null; this.turnTraces.delete(id);
+    if (this.store.telemetry) observeResearch(meta,{type:'turn/start'});
+    else delete meta.researchTrace;
+    meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
     try {
       const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId: newId(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
       if (receipt?.accepted === false) throw new Error('Host rejected prompt');
@@ -159,6 +164,14 @@ export class NativeSessions {
     if (this.paused) return;
     const id = this.bySession.get(sessionId); if (!id || this.closed) return;
     const meta = this.get(id);
+    if (this.store.telemetry && ['turn/start','request/context','request/header','tool/call','step/start','assistant/attempt','assistant/message'].includes(event.type)) {
+      try {
+        meta.researchTrace=this.turnTraces.get(id) ?? meta.researchTrace;
+        observeResearch(meta,event);
+        this.turnTraces.set(id,meta.researchTrace);
+      } catch { /* Optional diagnostics. */ }
+      if (event.type !== 'turn/start') return;
+    }
     if (event.type === 'turn/start') {
       // A real new turn in the same serial host session confirms that older
       // bindings are no longer writing, even if their turn/end event was lost.
@@ -177,6 +190,8 @@ export class NativeSessions {
       catch { meta.turnInitialDeliveryKey = null; }
     }
     else if (event.type === 'turn/end') {
+      meta.researchTrace=this.turnTraces.get(id) ?? meta.researchTrace;
+      this.turnTraces.delete(id);
       const reason=event.data?.reason;
       meta.activity = 'waiting_input';
       meta.lastTurnReason = reason?.kind;

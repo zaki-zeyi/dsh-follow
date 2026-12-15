@@ -1,3 +1,4 @@
+import { researchFields, interruptReason } from './research-trace.mjs';
 import { timing, sessionFields, reportKind } from './health-metrics.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
@@ -130,7 +131,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (name==='runtime.unexpected' && details.previous) {
       Object.assign(fields,sessionFields(details.previous,now()),{previous_version:safeVersion(details.previous.version)});
     }
-    if (details.task && (name==='task.failed' || name==='publication.failed')) Object.assign(fields,timing(details.task,now()));
+    if (details.task && (name==='task.failed' || name==='publication.failed')) {
+      Object.assign(fields,timing(details.task,now()),researchFields(details.terminal));
+      if (details.interrupt_reason) fields.interrupt_reason=interruptReason(details.interrupt_reason);
+    }
     const parent = details.taskId && area === 'archive' ? state('task:'+hash(details.taskId))?.ctx?.id : undefined;
     if (parent) fields.task_trace_id = parent;
     if (details.retryState === 'waiting') fields.next_retry_ms = number(details.delayMs);
@@ -170,7 +174,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       recovery_ms:number(now()-firstFailure), retry_count:number(retries) ?? 1, ...env };
     log(data); emit('error_recovered',data);
   }
-  function task(t,error,previouslyCompleted=false,terminal) {
+  function task(t,error,previouslyCompleted=false,terminal,interruption) {
     const key='task:'+hash(t.id);
     const old=state(key);
     const pub=t.publication?.status;
@@ -178,7 +182,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       (t.publication.partial ? 'partial' : t.publication.noUpdates ? 'no_updates' : null);
     if (special && !reportKind(t)) return;
     const result = pub==='failed'||t.status==='failed' ? 'failed' :
-      t.status==='ready' && pub==='published' ? special || 'success' : t.status==='interrupted' ? 'interrupted' : null;
+      t.status==='ready' && pub==='published' ? special || 'success' : (t.status==='interrupted' || pub==='interrupted') ? 'interrupted' : null;
     const trigger = t.scheduled ? 'scheduled' : 'manual';
     const ctx = old?.ctx ?? begin(trigger);
     if (!old && Number.isFinite(Date.parse(t.createdAt))) ctx.start=Math.min(now(),Date.parse(t.createdAt));
@@ -190,14 +194,15 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const retries=(old?.retries ?? 0)+(old?.result && !result ? 1 : 0);
     if (result) {
       const times=timing(t,now());
-      const metrics={...env,module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
+      const interrupt_reason = result==='interrupted' || interruption ? interruptReason(interruption,turn?.lastTurnReason) : undefined;
+      const metrics={...env,interrupt_reason,...researchFields(turn),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
       if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
       if (result==='failed') {
         firstFailure ??= now();
-        const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
         const exhausted = t.dailyRecovery?.attempts >= 3 || error?.supplements === 2;
         prior=failure(pub==='failed'?'publication.failed':'task.failed',{
-          task:t, modelCategory:turn?.modelCategory, attempt:retries, turnEnd:turn?.lastTurnReason, modelCode:turn?.lastTurnErrorCode,
+          task:t, terminal:turn, interrupt_reason, modelCategory:turn?.modelCategory, attempt:retries, turnEnd:turn?.lastTurnReason, modelCode:turn?.lastTurnErrorCode,
           supplements:error?.supplements, retryState:exhausted?'exhausted':undefined,
         },error,ctx,module);
         if (exhausted || retries) emit(exhausted?'retry_exhausted':'retry_failed',
@@ -281,6 +286,32 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       result:success?'success':'failed'});
     save(key,{metric_id,retry_count});
   }
+  function submission(id,{attempt,requestId,terminalId,outcome},source,error) {
+    const task=JSON.parse(db.prepare('SELECT body FROM tasks WHERE id=?').get(id)?.body ?? 'null');
+    const trace=state('task:'+hash(id))?.ctx?.id;
+    if (!trace || !task || !terminalId || task.terminalId!==terminalId) return;
+    const terminal=JSON.parse(db.prepare('SELECT body FROM terminals WHERE id=?').get(terminalId)?.body ?? 'null');
+    if (!terminal?.queuedSavePath || terminal.taskId!==id || terminal.deliveryRequestId!==requestId) return;
+    const client=source==='client';
+    if (!(client ? ['started','invalid_json','transport_error','invalid_response','rejected','acknowledged']
+      : ['received','invalid_payload','rejected','accepted']).includes(outcome)) return;
+    const status=error?.status;
+    const validation_result=client || outcome==='received' ? undefined : outcome==='invalid_payload' ? 'failed' : 'passed';
+    let rejection_reason;
+    if (outcome==='invalid_payload') {
+      rejection_reason=error?.name==='ZodError' ? 'schema' : 'business_rule';
+    } else if (!client && outcome==='rejected') {
+      rejection_reason=diagnosticFields({},error).failure_reason ??
+        new Map([[409,'conflict'],[428,'authorization'],[403,'permission'],[503,'unavailable']]).get(status) ?? 'unknown';
+    }
+    const data={...env,module:taskModule(task),trace_id:trace,run_number:number(task.runs?.length),
+      submission_id:typeof attempt==='string' && attempt.length===36 ? hash(attempt) : undefined,
+      source:client?'client':'server',outcome,submit_attempted:true,submit_received:client ? undefined : true,
+      validation_result,rejection_reason,ack_received:client && outcome!=='started' ? outcome==='acknowledged' : undefined,
+      http_status:Number.isInteger(status) && status>=400 && status<=599 ? status : undefined};
+    log(data);
+    emit('report_submission',data);
+  }
   function runtime(name,details) {
     if (['feishu.notification.sent','feishu.notification.failed'].includes(name) && details.taskId) {
       const row=db.prepare('SELECT body FROM tasks WHERE id=?').get(details.taskId);
@@ -300,7 +331,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     failure(name,details);
   }
-  return { begin, push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };

@@ -15,6 +15,11 @@ for (const [category, codes] of Object.entries({
   OUTPUT_LIMIT:'MAX_TOKENS OUTPUT_LIMIT',
 })) for (const code of codes.split(' ')) categories.set(code,category);
 
+export function hostErrorCode(code) {
+  if (typeof code !== 'string' || !code) return;
+  return categories.has(code) || code==='PI_AI_ERROR' ? code : 'OTHER';
+}
+
 export function modelCategory(error) {
   const lookup = code => typeof code==='string' ? categories.get(code.toUpperCase()) : undefined;
   const known=lookup(error?.code) ?? lookup(error?.cause?.code);

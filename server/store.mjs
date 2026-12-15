@@ -46,7 +46,7 @@ export class Store {
   }
   get(id) { const r = this.db.prepare('SELECT body FROM tasks WHERE id=?').get(id); return r ? JSON.parse(r.body) : null; }
   list() { return this.db.prepare('SELECT body FROM tasks ORDER BY created_at DESC, id DESC').all().map(r => JSON.parse(r.body)); }
-  save(task, error) {
+  save(task, error, interruption) {
     let previouslyCompleted=false;
     if (this.telemetry && (['ready','failed','interrupted'].includes(task.status) || task.publication?.status==='failed')) {
       try {
@@ -65,10 +65,10 @@ export class Store {
     }
     if (this.telemetry) {
       let terminal;
-      if (task.nativeSession && task.terminalId && task.status==='failed') {
+      if (task.nativeSession && task.terminalId && (task.status==='failed' || task.status==='interrupted' || interruption)) {
         try { terminal=this.terminal(task.terminalId); } catch { /* Optional diagnostic context. */ }
       }
-      this.telemetry.task(task,error,previouslyCompleted,terminal);
+      this.telemetry.task(task,error,previouslyCompleted,terminal,interruption);
     }
     return task;
   }

@@ -76,3 +76,17 @@ ORDER BY seq;
 - `task_age_ms` 从创建到本次结果，`backlog_days` 按北京时间从创建日到本轮开始日，`execution_ms` 取最近一次执行记录的起止差，包含本轮等待和保存时间。无可信时间时留空。`run_number` 从 1 开始。原有 `duration_ms` 保留兼容。
 - `model_code` 按凭据、权限、额度、限流、上下文、输出上限、超时、网络、服务端、模型不存在、参数及内容过滤区分。宿主只给通用码时保留 PI_AI_ERROR，未知码为 OTHER，未给码为 MISSING_CODE。只上报固定分类。
 - `UNCLEAN_EXIT` 查看 `previous_version`、`last_phase`（启动、运行、关闭中）、`active_tasks` 和 `queued_tasks`。每分钟仅在本机更新一次状态。`uptime_ms` 截至最后记录，`heartbeat_gap_ms` 包含离线时间，无法单凭它认定崩溃。
+
+## v0.13.153 起排查调研与提交异常
+
+在 PostHog 的 Activity 中选择失败的 `task_completed` 或 `error_summary`，复制 `trace_id` 过滤同一任务。按 `run_number` 分轮次，再用 `submission_id` 关联单次保存提交。新建的队列提交脚本支持回执，旧脚本可能只有服务端记录。关闭遥测后不收集这些事件。
+
+| 事件或字段 | 如何判断 |
+| --- | --- |
+| `report_submission`，`source=client` | `started` 表示提交脚本已启动，`invalid_json` 表示输入解析失败，`transport_error` 表示请求未获得响应，`invalid_response` 表示响应无法确认。只有读到 `accepted:true` 才记录 `acknowledged` 和 `ack_received=true`，仅确认脚本收到了回执。 |
+| `report_submission`，`source=server` | `received` 表示工作台收到可关联的请求。看 `validation_result`、`rejection_reason`、`http_status` 区分结构、业务校验、冲突、授权及服务异常。`accepted` 仅代表提交被接受。归档和通知仍查 `service_result`。 |
+| `interrupt_reason` | `user_cancel` 表示工作台取消入口，`session_cancel` 表示宿主会话返回取消或中止，`plugin_shutdown` 表示关闭过程，`restart_recovery` 表示启动时处理遗留任务。宿主明确给出替换或超时才分别归为 `session_replaced`、`timeout`。其余为 `unknown`。启动恢复无法判断上一次是更新、强退还是宿主重启。 |
+| 模型异常 | `model_provider`、`model_name` 根据宿主请求路由归类，`host_error_code` 仅保留已知码，结合 `model_code`、`turn_end` 和 `last_tool` 排查。未识别的名称统一为 other。缺少信号时留空。 |
+| 模型耗时 | `model_step_ms` 为最后一步从开始到最近一次模型返回的观测耗时，含该步重试。`model_retry_count` 为本轮各步内重复返回的次数，不含宿主未公开的底层网络重试。整份报告的重试看 `retry_count`。 |
+
+同一提交会有多条事件，客户端与服务端并行记录，顺序可能交错。回执记录尽力发送，缺失不能证明没有提交。不要用事件条数计算报告数。仅采集固定类别、数值和匿名关联编号，不上传工具参数、原始错误、报告正文或自定义路由。
