@@ -374,3 +374,22 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   for (const local of latest.companies) if (!known.has(local.name) && !current.companies.some(c => c.name === local.name && c.updatedAt === local.updatedAt)) companies.push(local);
   return store.saveSetting(key, { ...latest, companies:companies.filter(c=>!documentRemoved(store,root,app,c.url)), syncedAt: new Date().toISOString() });
 }
+
+// Project live company work separately from the saved library. These rows are
+// never persisted or offered as source documents for analysis.
+export function activeCompanyCards(tasks, root, app) {
+  const key = libraryKey(root, app);
+  const active = new Map();
+  // Store.list is newest first. Prefer ongoing work over a later queued run.
+  for (const t of tasks) {
+    if (!t.industry || !['queued', 'running'].includes(t.status) || !t.feishuRoot ||
+        t.feishuApp?.ownerOpenId !== app?.ownerOpenId || libraryKey(t.feishuRoot, t.feishuApp) !== key) continue;
+    for (const name of t.industry.companies) {
+      const prior = active.get(name);
+      if (prior && (prior.status === 'running' || t.status === 'queued')) continue;
+      active.set(name, { name, taskId: t.id, status: t.status, stage: t.stage,
+        dimensions: t.industry.dimensions ?? [], createdAt: t.createdAt });
+    }
+  }
+  return [...active.values()];
+}

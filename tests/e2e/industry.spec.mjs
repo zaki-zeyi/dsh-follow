@@ -256,3 +256,36 @@ test('PRD1957 平台日志显示所选应用与账号校验失败事件',async({
  await page.goto('/');await page.getByRole('button',{name:'设置',exact:true}).click();await page.getByRole('tab',{name:'平台日志',exact:true}).click();await expect(page.getByRole('heading',{name:'平台日志',exact:true})).toBeVisible();
  await expect(page.getByText('所选应用已保留，账号校验未完成')).toBeVisible();await expect(page.locator('.runtime-log-row')).toContainText('cli_new123');
 });
+
+test('进行中的公司优先出卡，已收录链接保留，保存后不重复', async ({page}) => {
+  const createdAt = new Date().toISOString();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const record = name => ({ name, url: 'https://example.feishu.cn/docx/' + (name === '甲公司' ? 'A' : 'B'),
+    taskId: id, dimensions:['团队'], added: 1, updatedAt: createdAt });
+  let done = false;
+  await page.route(/\/api\/industry\/library(\?|$)/, route => route.fulfill({ json: {
+    companies: done ? [record('甲公司'),record('乙公司')] : [record('甲公司')], syncedAt: createdAt,
+  } }));
+  await page.route('**/api/tasks?limit=100', route => route.fulfill({ json: {
+    items: [], activeCompanies: done ? [] : ['乙公司','甲公司'].map(name => ({
+      name, taskId:id, status:'running', stage:'research', dimensions:['技术路线'], createdAt,
+    })),
+  } }));
+  await page.goto('/?view=library');
+  const cards = page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('乙公司');
+  await expect(cards.first()).toContainText('调研中');
+  await expect(cards.first().getByRole('link')).toHaveCount(0);
+  await expect(cards.first().getByRole('button',{name:/AI 会话/})).toBeEnabled();
+  await expect(cards.last().getByRole('link',{name:'甲公司'})).toBeVisible();
+  await expect(cards.locator('.document-delete')).toHaveCount(0);
+  await expect(page.locator('.industry-overview > div').first()).toContainText('已收录公司1家');
+  await page.getByRole('textbox',{name:'搜索',exact:true}).fill('乙');
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('textbox',{name:'搜索',exact:true}).fill('');
+  done = true;
+  await expect(cards.getByText('已收录',{exact:true})).toHaveCount(2, {timeout:12000});
+  await expect(cards).toHaveCount(2);
+  await expect(cards.getByRole('link',{name:'乙公司'})).toBeVisible();
+});
