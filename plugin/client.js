@@ -161,9 +161,10 @@ const client = {
       }, [status.state, status.url]);
       React.useEffect(() => {
         if (!conversation) return;
-        let disposed = false;
+        let disposed = false, sequence = 0, applied = 0;
         const timer = setInterval(async () => {
-          try { const r = await fetch(`/industry-research/session?taskId=${conversation.taskId}`), next = await r.json(); if (!disposed && r.ok) setConversation(current => current?.taskId === next.taskId ? { ...current, modelError: next.modelError, reportReady: next.reportReady, publicationStatus: next.publicationStatus, publicationUrl: next.publicationUrl, status: next.status } : current); } catch {}
+          const request = ++sequence;
+          try { const r = await fetch(`/industry-research/session?taskId=${conversation.taskId}`), next = await r.json(); if (disposed || !r.ok || request <= applied) return; applied = request; setConversation(current => current?.taskId === next.taskId ? { ...current, modelError: next.modelError, reportReady: next.reportReady, publicationStatus: next.publicationStatus, publicationUrl: next.publicationUrl, status: next.status, retrying: next.retrying, runCount: next.runCount } : current); } catch {}
         }, 2000);
         return () => { disposed = true; clearInterval(timer); };
       }, [conversation?.taskId]);
@@ -171,7 +172,7 @@ const client = {
       if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(status.url)) return h('div', null, '调研服务地址无效');
       if (!frameSource.current) frameSource.current = `${status.url}/?embed=dsh&hostOrigin=${encodeURIComponent(window.location.protocol === 'dsh-app:' ? 'dsh-app://app' : window.location.origin)}${lastTask ? `#${lastTask}` : ''}`;
       const button = (label, onClick, selected, disabled = false) => h('button', { onClick, disabled, 'aria-current': selected ? 'page' : undefined }, label);
-      const stateLabel = conversation?.publicationStatus === 'awaiting_authorization' ? '待飞书授权' : conversation?.publicationStatus === 'published' ? '已保存飞书' : conversation?.publicationStatus === 'publishing' ? '正在保存飞书' : conversation?.publicationStatus === 'failed' ? '飞书保存待处理' : conversation?.reportReady ? '报告已生成' : conversation?.status === 'failed' ? '调研失败' : conversation?.status === 'interrupted' ? '已中断' : '调研中';
+      const stateLabel = conversation?.retrying ? '重新调研中' : conversation?.publicationStatus === 'awaiting_authorization' ? '待飞书授权' : conversation?.publicationStatus === 'published' ? '已保存飞书' : conversation?.publicationStatus === 'publishing' ? '正在保存飞书' : conversation?.publicationStatus === 'failed' ? '飞书保存待处理' : conversation?.reportReady ? '报告已生成' : conversation?.status === 'failed' ? '调研失败' : conversation?.status === 'interrupted' ? '已中断' : '调研中';
       const created = conversation?.createdAt ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai', hour12: false }).format(new Date(conversation.createdAt)) : '';
       return h('div', { style: { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' } },
         !conversation && renderSlot?.(updateSlot, { frame, frameOrigin: status.url }),

@@ -1,3 +1,4 @@
+import { sessionProgress } from '../plugin/payload.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,9 +47,15 @@ test('日报失败后原生 DSH 重试 45 分钟交付，同步任务与列表�
     f.service.store.saveTerminal(started);
     assert.equal(started.lastTurnCompletedAt, null);
     assert.equal(started.lastTurnReason, null);
+    const progress = () => sessionProgress(f.service.require(f.task.id), f.service.nativeSessions.get(f.meta.id));
+    assert.deepEqual(progress(), { retrying: true, status: 'running', runCount: 2 });
+    assert.equal(sessionProgress(beforeRetry, { ...started, sessionId: 'old' }).retrying, false);
+    assert.equal(sessionProgress(beforeRetry, { ...started, turnSequence: 0 }).retrying, false);
+    assert.equal(sessionProgress(beforeRetry, { ...started, lastTurnStartedAt: new Date(Date.now() - 61 * 60000).toISOString() }).retrying, false);
     f.write(f.receipt); f.service.nativeSessions.observeDeliveries();
     assert.equal(f.service.require(f.task.id).status, 'failed', '写好回执但原生轮次未结束不能提前完成');
     f.host.emit(f.meta.sessionId, 'turn/end', { kind: 'completed' });
+    assert.deepEqual(progress(), { retrying: false, status: 'ready', runCount: 2 });
     const done = f.service.require(f.task.id);
     assert.equal(done.status, 'ready'); assert.equal(done.stage, 'done'); assert.equal(done.error, null);
     assert.equal(done.publication.status, 'published'); assert.equal(done.publication.url, f.receipt.url);

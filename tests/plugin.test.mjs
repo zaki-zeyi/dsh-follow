@@ -216,7 +216,8 @@ test('无端口配置安装后自动启动，不依赖开发项目目录或固�
 
 const workbenchFrame = tree => tree.children.find(child => child?.type === 'iframe');
 
-function embeddedClientFixture({ wait } = {}) {
+function embeddedClientFixture({ wait, binding = {} } = {}) {
+  let tick;
   let loaded, receive, position = 0, fetches = 0; const hooks = [], effects = [], replies = [], retained = [], released = [];
   const taskId = 'b3490d6c-98ac-4774-9dcb-95ed0cc9e523', frameWindow = { postMessage(value, origin) { replies.push({ value, origin }); } };
   const React = {
@@ -226,14 +227,14 @@ function embeddedClientFixture({ wait } = {}) {
     useEffect(fn) { effects.push(fn); },
   };
   const window = { location: { origin: 'http://127.0.0.1:3090', protocol: 'http:' }, __ModuleLoader__: { load(value) { loaded = value; } }, addEventListener(name, fn) { if (name === 'message') receive = fn; }, removeEventListener() {} };
-  runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window, Intl, fetch: async path => { fetches++; assert.ok(path.startsWith('/industry-research/session?taskId=')); return { ok: true, json: async () => ({ taskId, sessionId: 'host-native-session', direction: '测试方向', reportReady: true }) }; }, AbortController });
+  runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window, Intl, setInterval(fn) { tick = fn; }, clearInterval() {}, fetch: async path => { fetches++; assert.ok(path.startsWith('/industry-research/session?taskId=')); return { ok: true, json: async () => ({ taskId, sessionId: 'host-native-session', direction: '测试方向', reportReady: true, ...binding }) }; }, AbortController });
   const rows = [], client = loaded.factory(() => React);
   client.apply({ sessions: { retain(id, options) { retained.push({ id, source: options.source, conversation: options.facets?.conversation }); return { sessionId: id, ready: wait ?? Promise.resolve(), release() { released.push(id); } }; } }, slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
   const panel = rows.find(x => x.options.name === 'main').component;
   const render = () => { position = 0; effects.length = 0; return panel({ SessionProvider() {}, renderSlot(name) { return name === 'industry-research.session' ? 'native-conversation-factory' : null; } }); };
   workbenchFrame(render()).props.ref.current = { contentWindow: frameWindow }; const dispose = effects[1]();
   const send = (data, origin = 'http://127.0.0.1:4000', source = frameWindow) => receive({ origin, source, data });
-  return { taskId, render, send, dispose, replies, retained, released, get fetches() { return fetches; } };
+  return { taskId, render, send, dispose, poll() { return effects.at(-1)(); }, tick() { return tick(); }, replies, retained, released, get fetches() { return fetches; } };
 }
 
 test('PRD1511 内嵌原生会话校验来源并保留工作台，切换报告释放引用而不关闭宿主会话', async () => {
@@ -271,4 +272,20 @@ test('PRD1567 对话页返回工作台首页并释放引用，保持iframe和宿
   const buttons = []; const visit = node => { if (!node || typeof node !== 'object') return; if (node.type === 'button') buttons.push(node); for (const child of node.children ?? []) visit(child); }; visit(f.render());
   const back = buttons.find(x => x.children.includes('返回')); assert.ok(back); back.props.onClick();
   assert.equal(f.replies.at(-1).value.taskId, ''); assert.equal(f.replies.at(-1).value.type, 'industry-research:show-report'); assert.equal(f.released.length, 1); assert.equal(workbenchFrame(f.render()).props.style.display, 'block'); f.dispose();
+});
+
+test('原生会话轮询同步失败、重新调研和保存状态，保存后次数不重复增加', async () => {
+  const binding = { status: 'failed', runCount: 3, reportReady: false };
+  const f = embeddedClientFixture({ binding });
+  await f.send({ type: 'industry-research:embed-session', taskId: f.taskId, requestId: 'progress' });
+  const text = node => typeof node === 'string' ? node : (node?.children ?? []).map(text).join('');
+  assert.match(text(f.render()), /调研失败.*3 次执行/);
+  const stop = f.poll();
+  Object.assign(binding, { status: 'running', retrying: true, runCount: 4 });
+  await f.tick();
+  assert.match(text(f.render()), /重新调研中.*4 次执行/);
+  Object.assign(binding, { status: 'ready', retrying: false, publicationStatus: 'published' });
+  await f.tick();
+  assert.match(text(f.render()), /已保存飞书.*4 次执行/);
+  stop(); f.dispose();
 });
