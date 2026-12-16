@@ -68,7 +68,7 @@ export function analysisTaskCards(store, library, root, app) {
     }
     claimed.add(index);
     const report = reports[index];
-    report.taskId = report.taskId ?? task.id;
+    report.taskId = ['running', 'queued'].includes(task.status) ? task.id : report.taskId ?? task.id;
     report.status = task.status;
     report.stage = task.stage;
   }

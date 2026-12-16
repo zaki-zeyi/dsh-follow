@@ -252,6 +252,11 @@ test('AC-AN-07 友商分析卡片带任务状态，未发布任务补出卡片�
   assert.equal(settings.size, 0);
 
   const retried = make('44444444-4444-4444-8444-444444444444', ['后摩智能', '光羽芯辰'], 'ready', '2026-11-04T10:00:00.000Z', { analysisReport: { url: url('ReportReady') } });
+  const updating = { ...retried, status: 'running' };
+  const active = analysisTaskCards({ ...store, list: () => [updating, ...tasks] }, library, root);
+  assert.equal(active.reports[0].taskId, updating.id, '调研中的卡片应打开当前会话');
+  assert.equal(active.reports[0].url, library.reports[0].url);
+  assert.equal(library.reports[0].taskId, ready.id);
   const again = analysisTaskCards({ ...store, list: () => [retried, ...tasks] }, library, root);
   assert.equal(again.tasks.length, 1, '重跑已发布的对比不重复出卡');
   assert.equal(again.reports.length, 2);
