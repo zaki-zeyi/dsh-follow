@@ -69,8 +69,12 @@ test('QR verification activates only after a private message from the scan owner
   try {
     const { flow } = await binding.begin();
     assert.match(flow.qr, /^data:image\/png;base64,/);
-    assert.doesNotMatch(JSON.stringify(flow), /temporary-ticket/);
+    const { default: qrcode } = await import('qrcode');
+    assert.equal(flow.modules, qrcode.create(initial.qrcode_img_content).modules.data.join(''));
+    assert.doesNotMatch(JSON.stringify(flow), /temporary-ticket|liteapp/);
     await until(() => binding.status().flow?.state === 'verification');
+    assert.equal(binding.status().flow.modules, undefined);
+    assert.equal(binding.status().flow.qr, undefined);
     assert.throws(() => binding.verify('wrong-flow', '123456'), /失效/);
     binding.verify(flow.id, '123456');
     await until(() => binding.status().state === 'waiting_message');

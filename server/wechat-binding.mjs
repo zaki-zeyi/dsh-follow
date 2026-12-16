@@ -52,7 +52,7 @@ export class WeChatBinding {
       state: this.#state,
       ...(this.#account ? { userName: this.#account.userName || '当前用户' } : {}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
-      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.qr ? { qr: flow.qr } : {}) } } : {}),
+      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.phase === 'waiting' ? { qr: flow.qr, modules: flow.modules } : {}) } } : {}),
     };
   }
 
@@ -88,6 +88,9 @@ export class WeChatBinding {
       const url = trustedWeChatUrl(response.qrcode_img_content);
       if (url.href.length > 2048) throw new Error('Invalid WeChat QR payload');
       reason = 'render';
+      // A WebView can block data: images even when the PNG encoder succeeds.
+      // Keep only the module pattern for inline rendering, never the login URL.
+      flow.modules = qrcode.create(url.href).modules.data.join('');
       const options = { width: 256, margin: 4 };
       try {
         flow.qr = await qrcode.toDataURL(url.href, options);
@@ -129,6 +132,7 @@ export class WeChatBinding {
   #endFlow(flow, phase) {
     flow.phase = phase;
     delete flow.qr;
+    delete flow.modules;
     delete flow.ticket;
   }
 
