@@ -55,6 +55,7 @@ test('日报失败后原生 DSH 重试 45 分钟交付，同步任务与列表�
     f.write(f.receipt); f.service.nativeSessions.observeDeliveries();
     assert.equal(f.service.require(f.task.id).status, 'failed', '写好回执但原生轮次未结束不能提前完成');
     f.host.emit(f.meta.sessionId, 'turn/end', { kind: 'completed' });
+    await until(()=>f.service.require(f.task.id).status==='ready');
     assert.deepEqual(progress(), { retrying: false, status: 'ready', runCount: 2 });
     const done = f.service.require(f.task.id);
     assert.equal(done.status, 'ready'); assert.equal(done.stage, 'done'); assert.equal(done.error, null);
@@ -80,6 +81,7 @@ test('原生重试完成事件先于回执落盘，后续轮询仍同步完成',
     f.host.emit(f.meta.sessionId, 'turn/end', { kind: 'completed' });
     assert.equal(f.service.require(f.task.id).status, 'failed');
     f.write(f.receipt); f.service.nativeSessions.observeDeliveries();
+    await until(()=>f.service.require(f.task.id).status==='ready');
     assert.equal(f.service.require(f.task.id).status, 'ready');
     assert.equal(f.service.require(f.task.id).stage, 'done');
   } finally { await f.close(); }
@@ -156,6 +158,7 @@ test('成功回执在旧执行退出前已被消费，退出后的轮询仍恢�
     assert.deepEqual(JSON.parse(f.service.nativeSessions.get(f.meta.id).deliveryKey), f.receipt);
     f.service.active.delete(f.task.id);
     f.service.nativeSessions.observeDeliveries();
+    await until(()=>f.service.require(f.task.id).status==='ready');
     const done = f.service.require(f.task.id);
     assert.equal(done.status, 'ready');
     assert.equal(done.stage, 'done');
@@ -176,6 +179,7 @@ test('Windows BOM 成功回执在原生重试结束后恢复完成，旧 BOM 回
       writeFileSync(f.meta.deliveryPath, '\uFEFF' + JSON.stringify(f.receipt));
       f.host.emit(f.meta.sessionId, 'turn/end', { kind: 'completed' });
       f.service.nativeSessions.observeDeliveries();
+      if (!stale) await until(()=>f.service.require(f.task.id).status==='ready');
       assert.equal(f.service.require(f.task.id).status, stale ? 'failed' : 'ready');
     } finally { await f.close(); }
   }

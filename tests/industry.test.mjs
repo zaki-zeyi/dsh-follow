@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../server/store.mjs';
 import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, preferences, preferencesSchema, companyTaskInput, mergeCompanyDelivery, library, refreshLibrary } from '../server/industry.mjs';
-import { startRuntime } from '../server/runtime.mjs';
+import { startRuntime } from './fixtures/legacy-runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
 const url = name => 'https://example.feishu.cn/docx/' + name;

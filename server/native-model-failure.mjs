@@ -14,7 +14,7 @@ const reasons = new Map([
 ]);
 
 export function modelIssue(store, task, meta) {
-  if (!task?.nativeSession || !task.cloudOnly || !meta?.queuedSavePath ||
+  if (!task?.nativeSession || !task.cloudOnly || (!meta?.queuedSavePath && !meta?.agentHandoff) ||
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       meta.sessionId !== task.nativeSessionId || meta.activity !== 'waiting_input' ||
       meta.lastTurnReason !== 'error' || task.queuedSave) return;

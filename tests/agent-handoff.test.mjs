@@ -1,0 +1,137 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve} from 'node:path';
+import {startRuntime} from '../server/runtime.mjs';
+import {topicTask,topicDocumentKey} from '../server/topics.mjs';
+import {mockHost} from './fixtures/fake-native-host.mjs';
+import {parseHandoff} from '../scripts/fixtures/agent-result.mjs';
+import {until} from './helpers.mjs';
+
+const url='https://example.feishu.cn/docx/TestAgentReport';
+async function setup(t, options={}) {
+  const dir=mkdtempSync(resolve(tmpdir(),'agent-handoff-'));
+  const host=mockHost(), calls=[], notices=[];
+  const app={mode:'custom',profile:'bound-profile',appId:'cli_handoff',ownerOpenId:'ou_private'};
+  const binding={command:process.execPath,applicationSnapshot:()=>({...app,appSecret:'PRIVATE_SECRET'}),
+    requireBound:async()=>({openId:app.ownerOpenId,appId:app.appId}),close(){}};
+  const documents={
+    async files(_app,parent){calls.push(['list',parent]);return options.wrongParent || (options.lag && calls.length===1)?[]:[{token:'TestAgentReport',url}];},
+    async read(_app,link){calls.push(['read',link]);return {content:options.content??'报告正文'};},
+    async create(){assert.fail('平台不得创建文档');},
+    async update(){assert.fail('平台不得写入文档');},
+  };
+  const runtime=await startRuntime({dataDir:dir,port:0,host,env:{RESEARCH_MODE:'native'},binding,
+    directories:{prepare(){assert.fail('平台不得创建目录');}},queuedDocuments:documents});
+  const {service}=runtime;
+  t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
+  service.setFeishuSettings({rootName:'原目录',folderUrl:'https://example.feishu.cn/drive/folder/root?private=do-not-copy'});
+  service.notifications.send=async id=>{assert.equal(service.require(id).status,'ready');notices.push('feishu');};
+  service.wechatNotifications.report=async task=>{assert.equal(task.status,'ready');notices.push('wechat');};
+  const messages=[];
+  host.sessionController.prompt=async request=>{
+    messages.push(request.content[0].text);
+    host.emit(request.sessionId,'turn/start');
+    return {accepted:true};
+  };
+  const input=topicTask({question:'deepseek大模型发布',sources:['全网'],requirements:options.requirements??'制作成html方便我查看'});
+  const {id}=await service.createAuthorized(input);
+  await until(()=>messages.length);
+  const current=()=>service.require(id), meta=service.store.terminal(current().terminalId);
+  const {context,deliveryPath,requestId}=parseHandoff(messages[0]);
+  const write=(changes={})=>writeFileSync(deliveryPath,JSON.stringify({requestId,folderToken:'root',
+    status:'published',url,topicRootFolderToken:'topics',topicFolderToken:'subject',reportFolderToken:'subject',...changes}));
+  const end=(kind='completed')=>host.emit(meta.sessionId,'turn/end',{kind});
+  return {messages,context,meta,write,current,end,service,input,host,calls,notices};
+}
+
+test('原生会话直接收到完整需求、绑定上下文和回执地址，额外 HTML 要求不影响默认报告验收和通知',async t=>{
+  const f=await setup(t), {messages,meta,context}=f;
+  assert.ok(messages[0].startsWith(f.input.prompt+'\n\n'));
+  assert.match(messages[0],/制作成html方便我查看/);
+  assert.doesNotMatch(messages[0],/PRIVATE_SECRET|ou_private|do-not-copy|只提交|正文文件|立即结束|保存锁|queued-save|prompt-.*\.txt/);
+  assert.match(context.飞书.命令,/--profile bound-profile/);
+  assert.equal(context.飞书.根目录ID,'root');
+  const config=JSON.parse(readFileSync(resolve(meta.larkClientPath,'..','lark-agent-config.json'),'utf8'));
+  assert.equal(config.managedFolders,false);assert.equal(config.platformWrites,false);
+  assert.equal(meta.queuedSavePath,undefined);assert.equal(meta.writeGuard,undefined);
+  assert.ok(!readdirSync(meta.cwd).some(name=>name.endsWith('.txt')));
+  assert.match(messages[0],/回执状态只反映默认任务/);
+  assert.doesNotMatch(messages[0],/本地交付目录|files|检查文件|交付文件名/);
+  assert.equal(meta.outputDir,undefined);
+  f.write();
+  f.service.nativeSessions.observeDeliveries();
+  assert.equal(f.current().status,'running');assert.deepEqual(f.notices,[]);
+  f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'ready',f.current().error);
+  assert.equal(f.current().deliveredFiles,undefined);
+  assert.equal(f.current().publication.files,undefined);
+  assert.equal(f.current().publication.owner,'agent');
+  assert.deepEqual(f.calls,[['list','subject'],['read',url]]);
+  assert.deepEqual(f.notices,['wechat','feishu']);
+  assert.equal(f.service.store.setting(topicDocumentKey(f.current())).url,url);
+  f.service.nativeSessions.observeDeliveries();
+  assert.equal(messages.length,1);assert.equal(f.notices.length,2);
+});
+
+for (const [requirements,extra] of [
+  ['输出 PDF、Excel 和一份 HTML 文件',{}],
+  ['另附 HTML 供我离线查看',{files:['../未交付.html']}],
+  ['请再做一个图表并把结果发到原生对话',{files:{label:'未交付'},extraStatus:'failed'}],
+]) test('工作台忽略自定义交付状态和附件字段，保留用户原文 · '+requirements,async t=>{
+  const f=await setup(t,{requirements});
+  assert.ok(f.messages[0].includes(requirements));
+  f.write(extra);f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'ready',f.current().error);
+  assert.equal(f.current().publication.files,undefined);
+  assert.equal(f.current().publication.extraStatus,undefined);
+  assert.deepEqual(f.notices,['wechat','feishu']);
+});
+
+for (const [label,options,changes,reason] of [
+  ['没有回执',{},null,/回执/],
+  ['旧编号',{}, {requestId:crypto.randomUUID()},/回执/],
+  ['空文档',{content:' '},{},/为空/],['目录不符',{wrongParent:true},{},/未找到/],
+  ['错误主题目录',{requirements:'不用生成 HTML 文件'}, {topicFolderToken:'another'},/本专题对应目录/],
+]) test('验收拒绝'+label+'，不发通知、不登记链接、不追加对话',async t=>{
+  const f=await setup(t,options);
+  if(changes)f.write(changes);
+  f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'failed');assert.match(f.current().error,reason);
+  assert.deepEqual(f.notices,[]);assert.equal(f.messages.length,1);
+  assert.equal(f.service.store.setting(topicDocumentKey(f.current())),null);
+});
+
+test('取消不能被成功回执覆盖',async t=>{
+  const f=await setup(t,{requirements:'不需要 HTML 文件'});
+  f.write();f.end('cancelled');
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'interrupted');assert.deepEqual(f.notices,[]);
+});
+
+test('飞书刚写入暂时查不到时仅复查，用户明确不要 HTML 时无需附件',async t=>{
+  const f=await setup(t,{lag:true,requirements:'不用生成 HTML 文件'});
+  f.write();f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'ready',f.current().error);
+  assert.deepEqual(f.calls,[['list','subject'],['list','subject'],['read',url]]);
+  assert.equal(f.messages.length,1);
+});
+test('飞书验收失败后在原会话纠正报告链接，核验通过后只通知一次',async t=>{
+  const f=await setup(t);
+  const wrongUrl='https://example.feishu.cn/docx/OtherReport';
+  f.write({url:wrongUrl});f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'failed');
+  assert.equal(f.current().previousDelivery.待核对文档,wrongUrl);
+  assert.deepEqual(f.notices,[]);
+  f.host.emit(f.meta.sessionId,'turn/start');
+  f.write();f.end();
+  await until(()=>f.current().status==='ready');
+  assert.equal(f.current().previousDelivery,undefined);
+  assert.deepEqual(f.notices,['wechat','feishu']);
+});

@@ -1,7 +1,8 @@
+import { hostHandoff, deliverCompany } from './fixtures/agent-result.mjs';
 // Real DSH model and reasoning selection, with disposable profile/data and loopback-only model and Feishu fixtures.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -51,22 +52,6 @@ function sse(res, model, tool) {
   res.end();
 }
 
-function submitSave(prompt) {
-  const command = /经 stdin 执行 node ("(?:[^"\\]|\\.)*") ("(?:[^"\\]|\\.)*")/.exec(prompt);
-  assert.ok(command, 'retry must use the native queued-save prompt');
-  const [script, config] = command.slice(1).map(value => JSON.parse(value));
-  for (const path of [script, config]) assert.ok(resolve(path).startsWith(dir + sep), 'save fixture must remain in the disposable profile');
-  return new Promise((done, reject) => {
-    const helper = execFile(process.execPath, [script, config], { cwd: dir, timeout: 15000 }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(stderr || error.message));
-      try { assert.deepEqual(JSON.parse(stdout), { accepted: true }); done(); } catch (error) { reject(error); }
-    });
-    helper.stdin.on('error', reject);
-    helper.stdin.end(JSON.stringify({ facts: [{ company: '后摩智能', dimension: '技术路线', key: '芯片流片',
-      date: '2026-11-20', text: '后摩智能完成芯片流片。', sources: ['https://example.com/model-acceptance'] }] }));
-  });
-}
-
 const model = createServer(async (req, res) => {
   try {
     if (req.method !== 'POST' || !new URL(req.url, 'http://127.0.0.1').pathname.endsWith('/messages')) return res.writeHead(404).end();
@@ -78,11 +63,12 @@ const model = createServer(async (req, res) => {
     // Observe the real provider payload and DSH's session header, not the SSE reply.
     const call = { model: body.model, effort: body.output_config?.effort, sessionId: req.headers['x-deepseek-harness-session-id'] };
     const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\', '\\');
-    const promptPath = [...input.matchAll(/请读取 (.+?prompt-[a-f0-9-]+\.txt)，按照/g)].at(-1)?.[1];
+    const handoff = hostHandoff(body.messages ?? [],dir);
+    const promptPath = handoff?.deliveryPath;
     if (body.tools?.length && input.includes(unrelatedPrompt)) unrelatedCalls.push(call);
     if (body.tools?.length && promptPath && !workbenchCalls.has(promptPath)) {
       assert.ok(resolve(promptPath).startsWith(dir + sep), 'prompt fixture must remain in the disposable profile');
-      const prompt = readFileSync(promptPath, 'utf8');
+      const prompt = handoff.prompt;
       if (prompt.includes('WORKBENCH_MODEL_ACCEPTANCE')) {
         workbenchCalls.set(promptPath, call);
         if (workbenchCalls.size === 1) {
@@ -91,12 +77,12 @@ const model = createServer(async (req, res) => {
           await firstReleased.promise;
           assert.equal(res.destroyed, false, 'changing the setting must not abort the active model call');
           const tool = cliVersion === '0.3.0-rc.1'
-            ? { name: 'read', input: { file_path: promptPath, limit: 1 } }
+            ? { name: 'read', input: { file_path: resolve(profile,'package.json'), limit: 1 } }
             : { name: 'working_directory', input: {} };
           assert.ok(body.tools.some(item => item.name === tool.name), `DSH ${cliVersion} must expose ${tool.name}`);
           return sse(res, body.model, tool);
         }
-        await submitSave(prompt);
+        deliverCompany(handoff,cloud,'fixtureRoot123','fixtureLibrary123');
       }
     } else if (body.tools?.length && workbenchCalls.size === 1 && workbenchCalls.has(promptPath) &&
       input.includes(`"tool_use_id":"${firstToolId}"`)) {
@@ -104,7 +90,7 @@ const model = createServer(async (req, res) => {
       if (attempt) supplements.push({ attempt:Number(attempt[1]), call });
       else activeContinuations.push(call);
     }
-    // The first turn and both supplements omit delivery so the workbench has a genuine failed task to retry.
+    // The first turn omits delivery so the workbench has a genuine failed task to retry.
     sse(res, body.model);
   } catch (error) {
     handlerError ??= error;
@@ -318,14 +304,12 @@ try {
     const current = await task();
     return current.status === 'failed' && current;
   });
-  assert.match(failed.error, /增量/);
+  assert.match(failed.error, /回执/);
   assert.equal(failed.nativeSessionId, active.nativeSessionId);
   const firstTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(firstTurn.turns, ['completed','completed','completed']);
-  assert.deepEqual(supplements, [1,2].map(attempt => ({
-    attempt, call:providerCall(nextModel, providerEffort, active.nativeSessionId),
-  })));
-  assert.deepEqual(firstTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
+  assert.deepEqual(firstTurn.turns, ['completed']);
+  assert.deepEqual(supplements, [], 'the platform must not send follow-up instructions');
+  assert.deepEqual(firstTurn.requestHeader, heldHeader);
   assert.deepEqual(activeContinuations, [firstCall], 'the active turn keeps its original model and effort after its tool call');
   await api('/api/tasks/' + created.id + '/retry', { method: 'POST', body: {stage:'research'}, status: 202 });
   const recovered = await until('the retry publishes from the same native session', async () => {
@@ -338,7 +322,7 @@ try {
   assert.deepEqual(recovered.runs.map(run => run.status), ['failed', 'completed']);
   assert.deepEqual([...workbenchCalls.values()], [firstCall, providerCall(nextModel, providerEffort, active.nativeSessionId)]);
   const retryTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(retryTurn.turns, ['completed', 'completed', 'completed', 'completed']);
+  assert.deepEqual(retryTurn.turns, ['completed', 'completed']);
   // A low payload alone could come from an explicit override. The native header must mark it as adapter-defaulted.
   assert.deepEqual(retryTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
 

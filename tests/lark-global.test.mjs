@@ -1,3 +1,4 @@
+import { handoffPrompt } from '../server/agent-handoff.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -109,7 +110,8 @@ test('原生会话创建时真正写入统一启动器，重试和旧上传也�
   try {
     const t = { id: randomUUID(), direction: '测试调研', prompt: '调研', cloudOnly: true, feishuRoot: root, feishuApp: app };
     const first = await sessions.create(t); t.terminalId = first.id;
-    assert.ok(readFileSync(first.promptPath, 'utf8').includes(cliFor(app, first)));
+    assert.equal(first.promptPath,undefined);
+    assert.ok(handoffPrompt(t,first,f.store).includes(cliFor(app,first).replaceAll('\\','\\\\')));
     assert.match((await exec(process.execPath, [first.larkClientPath, '--version'])).stdout, /1\.2\.3/);
     const second = await sessions.create(t); assert.equal(second.sessionId, first.sessionId);
     t.terminalId = second.id; t.report = { title: '已有报告', summary: '摘要', markdown: '正文', sources: [] };

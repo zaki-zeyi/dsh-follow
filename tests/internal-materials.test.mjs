@@ -1,3 +1,4 @@
+import { parseHandoff } from '../scripts/fixtures/agent-result.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
@@ -224,11 +225,9 @@ test('FR04 原生会话完成逐字稿交付后保存双目录并自动通知绑
   };
   host.sessionController.prompt = async request => {
     host.emit(request.sessionId, 'turn/start');
-    const promptPath = /请读取 (.+)，按照/.exec(request.content[0].text)?.[1];
-    if (promptPath) {
-      const prompt = readFileSync(promptPath, 'utf8');
-      const deliveryPath = /原子更新 (.+)，本次 requestId/.exec(prompt)?.[1];
-      const requestId = /本次 requestId 固定为 ([a-f0-9-]+)/.exec(prompt)?.[1];
+    const prompt = request.content[0].text;
+    if (prompt.includes('【完成通知】')) {
+      const { deliveryPath, requestId } = parseHandoff(prompt);
       writeFileSync(deliveryPath, JSON.stringify({
         requestId,
         status: 'published',

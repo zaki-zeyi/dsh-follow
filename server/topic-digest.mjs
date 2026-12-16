@@ -657,6 +657,21 @@ export class TopicDigest {
     this.save(scope, date, { modelRetries:(day.modelRetries ?? 0) + 1, modelRetryAt:undefined });
   }
 
+  acceptAgentResult(task) {
+    const {scope,date} = task.topicDigest;
+    this.assertTask(task);
+    this.assertSources(task);
+    this.save(scope,date,{url:task.publication.url, destination:deliveryFor(task),
+      wechatGeneration:task.wechatGeneration, retryAt:undefined, retryRequested:undefined});
+  }
+
+  notifyAgentResult(task) {
+    const {scope,date} = task.topicDigest;
+    void this.service.wechatNotifications?.send(task.wechatGeneration, 'digest:'+scope+':'+date,
+      titleFor(date), task.publication.url, () => this.assertCurrent(scope)).catch(() => {});
+    void this.tick();
+  }
+
   completeSession(id, url, reused = false) {
     const task = this.store.get(id);
     task.status = 'ready';

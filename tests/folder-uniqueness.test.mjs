@@ -9,7 +9,7 @@ import { CloudWrites } from '../server/cloud-writes.mjs';
 import { analysisKey, refreshAnalysisLibrary } from '../server/analysis.mjs';
 import { importLibrary, library, libraryKey } from '../server/industry.mjs';
 import { cloudPrompt } from '../server/cloud-research.mjs';
-import { startRuntime } from '../server/runtime.mjs';
+import { startRuntime } from './fixtures/legacy-runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { briefingTask, briefingKey } from '../server/briefings.mjs';
 import { folderCacheKey } from '../server/feishu-folder.mjs';

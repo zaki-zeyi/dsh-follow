@@ -222,7 +222,7 @@ test('真实写命令结束回报丢失：仅在子进程退出后的本地确�
 });
 
 test('原生会话经真实HTTP/CLI：额度耗尽自动释放，旧启动器拒写，工作台重试重新申请后完成',async()=>{
- const {startRuntime}=await import('../server/runtime.mjs'),{mockHost}=await import('./fixtures/fake-native-host.mjs');
+ const {startRuntime}=await import('./fixtures/legacy-runtime.mjs'),{mockHost}=await import('./fixtures/fake-native-host.mjs');
  const {execFile}=await import('node:child_process'),{promisify}=await import('node:util');
  const dir=mkdtempSync(resolve(tmpdir(),'native-lock-recovery-')),command=resolve(dir,'cli.mjs'),marker=resolve(dir,'writes');
  writeFileSync(command,`import {appendFileSync} from 'node:fs';appendFileSync(${JSON.stringify(marker)},'write\\n');`);

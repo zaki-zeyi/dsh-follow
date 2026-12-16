@@ -1,3 +1,4 @@
+import { verifyHandoff, checkScope } from './agent-handoff.mjs';
 import { modelIssue } from './native-model-failure.mjs';
 import { scheduledReport } from './scheduled-recovery.mjs';
 import { locationKey } from './storage-locations.mjs';
@@ -249,6 +250,19 @@ export class ResearchService {
           const delivery = agentDeliverySchema.parse(report.cloudDelivery);
           if (delivery.status !== 'published') throw new Error('未收到有效飞书报告链接');
           const latest=this.require(id);t.feishuRoot=latest.feishuRoot;t.industryLibrary=latest.industryLibrary??t.industryLibrary;
+          const meta = this.store.terminal(t.terminalId);
+          if (meta?.agentHandoff) {
+            try { await this.acceptHandoff(t,meta,delivery,signal); }
+            catch (error) {
+              if (!signal.aborted && delivery.url) {
+                checkScope(this,t,meta,delivery);
+                t.previousDelivery = { 待核对文档:delivery.url,
+                  其他文档:delivery.companies?.map(({name,url})=>({name,url})), 纪要:delivery.minutesUrl };
+              }
+              throw error;
+            }
+            return;
+          }
           this.cloudWrites.assertOwner(t);
           this.rememberCloudFolder(t, delivery);
           rememberTopic(this,t,delivery);
@@ -338,6 +352,7 @@ export class ResearchService {
         const chosen = this.binding?.applicationSnapshot?.() ?? { mode: 'default' }, previous = t.feishuApp ?? { mode: 'default' };
         if (chosen.profile !== previous.profile || chosen.mode !== previous.mode || chosen.appId !== previous.appId) {
           if (t.runs.at(-1) && !t.runs.at(-1).feishuApp) t.runs.at(-1).feishuApp = previous;
+          delete t.previousDelivery;
           t.feishuApp = chosen; t.feishuRoot = this.feishuSettings(chosen);
           this.event(id, 'system', '本次重试使用当前已选的飞书应用，历史执行配置保留。');
         }
@@ -402,11 +417,11 @@ export class ResearchService {
     this.save(t);
     this.event(t.id, 'system', delivery.url ? '飞书保存和核对已完成。' : '本轮没有待写入的公司事实。');
   }
-  rememberBriefing(t, delivery) {
+  rememberBriefing(t, delivery, direct = false) {
     if (!t.briefing) return;
     assertDocumentAvailable(this,t);
     if (delivery.noUpdates && delivery.partial) throw new Error('资料缺口不能标记为全部无更新');
-    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成公司档案增量同步');
+    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && !(direct && delivery.companies?.length === 0) && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成公司档案增量同步');
     const key=briefingKey(t), prior=this.store.setting(key) ?? {};
     if (prior.folderToken && delivery.reportFolderToken && prior.folderToken !== delivery.reportFolderToken) throw new Error('日报/周报子目录不一致');
     if (delivery.status === 'published' && !delivery.reportFolderToken) throw new Error('日报/周报交付缺少子目录');
@@ -443,6 +458,42 @@ export class ResearchService {
     }
 
   }
+  async acceptHandoff(task, meta, receipt, signal, retry = false) {
+    await verifyHandoff(this,task,meta,receipt,signal);
+    const latest = this.require(task.id), state = this.store.terminal(meta.id);
+    if (this.closed || state.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
+        latest.status !== (retry ? 'failed' : 'running') || retry && this.active.has(task.id))
+      throw new Error('原会话状态已变化，未接收旧结果');
+    checkScope(this,latest,state,receipt);
+    this.store.transaction(() => {
+      this.rememberCloudFolder(latest,receipt);
+      rememberTopic(this,latest,receipt);
+      this.rememberBriefing(latest,receipt,true);
+      this.rememberInternalMaterial(latest,receipt);
+      if (latest.analysis) {
+        if (!receipt.report) throw new Error('友商分析未交付报告元信息');
+        if (receipt.report.url !== receipt.url) throw new Error('友商分析报告链接不一致');
+        latest.analysisReport = mergeAnalysisDelivery(this.store,latest,receipt);
+      } else {
+        if (latest.industry?.companies.some(name=>!receipt.companies?.some(c=>c.name===name)))
+          throw new Error('公司档案交付不完整');
+        mergeCompanyDelivery(this.store,latest,receipt);
+      }
+      latest.newReportUrls = newReceiptUrls(this.store,latest,receipt);
+      latest.publication = agentPublication(receipt);
+      delete latest.previousDelivery;
+      latest.status = 'ready'; latest.stage = 'done'; latest.error = null;
+      if (latest.topicDigest) this.topicDigest.acceptAgentResult(latest);
+      else this.markReportNotificationPending(latest);
+      if (retry) latest.runs.push({id:newId(), startedAt:state.lastTurnStartedAt,
+        sessionId:meta.sessionId,terminalId:meta.id,feishuApp:latest.feishuApp});
+      Object.assign(latest.runs.at(-1),{status:'completed',endedAt:new Date().toISOString()});
+      this.save(latest);
+    });
+    this.event(task.id,'system','Agent 已完成交付，工作台验收通过。');
+    if (latest.topicDigest) this.topicDigest.notifyAgentResult(latest);
+    else await this.notifyReportCompletion(latest);
+  }
   recordAgentDelivery(id, terminalId, input) {
     const t = this.require(id); if (t.terminalId !== terminalId || !t.report && !t.cloudOnly) return;
     const delivery = agentDeliverySchema.parse(input);
@@ -462,6 +513,15 @@ export class ResearchService {
         && Number(meta.turnSequence??0)>Number(run?.failedTurnSequence??0)
         && turnStart >= failedAt && turnEnd >= turnStart && turnEnd - turnStart <= RESEARCH_TIMEOUT_MS
         && JSON.stringify(delivery) !== meta.turnInitialDeliveryKey;
+      if (meta.agentHandoff) {
+        if (!nativeRetryCompleted || meta.reviewedTurn === meta.turnSequence) return;
+        meta.reviewedTurn = meta.turnSequence;
+        this.store.saveTerminal(meta);
+        void this.acceptHandoff(t,meta,delivery,undefined,true).catch(error=>{
+          if (!this.closed) this.event(id,'error',error.message);
+        });
+        return;
+      }
       try {
         // This is read-only reconciliation of a finished host turn, not a new
         // remote write. Its original run has already released the saving lock.
