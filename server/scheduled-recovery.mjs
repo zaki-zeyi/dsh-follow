@@ -1,6 +1,6 @@
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
-import { topicDailyDocumentKey, assertTopicAvailable } from './topics.mjs';
+import { topicDailyDocumentKey, topicDocumentKey, assertTopicAvailable } from './topics.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 import { notificationContext } from './notification-context.mjs';
 
@@ -13,11 +13,21 @@ export function scheduledReport(task) {
     (task.topic?.window || task.briefing));
 }
 
-function failedDaily(t) {
-  return !t.queuedSave?.retryPaused && t.nativeSession && t.cloudOnly && !t.topicDigest && !t.resumeReason &&
-    (t.topic?.window || t.briefing?.kind === 'daily') && t.status === 'failed' &&
-    t.publication.status !== 'published' && !t.dailyRecovery?.notified &&
-    (t.queuedSave || !t.publication.url);
+// Keep the original dailyRecovery field so upgrades retain the attempt count
+// and notification idempotency key for reports already under inspection.
+function failedReport(t) {
+  return t.nativeSession && t.cloudOnly && t.status === 'failed' && !t.resumeReason &&
+    !t.queuedSave?.retryPaused && !t.dailyRecovery?.notified && t.publication.status !== 'published' &&
+    (t.queuedSave || (!t.publication.url && !t.previousDelivery && !t.analysisReport?.url));
+}
+
+function reportLabel(t) {
+  if (t.topicDigest) return '日报汇总';
+  if (t.briefing) return t.briefing.kind === 'weekly' ? '公司周报' : '公司日报';
+  if (t.topic) return (t.topic.window ? '主题日报' : '主题追踪') + ' · ' + t.topic.question;
+  if (t.analysis) return '友商分析 · ' + t.analysis.companies.join(' × ');
+  if (t.industry) return '公司追踪 · ' + t.industry.companies.join('、');
+  return t.internal ? '其他资料解析' : '调研报告';
 }
 
 function needsNotice(t) {
@@ -34,7 +44,7 @@ export class ScheduledRecovery {
     this.nextInspection = now() + inspectionInterval;
   }
   track(t) {
-    if (failedDaily(t) || (scheduledReport(t) && t.resumeReason) || needsNotice(t)) this.pending.add(t.id);
+    if (failedReport(t) || (scheduledReport(t) && t.resumeReason) || needsNotice(t)) this.pending.add(t.id);
     else this.pending.delete(t.id);
   }
   start() {
@@ -58,25 +68,45 @@ export class ScheduledRecovery {
     return this.running;
   }
   inRetryWindow(t) {
-    return t.briefing?.kind === 'weekly' || isDailyForDate(t, beijingDate(new Date(this.now())));
+    const today = beijingDate(new Date(this.now()));
+    // Resuming an interrupted planned weekly run is separate from inspecting failures.
+    if (t.briefing?.kind === 'weekly' && t.resumeReason && scheduledReport(t)) return true;
+    if (t.topicDigest) return t.topicDigest.date === today;
+    if (t.topic?.window || t.briefing?.kind === 'daily') return isDailyForDate(t, today);
+    const time = Date.parse(t.scheduled?.scheduledFor ?? t.createdAt);
+    return Number.isFinite(time) && beijingDate(new Date(time)) === today;
+  }
+  digestDay(t) {
+    return this.service.topicDigest?.days(t.topicDigest.scope)?.[t.topicDigest.date];
+  }
+  attempts(t) {
+    const previous = t.topicDigest ? this.digestDay(t)?.modelRetries : 0;
+    return Math.max(t.dailyRecovery?.attempts ?? 0, previous ?? 0);
   }
   matches(t, app, inspect) {
     const s = this.service;
     if (!app || !t.feishuApp || s.closed || s.binding.completing || s.binding.configuring) return false;
     if (['mode','profile','appId','ownerOpenId'].some(k => t.feishuApp[k] !== app[k])) return false;
-    if (t.feishuRoot?.folderToken !== s.feishuSettings(app).folderToken) return false;
+    const root = s.feishuSettings(app);
+    if (t.feishuRoot?.folderToken !== root.folderToken ||
+        (!root.folderToken && (t.feishuRoot?.folderUrl ?? t.feishuRoot?.rootName) !== (root.folderUrl ?? root.rootName))) return false;
     if (needsNotice(t)) return true;
     if (!this.inRetryWindow(t)) return false;
     if (s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
-    if (failedDaily(t)) {
-      if (!inspect && !(t.dailyRecovery?.attempts >= retryLimit)) return false;
+    if (t.topicDigest) {
+      const day = this.digestDay(t);
+      if (day?.taskId !== t.id || day.url || day.intent || day.creating || day.sent || day.retryRequested) return false;
+    }
+    if (failedReport(t)) {
+      if (!inspect && !(this.attempts(t) >= retryLimit)) return false;
+      const meta = t.terminalId && s.store.terminal(t.terminalId);
+      if (meta?.activity === 'working' || meta?.lastTurnReason === 'aborted') return false;
       // Never restart research while a submission, saved report or newer native turn exists.
       if (!t.queuedSave) {
-        if (t.topic && s.store.setting(topicDailyDocumentKey(t))?.url) return false;
-        const meta = t.terminalId && s.store.terminal(t.terminalId);
-        if (meta?.activity === 'working' || meta?.delivery?.status === 'published') return false;
+        if (t.topic && s.store.setting(t.topic.window ? topicDailyDocumentKey(t) : topicDocumentKey(t))?.url) return false;
+        if (meta?.delivery?.status === 'published' || meta?.delivery?.url) return false;
       }
-      if (!t.scheduled) return true;
+      if (!scheduledReport(t)) return true;
     } else if (!scheduledReport(t) || !t.resumeReason || !['interrupted','failed'].includes(t.status) ||
         t.queuedSave || t.publication.status === 'published') return false;
     const plan = t.topic ? s.topicSchedules.get(t.topic.topicId) : s.briefingSchedules.get(t.briefing.kind);
@@ -89,17 +119,17 @@ export class ScheduledRecovery {
       ...task, notificationRecipient:task.notificationRecipient ?? task.feishuApp.ownerOpenId,
     });
     const current = s.require(task.id);
-    if (!this.matches(current, s.binding.applicationSnapshot(), true) || !failedDaily(current) ||
+    if (!this.matches(current, s.binding.applicationSnapshot(), true) || !failedReport(current) ||
         current.dailyRecovery?.key !== task.dailyRecovery.key) return;
     s.assertStorageLocation(current);
     assertTopicAvailable(s,current.topic,current.feishuRoot,current.feishuApp);
     assertDocumentAvailable(s,current);
-    const name = current.topic ? '主题日报 · ' + current.topic.question : '公司日报';
-    const period = (current.topic ?? current.briefing).window.display;
-    const text = name + '（' + period + '）自动重试 3 次后仍未完成。请打开资讯追踪平台，查看失败原因并手动重试。';
+    const period = current.topic?.window?.display ?? current.briefing?.window?.display ?? current.topicDigest?.date;
+    const text = reportLabel(current) + (period ? '（' + period + '）' : '') +
+      '自动重试 3 次后仍未完成。请打开资讯追踪平台，查看失败原因并手动重试。';
     const response = await s.binding.json(['im','+messages-send','--as','bot','--user-id',recipient,
       '--text',text,'--idempotency-key',current.dailyRecovery.key],application);
-    if (response.ok !== true) throw new Error('飞书尚未确认日报失败通知');
+    if (response.ok !== true) throw new Error('飞书尚未确认报告失败通知');
     const latest = s.require(task.id);
     if (latest.dailyRecovery?.key === current.dailyRecovery.key) {
       latest.dailyRecovery.notified = true;
@@ -117,7 +147,7 @@ export class ScheduledRecovery {
         const t = s.store.get(id);
         if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); continue; }
         this.track(t);
-        if (failedDaily(t) && !inspect && !(t.dailyRecovery?.attempts >= retryLimit)) continue;
+        if (failedReport(t) && !inspect && !(this.attempts(t) >= retryLimit)) continue;
         const app = s.binding.applicationSnapshot();
         if (!this.matches(t, app, inspect)) continue;
         const identity = await s.binding.requireBound(app, { allowDeferred:false,background:true });
@@ -127,10 +157,15 @@ export class ScheduledRecovery {
             owner !== identity.openId || (app.appId && identity.appId !== app.appId)) continue;
         s.assertStorageLocation(latest);
         if (needsNotice(latest)) await s.notifications.send(id);
-        else if (failedDaily(latest)) {
-          const attempts = latest.dailyRecovery?.attempts ?? 0;
-          if (attempts >= retryLimit) await this.notifyExhausted(latest);
-          else s.retry(id, 'research', { dailyRecovery: {
+        else if (failedReport(latest)) {
+          const attempts = this.attempts(latest);
+          if (attempts >= retryLimit) {
+            if (!latest.dailyRecovery?.key) {
+              latest.dailyRecovery = {attempts, key:randomUUID()};
+              s.save(latest);
+            }
+            await this.notifyExhausted(latest);
+          } else s.retry(id, 'research', { dailyRecovery: {
             attempts: attempts + 1,
             key: latest.dailyRecovery?.key ?? randomUUID(),
           } });

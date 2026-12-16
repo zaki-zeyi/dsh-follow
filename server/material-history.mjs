@@ -1,3 +1,4 @@
+import { cardTask } from './native-progress.mjs';
 import { documentScope, documentRemoved, taskDocumentDeletion } from './document-deletion-state.mjs';
 
 // A receipt and a Drive listing can use different Feishu subdomains or share links.
@@ -68,7 +69,7 @@ export function materialCards(store, root, app, remote) {
     const id = documentId(url);
     if (documentScope(task.feishuRoot, task.feishuApp) === scope) {
       if (taskDocumentDeletion(store, task)?.status === 'deleted' || documentRemoved(store, root, app, url)) continue;
-      local.push(localCard(task));
+      local.push(localCard(cardTask(store, task)));
       if (url) known.add(id ?? url);
     } else if (id && legacyReceipt(task, root, app) && !taskDocumentDeletion(store, task)) {
       // Ambiguous receipts must never pick a session by title, time or array order.

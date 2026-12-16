@@ -393,3 +393,23 @@ export function activeCompanyCards(tasks, root, app) {
   }
   return [...active.values()];
 }
+
+// A batch shares a task ID. Only expose the latest attempt for each name,
+// without replacing newer published work with a historical failure.
+export function retryableCompanyCards(tasks, root, app, store) {
+  const key = libraryKey(root, app), seen = new Set(), rows = [];
+  for (const t of tasks) {
+    if (!t.industry || !t.feishuRoot || t.feishuApp?.ownerOpenId !== app?.ownerOpenId ||
+        libraryKey(t.feishuRoot,t.feishuApp) !== key) continue;
+    for (const name of t.industry.companies) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (!['failed','interrupted'].includes(t.status) || t.publication?.status === 'published') continue;
+      const previous = t.industryLibrary?.companies?.find(c => c.name === name);
+      if (documentDeletionState(store,root,app,previous?.url)) continue;
+      rows.push({name,taskId:t.id,status:t.status,stage:t.stage,dimensions:t.industry.dimensions ?? [],
+        createdAt:t.createdAt,updatedAt:t.updatedAt,batchSize:t.industry.companies.length});
+    }
+  }
+  return rows;
+}

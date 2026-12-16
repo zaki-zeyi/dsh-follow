@@ -1,3 +1,4 @@
+import { canContinue } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
 import { modelCategory } from './health-metrics.mjs';
@@ -243,14 +244,14 @@ export class NativeSessions {
       if (meta.agentHandoff) {
         // Active runs verify their own result. A manual retry in the original
         // conversation has no active runner, so reconcile only a newer turn.
-        if (meta.lastTurnReason !== 'completed' || meta.reviewedTurn === meta.turnSequence || this.store.get(meta.taskId)?.status !== 'failed') continue;
+        if (meta.lastTurnReason !== 'completed' || meta.reviewedTurn === meta.turnSequence || !canContinue(this.store.get(meta.taskId))) continue;
       }
       let receipt; try { const text = readFileSync(meta.deliveryPath, 'utf8'); if (text.length > 524288) continue; receipt = parseAgentDelivery(text); } catch { continue; }
       // A completed host retry can publish while the previous service run is
       // still unwinding. Its first callback cannot reconcile an active task;
       // replay the valid receipt after that run exits instead of losing it.
       const task = this.store.get(meta.taskId);
-      const retryNeedsReconciliation = task?.nativeSession && task.status === 'failed'
+      const retryNeedsReconciliation = canContinue(task)
         && task.terminalId === id && receipt.status === 'published'
         && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed';
       if (meta.agentHandoff && (meta.turnSequence <= (task?.runs.at(-1)?.failedTurnSequence ?? 0) ||

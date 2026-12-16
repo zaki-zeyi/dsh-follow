@@ -256,6 +256,10 @@ test('AC-AN-07 友商分析卡片带任务状态，未发布任务补出卡片�
   const active = analysisTaskCards({ ...store, list: () => [updating, ...tasks] }, library, root);
   assert.equal(active.reports[0].taskId, updating.id, '调研中的卡片应打开当前会话');
   assert.equal(active.reports[0].url, library.reports[0].url);
+  for (const status of ['interrupted','failed']) {
+    const stopped = analysisTaskCards({ ...store, list: () => [{...updating,status}, ...tasks] }, library, root);
+    assert.equal(stopped.reports[0].taskId, updating.id, '卡片重试必须指向本次失败的会话');
+  }
   assert.equal(library.reports[0].taskId, ready.id);
   const again = analysisTaskCards({ ...store, list: () => [retried, ...tasks] }, library, root);
   assert.equal(again.tasks.length, 1, '重跑已发布的对比不重复出卡');
@@ -264,4 +268,43 @@ test('AC-AN-07 友商分析卡片带任务状态，未发布任务补出卡片�
   const foreign = make('55555555-5555-4555-8555-555555555555', ['后摩智能', '登临科技'], 'running', '2026-11-11T09:00:00.000Z', { feishuRoot: otherRoot });
   const scoped = analysisTaskCards({ ...store, list: () => [foreign, ...tasks] }, library, root);
   assert.equal(scoped.tasks.length, 1, '其他飞书根目录下的任务不进入当前列表');
+});
+
+test('友商分析中断后在原会话继续，目录先同步也只显示一张已完成卡片', async () => {
+  const f = await setup();
+  try {
+    f.host.sessionController.prompt = async ({sessionId}) => {
+      f.host.emit(sessionId,'turn/start');
+      f.host.emit(sessionId,'turn/end',{kind:'aborted',reason:{kind:'user'}});
+    };
+    const task = await f.service.createAuthorized(analysisTaskInput(input));
+    const {store,nativeSessions} = f.service;
+    await until(() => !f.service.active.has(task.id) && store.get(task.id).status === 'interrupted');
+    const meta = nativeSessions.get(store.get(task.id).terminalId);
+    const cards = async () => (await (await fetch(f.url+'/api/analysis/reports')).json());
+    assert.equal((await cards()).tasks[0].status,'interrupted');
+    f.host.emit(meta.sessionId,'turn/start');
+    assert.equal((await cards()).tasks[0].status,'running');
+    const report = { ...input, title:'友商分析 · 后摩智能 × 光羽芯辰', url:url('ContinuedReport'),
+      updatedAt:new Date().toISOString(), insufficient:input.companies };
+    const key = analysisKey(f.root,{mode:'default'});
+    const index = {folderToken:'analysisFolder',manifestUrl:url('AnalysisManifest'),reports:[report]};
+    const receipt = {requestId:meta.deliveryRequestId,status:'published',folderToken:'rootFolder',
+      analysisFolderToken:index.folderToken,analysisManifestUrl:index.manifestUrl,url:report.url,report};
+    for (const conflict of [{taskId:'another'}, {companies:['甲','乙']}, {dimensions:['其他']}]) {
+      store.saveSetting(key,{...index,reports:[{...report,...conflict}]});
+      assert.throws(()=>mergeAnalysisDelivery(store,store.get(task.id),receipt),/不同友商分析/);
+    }
+    store.saveSetting(key,index);
+    writeFileSync(meta.deliveryPath,JSON.stringify(receipt));
+    f.host.emit(meta.sessionId,'turn/end',{kind:'completed'});
+    await until(()=>store.get(task.id).status==='ready');
+    nativeSessions.observeDeliveries();
+    const actual = await cards();
+    assert.equal(actual.tasks.length,0);
+    assert.equal(actual.reports.length,1);
+    assert.equal(actual.reports[0].taskId,task.id);
+    assert.equal(actual.reports[0].status,'ready');
+    assert.deepEqual(store.get(task.id).runs.map(r=>r.status),['interrupted','completed']);
+  } finally { await f.close(); }
 });

@@ -1,3 +1,4 @@
+import { freshContinuation, isNativeRetry } from './native-progress.mjs';
 import { verifyHandoff, checkScope } from './agent-handoff.mjs';
 import { modelIssue } from './native-model-failure.mjs';
 import { scheduledReport } from './scheduled-recovery.mjs';
@@ -329,6 +330,8 @@ export class ResearchService {
   retry(id, stage, { privateBriefing = false, dailyRecovery } = {}) {
     const t = this.require(id);
     if (privateBriefing) assertPrivateBriefingScope(this, t);
+    if (t.nativeSession && t.terminalId && isNativeRetry(t, this.store.terminal(t.terminalId)))
+      throw new ServiceError(409, '原 AI 会话正在执行，请勿重复重试');
     if (t.topicDigest) {
       if (stage !== 'publish' && !t.queuedSave) this.topicDigest.prepareResearchRetry(t);
       else this.topicDigest.assertTask(t);
@@ -464,7 +467,7 @@ export class ResearchService {
     await verifyHandoff(this,task,meta,receipt,signal);
     const latest = this.require(task.id), state = this.store.terminal(meta.id);
     if (this.closed || state.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
-        latest.status !== (retry ? 'failed' : 'running') || retry && this.active.has(task.id))
+        latest.status !== (retry ? task.status : 'running') || retry && (this.active.has(task.id) || !freshContinuation(latest,state,Date.parse(state.lastTurnCompletedAt))))
       throw new Error('原会话状态已变化，未接收旧结果');
     checkScope(this,latest,state,receipt);
     this.store.transaction(() => {
@@ -503,17 +506,12 @@ export class ResearchService {
     if (t.cloudOnly) {
       const meta = this.store.terminal(terminalId); if (!meta || delivery.requestId !== meta.deliveryRequestId) return;
       const run = t.runs.at(-1);
-      const turnStart = Date.parse(meta.lastTurnStartedAt), turnEnd = Date.parse(meta.lastTurnCompletedAt), failedAt = Date.parse(run?.endedAt);
+      const turnEnd = Date.parse(meta.lastTurnCompletedAt);
       // Native DSH Retry continues the existing session without executing retry()
-      // here. Only reconcile a fresh successful turn after the failed run ended;
+      // here. Only reconcile a fresh successful turn after the previous run ended;
       // old receipts, cancellations and incomplete turns must remain failures.
-      const nativeRetryCompleted = t.nativeSession && t.status === 'failed' && !this.active.has(id)
-        && run?.status === 'failed' && run.terminalId === terminalId && run.sessionId === meta.sessionId
-        && meta.agent === 'dsh-native' && meta.taskId === id
+      const nativeRetryCompleted = !this.active.has(id) && freshContinuation(t, meta, turnEnd)
         && delivery.status === 'published' && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed'
-        && [turnStart, turnEnd, failedAt].every(Number.isFinite)
-        && Number(meta.turnSequence??0)>Number(run?.failedTurnSequence??0)
-        && turnStart >= failedAt && turnEnd >= turnStart && turnEnd - turnStart <= RESEARCH_TIMEOUT_MS
         && JSON.stringify(delivery) !== meta.turnInitialDeliveryKey;
       if (meta.agentHandoff) {
         if (!nativeRetryCompleted || meta.reviewedTurn === meta.turnSequence) return;
@@ -619,7 +617,19 @@ export class ResearchService {
         if (run) { run.status = 'interrupted'; run.endedAt = new Date().toISOString(); }
         this.save(t,undefined,'restart_recovery');
       }
-      else if (t.status === 'running') { if (scheduledReport(t)) t.resumeReason = 'restart'; t.status = 'interrupted'; t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试'; const run = t.runs.at(-1); if (run) run.status = 'interrupted'; this.save(t,undefined,'restart_recovery'); this.event(t.id, 'system', t.error); }
+      else if (t.status === 'running') {
+        if (scheduledReport(t)) t.resumeReason = 'restart';
+        t.status = 'interrupted';
+        t.error = t.cloudOnly ? '服务重启导致调研中断，任务与会话已保留，请先核对飞书文档后重试' : '服务重启导致调研中断，已保留草稿与会话，请重试';
+        const run = t.runs.at(-1);
+        if (run) {
+          run.status = 'interrupted';
+          run.endedAt = new Date().toISOString();
+          if (t.nativeSession && t.terminalId) run.failedTurnSequence = this.store.terminal(t.terminalId)?.turnSequence ?? 0;
+        }
+        this.save(t,undefined,'restart_recovery');
+        this.event(t.id, 'system', t.error);
+      }
       else if (t.report && t.publication.owner === 'agent' && t.publication.requestId && t.publication.status === 'publishing') { t.publication.status = 'failed'; t.publication.error = '服务重启导致上传中断，报告已保留，请点击重试上传，由 Agent 先核对已有文档。'; this.save(t); }
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');

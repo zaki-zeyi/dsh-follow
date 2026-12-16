@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { cardTask } from './native-progress.mjs';
 import { changeLocation } from './storage-locations.mjs';
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
@@ -10,7 +12,7 @@ import { createTopicLookup, cloudPublications, mergePublicationCards, publicatio
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { activeCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
+import { activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -494,7 +496,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const results=await Promise.all(kinds.map(k=>readPublications(k,{refresh:req.query.refresh==='true',force:req.query.force==='true'})));
     if(documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.())!==scope)throw new ServiceError(409,'读取期间飞书账号或存储位置已变化，请刷新');
     const remote=results.flatMap(v=>v.items).filter(t=>!documentRemoved(service.store,root,account,t.publication?.url));
-    const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,dailySave:dailySaveProgress(service.store,t),publication:t.publication,notification:t.notification}));
+    const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>cardTask(service.store,t)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,dailySave:dailySaveProgress(service.store,t),publication:t.publication,notification:t.notification}));
     res.json({items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
   }catch(error){next(libraryReadError(error));} });
   app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
@@ -655,16 +657,21 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.get('/api/tasks', (req, res, next) => { try {
     const limit = z.coerce.number().int().min(1).max(100).default(30).parse(req.query.limit);
-    let tasks = service.store.list();
+    let tasks = service.store.list().map(task => cardTask(service.store, task));
     // History is paginated, ongoing work is not. Reuse this local read.
-    const activeCompanies = req.query.cursor ? undefined :
-      activeCompanyCards(tasks, service.feishuSettings(), service.binding?.applicationSnapshot?.());
+    const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
+    const activeCompanies = req.query.cursor ? undefined : activeCompanyCards(tasks, root, app);
+    const retryableCompanies = req.query.cursor ? undefined : retryableCompanyCards(tasks, root, app, service.store);
     if (req.query.cursor) { const index = tasks.findIndex(t => t.id === req.query.cursor); if (index < 0) throw new ServiceError(400, '分页游标无效'); tasks = tasks.slice(index + 1); }
     const page = tasks.slice(0, limit);
-    res.json({ activeCompanies, items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, mode, ai, briefing, internal, topic, analysis }) => ({ id, ai, briefing, internal, topic, analysis: analysis ? true : undefined, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
+    // A continuation may finish between polls or belong to an older page.
+    const cardRevision = req.query.cursor ? undefined : createHash('sha256').update(JSON.stringify(
+      tasks.filter(t => t.analysis || t.industry).map(t => [t.id,t.status,t.stage,t.updatedAt])
+    )).digest('hex');
+    res.json({ activeCompanies, retryableCompanies, cardRevision, items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, mode, ai, briefing, internal, topic, analysis }) => ({ id, ai, briefing, internal, topic, analysis: analysis ? true : undefined, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
   } catch(e) { next(e); } });
   app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key)); } catch(e) { next(e); } });
-  app.get('/api/tasks/:id', (req, res, next) => { try { const t = service.require(req.params.id); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
+  app.get('/api/tasks/:id', (req, res, next) => { try { const t = cardTask(service.store, service.require(req.params.id)); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/write-lock',async(req,res,next)=>{try{const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);if(service.queuedSaves)throw new ServiceError(409,'保存协议已更新，请从工作台重试本任务');res.json(await service.cloudWrites.acquire(req.params.id,requestId));}catch(e){next(e);}});
   app.post('/api/tasks/:id/write-operation',(req,res,next)=>{try{const input=z.object({requestId:z.string().uuid(),terminalId:z.string().uuid(),action:z.enum(['begin','finish']),operationId:z.string().uuid().optional(),leaseId:z.string().uuid().optional()}).strict().parse(req.body);res.json(service.cloudWrites.operation(req.params.id,input));}catch(e){next(e);}});
   app.post('/api/tasks/:id/retry', async (req, res, next) => { try { const stage = z.enum(['research', 'publish']).parse(req.body.stage); if (service.cloudOnly) await service.binding.requireBound(); res.status(202).json(service.retry(req.params.id, stage)); } catch(e) { next(e); } });

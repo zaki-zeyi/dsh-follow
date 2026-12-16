@@ -184,3 +184,30 @@ test('Windows BOM 成功回执在原生重试结束后恢复完成，旧 BOM 回
     } finally { await f.close(); }
   }
 });
+
+test('中断后手动继续的任务、日报、会话同步进度，旧回执和普通续聊不算完成', async () => {
+  const f = await failedBriefing();
+  try {
+    const {store,nativeSessions} = f.service;
+    const task = store.get(f.task.id);
+    task.status = task.runs.at(-1).status = 'interrupted';
+    store.save(task);
+    const statuses = async () => {
+      const get = async path => (await fetch(f.url+'/api/'+path)).json();
+      return [(await get('tasks/'+task.id)).task.status,(await get('tasks')).items[0].status,
+        (await get('briefings?kind=daily')).items[0].status,
+        sessionProgress(store.get(task.id),nativeSessions.get(f.meta.id)).status];
+    };
+    f.write(f.receipt);
+    f.host.emit(f.meta.sessionId,'turn/start');
+    assert.deepEqual(await statuses(),Array(4).fill('running'));
+    assert.throws(()=>f.service.retry(task.id,'research'),/正在执行/);
+    f.host.emit(f.meta.sessionId,'turn/end',{kind:'completed'});
+    assert.deepEqual(await statuses(),Array(4).fill('interrupted'));
+    f.host.emit(f.meta.sessionId,'turn/start');
+    f.write({...f.receipt,url:'https://example.feishu.cn/docx/Updated456'});
+    f.host.emit(f.meta.sessionId,'turn/end',{kind:'completed'});
+    await until(()=>store.get(task.id).status==='ready');
+    assert.deepEqual(await statuses(),Array(4).fill('ready'));
+  } finally {await f.close();}
+});
