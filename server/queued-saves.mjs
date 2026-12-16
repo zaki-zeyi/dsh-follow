@@ -15,6 +15,7 @@ import { mergeQueuedFacts } from './queued-save-merge.mjs';
 import { companyResource, saveDigest, validateSavePayload } from './queued-save-payload.mjs';
 import { ServiceError } from './service-error.mjs';
 
+const maxSaveFailures = 10;
 const jobRef = ref => 'save-resource:' + ref;
 const stamp = () => new Date().toISOString();
 const nextStatus = (step,note) => saveError(new ServiceError(503, note),step,
@@ -166,7 +167,7 @@ export class QueuedSaves {
     latest.industryLibrary = task.industryLibrary ?? latest.industryLibrary;
     if (task.internal) latest.materialTitle = payload.minutes.title;
     latest.queuedSave = { requestId, digest, url, ...identity, turnSequence: meta.turnSequence,
-      noUpdates: payload.noUpdates, partial: payload.partial, sourceTitle: payload.sourceTitle };
+      noUpdates: payload.noUpdates, partial: payload.partial, ...(payload.partial && payload.gapReason ? {gapReason:payload.gapReason} : {}), sourceTitle: payload.sourceTitle };
     if (latest.status === 'failed') {
       latest.runs.push({ id: randomUUID(), terminalId, sessionId: meta.sessionId, startedAt: meta.lastTurnStartedAt,
         feishuApp: latest.feishuApp, status: 'running' });
@@ -434,7 +435,8 @@ export class QueuedSaves {
         this.store.putSaveJob(job);
         this.recordProgress(task.id, job);
       });
-      if (job.attempt) this.store.telemetry?.retry(job.id,null,null,job.attempt);
+      if (job.attempt || job.previousFailures)
+        this.store.telemetry?.retry(job.id,null,null,(job.previousFailures ?? 0) + (job.attempt ?? 0));
     } catch (error) {
       // If the original account needs authorization, keep its job intact.
       // The pump will skip this scope until revalidation or successful binding.
@@ -443,15 +445,22 @@ export class QueuedSaves {
         this.store.putSaveJob(job);
         return;
       }
-      const permanent = [400, 409].includes(error.status) || (error.status === 428 && !task.scheduled) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
+      // A prior write is still being verified. The merge guard prevents a second write.
+      const awaitingWrite = error.saveStep === 'facts_verify' && error.diagnosticCause === 'PRIOR_WRITE_PENDING';
+      const permanent = error.status === 400 || (error.status === 409 && !awaitingWrite) || (error.status === 428 && !task.scheduled) || /^LIBRARY_INVALID|^LIBRARY_DUPLICATES/.test(error.code ?? '');
       job.attempt = (job.attempt ?? 0) + 1;
       job.nextAt = Date.now() + Math.min(60_000, this.retryMs * 2 ** Math.min(6, job.attempt - 1));
-      job.status = permanent ? 'failed' : 'pending';
-      this.store.telemetry?.retry(job.id, permanent?'cloud.save.stopped':'cloud.save.retry',error,job.attempt,{
-        taskId:task.id, role:job.role, saveStep, retryState:permanent?'stopped':'waiting',
-        delayMs:Math.max(0,job.nextAt-Date.now()),
+      job.firstFailureAt ??= Date.now();
+      job.exhausted = !permanent && job.attempt >= maxSaveFailures;
+      const stopped = permanent || job.exhausted;
+      job.status = stopped ? 'failed' : 'pending';
+      this.store.telemetry?.retry(job.id, stopped?'cloud.save.stopped':'cloud.save.retry',error,job.attempt,{
+        taskId:task.id, role:job.role, saveStep, retryState:job.exhausted?'exhausted':permanent?'stopped':'waiting',
+        firstFailureAt:job.firstFailureAt, delayMs:Math.max(0,job.nextAt-Date.now()),
       });
-      job.error = error instanceof ServiceError ? error.message : '飞书保存暂未完成，平台将重新核对';
+      job.error = job.exhausted ? '飞书保存连续失败，已暂停自动重试。请核对飞书目录和文档内容后，仅重试保存。'
+        : awaitingWrite ? '等待飞书同步上次写入的内容，正在重新核对'
+        : error instanceof ServiceError ? error.message : '飞书保存暂未完成，平台将重新核对';
       this.store.putSaveJob(job);
     }
     this.finish(task.id);
@@ -611,7 +620,12 @@ export class QueuedSaves {
       this.service.save(task);
       return;
     }
-    if (failed) { this.fail(task, failed.error); return; }
+    if (failed) {
+      const paused = jobs.find(job => job.status === 'failed' && job.exhausted);
+      if (paused) task.queuedSave.retryPaused = true;
+      this.fail(task, (paused ?? failed).error);
+      return;
+    }
     try { this.finishDelivery(task, jobs); }
     catch (error) { this.fail(task, error instanceof ServiceError ? error.message : '交付元信息需核对，已经写入的文档已保留'); }
   }
@@ -621,7 +635,7 @@ export class QueuedSaves {
     const companies = jobs.filter(job => job.role === 'company' && job.result).map(job => job.result);
     const index = jobs.find(job => job.role === 'companyIndex')?.result;
     const details = { folderToken: task.feishuRoot.folderToken, url: task.publication.url ?? companies[0]?.url,
-      noUpdates: save.noUpdates, partial: save.partial, requestId: save.requestId,
+      noUpdates: save.noUpdates, partial: save.partial, ...(save.gapReason ? {gapReason:save.gapReason} : {}), requestId: save.requestId,
       ...(index ? { libraryFolderToken: library(store, task.feishuRoot, task.feishuApp).folderToken, manifestUrl: index.url, companies } : {}),
     };
     if (task.briefing) details.reportFolderToken = store.setting(briefingKey(task))?.folderToken;
@@ -680,8 +694,12 @@ export class QueuedSaves {
     this.assertTask(task);
     this.store.transaction(() => {
       for (const job of this.store.saveJobs(task.id).filter(job => job.status === 'failed')) {
-        this.store.putSaveJob({ ...job, status: 'pending', nextAt: 0 });
+        job.previousFailures = (job.previousFailures ?? 0) + (job.attempt ?? 0);
+        delete job.firstFailureAt;
+        delete job.error;
+        this.store.putSaveJob({ ...job, status: 'pending', nextAt: 0, attempt: 0, exhausted: false });
       }
+      delete task.queuedSave.retryPaused;
       task.status = 'running';
       task.stage = 'waiting_save';
       task.error = null;

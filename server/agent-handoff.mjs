@@ -1,3 +1,4 @@
+import { coveragePrompt } from './report-coverage.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseAnalysisManifest } from './analysis.mjs';
 import { parseLibraryManifest } from './industry.mjs';
@@ -87,7 +88,8 @@ export function handoffPrompt(task, meta, store) {
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
     JSON.stringify(meta.deliveryPath), '本次回执示例（填写实际链接和目录 ID）', JSON.stringify(receipt),
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +
-    '无更新可标记 noUpdates，资料缺失可标记 partial。失败回执包含相同 requestId、status="failed" 和 error。'
+    (task.briefing || task.topic?.window ? coveragePrompt : '无更新可标记 noUpdates，资料缺失可标记 partial。') +
+    '失败回执包含相同 requestId、status="failed" 和 error。'
   ].join('\n\n');
 }
 

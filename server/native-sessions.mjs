@@ -169,10 +169,11 @@ export class NativeSessions {
     if (this.paused) return;
     const id = this.bySession.get(sessionId); if (!id || this.closed) return;
     const meta = this.get(id);
-    if (this.store.telemetry && ['turn/start','request/context','request/header','tool/call','step/start','assistant/attempt','assistant/message'].includes(event.type)) {
+    if (this.store.telemetry && ['turn/start','request/context','request/header','tool/call','tool/result','step/start','assistant/attempt','assistant/message'].includes(event.type)) {
       try {
         meta.researchTrace=this.turnTraces.get(id) ?? meta.researchTrace;
-        observeResearch(meta,event);
+        // A published receipt can arrive before turn/end.
+        if (observeResearch(meta,event)) this.store.saveTerminal(meta);
         this.turnTraces.set(id,meta.researchTrace);
       } catch { /* Optional diagnostics. */ }
       if (event.type !== 'turn/start') return;

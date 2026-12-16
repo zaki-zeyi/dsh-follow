@@ -440,3 +440,111 @@ test('任务和生成指标区分取消、关闭、重启恢复及未知中断',
   assert.deepEqual(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'task_completed:%' ORDER BY rowid").all()
     .map(r=>JSON.parse(r.data).interrupt_reason),expected);
 });
+
+test('部分日报只关联本轮搜索结果，区分额度不足、未知结果与替代来源，过滤隐私', async t=>{
+  const {observeResearch}=await import('../server/research-trace.mjs');
+  const {modelCategory}=await import('../server/health-metrics.mjs');
+  const {agentDeliverySchema}=await import('../server/agent-delivery.mjs');
+  assert.equal(modelCategory({code:'FORBIDDEN',message:'403: {"message":"预扣费额度失败, 用户剩余额度: private"}'}),'QUOTA_EXCEEDED');
+  assert.equal(modelCategory({status:403}),'PERMISSION_DENIED');
+  const {store,start}=setup(t);
+  start();
+  const meta={id:'private-terminal',taskId:task.id,sessionId:'private-host'};
+  const event=(type,data)=>observeResearch(meta,{type,data});
+  event('turn/start');
+  for (const callId of ['private-a','private-b','private-c']) event('tool/call',{name:'web_search',callId,arguments:'private'});
+  event('tool/call',{name:'bash',callId:'private-d'});
+  const result=(toolCallId,text,isError)=>event('tool/result',{message:{toolCallId,isError,content:[{type:'text',text}]}});
+  result('private-d','private',true);
+  result('private-b','private',false);
+  result('private-a','DeepSeek API error (HTTP 402): Insufficient Balance',false);
+  result('private-a','private',true);
+  store.saveTerminal(meta);
+  const receipt={status:'published',url:'https://tenant.feishu.cn/docx/abcdefghijklmnop',partial:true};
+  const parse=gapReason=>agentDeliverySchema.parse({...receipt,gapReason});
+  assert.equal(parse('private').gapReason,undefined);
+  store.save({...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id,publication:parse('search_failed')});
+  const [row]=outcomes(store);
+  assert.deepEqual([row.search_calls,row.search_failed,row.search_succeeded,row.search_last_error,row.gap_reason],
+    [3,1,1,'QUOTA_EXCEEDED','search_failed']);
+  assert.doesNotMatch(JSON.stringify([row,meta.researchTrace]),/private|Insufficient Balance|tenant/);
+  event('turn/start');
+  assert.equal(meta.researchTrace.searchCalls,undefined);
+});
+
+test('绑定按授权流程只统计一次终态，区分授权过期和取消，不采集账号或二维码', async t=>{
+  const {store,start,advance}=setup(t);
+  const q=start();
+  for (const [channel,outcome] of [['feishu','success'],['wechat','expired'],['wechat','cancelled']]) {
+    const end=q.binding(channel,false);
+    advance(200);
+    end(outcome,'private');
+    end('success','confirmed');
+  }
+  assert.deepEqual(outcomes(store).map(x=>[x.metric,x.channel,x.result,x.binding_outcome,x.elapsed_ms]),[
+    ['binding','feishu','success','success',200],['binding','wechat','failed','expired',200],
+    ['binding','wechat','interrupted','cancelled',200]]);
+  assert.doesNotMatch(JSON.stringify(outcomes(store)),/private/);
+  assert.equal(new Set(outcomes(store).map(x=>x.metric_id)).size,3);
+});
+
+test('飞书创建结果不明跨重启累计十次即停，人工重试只核对原创建，读回延迟与真实冲突分开',async t=>{
+  const {QueuedSaves}=await import('../server/queued-saves.mjs');
+  const {saveError}=await import('../server/diagnostic-fields.mjs');
+  const {store,start}=setup(t);
+  start();
+  const daily={...task,status:'running',stage:'saving',queuedSave:{},publication:{status:'publishing'}};
+  const service={store,binding:{requireBound:async()=>({})},save:x=>store.save(x),require:id=>store.get(id)};
+  store.save(daily);
+  let creates=0,visible=false;
+  const documents={find:async()=>visible?'verified':null,create:async()=>{creates++;throw new Error('private');}};
+  const worker=()=>{
+    const queue=new QueuedSaves(service,documents);
+    Object.assign(queue,{check(){},assertTask(){},readDraft:async()=>({}),wake(){},finishDelivery(){},recordProgress(){},
+      write:job=>queue.ensure(job,daily,'private')});
+    return queue;
+  };
+  const job={id:'private-job',taskId:task.id,role:'report',parent:'private',status:'pending'};
+  await worker().run(job,daily);
+  const load=()=>store.saveJobs(task.id)[0];
+  for(let i=1;i<10;i++){
+    assert.equal(load().status,'pending');
+    await worker().run(load(),store.get(task.id));
+  }
+  assert.equal(load().status,'failed');
+  assert.equal(store.get(task.id).queuedSave.retryPaused,true);
+  const exhausted=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'retry_exhausted:%'").get().data);
+  assert.deepEqual([exhausted.save_step,exhausted.retry_count,exhausted.retry_state],['create_check',10,'exhausted']);
+  const queue=worker();
+  queue.retry(store.get(task.id));
+  assert.equal(load().attempt,0);
+  assert.equal(load().creating,true);
+  visible=true;
+  await queue.run(load(),store.get(task.id));
+  assert.equal(load().status,'done');
+  assert.equal(creates,1);
+  queue.write=async()=>{throw saveError(Object.assign(new Error(),{status:409}),'facts_verify','PRIOR_WRITE_PENDING');};
+  await queue.run({...job,id:'second'},store.get(task.id));
+  assert.equal(store.saveJobs(task.id)[1].status,'pending');
+  queue.write=async()=>{throw Object.assign(new Error(),{status:409});};
+  await queue.run(store.saveJobs(task.id)[1],store.get(task.id));
+  assert.equal(store.saveJobs(task.id)[1].status,'failed');
+});
+
+test('飞书复用二维码、重复确认和已绑定查询不重复计数', async t=>{
+  const {FeishuBinding}=await import('../server/feishu-binding.mjs');
+  const {store,start}=setup(t);
+  start();
+  const binding=new FeishuBinding({store,run:async()=>({})});
+  t.after(()=>binding.close());
+  let bound=false;
+  binding.status=async()=>({bound,available:true});
+  binding.json=async()=>({device_code:'private',verification_url:'https://accounts.feishu.cn/device?code=private'});
+  binding.requireBound=async()=>({bound:bound=true});
+  const {flowId}=await binding.start();
+  assert.equal((await binding.start()).flowId,flowId);
+  await Promise.all([binding.complete(flowId),binding.complete(flowId)]);
+  await binding.start();
+  assert.deepEqual(outcomes(store).map(x=>[x.channel,x.result]),[['feishu','success']]);
+  assert.doesNotMatch(JSON.stringify(outcomes(store)),/private/);
+});

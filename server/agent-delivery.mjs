@@ -1,3 +1,4 @@
+import { gapReason } from './report-coverage.mjs';
 import { z } from 'zod';
 import { folderTokenSchema } from './feishu-folder.mjs';
 import { cleanAnalysisTitle } from './analysis-defaults.mjs';
@@ -40,6 +41,7 @@ const industryReceipt = {
   }, '必须是 http 或 https 链接').optional(),
   sourceTitle: z.string().trim().min(1).max(240).optional(),
   noUpdates: z.boolean().optional(),
+  gapReason: gapReason.optional().catch(undefined),
   partial: z.boolean().optional(),
   libraryFolderToken: folderTokenSchema.optional(),
   manifestUrl: z.string().max(2000).refine(v => feishuUrl(v)).optional(),

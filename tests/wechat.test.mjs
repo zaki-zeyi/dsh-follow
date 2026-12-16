@@ -65,7 +65,8 @@ test('QR verification activates only after a private message from the scan owner
     ] }),
     send: async (account, text) => sends.push([account.owner, account.context, text]),
   };
-  const binding = new WeChatBinding(path, { api });
+  const events=[];
+  const binding = new WeChatBinding(path, { api, binding:channel=>(outcome,phase)=>events.push([channel,outcome,phase]) });
   try {
     const { flow } = await binding.begin();
     assert.match(flow.qr, /^data:image\/png;base64,/);
@@ -78,6 +79,7 @@ test('QR verification activates only after a private message from the scan owner
     assert.throws(() => binding.verify('wrong-flow', '123456'), /失效/);
     binding.verify(flow.id, '123456');
     await until(() => binding.status().state === 'waiting_message');
+    assert.deepEqual(events,[['wechat','success','confirmed']]);
     assert.equal(await binding.send(binding.generation, 'not active'), false);
     await assert.rejects(binding.begin(), /先停用/);
     ownerMessage = true;

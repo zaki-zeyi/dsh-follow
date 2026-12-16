@@ -1,3 +1,4 @@
+import { gapReason } from './report-coverage.mjs';
 import { researchFields, interruptReason } from './research-trace.mjs';
 import { timing, sessionFields, reportKind } from './health-metrics.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -112,6 +113,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
     const stack = frames(error);
     const fields = diagnosticFields(details,error);
+    if (fields.model_code==='QUOTA_EXCEEDED') { code='QUOTA_EXCEEDED'; message='模型额度不足'; }
     if (name === 'wechat.notification.failed') {
       if (['digest','topic_daily','company_daily','company_weekly'].includes(details.reportKind)) fields.report_kind = details.reportKind;
       for (const key of ['ret','errcode']) {
@@ -137,6 +139,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     const parent = details.taskId && area === 'archive' ? state('task:'+hash(details.taskId))?.ctx?.id : undefined;
     if (parent) fields.task_trace_id = parent;
+    if (Number.isFinite(details.firstFailureAt)) fields.save_wait_ms=number(now()-details.firstFailureAt);
     if (details.retryState === 'waiting') fields.next_retry_ms = number(details.delayMs);
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
@@ -197,6 +200,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
       const interrupt_reason = result==='interrupted' || interruption ? interruptReason(interruption,turn?.lastTurnReason) : undefined;
       const metrics={...env,interrupt_reason,...researchFields(turn),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      if (result==='partial') metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
       if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
       if (result==='failed') {
         firstFailure ??= now();
@@ -224,12 +228,28 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const last=state(key);
     if (!error) { recover(last?.prior,attempt,last?.firstFailure); forget(key); return; }
     const ctx=last?.ctx ?? begin();
-    const firstFailure = last?.firstFailure ?? now();
-    if (!last && details.retryState!=='stopped') emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
+    const firstFailure = last?.firstFailure ?? details.firstFailureAt ?? now();
+    if (!last && details.retryState!=='stopped' && details.retryState!=='exhausted') emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
     step(ctx,'retry');
     const prior=failure(name,{...details,attempt},error,ctx);
-    if (details.retryState==='stopped' && last) emit('retry_failed',{...env,...prior,retry_count:number(attempt),elapsed_ms:number(now()-firstFailure)});
+    if (details.retryState==='exhausted' || (details.retryState==='stopped' && last))
+      emit(details.retryState==='exhausted'?'retry_exhausted':'retry_failed',{...env,...prior,retry_count:number(attempt),elapsed_ms:number(now()-firstFailure)});
     save(key,{ctx,prior,firstFailure});
+  }
+  function binding(channel,rebind) {
+    if (!['feishu','wechat'].includes(channel)) return;
+    const start=now(), metric_id=randomUUID();
+    let ended=false;
+    const fields={...env,metric_id,channel,rebind:Boolean(rebind)};
+    emit('binding_started',fields);
+    return guard((outcome,phase) => {
+      if (ended || !['success','failed','expired','cancelled','interrupted'].includes(outcome)) return;
+      ended=true;
+      const binding_phase=['setup','qr','authorization','verification','confirmed'].includes(phase) ? phase : 'unknown';
+      emit('service_result',{...fields,metric:'binding',binding_phase,binding_outcome:outcome,
+        result:outcome==='expired'?'failed':outcome==='cancelled'?'interrupted':outcome,
+        retry_count:0,elapsed_ms:number(now()-start)});
+    });
   }
   function authorization(scope, restored, code) {
     // The raw account scope is used only to select local state.
@@ -331,7 +351,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     failure(name,details);
   }
-  return { begin, submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };

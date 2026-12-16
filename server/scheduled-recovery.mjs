@@ -14,7 +14,7 @@ export function scheduledReport(task) {
 }
 
 function failedDaily(t) {
-  return t.nativeSession && t.cloudOnly && !t.topicDigest && !t.resumeReason &&
+  return !t.queuedSave?.retryPaused && t.nativeSession && t.cloudOnly && !t.topicDigest && !t.resumeReason &&
     (t.topic?.window || t.briefing?.kind === 'daily') && t.status === 'failed' &&
     t.publication.status !== 'published' && !t.dailyRecovery?.notified &&
     (t.queuedSave || !t.publication.url);

@@ -55,11 +55,12 @@ export class WeChatBinding {
   #lastDelivery;
   #health;
 
-  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose, record } = {}) {
+  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose, record, binding } = {}) {
     this.path = resolve(dataDir, 'wechat-binding.json');
     this.api = api;
     this.askAgent = askAgent;
     this.diagnose = diagnose;
+    this.binding = binding;
     this.record = record;
     try {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
@@ -104,6 +105,10 @@ export class WeChatBinding {
     }
     previous?.controller.abort();
     const flow = { id: randomUUID(), controller: new AbortController(), deadline: Date.now() + qrLifetime };
+    flow.finish = this.binding?.('wechat',rebind);
+    if (flow.finish) flow.timeout = setTimeout(() => {
+      if (flow.phase === 'verification') this.#endFlow(flow,'expired');
+    },qrLifetime).unref();
     this.#flow = flow;
     let reason = 'request';
     try {
@@ -138,6 +143,7 @@ export class WeChatBinding {
     this.status();
     const flow = this.#flow;
     if (flow?.id !== id || flow.phase !== 'verification') throw new ServiceError(409, '微信扫码验证已失效');
+    flow.verifying = true;
     flow.phase = 'scanned';
     this.#track(this.#pollLogin(flow, code));
     return this.status();
@@ -145,6 +151,7 @@ export class WeChatBinding {
 
   cancel(id) {
     if (this.#flow?.id === id) {
+      this.#endFlow(this.#flow,'cancelled');
       this.#flow.controller.abort();
       this.#flow = undefined;
     }
@@ -152,6 +159,8 @@ export class WeChatBinding {
   }
 
   #endFlow(flow, phase) {
+    clearTimeout(flow.timeout);
+    flow.finish?.(phase,phase==='success'?'confirmed':(flow.verifying || flow.phase==='verification')?'verification':flow.phase?'authorization':'qr');
     flow.phase = phase;
     delete flow.qr;
     delete flow.modules;
@@ -189,6 +198,7 @@ export class WeChatBinding {
           this.#listener?.abort();
           this.#lastDelivery = undefined;
           this.#account = account;
+          this.#endFlow(flow,'success');
           this.#flow = undefined;
           this.#startListener();
           return;
@@ -366,6 +376,7 @@ export class WeChatBinding {
   async close() {
     this.#closed = true;
     this.#listener?.abort();
+    if (this.#flow) this.#endFlow(this.#flow,'interrupted');
     this.#flow?.controller.abort();
     await Promise.allSettled(this.#jobs);
   }
