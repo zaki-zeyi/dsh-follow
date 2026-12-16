@@ -1,3 +1,4 @@
+import { DocumentNotifications } from './document-notifications.mjs';
 import { ScheduledRecovery } from './scheduled-recovery.mjs';
 import { DocumentDeletions } from './document-deletions.mjs';
 import { InternalReconciliation } from './internal-reconciliation.mjs';
@@ -116,6 +117,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.topicSchedules = new TopicSchedules(service,host,{publicationRun});
     service.topicDeletions = new TopicDeletions(service,{publicationRun});
     service.notifications = new BriefingNotifications(service);
+    if (nativeSessions) service.documentNotifications = new DocumentNotifications(service);
     service.internalNotifications = new InternalMaterialNotifications(service);
     service.internalReconciliation = new InternalReconciliation(service);
     service.documentDeletions = new DocumentDeletions(service,{publicationRun});

@@ -92,6 +92,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.json(service.wechatNotifications?.statuses(urls) ?? []);
     } catch (error) { next(error); }
   });
+  app.post('/api/notifications/feishu-document', async (req,res,next) => {
+    try {
+      if (!service.documentNotifications) throw new ServiceError(404,'当前运行模式不支持飞书通知');
+      const {id,url} = z.object({id:z.uuid(),url:link}).strict().parse(req.body);
+      res.json(await service.documentNotifications.send(id,url));
+    } catch (error) { next(error); }
+  });
   wechatMutation('post', '/api/wechat/review', z.object({
     url:link, version:z.string().min(1).max(64), action:z.enum(['received','resend']),
   }).strict(), (_, {url,version,action}) => service.wechatNotifications.review(url,version,action));

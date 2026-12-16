@@ -5,7 +5,7 @@ const labels = { missing:'未推送（创建时无绑定记录）', none:'无记
   failed:'发送失败', unknown:'待核对', confirmed:'已确认收到', sent:'已发送' };
 
 async function request(path, body) {
-  const response = await fetch('/api/wechat/'+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const response = await fetch('/api/'+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || '无法读取推送状态');
   return result;
@@ -23,7 +23,7 @@ function refresh(delay = 0) {
     for (let i=0; i<links.length && current===revision; i+=20) {
       const urls = links.slice(i,i+20);
       try {
-        const rows = await request('deliveries',{urls});
+        const rows = await request('wechat/deliveries',{urls});
         if (revision !== current) return;
         for (const url of urls) listeners.get(url)?.forEach(fn => fn(rows.find(r=>r.link===url) ?? {}));
       } catch {
@@ -53,16 +53,26 @@ export function ReportDelivery({url, notification, label}) {
   const wechat = data?.wechat, feishu = data?.feishu ?? notification?.status;
   const missing = wechat === 'missing';
   const review = missing || ['unknown','failed'].includes(wechat);
+  async function notifyFeishu() {
+    setBusy(true); setError('');
+    try {
+      const result = await request('notifications/feishu-document',{id:data.feishuTaskId,url:link});
+      if (!result.ok) setError(result.error || '飞书通知发送失败');
+    } catch (cause) { setError(cause.message); }
+    finally { setBusy(false); refresh(); }
+  }
   async function resolve(action) {
     setReviewing(undefined);
     setBusy(true); setError('');
-    try { await request('review',{url:link,version:data.version,action}); }
+    try { await request('wechat/review',{url:link,version:data.version,action}); }
     catch (cause) { setError(cause.message); }
     finally { setBusy(false); refresh(); }
   }
   return <div className="report-delivery">
     {label && <strong>{label}</strong>}
     {!label && <span data-state={feishu}>{feishu==='sent' ? '飞书机器人已通知' : '飞书 '+(labels[feishu] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
+    {data?.feishuTaskId && ['none','failed'].includes(feishu) &&
+      <button type="button" disabled={busy} onClick={notifyFeishu}>补发飞书</button>}
     <span data-state={wechat}>微信 {labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中')}
       {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>
     {review && (reviewing && reviewing === data.version ? <>
@@ -75,6 +85,7 @@ export function ReportDelivery({url, notification, label}) {
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
       {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
     </>)}
+    {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
     {error && <span role="alert">{error}</span>}
   </div>;
 }

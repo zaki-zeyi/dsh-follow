@@ -254,3 +254,27 @@ test('报告卡片分开显示双端状态，微信补发须核对并确认',asy
   await expect(daily).toContainText('微信 已发送');
   expect(count).toBe(1);
 });
+
+test('微信触限提示和按文档补发飞书各自独立',async({page})=>{
+  const now=new Date(), url='https://example.feishu.cn/docx/QuotaReport';
+  const task={id:'77777777-3333-4333-8333-333333333332',createdAt:now.toISOString(),direction:'公司追踪日报',status:'ready',
+    briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'published'}};
+  await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
+  let sent=0;
+  await page.route('**/api/wechat/deliveries',r=>r.fulfill({json:[{link:url,version:'v1',connected:true,
+    feishuTaskId:task.id,feishu:sent?'sent':'failed',wechat:'failed',code:-2,awaitingReply:true}]}));
+  await page.route('**/api/notifications/feishu-document',r=>{
+    expect(r.request().postDataJSON()).toEqual({id:task.id,url});
+    sent++;
+    return r.fulfill({json:{ok:true}});
+  });
+  await page.goto('/?view=library');
+  const daily=card(page,'公司追踪日报');
+  const hint='微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。';
+  await expect(daily.getByText(hint,{exact:true})).toBeVisible();
+  await button(daily,'补发飞书').click();
+  await expect(daily).toContainText('飞书机器人已通知');
+  await expect(button(daily,'补发飞书')).toHaveCount(0);
+  await expect(daily.getByText(hint,{exact:true})).toBeVisible();
+  expect(sent).toBe(1);
+});

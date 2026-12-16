@@ -498,3 +498,66 @@ test('微信连续长轮询超时主动检查，探测失败后恢复且不重�
     assert.equal(binding.unbind().connection, undefined);
   } finally { await binding.close(); }
 });
+
+test('微信 -2 等待原绑定用户任意私聊，忽略群聊、其他用户和重复回复，跨重启只补发一次',async t=>{
+  const path=fixture(t), store=new Store(':memory:'), contexts=[];
+  const msg=(message_id,overrides={})=>({message_id,message_type:1,from_user_id:'test-owner',context_token:'context-'+message_id,...overrides});
+  let messages=[msg(1)], polls=0;
+  const api={begin:async()=>initial,login:async()=>confirmed,connect:async()=>{},
+    updates:async()=>{polls++;return {msgs:messages};},
+    send:async account=>{
+      contexts.push(account.context);
+      if(contexts.length<=2)throw Object.assign(new Error('quota'),{rejected:true,ret:-2,httpStatus:200});
+    }};
+  let binding=new WeChatBinding(path,{api});
+  let notices=new WeChatNotifications({store},binding);
+  t.after(async()=>{await binding.close();await notices.close();store.close();});
+  notices.start();
+  await binding.begin();
+  await until(()=>binding.status().state==='ready');
+  const task={id:'daily',createdAt:'2026-12-15',status:'ready',publication,direction:'日报',wechatGeneration:binding.generation};
+  store.save(task);
+  await notices.report(task);
+  const status=()=>notices.statuses([publication.url])[0];
+  assert.equal(status().awaitingReply,true);
+  assert.equal(status().wechat,'failed');
+  messages=[msg(2,{from_user_id:'other'}),msg(3,{group_id:'group'}),msg(1)];
+  const before=polls;
+  await until(()=>polls>before);
+  assert.deepEqual(contexts,['context-1']);
+  messages=[msg(4,{item_list:[{type:2}]})];
+  await until(()=>contexts.length===2);
+  await binding.close();await notices.close();
+  const prev=polls;
+  binding=new WeChatBinding(path,{api});
+  notices=new WeChatNotifications({store},binding);notices.start();
+  await until(()=>polls>prev);
+  await notices.recover();
+  assert.deepEqual(contexts,['context-1','context-4']);
+  messages=[msg(5)];
+  await until(()=>status().wechat==='sent');
+  assert.equal(status().awaitingReply,undefined);
+  assert.deepEqual(contexts,['context-1','context-4','context-5']);
+});
+
+test('微信仅补发当前绑定被 -2 拒绝的历史推送，确认收到、发出结果不明及其他失败均跳过',async t=>{
+  const sends=[];
+  const {api,task,store,binding,open}=deliveryFixture(t,async(_,text)=>{sends.push(text);return true;});
+  const rejected={code:'rejected',ret:-2,status:'failed'};
+  for(const [i,row] of [rejected,{...rejected,status:'retrying',retryAt:30000},{...rejected,status:'confirmed'},
+    {...rejected,status:'unknown'},{...rejected,errcode:12345},{...rejected,code:'expired'},rejected].entries()){
+    const current={...task,id:'task'+i,direction:'报告'+i,publication:{...publication,url:'https://fixture.feishu.cn/docx/Doc'+i},
+      wechatGeneration:i===6?'other':'original'};
+    store.save(current);
+    const {createHash}=await import('node:crypto');
+    const key='wechat-attempt:'+createHash('sha256').update(JSON.stringify([current.wechatGeneration,'report',current.publication.url])).digest('hex');
+    store.saveSetting(key,{...row,attempt:3,version:'v'+i});
+  }
+  await api.recover();
+  assert.equal(sends.length,0);
+  binding.replyId='first';
+  await Promise.all([api.recover(),open().recover()]);
+  binding.replyId='second';
+  await api.recover();
+  assert.deepEqual(sends.map(s=>s.split('\n')[0]).sort(),['报告0','报告1']);
+});
