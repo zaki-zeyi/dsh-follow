@@ -65,7 +65,7 @@ export class WeChatBinding {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
       this.#account = { id: data.id, userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
-        cursor: string(data.cursor, 65_536), context: string(data.context, 8192),
+        replyId: string(data.replyId, 36), cursor: string(data.cursor, 65_536), context: string(data.context, 8192),
         recent: Array.isArray(data.recent) ? data.recent.slice(-256).filter(id => typeof id==='string' && /^[a-f0-9]{64}$/.test(id)) : [] };
       if (data.expired === true) this.#state = 'expired';
       else this.#startListener();
@@ -74,6 +74,7 @@ export class WeChatBinding {
     }
   }
 
+  get replyId() { return this.#account?.replyId; }
   get generation() { return this.#account?.id; }
 
   status() {
@@ -266,17 +267,20 @@ export class WeChatBinding {
           const replyContext = string(message.context_token, 8192);
           if (!replyContext) continue;
           const id = message.message_id ?? message.client_id;
-          if (this.askAgent && ['string','number'].includes(typeof id) && String(id) && String(id).length <= 128) {
+          if (['string','number'].includes(typeof id) && String(id) && String(id).length <= 128) {
             const key = createHash('sha256').update(account.id+'|'+id).digest('hex');
             if (recent.has(key)) continue;
             recent.add(key);
+          } else if (cursor === account.cursor && replyContext === account.context) {
+            // Some clients omit the message ID and replay the last update.
+            continue;
           }
           context = replyContext;
           privateMessages.push([message, replyContext]);
         }
-        if (context !== account.context || cursor !== account.cursor || recent.size !== (account.recent?.length ?? 0)) {
+        if (privateMessages.length || cursor !== account.cursor) {
           // Persist cursor and the bounded replay window together, before dispatch.
-          const progress = { context, cursor, recent:[...recent].slice(-256) };
+          const progress = { context, cursor, replyId:privateMessages.length ? randomUUID() : account.replyId, recent:[...recent].slice(-256) };
           this.#save({ ...account, ...progress });
           Object.assign(account, progress);
         }

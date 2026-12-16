@@ -83,7 +83,7 @@ export class ResearchService {
     if (!task.feishuRoot.folderUrl) this.store.saveSetting(folderCacheKey(task.feishuRoot), { folderToken: delivery.folderToken });
   }
   async createAuthorized(input, key, metadata = {}) {
-    const reportApp = this.cloudOnly && isStandaloneReport(input) ? this.binding.applicationSnapshot?.() : undefined;
+    const reportApp = this.cloudOnly && (input.industry || isStandaloneReport(input)) ? this.binding.applicationSnapshot?.() : undefined;
     const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false,background:true} : undefined) : null;
     if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot();
     if (reportApp && bound?.openId) {
@@ -391,6 +391,7 @@ export class ResearchService {
     return this.require(id);
   }
   markReportNotificationPending(t) {
+    this.documentNotifications?.register(t);
     if (isStandaloneReport(t) && isNewReport(t, t.publication.url) && t.publication.status === 'published' && t.publication.url && !t.notification) {
       t.notification = { status: 'pending' };
     }
@@ -401,6 +402,7 @@ export class ResearchService {
     void this.wechatNotifications?.report(t, reportDocuments).catch(() => {});
     if (hasReportNotification(t) && isNewReport(t, t.publication.url)) await this.notifications?.send(t.id).catch(() => {});
     if (t.internal) await this.internalNotifications?.send(t.id).catch(() => {});
+    await this.documentNotifications?.resume(t).catch(() => {});
   }
   completeQueuedSave(t, delivery) {
     this.rememberCloudFolder(t, delivery);
@@ -599,6 +601,8 @@ export class ResearchService {
         const issue = modelIssue(this.store, t, this.store.terminal(t.terminalId));
         if (issue) { t.error = issue.message; this.store.save(t); }
       }
+      if (t.status === 'ready' && t.publication?.status === 'published')
+        void this.documentNotifications?.resume(t).catch(() => {});
       const recoverStandaloneNotice = isStandaloneReport(t) && ['pending', 'sending'].includes(t.notification?.status);
       if (!recoverStandaloneNotice && (hasReportNotification(t) || t.internal) && t.notification?.status === 'sending') {
         t.notification = { ...t.notification, status: 'failed', error: '服务重启，通知结果待核对；报告已保留，可重试通知。' };
@@ -624,5 +628,5 @@ export class ResearchService {
     }
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }
