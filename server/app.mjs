@@ -10,7 +10,7 @@ import { createTopicLookup, cloudPublications, mergePublicationCards, publicatio
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
+import { activeCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -656,9 +656,12 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/tasks', (req, res, next) => { try {
     const limit = z.coerce.number().int().min(1).max(100).default(30).parse(req.query.limit);
     let tasks = service.store.list();
+    // History is paginated, ongoing work is not. Reuse this local read.
+    const activeCompanies = req.query.cursor ? undefined :
+      activeCompanyCards(tasks, service.feishuSettings(), service.binding?.applicationSnapshot?.());
     if (req.query.cursor) { const index = tasks.findIndex(t => t.id === req.query.cursor); if (index < 0) throw new ServiceError(400, '分页游标无效'); tasks = tasks.slice(index + 1); }
     const page = tasks.slice(0, limit);
-    res.json({ items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, mode, ai, briefing, internal, topic }) => ({ id, ai, briefing, internal, topic, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
+    res.json({ activeCompanies, items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, mode, ai, briefing, internal, topic, analysis }) => ({ id, ai, briefing, internal, topic, analysis: analysis ? true : undefined, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
   } catch(e) { next(e); } });
   app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key)); } catch(e) { next(e); } });
   app.get('/api/tasks/:id', (req, res, next) => { try { const t = service.require(req.params.id); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });

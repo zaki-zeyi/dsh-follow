@@ -574,3 +574,5 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .location-dialog input{display:block;width:100%;margin-top:8px;border:1px solid var(--tracking-line);border-radius:6px;padding:11px;font:inherit}
 .location-dialog footer{display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-top:24px;flex-wrap:wrap}
 .location-dialog footer .location-edit{align-self:center;margin-right:auto}
+
+.industry-company[data-active] .company-state { background: #fdf6e7; border-color: #f2e3c2; color: #876221; }
