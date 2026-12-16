@@ -1,3 +1,4 @@
+import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
 import { modelCategory } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
@@ -16,6 +17,7 @@ const workspaceTitle = 'dsh-follow';
 
 // The host owns model credentials, tools, message history and Agent lifetime.
 export class NativeSessions {
+  agentHandoff = true;
   constructor(store, host, { workRoot, pollMs = 200, paused = false } = {}) {
     this.paused = paused;
     this.turnTraces = new Map();
@@ -128,7 +130,12 @@ export class NativeSessions {
     if (created || !prior || prior.agent !== 'dsh-native') this.host.permissionPresets.set(resolved.agent.session, 'danger-full-access');
     const meta = { id, taskId: task.id, agent: 'dsh-native', sessionId, workspaceId: workspace.id, agentPreset: created?.agentPreset ?? prior?.agentPreset, cwd, reportPath: resolve(cwd, `report-${id}.json`), promptPath: resolve(cwd, `prompt-${id}.txt`), status: 'running', activity: 'waiting_input', workflow: 'manual-upload', createdAt: new Date().toISOString() };
     if (task.cloudOnly) { meta.workflow = 'cloud-only'; meta.targetFolderToken = task.feishuRoot.folderToken; meta.reportPath = undefined; meta.deliveryRequestId = newId(); meta.deliveryPath = resolve(cwd, `delivery-${meta.deliveryRequestId}.json`); }
-    if (task.cloudOnly && this.queuedSaving) {
+    if (task.cloudOnly && this.agentHandoff) {
+      meta.agentHandoff = true;
+      delete meta.promptPath;
+      meta.outputDir = resolve(cwd, 'outputs-' + meta.deliveryRequestId);
+      mkdirSync(meta.outputDir, {mode:0o700});
+    } else if (task.cloudOnly && this.queuedSaving) {
       meta.queuedSavePath = resolve(cwd, 'queued-save-client.mjs');
       meta.queuedSaveConfig = resolve(cwd, `queued-save-${id}.json`);
       copyFileSync(new URL('./queued-save-client.mjs', import.meta.url), meta.queuedSavePath);
@@ -136,7 +143,7 @@ export class NativeSessions {
         requestId: meta.deliveryRequestId, diagnostics: Boolean(this.store.telemetry), endpointFile: resolve(this.workRoot, 'briefing-endpoint.json') }));
     } else if(task.cloudOnly){meta.writeClientPath=resolve(cwd,'cloud-write-client.mjs');meta.writeConfigPath=resolve(cwd,`cloud-write-config-${id}.json`);meta.writeGuard={taskId:task.id,terminalId:id,requestId:meta.deliveryRequestId,endpointFile:resolve(this.workRoot,'briefing-endpoint.json'),leasePath:resolve(cwd,`write-lease-${id}.json`),operationDirectory:resolve(cwd,`write-operations-${id}`)};mkdirSync(meta.writeGuard.operationDirectory,{recursive:true});copyFileSync(new URL('./cloud-write-client.mjs',import.meta.url),meta.writeClientPath);writeFileSync(meta.writeConfigPath,JSON.stringify(meta.writeGuard));}
     prepareLarkAgent(meta, this.larkCommand);
-    writeFileSync(meta.promptPath, task.cloudOnly ? cloudPrompt(task, meta) : `${executionPrompt(task)}\n\n请将完整报告 JSON 保存到 ${meta.reportPath}。本轮只生成报告，完成后立即结束当前轮次并等待用户新要求，不重复调研。平台会在本轮结束后自动发送保存指令；收到该独立指令后再执行保存或授权。`);
+    if (!meta.agentHandoff) writeFileSync(meta.promptPath, task.cloudOnly ? cloudPrompt(task, meta) : `${executionPrompt(task)}\n\n请将完整报告 JSON 保存到 ${meta.reportPath}。本轮只生成报告，完成后立即结束当前轮次并等待用户新要求，不重复调研。平台会在本轮结束后自动发送保存指令；收到该独立指令后再执行保存或授权。`);
     if (fresh) {
       if (!modelIssue(this.store, this.store.get(task.id), this.get(prior.id))?.fresh)
         throw new ServiceError(409, '原会话状态已变化，请核对后重试');
@@ -202,7 +209,8 @@ export class NativeSessions {
     }
     else return;
     this.store.saveTerminal(meta);
-    if (event.type === 'turn/end' && meta.deliveryRequestId) {
+    if (event.type === 'turn/end' && meta.agentHandoff) this.observeDeliveries(id);
+    if (event.type === 'turn/end' && meta.deliveryRequestId && !meta.agentHandoff) {
       // A receipt may have been observed while the turn was still working.
       // Reconcile it again now that completion is known, even if its bytes match.
       this.observeDeliveries(id); const latest = this.get(id);
@@ -233,6 +241,11 @@ export class NativeSessions {
     if (this.paused) return;
     for (const id of this.bySession.values()) {
       const meta = this.get(id); if (!meta.deliveryRequestId || !meta.deliveryPath) continue;
+      if (meta.agentHandoff) {
+        // Active runs verify their own result. A manual retry in the original
+        // conversation has no active runner, so reconcile only a newer turn.
+        if (meta.lastTurnReason !== 'completed' || meta.reviewedTurn === meta.turnSequence || this.store.get(meta.taskId)?.status !== 'failed') continue;
+      }
       let receipt; try { const text = readFileSync(meta.deliveryPath, 'utf8'); if (text.length > 524288) continue; receipt = parseAgentDelivery(text); } catch { continue; }
       // A completed host retry can publish while the previous service run is
       // still unwinding. Its first callback cannot reconcile an active task;
@@ -241,6 +254,8 @@ export class NativeSessions {
       const retryNeedsReconciliation = task?.nativeSession && task.status === 'failed'
         && task.terminalId === id && receipt.status === 'published'
         && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed';
+      if (meta.agentHandoff && (meta.turnSequence <= (task?.runs.at(-1)?.failedTurnSequence ?? 0) ||
+          meta.turnInitialDeliveryKey === JSON.stringify(receipt) || meta.reviewedTurn === meta.turnSequence)) continue;
       if (receipt.requestId !== meta.deliveryRequestId || JSON.stringify(receipt) === meta.deliveryKey && id !== completedId && !retryNeedsReconciliation) continue;
       meta.deliveryKey = JSON.stringify(receipt); meta.delivery = receipt; this.store.saveTerminal(meta); this.onDelivery?.(meta.taskId, id, receipt);
     }
@@ -259,7 +274,7 @@ export class NativeResearcher {
       if (beforePrompt) await beforePrompt();
       signal.throwIfAborted();
       const retry = onPromptAccepted ? '这是对同一任务的重试。' : '';
-      await this.sessions.send(meta.id, `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`);
+      await this.sessions.send(meta.id, meta.agentHandoff ? handoffPrompt(task, meta, this.sessions.store) : `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`);
       onPromptAccepted?.();
       if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs, beforeSupplement });
       const start = Date.now(); let previous, invalid, report;

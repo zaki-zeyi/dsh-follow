@@ -1,4 +1,4 @@
-import { ReportDelivery } from './ReportDelivery.jsx';
+import { ReportDelivery, DeliveredFiles } from './ReportDelivery.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
@@ -123,7 +123,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
           {task.publication?.minutesUrl && <a className="material-action" href={task.publication.minutesUrl} target="_blank" rel="noreferrer">会议纪要<ArrowUpRight size={15}/></a>}
           {task.publication?.sourceMaterialUrl && <a className="material-action" href={task.publication.sourceMaterialUrl} target="_blank" rel="noreferrer">原始资料<ArrowUpRight size={15}/></a>}
         </div>}
-        <ReportDelivery url={task.publication?.url} notification={task.notification}/>
+        <DeliveredFiles task={task}/><ReportDelivery url={task.publication?.url} notification={task.notification}/>
         <ReportDelivery url={task.publication?.minutesUrl} label="纪要" notification={task.notification}/>
         {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
         {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}

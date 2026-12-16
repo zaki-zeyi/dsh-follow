@@ -99,8 +99,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateChat: Boolean(nativeSessions) });
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
-    // Injected bindings belong to offline hosts/tests. Production native runs
-    // always resolve directories on the server before authorizing cloud writes.
+    // Keep read-only verification and recovery for previously accepted drafts.
+    // New DSH tasks are written directly by the user's Agent.
     service.directories = directories ?? (service.cloudOnly && !binding ? new FeishuDirectories(store, { command: service.binding.command }) : undefined);
     if (nativeSessions && service.directories && (queuedDocuments || !binding)) {
       const documents = queuedDocuments ?? new QueuedSaveDocuments(service.binding.command);

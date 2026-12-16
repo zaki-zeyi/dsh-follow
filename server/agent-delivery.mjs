@@ -21,6 +21,7 @@ export const analysisReportSchema = z.object({
   insufficient: z.array(reportLabel).max(60).transform(v => [...new Set(v)]).default([]),
 }).strict();
 const industryReceipt = {
+  files: z.array(z.string().trim().min(1).max(240).regex(/^[^./\\:\x00-\x1f][^/\\:\x00-\x1f]*$/)).max(60).optional(),
   topicRootFolderToken: folderTokenSchema.optional(),
   topicFolderToken: folderTokenSchema.optional(),
   topicDailyFolderToken: folderTokenSchema.optional(),

@@ -164,7 +164,7 @@ const client = {
         let disposed = false, sequence = 0, applied = 0;
         const timer = setInterval(async () => {
           const request = ++sequence;
-          try { const r = await fetch(`/industry-research/session?taskId=${conversation.taskId}`), next = await r.json(); if (disposed || !r.ok || request <= applied) return; applied = request; setConversation(current => current?.taskId === next.taskId ? { ...current, modelError: next.modelError, reportReady: next.reportReady, publicationStatus: next.publicationStatus, publicationUrl: next.publicationUrl, status: next.status, retrying: next.retrying, runCount: next.runCount } : current); } catch {}
+          try { const r = await fetch(`/industry-research/session?taskId=${conversation.taskId}`), next = await r.json(); if (disposed || !r.ok || request <= applied) return; applied = request; setConversation(current => current?.taskId === next.taskId ? { ...current, modelError: next.modelError, deliveredFiles:next.deliveredFiles, handoffError:next.handoffError, reportReady: next.reportReady, publicationStatus: next.publicationStatus, publicationUrl: next.publicationUrl, status: next.status, retrying: next.retrying, runCount: next.runCount } : current); } catch {}
         }, 2000);
         return () => { disposed = true; clearInterval(timer); };
       }, [conversation?.taskId]);
@@ -185,7 +185,10 @@ const client = {
               h('div', { className: 'rw-heading-row' }, h('div', { className: 'rw-title' }, h('h1', null, conversation.direction ?? '调研详情'), h('small', { className: 'rw-badge', role: 'status' }, stateLabel)),
                 conversation.cloudOnly ? (conversation.publicationUrl ? h('a', { className: 'rw-secondary', href: conversation.publicationUrl, target: '_blank', rel: 'noreferrer' }, '打开飞书报告') : h('button', { className: 'rw-secondary', onClick: () => showWorkbench('') }, `返回${productName}`)) : h('button', { className: 'rw-secondary', onClick: () => showWorkbench(conversation.taskId, !['awaiting_authorization', 'published', 'publishing'].includes(conversation.publicationStatus)), disabled: !conversation.reportReady }, conversation.publicationStatus === 'awaiting_authorization' ? '查看授权二维码' : conversation.publicationStatus === 'published' ? '查看飞书报告' : conversation.publicationStatus === 'publishing' ? '查看保存进度' : '上传飞书')),
               h('div', { className: 'rw-meta' }, h('span', null, created), h('span', null, conversation.sources === 'web' ? '全网' : conversation.sources ?? ''), h('span', null, `${conversation.runCount ?? 1} 次执行`)),
-              conversation.modelError && h('p', { className: 'rw-model-error', role: 'alert' }, conversation.modelError)),
+              conversation.deliveredFiles?.length > 0 && h('details', null,
+                h('summary', {style:{cursor:'pointer'}}, '本地交付文件（'+conversation.deliveredFiles.length+'）'),
+                conversation.deliveredFiles.map(file=>h('div',{key:file.name,style:{overflowWrap:'anywhere',userSelect:'text'}},file.path))),
+              (conversation.modelError || conversation.handoffError) && h('p', { className: 'rw-model-error', role: 'alert' }, conversation.modelError || conversation.handoffError)),
             !conversation.cloudOnly && h('nav', { className: 'rw-tabs', 'aria-label': '调研详情视图' }, button('调研报告', () => showWorkbench(conversation.taskId)), button('AI对话', () => {}, true)),
             h('div', { className: 'rw-chat-card' }, h(SessionProvider, { session: conversation.reference }, renderSlot('industry-research.session', {}))))),
         h('link', { rel: 'stylesheet', href: '/industry-research/theme.css' })

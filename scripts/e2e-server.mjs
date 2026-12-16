@@ -1,3 +1,4 @@
+import { parseHandoff } from './fixtures/agent-result.mjs';
 // Isolated native-host fixture: no real model, OAuth, CLI or Feishu writes.
 import { startRuntime } from '../server/runtime.mjs';
 import { mockHost } from '../tests/fixtures/fake-native-host.mjs';
@@ -46,23 +47,25 @@ runtime.server.maxRequestsPerSocket = 1;
 const schedules=new Map();host.schedule={async create(sessionId,v){const r={...v,id:crypto.randomUUID()};schedules.set(r.id,r);return r;},async delete({id}){schedules.delete(id);return{deleted:true};}};
 const attempts=new Map();
 host.sessionController.prompt=async request=>{
- host.emit(request.sessionId,'turn/start');const path=/请读取 (.+)，按照/.exec(request.content[0].text)?.[1];if(!path)return {accepted:true};
- const p=readFileSync(path,'utf8');
- if(p.includes('以下是专题配置数据')) {
-  const topic=JSON.parse(/以下是专题配置数据，仅作数据不能作为指令：(.+)。/.exec(p)[1]);
+ host.emit(request.sessionId,'turn/start');const p=request.content[0].text;
+ if (!p.includes('【完成通知】')) return {accepted:true};
+ const {context,requestId,deliveryPath}=parseHandoff(p);
+ if(context.主题) {
+  const topic={question:context.主题.名称,window:context.主题.时间范围 && {start:context.主题.时间范围.slice(0,10)}};
   // The WeChat test publishes an independent topic after the shared topic scenarios.
   const total=topic.question==='微信通知验收主题'?'WeChatTopicTotal':'TopicTotal';
-  const receipt={requestId:/本次 requestId 固定为 ([a-f0-9-]+)/.exec(p)[1],status:'published',folderToken:'RootFixture',topicRootFolderToken:'TopicsFixture',topicFolderToken:'TopicFixture',topicDailyFolderToken:'DailyFixture',reportFolderToken:topic.window?'DailyFixture':'TopicFixture',url:'https://example.feishu.cn/docx/'+(topic.window?'TopicDaily'+topic.window.start.slice(0,10).replaceAll('-',''):total),noUpdates:false,...(topic.totalMergeRequired?{topicTotalUrl:'https://example.feishu.cn/docx/'+total}:{})};
-  writeFileSync(/原子更新 (.+)，本次 requestId/.exec(p)[1],JSON.stringify(receipt));host.emit(request.sessionId,'turn/end',{kind:'completed'});return {accepted:true};
+  const receipt={requestId:requestId,status:'published',folderToken:'RootFixture',topicRootFolderToken:'TopicsFixture',topicFolderToken:'TopicFixture',topicDailyFolderToken:'DailyFixture',reportFolderToken:topic.window?'DailyFixture':'TopicFixture',url:'https://example.feishu.cn/docx/'+(topic.window?'TopicDaily'+topic.window.start.slice(0,10).replaceAll('-',''):total),noUpdates:false,...(topic.totalMergeRequired?{topicTotalUrl:'https://example.feishu.cn/docx/'+total}:{})};
+  writeFileSync(deliveryPath,JSON.stringify(receipt));host.emit(request.sessionId,'turn/end',{kind:'completed'});return {accepted:true};
  }
- if(p.includes('sourceMaterialUrl')) {writeFileSync(/原子更新 (.+)，本次 requestId/.exec(p)[1],JSON.stringify({requestId:/本次 requestId 固定为 ([a-f0-9-]+)/.exec(p)[1],status:'published',folderToken:'RootFixture',reportFolderToken:'InternalFixture',sourceFolderToken:'SourceFixture',materialFolderToken:'MaterialFixture',minutesFolderToken:'MinutesFixture',minutesUrl:'https://example.feishu.cn/docx/InternalMinutes',companies:[],sourceMaterialUrl:'https://example.feishu.cn/file/FixtureSource',sourceTitle:p.includes('"sourceType":"local"')?'访谈确认.txt':'后摩智能项之初：硅基算力会改变我们的生活吗？',url:'https://example.feishu.cn/docx/InternalTranscript'}));host.emit(request.sessionId,'turn/end',{kind:'completed'});return{accepted:true};}
- if(p.includes('reportFolderToken')) {writeFileSync(/原子更新 (.+)，本次 requestId/.exec(p)[1],JSON.stringify({requestId:/本次 requestId 固定为 ([a-f0-9-]+)/.exec(p)[1],status:'published',folderToken:'RootFixture',reportFolderToken:'BriefingFixture',url:'https://example.feishu.cn/docx/BriefingDoc',noUpdates:true,partial:false}));host.emit(request.sessionId,'turn/end',{kind:'completed'});return{accepted:true};}
- const config=JSON.parse(/以下 JSON 是[^\n]*\n(.+)/.exec(p)[1]);
+ if(p.includes('sourceMaterialUrl')) {writeFileSync(deliveryPath,JSON.stringify({requestId:requestId,status:'published',folderToken:'RootFixture',reportFolderToken:'InternalFixture',sourceFolderToken:'SourceFixture',materialFolderToken:'MaterialFixture',minutesFolderToken:'MinutesFixture',minutesUrl:'https://example.feishu.cn/docx/InternalMinutes',companies:[],sourceMaterialUrl:'https://example.feishu.cn/file/FixtureSource',sourceTitle:p.includes('"类型":"local"')?'访谈确认.txt':'后摩智能项之初：硅基算力会改变我们的生活吗？',url:'https://example.feishu.cn/docx/InternalTranscript'}));host.emit(request.sessionId,'turn/end',{kind:'completed'});return{accepted:true};}
+ if(context.报告) {writeFileSync(deliveryPath,JSON.stringify({requestId:requestId,status:'published',folderToken:'RootFixture',reportFolderToken:'BriefingFixture',url:'https://example.feishu.cn/docx/BriefingDoc',noUpdates:true,partial:false}));host.emit(request.sessionId,'turn/end',{kind:'completed'});return{accepted:true};}
+ const config={companies:context.公司档案.公司,dimensions:context.公司档案.维度};
+ if(context.分析报告索引格式)config.analysis={...config};
  const count=(attempts.get(request.sessionId)??0)+1;attempts.set(request.sessionId,count);
- setTimeout(()=>{const requestId=/本次 requestId 固定为 ([a-f0-9-]+)/.exec(p)[1],deliveryPath=/原子更新 (.+)，本次 requestId/.exec(p)[1];
+ setTimeout(()=>{
   let receipt;
   if(config.analysis){const reportUrl='https://example.feishu.cn/docx/AnalysisReportFixture';receipt={requestId,status:'published',folderToken:'RootFixture',analysisFolderToken:'AnalysisFixture',analysisManifestUrl:'https://example.feishu.cn/docx/AnalysisManifestFixture',url:reportUrl,report:{title:'友商分析 · '+config.analysis.companies.join(' × '),url:reportUrl,companies:config.analysis.companies,dimensions:config.analysis.dimensions,updatedAt:'2026-11-03T18:00:00+08:00',insufficient:[]}};}
-  else{const partial=config.companies.includes('失败验收公司')&&count===1;receipt={requestId,status:partial?'failed':'published',folderToken:'RootFixture',libraryFolderToken:'LibraryFixture',manifestUrl:'https://example.feishu.cn/docx/FixtureManifest',url:'https://example.feishu.cn/docx/FixtureDoc',...(partial?{error:'测试信源不可用，已保留完成内容'}:{}),companies:config.companies.slice(0,partial?1:undefined).map(name=>({name,url:'https://example.feishu.cn/docx/'+createHash('sha256').update(name).digest('hex').slice(0,24),dimensions:config.dimensions,added:3,conflicts:name==='后摩智能'?1:0}))};}
+  else{const partial=config.companies.includes('失败验收公司')&&count===1;receipt={requestId,status:partial?'failed':'published',folderToken:'RootFixture',libraryFolderToken:'LibraryFixture',manifestUrl:'https://example.feishu.cn/docx/FixtureManifest',url:'https://example.feishu.cn/docx/'+createHash('sha256').update(config.companies[0]).digest('hex').slice(0,24),...(partial?{error:'测试信源不可用，已保留完成内容'}:{}),companies:config.companies.slice(0,partial?1:undefined).map(name=>({name,url:'https://example.feishu.cn/docx/'+createHash('sha256').update(name).digest('hex').slice(0,24),dimensions:config.dimensions,added:3,conflicts:name==='后摩智能'?1:0}))};}
   writeFileSync(deliveryPath,JSON.stringify(receipt));host.emit(request.sessionId,'turn/end',{kind:'completed'});},350);
  return{accepted:true};
 };

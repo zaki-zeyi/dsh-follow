@@ -79,7 +79,7 @@ export function apply(ctx, config = {}) {
       const progress = sessionProgress(task, meta);
       const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
       const modelError = issue && task.error === issue.message ? issue.message : undefined;
-      res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources }));
+      res.end(JSON.stringify({ taskId: id, modelError, deliveredFiles:task.deliveredFiles, handoffError:task.status==='failed' && meta?.agentHandoff ? task.error : undefined, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources }));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   });
   ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await runtime?.close(); });

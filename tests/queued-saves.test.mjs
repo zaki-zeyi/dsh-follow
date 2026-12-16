@@ -12,7 +12,7 @@ import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { Store } from '../server/store.mjs';
 import { ServiceError } from '../server/service-error.mjs';
 import { modelIssue } from '../server/native-model-failure.mjs';
-import { startRuntime } from '../server/runtime.mjs';
+import { startRuntime } from './fixtures/legacy-runtime.mjs';
 import { defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { topicTask, topicDocumentKey, topicFolderKey, topicScope, topicScheduleRequestKey, topicScheduleDate } from '../server/topics.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';

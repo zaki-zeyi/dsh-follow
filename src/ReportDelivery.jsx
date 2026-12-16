@@ -78,3 +78,17 @@ export function ReportDelivery({url, notification, label}) {
     {error && <span role="alert">{error}</span>}
   </div>;
 }
+
+export function DeliveredFiles({task}) {
+  const [message,setMessage] = useState('');
+  if (!task?.deliveredFiles?.length) return null;
+  async function copy(file) {
+    try { await navigator.clipboard.writeText(file.path); setMessage('路径已复制'); }
+    catch { setMessage(file.path); }
+  }
+  return <div className="agent-files">
+    {task.deliveredFiles.map(file=><button type="button" key={file.name} title={file.path}
+      onClick={()=>copy(file)}>{file.name} · 复制路径</button>)}
+    {message && <span role="status">{message}</span>}
+  </div>;
+}

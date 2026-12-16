@@ -1,4 +1,5 @@
-import {execFile} from 'node:child_process';
+import { hostHandoff, deliverCompany } from './fixtures/agent-result.mjs';
+
 
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
@@ -163,6 +164,7 @@ if (privateChat) {
   try { db.saveSetting('feishu-application', privateApp); } finally { db.close(); }
   writeFileSync(resolve(dir, 'fake-lark-profiles.json'), JSON.stringify({ [privateApp.profile]: privateApp.appId }));
 }
+const agentCommands = new Map();
 const cloudDir = resolve(dir, 'fake-cloud');
 mkdirSync(cloudDir);
 writeFileSync(fakeLark, `#!/usr/bin/env node
@@ -231,14 +233,12 @@ const model = createServer(async (req, res) => {
     return;
   }
   modelCalls++;
-  const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\','\\'); if (body.tools?.length && input.includes('针对这份报告补充解释')) followUpObserved = true; const match = [...input.matchAll(/请读取 (.+?prompt-[a-f0-9-]+\.txt)，按照/g)].at(-1);
-  if (match && body.tools?.length && !input.includes('针对这份报告补充解释')) {
-    const prompt = readFileSync(match[1], 'utf8');
-    if(parallelGate){parallelSeen.add(match[1]);if(parallelSeen.size===3)releaseParallel();await parallelGate;}
-    const submit=/经 stdin 执行 node ("(?:[^"\\]|\\.)*") ("(?:[^"\\]|\\.)*")/.exec(prompt);
-    if (submit) {
-      const command = JSON.parse(submit[1]), configPath = JSON.parse(submit[2]);
-      const { requestId } = JSON.parse(readFileSync(configPath, 'utf8'));
+  const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\','\\'); if (body.tools?.length && input.includes('针对这份报告补充解释')) followUpObserved = true;
+  const handoff = hostHandoff(body.messages ?? [],dir);
+  if (handoff && body.tools?.length && !input.includes('针对这份报告补充解释')) {
+    const {prompt,requestId,deliveryPath} = handoff;
+    if(parallelGate){parallelSeen.add(requestId);if(parallelSeen.size===3)releaseParallel();await parallelGate;}
+    if (!existsSync(deliveryPath)) {
       if (extraContext) {
         for (const { name, text: marker } of requiredContextSources) {
           if (text.includes(marker) || (name === 'subagent:identity' && text.includes('You are the root agent.'))) {
@@ -249,22 +249,11 @@ const model = createServer(async (req, res) => {
       const retryProbe = prompt.includes('PLATFORM_RETRY_ACCEPTANCE');
       if (retryProbe) retryAttempts++;
       if (retryProbe && retryAttempts === 1) {
-        const receiptPath = resolve(configPath, '..', 'delivery-' + requestId + '.json');
+        const receiptPath = deliveryPath;
         writeFileSync(receiptPath, '\uFEFF' + JSON.stringify({ requestId, status: 'failed', error: 'PLATFORM_RETRY_ACCEPTANCE: first attempt intentionally fails' }));
       } else {
-        const payload = { facts: [{ company: '后摩智能', dimension: '技术路线', key: '芯片流片',
-          date: '2026-11-20', text: '后摩智能完成芯片流片', sources: ['https://example.com/native-host'] }],
-          ...(prompt.includes('报告统计区间') ? { report: '本机原生宿主日报验收正文。' } : {}) };
-        await new Promise((done, reject) => {
-          const client = execFile(process.execPath, [command, configPath], (error, stdout, stderr) => {
-            if (error) reject(new Error(stderr || error.message));
-            else {
-              try { assert.deepEqual(JSON.parse(stdout), { accepted: true }); done(); }
-              catch (error) { reject(error); }
-            }
-          });
-          client.stdin.end(JSON.stringify(payload));
-        });
+        agentCommands.set(requestId,handoff.context.飞书.命令);
+        deliverCompany(handoff,cloudDir,'autoFolder123','industryNativeFolder');
       }
     }
   }
@@ -675,7 +664,7 @@ async function verifyStandardHost(launchURL, status, headers) {
   const response = await fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) }); assert.equal(response.status, 202); const created = await response.json();
   const task = await until(async () => { const t = (await (await fetch(`${status.url}/api/tasks/${created.id}`)).json()).task; if (t.status === 'failed') throw new Error(t.error); return t.status === 'ready' && t.publication.status === 'published' && t; });
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true }); const bindingMeta = JSON.parse(db.prepare('SELECT body FROM terminals WHERE id=?').get(task.terminalId).body); db.close(); assert.equal(bindingMeta.agentPreset, 'standard', '宿主默认其他模式时，新调研仍明确采用标准模式');
-  assert.equal(task.feishuApp.appId, 'cli_nativeCustom123'); assert.match(task.feishuApp.profile, /^research-/); assert.ok(readFileSync(bindingMeta.promptPath, 'utf8').includes('--profile ' + task.feishuApp.profile)); assert.ok(!JSON.stringify(task).includes('fake-acceptance-secret'));
+  assert.equal(task.feishuApp.appId, 'cli_nativeCustom123'); assert.match(task.feishuApp.profile, /^research-/); assert.ok(agentCommands.get(bindingMeta.deliveryRequestId).includes('--profile '+task.feishuApp.profile)); assert.equal(bindingMeta.promptPath,undefined); assert.equal(bindingMeta.agentHandoff,true); assert.ok(!JSON.stringify(task).includes('fake-acceptance-secret'));
   assert.equal(task.nativeSession, true); assert.equal(task.terminalMode, false); assert.equal(task.report, null); assert.equal(task.draft, ''); assert.equal(task.cloudOnly, true); assert.ok(task.nativeSessionId);
   const binding = await (await fetch(`${hostURL}/industry-research/session?taskId=${task.id}`, { headers })).json(); assert.equal(binding.sessionId, task.nativeSessionId); assert.equal(task.publication.status, 'published'); assert.ok(modelCalls > 0);
   if (extraContext) {
@@ -687,7 +676,8 @@ async function verifyStandardHost(launchURL, status, headers) {
   const daily=await (await fetch(status.url+'/api/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...research,kind:'daily'})})).json();
   const deliveredDaily = await until(async()=>{const t=(await(await fetch(status.url+'/api/tasks/'+daily.id)).json()).task;if(t.status==='failed')throw new Error(t.error);if(t.notification?.status==='failed')throw new Error(t.notification.error);return t.status==='ready'&&t.notification?.status==='sent'&&t;});
   const cloudPath = url => resolve(cloudDir, new URL(url).pathname.split('/').at(-1) + '.json');
-  await until(() => !existsSync(cloudPath(deliveredDaily.queuedSave.url)));
+  assert.equal(deliveredDaily.queuedSave,undefined);
+  assert.equal(deliveredDaily.publication.owner,'agent');
   assert.match(JSON.parse(readFileSync(cloudPath(deliveredDaily.publication.url), 'utf8')).content, /本机原生宿主日报验收正文/);
   // Exercise the same retry endpoint as the workbench button, with a real
   // host session and BOM receipts. Only model/Feishu I/O are deterministic fixtures.

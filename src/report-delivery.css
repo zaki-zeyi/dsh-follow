@@ -24,3 +24,7 @@
 .report-delivery button:disabled { opacity: .55; }
 .topic-digest-history .topic-digest-history-card:has(.report-delivery) { gap: 5px; }
 .topic-digest-history-card .report-delivery { margin: 0; }
+
+.agent-files {display:grid; gap:4px; margin-block:6px; min-width:0; overflow-wrap:anywhere; user-select:text}
+.agent-files button {text-align:left; color:var(--primary,#245bbd); background:transparent; border:0; padding:2px 0; font:inherit; cursor:pointer; white-space:normal; overflow-wrap:anywhere}
+.agent-files button:hover {text-decoration:underline}

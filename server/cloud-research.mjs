@@ -48,20 +48,31 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
       const text = readFileSync(meta.deliveryPath, 'utf8');
       if (text.length <= 524288) receipt = parseAgentDelivery(text);
     } catch {}
-    if (receipt?.requestId === meta.deliveryRequestId) {
+    const state = sessions.get(meta.id);
+    if (receipt?.requestId === meta.deliveryRequestId && (!meta.agentHandoff ||
+        state.lastTurnReason === 'completed' && state.activity === 'waiting_input' && state.lastTurnCompletedAt)) {
       if (receipt.folderToken && meta.targetFolderToken && receipt.folderToken !== meta.targetFolderToken) throw new Error('交付目录与指定文件夹不一致，请在原会话核对');
       if (receipt.status === 'published' && !receipt.folderToken) throw new Error('飞书交付缺少实际目标目录 ID，请在原会话核对');
       if (receipt.status === 'published' && receipt.report && !receipt.analysisFolderToken) throw new Error('友商分析交付缺少分析目录 ID，请在原会话核对');
       if (!meta.queuedSavePath && receipt.status === 'published' && sessions.get(meta.id).activity === 'waiting_input') return { cloudDelivery: receipt };
       if (receipt.status === 'failed') throw new Error(receipt.error);
     }
-    const state = sessions.get(meta.id);
     if (['cancelled','canceled','aborted'].includes(state.lastTurnReason) && state.lastTurnCompletedAt) {
       throw Object.assign(new Error('用户已取消本次调研'), { code:'USER_CANCELLED' });
     }
-    if (state.lastTurnReason === 'error' && meta.queuedSavePath) {
+    if (state.lastTurnReason === 'error' && (meta.agentHandoff || meta.queuedSavePath)) {
       const issue = modelIssue(sessions.store, sessions.store.get(meta.taskId), state);
       if (issue) throw Object.assign(new Error(issue.message), { code: state.lastTurnErrorCode });
+    }
+    if (meta.agentHandoff && state.lastTurnCompletedAt) {
+      if (state.lastTurnReason === 'completed' && lastTurn === undefined) {
+        // One read-only grace period for hosts flushing the result at turn/end.
+        lastTurn = state.lastTurnCompletedAt;
+        await pause(400,null,{signal});
+        continue;
+      }
+      throw new Error(state.lastTurnReason === 'error' ? '原生会话执行失败，请查看会话详情' :
+        '本轮未交付有效的完成回执，请在原会话核对结果');
     }
     // The queue acknowledgement can race turn/end. A supplement is only a
     // handoff in this exact session, never a second research or cloud write.

@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {startRuntime} from '../server/runtime.mjs';
+import {startRuntime} from './fixtures/legacy-runtime.mjs';
 import {companyTaskInput,library} from '../server/industry.mjs';
 import {mockHost} from './fixtures/fake-native-host.mjs';
 import {until} from './helpers.mjs';
