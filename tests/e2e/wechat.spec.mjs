@@ -24,6 +24,8 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
     await page.getByRole('button', { name: '提交验证码' }).click();
     await expect(dialog.getByText('已绑定微信，可以在微信里与 DSH Agent 对话。')).toBeVisible();
 
+    await expect(dialog.getByRole('region', { name: '消息连接' })).toContainText('已连接');
+
     const started = await page.request.post('/api/topics', { data: { question: '微信通知验收主题', sources: ['全网'] } });
     expect(started.ok(), await started.text()).toBe(true);
     const { id } = await started.json();

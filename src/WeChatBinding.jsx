@@ -1,3 +1,4 @@
+import { ChatConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MessageCircle } from 'lucide-react';
@@ -151,6 +152,7 @@ function WeChatDialog({ onClose, setName }) {
       <input name="code" aria-label="微信验证码" placeholder="4–8 位验证码" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{4,8}" maxLength={8} size={14} required disabled={busy}/>
       <button type="submit" className="primary" disabled={busy}>提交验证码</button>
     </form>}
+    {snapshot?.connection && <ChatConnection value={readFailed ? { state: 'unknown' } : snapshot.connection}/>}
     {snapshot?.lastDelivery === 'sent' && <p>最近一次推送：已发送。</p>}
     {snapshot?.lastDelivery === 'failed' && <p>最近一次推送未确认送达。请在报告卡片查看重试状态或核对收件。</p>}
     <div className="modal-footer">

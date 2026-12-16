@@ -559,6 +559,10 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   } catch(e) { next(e); } });
   app.delete('/api/feishu-registration', (_req, res, next) => { try { service.binding.registration.cancel(); res.json({ status: 'idle' }); } catch(e) { next(e); } });
   app.get('/api/feishu-registration/qr/:id', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.type('png').send(service.binding.registration.qr(req.params.id)); } catch(e) { next(e); } });
+  app.get('/api/feishu-binding/connection', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(service.feishuConnection?.() ?? null);
+  });
   app.get('/api/feishu-binding', async (_req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.status()); } catch(e) { next(e); } });
   app.post('/api/feishu-binding', async (req, res, next) => { try { const input = z.object({ rebind: z.boolean().optional() }).strict().parse(req.body ?? {}); if (input.rebind) requireIdleBinding(service); res.setHeader('Cache-Control', 'no-store'); const flow = await service.binding.start({ rebind: input.rebind }); res.json(flow); } catch(e) { next(e); } });
   app.post('/api/feishu-binding/complete', async (req, res, next) => { try { const { flowId } = z.object({ flowId: z.string().uuid() }).strict().parse(req.body); if (service.topicDigest?.active) requireIdleBinding(service); res.json(await service.binding.complete(flowId)); void service.scheduledRecovery?.tick(); void service.topicSchedules?.recoverMissed(); } catch(e) { next(e); } });

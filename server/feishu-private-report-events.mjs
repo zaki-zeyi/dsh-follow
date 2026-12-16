@@ -1,3 +1,5 @@
+import { ChatHealth } from './chat-health.mjs';
+import { probeFeishu } from './feishu-chat-health.mjs';
 import { spawn } from 'node:child_process';
 import { larkLaunch } from './lark-launch.mjs';
 import { isRegisteredFeishuApplication, privateMessageScope, privateMessageEvent as eventKey } from './feishu-application.mjs';
@@ -58,14 +60,59 @@ export class FeishuPrivateReportEvents {
   #failures = 0;
   #skip = 0;
 
+  #health;
+  #owner;
+  #probe;
+  #record;
+
+  connection() {
+    if (!sameBinding(this.#owner, this.#selected())) return null;
+    const snapshot = this.#health.snapshot;
+    if (this.#current?.permissionDenied) return { ...snapshot, state: 'authorization' };
+    if (this.#current?.ready && (this.#current.unknown || snapshot.state === 'connecting')) {
+      return { ...snapshot, state: 'listening' };
+    }
+    return snapshot;
+  }
+
+  async #check(run) {
+    if (!run.ready || run.checking || run.stopping || !this.#probe) return;
+    run.checking = true;
+    try {
+      const result = await this.#probe(this.#binding, run);
+      if (!this.#isCurrent(run)) return;
+      run.unknown = result.unknown;
+      if (result.missing) {
+        if (++run.misses >= 2) {
+          this.#failed(run.application, 'listener_missing');
+          this.#stop(run);
+        }
+        return;
+      }
+      run.misses = 0;
+      for (const { at, reason } of result.markers ?? []) {
+        if (!reason) this.#health.up(at);
+        else if (reason !== 'disconnected' || this.#health.snapshot.state !== 'reconnecting') this.#health.down(reason, at);
+        run.checkedThrough = at + 1;
+      }
+    } catch {
+      // Older CLI versions may have no status command or no readable daemon log.
+      run.unknown = true;
+      run.misses = 0;
+    } finally { run.checking = false; }
+  }
+
   #failed(application,operation) {
+    this.#health.down(operation, Date.now(), operation === 'listener_permission' ? 'authorization' : 'reconnecting');
     this.#failedApp = application;
     this.#skip = Math.min(8, 2 ** Math.min(this.#failures++,3)) - 1;
     this.#status('connection_failed',operation);
   }
 
-  constructor(binding, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus } = {}) {
+  constructor(binding, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus, record, probe = binding.json ? probeFeishu : null } = {}) {
     this.#binding = binding;
+    this.#probe = probe;
+    this.#record = record;
     this.#onEvent = onEvent;
     this.#spawnChild = spawnChild;
     this.#intervalMs = intervalMs;
@@ -126,6 +173,7 @@ export class FeishuPrivateReportEvents {
     }
     if (run) {
       if (!sameBinding(run.application, selected)) this.#stop(run);
+      else void this.#check(run);
     } else if (selected) {
       if (this.#skip) this.#skip--;
       else this.#launch(Object.freeze(selected));
@@ -134,6 +182,10 @@ export class FeishuPrivateReportEvents {
   }
 
   #launch(application) {
+    if (!sameBinding(this.#owner, application)) {
+      this.#owner = application;
+      this.#health = new ChatHealth(this.#record);
+    }
     let child;
     try {
       const args = this.#binding.selectedArgs(['event', 'consume', eventKey, '--as', 'bot'], application);
@@ -143,12 +195,13 @@ export class FeishuPrivateReportEvents {
         env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' },
       });
     } catch { this.#failed(application,'listener_spawn'); return; }
-    const run = { child, application, ready: false, stopping: false };
+    const run = { child, application, startedAt: Date.now(), controller: new AbortController(), misses: 0, ready: false, stopping: false };
     run.done = new Promise(resolve => { run.resolve = resolve; });
     this.#current = run;
 
     const finish = () => {
       if (this.#current !== run) return;
+      run.controller.abort();
       this.#current = undefined;
       if (!run.stopping) this.#failed(application,run.permissionDenied?'listener_permission':
         run.ready?'listener_disconnected':run.spawnFailed?'listener_spawn':'listener_startup');
@@ -185,6 +238,8 @@ export class FeishuPrivateReportEvents {
       let event;
       try { event = JSON.parse(line); } catch { return; }
       if (!event || typeof event !== 'object' || Array.isArray(event) || event.type !== eventKey || !this.#isCurrent(run)) return;
+      this.#health.up();
+      run.unknown = false;
       try { Promise.resolve(this.#onEvent(event, application)).catch(() => {}); }
       catch { /* Never log event contents or callback errors. */ }
     });
@@ -203,6 +258,7 @@ export class FeishuPrivateReportEvents {
         this.#failedApp = undefined;
         this.#failures = this.#skip = 0;
         this.#status('ready');
+        void this.#check(run);
       }
     });
   }
@@ -218,6 +274,7 @@ export class FeishuPrivateReportEvents {
   #stop(run) {
     if (this.#current !== run || run.stopping) return;
     clearTimeout(run.startupTimer);
+    run.controller.abort();
     run.stopping = true; // Fence both streams before requesting shutdown.
     run.killTimer = setTimeout(() => {
       try { run.child.kill('SIGTERM'); } catch { /* Never replace a child that has not exited. */ }

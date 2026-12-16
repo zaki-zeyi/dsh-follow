@@ -471,3 +471,30 @@ test('原二维码编码器完全不可用时，独立编码结果可扫码还�
     assert.doesNotMatch(JSON.stringify(flow), /temporary-ticket|liteapp/);
   } finally { await binding.close(); }
 });
+
+test('微信连续长轮询超时主动检查，探测失败后恢复且不重复绑定', async t => {
+  let connects = 0, polls = 0;
+  const log = [];
+  const binding = new WeChatBinding(fixture(t), { record: e => log.push(e), api: {
+    begin: async () => initial, login: async () => confirmed,
+    connect: async () => { if (++connects === 2) throw new Error('private'); },
+    updates: async (_, signal) => {
+      if (++polls <= 3) throw new DOMException('idle', 'TimeoutError');
+      return pause(5000, {}, { signal });
+    },
+  } });
+  try {
+    await binding.begin();
+    await until(() => binding.status().connection?.state === 'reconnecting');
+    const generation = binding.generation;
+    assert.equal(polls, 3);
+    assert.equal(log.length, 1);
+    await until(() => binding.status().connection?.state === 'connected');
+    assert.equal(binding.generation, generation);
+    assert.equal(binding.status().state, 'waiting_message');
+    assert.equal(log[1].status, 'restored');
+    assert.ok(log[1].durationMs > 0);
+    assert.doesNotMatch(JSON.stringify(log), /private/);
+    assert.equal(binding.unbind().connection, undefined);
+  } finally { await binding.close(); }
+});
