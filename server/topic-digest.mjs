@@ -1,3 +1,4 @@
+import { cardTask } from './native-progress.mjs';
 import { createHash } from 'node:crypto';
 import { notificationContext } from './notification-context.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
@@ -13,7 +14,6 @@ import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicDeletionState, topicScheduleDat
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
-const retryLimit = 3;
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
   FOLDER_LIST_INCOMPLETE:'飞书目录未读取完整，请检查连接后重试。',
@@ -480,7 +480,7 @@ export class TopicDigest {
     const date = this.date(), day = this.days(scope)[date];
     if (this.starting.has(scope + ':' + date) && !day?.taskId && !day?.url) return {date,status:'preparing'};
     if (!day) return null;
-    const task = day.taskId && this.store.get(day.taskId);
+    const task = day.taskId && cardTask(this.store, this.store.get(day.taskId));
     if (!task && !day.url && !day.intent && day.startIssue && !day.retryRequested) {
       return {date,status:'start_failed',startIssue:day.startIssue};
     }
@@ -492,7 +492,7 @@ export class TopicDigest {
     else if (!ready && (day.retryRequested || task?.queuedSave)) status = 'waiting';
     else if (day.intent || task?.queuedSave) status = day.retryAt ? 'archive_failed' : 'archiving';
     else if (day.retryRequested || task?.stage === 'dispatch' && task.status === 'running') status = 'retry_queued';
-    else status = day.retryAt || day.modelRetryAt ? 'retrying' : task && task.status !== 'ready' ? task.status : ready ? 'queued' : 'waiting';
+    else status = day.retryAt ? 'retrying' : task && task.status !== 'ready' ? task.status : ready ? 'queued' : 'waiting';
     return {date, ...details, status, ...(status === 'archive_failed' && day.deliveryIssue ? { deliveryIssue:day.deliveryIssue } : {})};
   }
 
@@ -587,7 +587,8 @@ export class TopicDigest {
         continue;
       }
       if (task && !url && !day.intent && !task.queuedSave) {
-        if (task.status === 'failed') this.retrySession(scope, date, day, task);
+        // Failed research shares the five-minute inspection and per-report
+        // budget with other reports. Manual retries above still run immediately.
         continue;
       }
       if (task?.status === 'interrupted' && !url && !day.intent) continue;
@@ -644,17 +645,6 @@ export class TopicDigest {
           code: error.code ?? 'DIGEST_DELIVERY_FAILED', attempt }, 'warn');
       } finally { this.publishing = null; }
     }
-  }
-
-  retrySession(scope, date, day, task) {
-    if (this.modelBusy(task) || day.creating || (day.modelRetries ?? 0) >= retryLimit) return;
-    if (!day.modelRetryAt) {
-      this.save(scope, date, { modelRetryAt:this.now() + delay * 2 ** (day.modelRetries ?? 0) });
-      return;
-    }
-    if (day.modelRetryAt > this.now()) return;
-    this.service.retry(task.id, 'research');
-    this.save(scope, date, { modelRetries:(day.modelRetries ?? 0) + 1, modelRetryAt:undefined });
   }
 
   acceptAgentResult(task) {

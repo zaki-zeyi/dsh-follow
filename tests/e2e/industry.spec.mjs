@@ -289,3 +289,51 @@ test('进行中的公司优先出卡，已收录链接保留，保存后不重�
   await expect(cards).toHaveCount(2);
   await expect(cards.getByRole('link',{name:'乙公司'})).toBeVisible();
 });
+
+test('历史分页外的友商分析手动继续，原卡片从中断同步到调研中和已完成', async ({page}) => {
+  let status = 'interrupted';
+  const report = {taskId:'11111111-1111-4111-8111-111111111111', title:'友商分析 · 甲 × 乙',
+    companies:['甲','乙'], dimensions:['技术路线'], updatedAt:new Date().toISOString()};
+  await page.route('**/api/tasks?limit=100', route => route.fulfill({json:{items:[],cardRevision:status}}));
+  await page.route(/\/api\/analysis\/reports(\?|$)/, route => route.fulfill({json:{
+    tasks:status === 'ready' ? [] : [{...report,status}],
+    reports:status === 'ready' ? [{...report,status,url:'https://example.feishu.cn/docx/Done'}] : [],
+  }}));
+  await page.goto('/?view=analysis');
+  const card = page.locator('.analysis-report');
+  await expect(card).toContainText('已中断');
+  for (const [next,label] of [['running','调研中'],['ready','已完成']]) {
+    status = next;
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await expect(card).toContainText(label);
+  }
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole('link')).toHaveAttribute('href','https://example.feishu.cn/docx/Done');
+});
+
+for (const [view,title] of [['library','公司档案'],['analysis','友商分析'],['internal','其他资料']]) {
+  test(title+'失败或中断后卡片可手动重试，提交期间禁止重复点击', async ({page}) => {
+    const id = '11111111-1111-4111-8111-111111111111', createdAt = new Date().toISOString();
+    const task = {id,taskId:id,status:view==='internal'?'failed':'interrupted',title:'示例任务',name:'示例公司',
+      createdAt,updatedAt:createdAt,dimensions:['技术路线'],companies:['甲','乙'],publication:{}};
+    await page.route('**/api/tasks?limit=100', route=>route.fulfill({json:{items:[],retryableCompanies:[task]}}));
+    await page.route(/\/api\/analysis\/reports(\?|$)/,route=>route.fulfill({json:{tasks:[task],reports:[]}}));
+    await page.route('**/api/internal-materials*',route=>route.fulfill({json:{items:[
+      {...task,internal:{sourceType:'url',sourceLabel:'示例访谈',source:'https://example.com'}}]}}));
+    let release;
+    const gate = new Promise(resolve=>{release=resolve;});
+    await page.route('**/api/tasks/'+id+'/retry',async route=>{
+      await gate;
+      await route.fulfill({status:409,json:{error:'正在核对'}});
+    });
+    await page.goto('/?view='+view);
+    const card = page.locator('article.industry-company').filter({hasText:/示例/}).first();
+    const request = page.waitForRequest('**/api/tasks/'+id+'/retry');
+    await card.getByRole('button',{name:'重试',exact:true}).click();
+    try {
+      expect((await request).postDataJSON()).toEqual({stage:'research'});
+      await expect(card.getByRole('button',{name:'提交中…'})).toBeDisabled();
+    } finally {release();}
+    await expect(card.getByRole('button',{name:'重试',exact:true})).toBeEnabled();
+  });
+}

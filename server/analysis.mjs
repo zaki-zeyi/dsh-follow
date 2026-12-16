@@ -1,3 +1,4 @@
+import { cardTask } from './native-progress.mjs';
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -35,9 +36,9 @@ export function analysisLibrary(store, root, app) {
   return { ...current, reports: (current.reports ?? []).filter(report=>!documentRemoved(store,root,app,report.url)).map(report => ({ ...report, title: cleanAnalysisTitle(report.title) })) };
 }
 
-const sameCompanies = (left, right) => {
+const sameChoices = (left, right) => {
   const a = Array.isArray(left) ? left : [], b = Array.isArray(right) ? right : [];
-  return a.length > 0 && a.length === b.length && a.every(name => b.includes(name));
+  return a.length > 0 && a.length === b.length && new Set(a).size === a.length && a.every(name => b.includes(name));
 };
 
 // The 友商分析 page must show work that is still running and work that stopped,
@@ -53,22 +54,23 @@ export function analysisTaskCards(store, library, root, app) {
   const newestFirst = (store.list?.() ?? [])
     .filter(task => task?.analysis && !taskDocumentRemoved(store,task) && Array.isArray(task.analysis.companies) && analysisKey(task.feishuRoot ?? {}, task.feishuApp) === key
       && !(root?.folderToken && task.feishuRoot?.folderToken && documentScope(task.feishuRoot, task.feishuApp) !== documentScope(root, app)))
+    .map(task => cardTask(store, task))
     .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
   const claimed = new Set(), pending = [];
   for (const task of newestFirst) {
     const index = reports.findIndex((report, at) => !claimed.has(at) && (
       (report.taskId && report.taskId === task.id)
       || (task.analysisReport?.url && report.url === task.analysisReport.url)
-      || sameCompanies(report.companies, task.analysis.companies)
+      || sameChoices(report.companies, task.analysis.companies)
     ));
     if (index < 0) {
       // A retry of an already published comparison must not add a second card.
-      if (!reports.some(report => sameCompanies(report.companies, task.analysis.companies))) pending.push(task);
+      if (!reports.some(report => sameChoices(report.companies, task.analysis.companies))) pending.push(task);
       continue;
     }
     claimed.add(index);
     const report = reports[index];
-    report.taskId = ['running', 'queued'].includes(task.status) ? task.id : report.taskId ?? task.id;
+    report.taskId = task.status === 'ready' ? report.taskId ?? task.id : task.id;
     report.status = task.status;
     report.stage = task.stage;
   }
@@ -131,7 +133,12 @@ export function mergeAnalysisDelivery(store, task, delivery) {
   if (current.manifestUrl && current.manifestUrl !== manifestUrl) throw new Error('必须复用已有友商分析报告索引');
   const previous = current.reports.find(item => item.taskId === task.id);
   if (previous && previous.url !== report.url) throw new Error('重试必须复用已有友商分析报告');
-  if (current.reports.some(item => item.taskId !== task.id && item.url === report.url)) throw new Error('不同友商分析任务不能使用同一报告文档');
+  // The remote index can arrive before the continuation receipt, without a local task ID.
+  for (const item of current.reports) {
+    if (item.url !== report.url || item.taskId === task.id) continue;
+    if (item.taskId || !sameChoices(item.companies, report.companies) || !sameChoices(item.dimensions, report.dimensions))
+      throw new Error('不同友商分析任务不能使用同一报告文档');
+  }
 
   const entry = { ...report, taskId: task.id };
   const reports = [entry, ...current.reports.filter(item => item.taskId !== task.id && item.url !== report.url)];

@@ -276,9 +276,15 @@ test('PRD 6282 digest creation shares readiness, fixed template and the retry se
     assert.deepEqual(await (await saveRequirements(scope, requirements)).json(), {requirements,prompt:configuredPrompt});
     assert.equal((await card()).digestRequirements,requirements);
     assert.equal(host.created, 1);
-    await digest.tick(); // persist the first retry deadline
-    now += 16_000;
+    const inspections = service.scheduledRecovery;
+    inspections.now = () => now;
+    inspections.nextInspection = now + 300_000;
+    now += 299_999;
     await digest.tick();
+    await inspections.tick();
+    assert.equal(prompts.length,1);
+    now += 1;
+    await inspections.tick();
     await until(() => prompts.length === 2 && store.get(failed.id)?.status === 'failed' && !service.active.has(failed.id));
     assert.equal(prompts[0].id, prompts[1].id);
     assert.ok(prompts[1].text.startsWith(prompt));

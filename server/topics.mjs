@@ -1,3 +1,4 @@
+import { cardTask } from './native-progress.mjs';
 import { topicPrompt, topicDailyPrompt, independentDailyPrompt, normalizeTopicPrompt, topicTotalTitle, topicCitationRule, TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, LEGACY_TOPIC_FOLDER, LEGACY_FLAT_TOPIC_FOLDER } from './topic-defaults.mjs';
 import { withReportFormat } from './report-format.mjs';
 export { topicPrompt, TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, LEGACY_TOPIC_FOLDER, LEGACY_FLAT_TOPIC_FOLDER, NESTED_TOPIC_FOLDERS } from './topic-defaults.mjs';
@@ -209,7 +210,7 @@ ${daily?'日报正文以二级标题“摘要”开头，概括本期主要发�
 export function topicCards(service,remote){
   const scope=topicScope(service.feishuSettings(),service.binding?.applicationSnapshot?.());
   const activeRoot=service.feishuSettings();
-  const local=service.store.list().filter(t=>t.topic&&placementKey(t)===placementKey({...t,feishuRoot:activeRoot})&&topicScope(t.feishuRoot,t.feishuApp)===scope).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(t=>({...t,publication:{...t.publication,url:t.publication?.url??service.store.setting(t.topic.window&&t.topic.workflowVersion===468?topicDailyDocumentKey(t):topicDocumentKey(t))?.url}}));
+  const local=service.store.list().filter(t=>t.topic&&placementKey(t)===placementKey({...t,feishuRoot:activeRoot})&&topicScope(t.feishuRoot,t.feishuApp)===scope).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(t=>({...cardTask(service.store,t),publication:{...t.publication,url:t.publication?.url??service.store.setting(t.topic.window&&t.topic.workflowVersion===468?topicDailyDocumentKey(t):topicDocumentKey(t))?.url}}));
   const groups=new Map(), root=service.feishuSettings(), app=service.binding?.applicationSnapshot?.();
   for(const t of [...local,...remote]){
     const scoped=t.feishuRoot?t:{...t,feishuRoot:root,feishuApp:app};

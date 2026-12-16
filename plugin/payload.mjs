@@ -1,4 +1,4 @@
-import { isNativeRetry } from '../server/cloud-writes.mjs';
+import { canContinue, isNativeRetry } from '../server/native-progress.mjs';
 import { modelIssue } from '../server/native-model-failure.mjs';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -75,7 +75,7 @@ export function apply(ctx, config = {}) {
       const task = runtime?.service?.require(id);
       if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
       const store = runtime.service.store;
-      const meta = task.status === 'failed' && task.terminalId ? store.terminal(task.terminalId) : null;
+      const meta = canContinue(task) && task.terminalId ? store.terminal(task.terminalId) : null;
       const progress = sessionProgress(task, meta);
       const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
       const modelError = issue && task.error === issue.message ? issue.message : undefined;

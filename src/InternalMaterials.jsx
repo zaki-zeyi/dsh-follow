@@ -64,7 +64,7 @@ const loaders = {
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
 };
 
-export function InternalMaterials({ restricted, requireFeishu, config, onCreate, onOpen, onRebind, onRetry, onFixNotification, notificationRevision, focusRequest }) {
+export function InternalMaterials({ restricted, requireFeishu, config, onCreate, onOpen, onRebind, onRetry, retrying, onFixNotification, notificationRevision, focusRequest }) {
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const configuredDirectory = config?.internalDirectoryName ?? DEFAULT_MATERIAL_DIRECTORY;
@@ -129,8 +129,8 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}
         <footer className="document-card-footer">
           <button disabled={noSession} title={noSession ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task.sessionTaskId ? { ...task, id: task.sessionTaskId, nativeSession: true } : task)}>AI 会话详情 ↗</button>
-          {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
-          {['failed', 'interrupted'].includes(task.status) && <button onClick={() => onRetry(task)}>重试</button>}
+          {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling) || retrying?.has(task.id)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
+          {['failed', 'interrupted'].includes(task.status) && <button type="button" disabled={retrying?.has(task.id) || reconciling===task.id} onClick={() => onRetry(task)}>{retrying?.has(task.id) ? '提交中…' : '重试'}</button>}
           <button type="button" className="document-delete" aria-label={'删除其他资料：'+title} title="删除其他资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
         </footer>
       </article>;
