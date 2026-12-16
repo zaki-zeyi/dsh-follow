@@ -1,3 +1,4 @@
+import { gapReason } from './report-coverage.mjs';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ServiceError } from './service-error.mjs';
@@ -23,6 +24,7 @@ export const savePayloadSchema = z.object({
   sourceTitle: label.optional(),
   insufficient: z.array(label).max(60).default([]),
   noUpdates: z.boolean().default(false),
+  gapReason: gapReason.optional().catch(undefined),
   partial: z.boolean().default(false),
 }).strict();
 

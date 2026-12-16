@@ -15,7 +15,7 @@ SELECT metric, segment, count() AS samples,
         / nullIf(countIf(attempts > 1), 0), 2) AS retry_success_pct
 FROM (
     SELECT properties.metric AS metric,
-        multiIf(properties.metric = 'push', properties.channel,
+        multiIf(properties.metric IN ('push','binding'), properties.channel,
             properties.metric = 'generation', properties.report_kind, 'runtime') AS segment,
         properties.metric_id AS item_id,
         argMax(properties.result, tuple(timestamp, toInt(properties.retry_count))) AS outcome,

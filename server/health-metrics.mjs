@@ -23,14 +23,16 @@ export function hostErrorCode(code) {
 export function modelCategory(error) {
   const lookup = code => typeof code==='string' ? categories.get(code.toUpperCase()) : undefined;
   const known=lookup(error?.code) ?? lookup(error?.cause?.code);
-  if (known) return known;
   const message=typeof error?.message==='string' ? error.message.slice(0,1024) : '';
+  if (/预扣费额度失败|余额不足|额度不足|insufficient[ _-](balance|quota)/i.test(message)) return 'QUOTA_EXCEEDED';
+  if (known) return known;
   const finish=message.match(/^\s*Provider finish_reason:\s*(content_filter|length)\s*$/i);
   if (finish) return finish[1].toLowerCase()==='length' ? 'OUTPUT_LIMIT' : 'CONTENT_FILTER';
   const nested=message.match(/"code"\s*:\s*"([a-z_]{3,64})"/i);
   if (lookup(nested?.[1])) return lookup(nested[1]);
   const raw=error?.status ?? error?.statusCode ?? error?.httpStatus ?? message.match(/^\s*(?:HTTP\s+)?([45]\d\d)\b/i)?.[1];
   const status=typeof raw==='string' || typeof raw==='number' ? Number(raw) : undefined;
+  if (status===402) return 'QUOTA_EXCEEDED';
   if (status===401) return 'AUTHENTICATION_ERROR';
   if (status===403) return 'PERMISSION_DENIED';
   if (status===429) return 'RATE_LIMIT';

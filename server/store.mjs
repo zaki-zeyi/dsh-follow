@@ -65,7 +65,7 @@ export class Store {
     }
     if (this.telemetry) {
       let terminal;
-      if (task.nativeSession && task.terminalId && (task.status==='failed' || task.status==='interrupted' || interruption)) {
+      if (task.nativeSession && task.terminalId && (task.status==='ready' || task.status==='failed' || task.status==='interrupted' || interruption)) {
         try { terminal=this.terminal(task.terminalId); } catch { /* Optional diagnostic context. */ }
       }
       this.telemetry.task(task,error,previouslyCompleted,terminal,interruption);
