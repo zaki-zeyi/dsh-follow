@@ -43,3 +43,39 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
     await page.request.delete('/api/wechat', { data: {} });
   }
 });
+
+test('微信绑定图片被拦截时绘制相同的二维码，保留扫码会话', async ({ page }) => {
+  let starts = 0, waiting;
+  await page.route('**/api/wechat/bind', async route => {
+    starts++;
+    const response = await route.fetch();
+    waiting = await response.json();
+    await route.fulfill({ response });
+  });
+  await page.route('**/api/wechat', route => waiting ? route.fulfill({ json: waiting }) : route.continue());
+  try {
+    await page.goto('/');
+    await page.evaluate(() => {
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content = "img-src 'self'";
+      document.head.appendChild(meta);
+    });
+    await page.locator('.industry-top').getByRole('button', { name: '绑定微信' }).click();
+    const qr = page.locator('svg[aria-label="个人微信绑定二维码"]');
+    await expect(qr).toBeVisible();
+    const actual = await qr.evaluate(svg => {
+      const size = svg.viewBox.baseVal.width - 8;
+      const path = svg.querySelector('path');
+      return Array.from({ length: size * size }, (_, i) =>
+        Number(path.isPointInFill(new DOMPoint(i % size + 4.5, Math.floor(i / size) + 4.5)))).join('');
+    });
+    expect(actual).toBe(waiting.flow.modules);
+    expect(actual).toContain('1');
+    expect(starts).toBe(1);
+    await page.getByRole('button', { name: '取消扫码' }).click();
+    await expect(qr).toHaveCount(0);
+  } finally {
+    if (waiting) await page.request.post('/api/wechat/cancel', { data: { id: waiting.flow.id } });
+  }
+});

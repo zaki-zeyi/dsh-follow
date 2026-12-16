@@ -61,6 +61,32 @@ export function WeChatBindingButton({ buttonRef, onBound }) {
   </button>{open && createPortal(<WeChatDialog setName={setName} onClose={() => setOpen(false)}/>, document.body)}</>;
 }
 
+function WeChatQr({ flow }) {
+  const [failed, setFailed] = useState(false);
+  const label = '个人微信绑定二维码';
+  if (!failed && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr)) {
+    return <img src={flow.qr} alt={label} onError={() => setFailed(true)}/>;
+  }
+
+  const bits = flow.modules;
+  const size = Math.sqrt(bits?.length);
+  if (typeof bits !== 'string' || !Number.isInteger(size) || size < 21 || size > 177 ||
+      size % 4 !== 1 || /[^01]/.test(bits)) {
+    return <div role="alert">二维码未能加载，请取消扫码后重新获取。</div>;
+  }
+  // Draw the same ticket without another image request. Leave four quiet modules on each edge.
+  const side = size + 8;
+  let path = '';
+  for (let y = 0; y < size; y++) {
+    const row = bits.slice(y * size, (y + 1) * size);
+    for (const run of row.matchAll(/1+/g)) path += `M${run.index + 4} ${y + 4}h${run[0].length}v1H${run.index + 4}z`;
+  }
+  return <svg role="img" aria-label={label} width="220" height="220" style={{ maxWidth: '100%' }}
+    viewBox={`0 0 ${side} ${side}`} shapeRendering="crispEdges">
+    <rect width={side} height={side} fill="#fff"/><path d={path} fill="#000"/>
+  </svg>;
+}
+
 function WeChatDialog({ onClose, setName }) {
   const [snapshot, setSnapshot] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [readFailed, setReadFailed] = useState(false);
@@ -109,7 +135,6 @@ function WeChatDialog({ onClose, setName }) {
   }
 
   const state = snapshot?.state, flow = snapshot?.flow;
-  const qr = flow?.state === 'waiting' && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr) ? flow.qr : null;
   const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id }, close);
   return <BindingDialog feishu={false} title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
@@ -117,7 +142,7 @@ function WeChatDialog({ onClose, setName }) {
     {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}</p>}
     {snapshot?.userName && !active(flow) && <p>已绑定微信：{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>当前绑定微信为{snapshot.userName}，新账号确认前仍保留原绑定。</p>}
-    {qr && <div className="binding-qr"><img src={qr} alt="个人微信绑定二维码"/></div>}
+    {flow?.state === 'waiting' && <div className="binding-qr"><WeChatQr key={flow.id} flow={flow}/></div>}
     {flow?.state === 'verification' && <form key={flow.id} className="binding-task-actions" onSubmit={event => {
       event.preventDefault();
       const code = new FormData(event.currentTarget).get('code');
