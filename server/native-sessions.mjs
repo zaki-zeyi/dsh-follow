@@ -133,8 +133,6 @@ export class NativeSessions {
     if (task.cloudOnly && this.agentHandoff) {
       meta.agentHandoff = true;
       delete meta.promptPath;
-      meta.outputDir = resolve(cwd, 'outputs-' + meta.deliveryRequestId);
-      mkdirSync(meta.outputDir, {mode:0o700});
     } else if (task.cloudOnly && this.queuedSaving) {
       meta.queuedSavePath = resolve(cwd, 'queued-save-client.mjs');
       meta.queuedSaveConfig = resolve(cwd, `queued-save-${id}.json`);

@@ -21,7 +21,6 @@ export const analysisReportSchema = z.object({
   insufficient: z.array(reportLabel).max(60).transform(v => [...new Set(v)]).default([]),
 }).strict();
 const industryReceipt = {
-  files: z.array(z.string().trim().min(1).max(240).regex(/^[^./\\:\x00-\x1f][^/\\:\x00-\x1f]*$/)).max(60).optional(),
   topicRootFolderToken: folderTokenSchema.optional(),
   topicFolderToken: folderTokenSchema.optional(),
   topicDailyFolderToken: folderTokenSchema.optional(),
@@ -56,8 +55,7 @@ export const agentDeliverySchema = z.discriminatedUnion('status', [
   z.object({ folderToken: folderTokenSchema.optional(), requestId: z.string().uuid().optional(), status: z.literal('failed'), error: z.string().min(1).max(500), url: z.string().max(2000).refine(v => feishuUrl(v)).optional() }),
 ].map(schema => schema.extend(industryReceipt)));
 
-// Local files belong to the Agent conversation and are only used for validation.
-export function agentPublication({ files, ...delivery }) {
+export function agentPublication(delivery) {
   return { target: 'feishu', owner: 'agent', ...delivery, error: delivery.error ?? null };
 }
 

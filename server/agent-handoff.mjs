@@ -1,6 +1,4 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { lstatSync, realpathSync, openSync, readSync, closeSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
 import { parseAnalysisManifest } from './analysis.mjs';
 import { parseLibraryManifest } from './industry.mjs';
 import { cliFor } from './feishu-application.mjs';
@@ -26,7 +24,6 @@ export function handoffContext(task, meta, store) {
     飞书:{ 身份:'已绑定的用户', 命令:cliFor(task.feishuApp, meta), 根目录:root.rootName,
       地址:root.folderUrl?.split(/[?#]/)[0], 根目录ID:root.folderToken },
     上次回执线索:task.previousDelivery,
-    本地交付目录:meta.outputDir, 本地文件展示位置:'原生对话中的 Agent 回复',
     消息通知:'工作台验收通过后自动推送微信、飞书通知，并负责补发。',
   };
   if (selection) {
@@ -87,32 +84,11 @@ export function handoffContext(task, meta, store) {
 export function handoffPrompt(task, meta, store) {
   const { context, receipt } = handoffContext(task,meta,store);
   return [task.prompt, '【工作台背景】', JSON.stringify(context),
-    '【完成通知】完成用户要求的全部交付后，通知工作台验收，工作台展示飞书报告和任务状态。回执文件位置（JSON）',
+    '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
     JSON.stringify(meta.deliveryPath), '本次回执示例（填写实际链接和目录 ID）', JSON.stringify(receipt),
-    '如有本地交付文件，files 为本地交付目录中的文件名数组。' +
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +
     '无更新可标记 noUpdates，资料缺失可标记 partial。失败回执包含相同 requestId、status="failed" 和 error。'
   ].join('\n\n');
-}
-
-function verifyLocalFiles(meta, files) {
-  for (const name of files) {
-    const path = resolve(meta.outputDir, name);
-    const invalid = () => new Error('本地交付文件缺失、为空或不在本次交付目录，请在原会话核对');
-    try {
-      const info = lstatSync(path);
-      if (dirname(path) !== meta.outputDir || !info.isFile() || info.nlink !== 1 || !info.size ||
-          realpathSync(meta.outputDir) !== resolve(realpathSync(meta.cwd), 'outputs-'+meta.deliveryRequestId)) throw invalid();
-      if (/\.html?$/i.test(name)) {
-        const fd = openSync(path,'r');
-        try {
-          const buffer = Buffer.alloc(8192);
-          const size = readSync(fd,buffer,0,buffer.length,0);
-          if (!/<(?:!doctype\s+html|html|head|body)\b/i.test(buffer.toString('utf8',0,size))) throw invalid();
-        } finally { closeSync(fd); }
-      }
-    } catch { throw invalid(); }
-  }
 }
 
 export function checkScope(service, task, meta, receipt) {
@@ -194,13 +170,4 @@ export async function verifyHandoff(service, task, meta, receipt, signal) {
   }
   signal?.throwIfAborted();
   checkScope(service,task,meta,receipt);
-  const files = receipt.files ?? [];
-  verifyLocalFiles(meta,files);
-  // Validate explicit HTML deliverables only. Mentions of HTML as a research
-  // topic, source format or negative instruction are not delivery requests.
-  const requested = task.prompt.split(/[。！？；，,】\n]/).some(part =>
-    !/(?:不要|无需|不必|不用|不需要|禁止|不生成|不输出)/.test(part) &&
-    /(?:生成|导出|制作成?|保存为?|整理成|输出|提供|附上|做成|交付|给我|转换成).{0,16}?\bhtml?\b(?:\s*(?:文件|阅读版|查看版|网页|版本|格式|报告|页面|附件|方便)|\s*$)/i.test(part));
-  if (requested && !files.some(f=>/\.html?$/i.test(f)))
-    throw new Error('未收到要求的 HTML 文件，请在原会话补齐文件和完成回执');
 }
