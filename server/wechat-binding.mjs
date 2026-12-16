@@ -16,6 +16,34 @@ function displayName(data) {
     && ![data.owner, data.token, data.ilink_bot_id, data.ilink_user_id, data.bot_token].includes(name) ? name : undefined;
 }
 
+async function renderBindingQr(href) {
+  // Never require a working image encoder to display an inline QR, or vice versa.
+  const options = { width: 256, margin: 4 };
+  let qr, modules;
+  try {
+    modules = qrcode.create(href).modules.data.join('');
+  } catch { /* Try the independent encoder below. */ }
+  try {
+    qr = await qrcode.toDataURL(href, options);
+  } catch {
+    try {
+      const svg = await qrcode.toString(href, { ...options, type: 'svg' });
+      qr = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+    } catch { /* The client can draw modules without an image. */ }
+  }
+  if (!modules) {
+    try {
+      // Pure ESM, independent of the host's CommonJS qrcode and PNG dependencies.
+      const { encode } = await import('uqr');
+      const { data } = encode(href, { border: 0, ecc: 'M' });
+      modules = data.map(row => row.map(Number).join('')).join('');
+    } catch (error) {
+      if (!qr) throw error;
+    }
+  }
+  return { qr, modules };
+}
+
 export class WeChatBinding {
   #account;
   #state = 'unbound';
@@ -88,17 +116,7 @@ export class WeChatBinding {
       const url = trustedWeChatUrl(response.qrcode_img_content);
       if (url.href.length > 2048) throw new Error('Invalid WeChat QR payload');
       reason = 'render';
-      // A WebView can block data: images even when the PNG encoder succeeds.
-      // Keep only the module pattern for inline rendering, never the login URL.
-      flow.modules = qrcode.create(url.href).modules.data.join('');
-      const options = { width: 256, margin: 4 };
-      try {
-        flow.qr = await qrcode.toDataURL(url.href, options);
-      } catch {
-        // The SVG renderer does not require the host's PNG encoder.
-        const svg = await qrcode.toString(url.href, { ...options, type: 'svg' });
-        flow.qr = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
-      }
+      Object.assign(flow, await renderBindingQr(url.href));
       flow.controller.signal.throwIfAborted();
       flow.phase = 'waiting';
       flow.base = weChatBase();

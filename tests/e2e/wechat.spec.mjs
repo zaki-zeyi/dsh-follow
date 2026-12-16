@@ -44,13 +44,14 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
   }
 });
 
-test('微信绑定图片被拦截时绘制相同的二维码，保留扫码会话', async ({ page }) => {
+for (const mode of ['图片被拦截', '仅返回二维码方格']) test(`微信绑定${mode}时绘制相同的二维码，保留扫码会话`, async ({ page }) => {
   let starts = 0, waiting;
   await page.route('**/api/wechat/bind', async route => {
     starts++;
     const response = await route.fetch();
     waiting = await response.json();
-    await route.fulfill({ response });
+    if (mode === '仅返回二维码方格') delete waiting.flow.qr;
+    await route.fulfill({ response, json: waiting });
   });
   await page.route('**/api/wechat', route => waiting ? route.fulfill({ json: waiting }) : route.continue());
   try {
