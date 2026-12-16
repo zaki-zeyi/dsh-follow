@@ -37,3 +37,10 @@
   .binding-dialog:has(.feishu-account-hint) .binding-qr p { margin: 0; }
   .binding-dialog:has(.feishu-account-hint) .modal-footer { margin-top: 14px; padding-block: 12px; }
 }
+
+.binding-dialog .chat-connection { padding: 12px 16px; background: #f5f7fa; border-radius: 10px; font-size: 14px; }
+.chat-connection > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.chat-connection [role=status] { color: #775315; }
+.chat-connection [data-state=connected] { color: #23683f; }
+.chat-connection [data-state=authorization] { color: #ad3525; }
+.chat-connection small { display: block; margin-top: 6px; color: #54617a; line-height: 1.5; }

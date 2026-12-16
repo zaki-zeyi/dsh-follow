@@ -1,3 +1,4 @@
+import { ChatHealth } from './chat-health.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -52,12 +53,14 @@ export class WeChatBinding {
   #closed = false;
   #jobs = new Set();
   #lastDelivery;
+  #health;
 
-  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose } = {}) {
+  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose, record } = {}) {
     this.path = resolve(dataDir, 'wechat-binding.json');
     this.api = api;
     this.askAgent = askAgent;
     this.diagnose = diagnose;
+    this.record = record;
     try {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
@@ -78,7 +81,7 @@ export class WeChatBinding {
     if (flow?.phase === 'verification' && Date.now() >= flow.deadline) this.#endFlow(flow, 'expired');
     return {
       state: this.#state,
-      ...(this.#account ? { userName: this.#account.userName || '当前用户' } : {}),
+      ...(this.#account ? { connection: this.#health?.snapshot ?? { state: 'authorization' }, userName: this.#account.userName || '当前用户' } : {}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
       ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.phase === 'waiting' ? { qr: flow.qr, modules: flow.modules } : {}) } } : {}),
     };
@@ -215,6 +218,7 @@ export class WeChatBinding {
   #startListener() {
     const controller = new AbortController();
     this.#listener = controller;
+    this.#health = new ChatHealth(this.record);
     this.diagnose?.('wechat.reset');
     const account = this.#account, { signal } = controller;
     this.#state = account.context ? 'offline' : 'waiting_message';
@@ -229,13 +233,14 @@ export class WeChatBinding {
 
   #expire(account) {
     if (account !== this.#account) return;
+    this.#health?.down('expired', Date.now(), 'authorization');
     this.#state = 'expired';
     this.#listener.abort();
     try { this.#save({...account, expired:true}); } catch { /* Remain stopped even on a read-only disk. */ }
   }
 
   async #listen(account, signal, chat) {
-    let connected = false, failures = 0;
+    let connected = false, failures = 0, timeouts = 0;
     while (!signal.aborted) {
       let operation = 'wechat_connect';
       try {
@@ -243,6 +248,7 @@ export class WeChatBinding {
           await this.api.connect(account, signal);
           signal.throwIfAborted();
           connected = true;
+          this.#health.up();
           this.#state = account.context ? 'ready' : 'waiting_message';
           if (account.context) this.onReady?.();
         }
@@ -276,6 +282,8 @@ export class WeChatBinding {
         }
         if (failures) this.diagnose?.('wechat.restored',undefined,operation);
         failures = 0;
+        timeouts = 0;
+        this.#health.up();
         this.#state = context ? 'ready' : 'waiting_message';
         if (privateMessages.length) this.onReady?.();
         // Advance the provider cursor first, and keep each reply on its inbound route.
@@ -286,7 +294,25 @@ export class WeChatBinding {
         if (error.name !== 'TimeoutError' || operation!=='wechat_poll') this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.receive',error,operation);
         if (error.expired) { this.#expire(account); return; }
         // An empty long poll may time out normally. A connect timeout must back off.
-        if (error.name === 'TimeoutError' && operation==='wechat_poll') continue;
+        if (error.name === 'TimeoutError' && operation === 'wechat_poll') {
+          // Check the connection independently after repeated empty long polls.
+          if (++timeouts < 3) continue;
+          timeouts = 0;
+          try {
+            await this.api.connect(account, signal);
+            signal.throwIfAborted();
+            this.#health.up();
+            failures = 0;
+            continue;
+          } catch (probeError) {
+            if (signal.aborted) return;
+            if (probeError.expired) { this.#expire(account); return; }
+            error = probeError;
+            operation = 'wechat_connect';
+            this.diagnose?.('wechat.receive', error, operation);
+          }
+        }
+        this.#health.down(error.name === 'TimeoutError' ? 'timeout' : operation);
         this.#state = 'offline';
         connected = false;
         const delay = Math.min(60_000, 1000 * 2 ** Math.min(6,failures++));

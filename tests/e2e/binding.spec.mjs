@@ -280,3 +280,26 @@ test('更换应用直接进入应用登记，登记前不自动发起个人授�
  await page.goto('/');await page.getByRole('button', { name: /管理飞书绑定/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: '更换飞书应用', exact: true }).click();await expect(page.getByRole('heading',{name:'扫码登录并绑定应用',exact:true})).toBeVisible();await expect(page.getByRole('img',{name:'飞书账号登录与应用绑定二维码',exact:true})).toBeVisible();expect(registrations).toBe(1);expect(personalPosts).toBe(0);
 });
+
+test('飞书消息连接和恢复记录限绑定弹窗内显示', async ({ page }) => {
+  await page.route('**/api/feishu-binding', route => route.fulfill({ json: {
+    bound: true, available: true, canRepairPrivateChat: true, appId: 'cli_sample', userName: '测试用户',
+  } }));
+  const disconnectedAt = Date.now() - 13000;
+  let recovered = false;
+  await page.route('**/api/feishu-binding/connection', route => route.fulfill({ json: {
+    state: recovered ? 'connected' : 'reconnecting', disconnectedAt, reason: 'ws_1006',
+    ...(recovered ? { restoredAt: disconnectedAt + 13000, durationMs: 13000 } : {}),
+  } }));
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: '消息连接' });
+  await expect(panel).toHaveCount(0);
+  await page.locator('.industry-top').getByRole('button', { name: /管理飞书绑定/ }).click();
+  await expect(panel).toContainText('重连中');
+  await expect(panel).toContainText('1006');
+  recovered = true;
+  await expect(panel).toContainText('已连接', { timeout: 10000 });
+  await expect(panel).toContainText('耗时 13 秒');
+  await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+});

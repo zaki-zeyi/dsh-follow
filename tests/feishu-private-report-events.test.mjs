@@ -34,7 +34,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function setup(t, { exitOnEof = true, spawnChild, onEvent } = {}) {
+function setup(t, { exitOnEof = true, spawnChild, onEvent, probe, record } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const children = [], launches = [], selections = [], received = [];
   const state = { selected: { ...pinned } };
@@ -50,7 +50,7 @@ function setup(t, { exitOnEof = true, spawnChild, onEvent } = {}) {
     },
   };
   const listener = new FeishuPrivateReportEvents(binding, onEvent ?? ((event, app) => received.push({ event, app })), {
-    intervalMs,
+    intervalMs, probe, record,
     spawnChild: (...args) => {
       launches.push(args);
       const child = spawnChild ? spawnChild() : new FakeChild(exitOnEof);
@@ -279,4 +279,36 @@ test('私聊监听启动超时后先关闭旧进程，重连就绪清除断开�
   children[1].ready();
   assert.equal(binding.privateChatDisconnected,undefined);
   await listener.close();
+});
+
+test('飞书进程未退出时识别短暂断线并记录恢复耗时，切换绑定不沿用旧状态', async t => {
+  const { connectionMarkers } = await import('../server/feishu-chat-health.mjs');
+  const markers = connectionMarkers([
+    '2026/01/01 14:56:22 [SDK ERROR] receive message failed, err: websocket: close 1006 (abnormal closure): secret',
+    '2026/01/01 14:56:22 [SDK] disconnected to wss://private',
+    '2026/01/01 14:56:35 [SDK] connected to wss://private',
+  ].join('\n'), 0);
+  const log = [];
+  const { listener, children, state } = setup(t, { probe: async () => ({ markers }), record: e => log.push(e) });
+  listener.start(); children[0].ready(); await Promise.resolve();
+  assert.equal(listener.connection().durationMs, 13000);
+  assert.equal(listener.connection().state, 'connected');
+  assert.deepEqual(log, [{ status: 'reconnecting', code: 'ws_1006' }, { status: 'restored', code: 'ws_1006', durationMs: 13000 }]);
+  state.selected = { ...pinned, ownerOpenId: 'ou_other' };
+  assert.equal(listener.connection(), null);
+});
+
+test('飞书空闲不重启，连续两次订阅丢失才重建监听', async t => {
+  let missing = false;
+  const { listener, children, tick } = setup(t, { probe: async () => ({ missing, markers: [] }) });
+  listener.start(); children[0].ready(); await Promise.resolve();
+  tick(); await Promise.resolve();
+  missing = true;
+  tick(); await Promise.resolve();
+  assert.equal(children[0].stdin.writableEnded, false);
+  tick(); await Promise.resolve();
+  assert.equal(children[0].stdin.writableEnded, true);
+  children[0].exit(); tick();
+  assert.equal(children.length, 2);
+  assert.equal(listener.connection().state, 'reconnecting');
 });
