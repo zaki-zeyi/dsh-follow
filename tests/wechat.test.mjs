@@ -441,3 +441,33 @@ test('旧任务没有绑定快照和尝试记录，需人工确认当前微信�
   assert.deepEqual(recipients,['new']);
   assert.equal(store.get(task.id).wechatGeneration,undefined);
 });
+
+test('原二维码编码器完全不可用时，独立编码结果可扫码还原微信链接', async t => {
+  const { default: qrcode } = await import('qrcode');
+  const { default: decode } = await import('jsqr');
+  for (const method of ['create', 'toDataURL', 'toString']) {
+    t.mock.method(qrcode, method, () => { throw new Error('encoder unavailable'); });
+  }
+  let requests = 0;
+  const binding = new WeChatBinding(fixture(t), { api: {
+    begin: async () => { requests++; return initial; },
+    login: ({ signal }) => pause(5000, undefined, { signal }),
+  } });
+  try {
+    const { flow } = await binding.begin();
+    assert.equal(flow.state, 'waiting');
+    assert.equal(flow.qr, undefined);
+    const size = Math.sqrt(flow.modules.length), scale = 5, width = (size + 8) * scale;
+    const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+    for (let y = 0; y < size * scale; y++) {
+      for (let x = 0; x < size * scale; x++) {
+        if (flow.modules[Math.floor(y / scale) * size + Math.floor(x / scale)] !== '1') continue;
+        const offset = ((y + 4 * scale) * width + x + 4 * scale) * 4;
+        pixels.fill(0, offset, offset + 3);
+      }
+    }
+    assert.equal(decode(pixels, width, width)?.data, initial.qrcode_img_content);
+    assert.equal(requests, 1);
+    assert.doesNotMatch(JSON.stringify(flow), /temporary-ticket|liteapp/);
+  } finally { await binding.close(); }
+});
