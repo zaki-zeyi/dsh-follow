@@ -9,6 +9,18 @@ import {readFileSync,unlinkSync} from 'node:fs';
 import {resolve} from 'node:path';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 
+// The host can start another turn without a workbench retry request.
+export function isNativeRetry(t, meta, now = Date.now()) {
+  const run = t.runs?.at(-1);
+  const started = Date.parse(meta?.lastTurnStartedAt);
+  const elapsed = now - started;
+  return Boolean(t.nativeSession && t.status === 'failed' && run?.status === 'failed'
+    && run.terminalId === t.terminalId && meta?.activity === 'working' && meta.agent === 'dsh-native'
+    && meta.taskId === t.id && meta.sessionId === run.sessionId
+    && Number(meta.turnSequence) > Number(run.failedTurnSequence ?? 0)
+    && started >= Date.parse(run.endedAt) && elapsed >= 0 && elapsed <= RESEARCH_TIMEOUT_MS);
+}
+
 export const WRITE_IDLE_TIMEOUT_MS=5*60*1000;
 
 // Serialize remote mutations, not research sessions. Locks live only as long as
@@ -21,15 +33,12 @@ export class CloudWrites {
   guarded(meta){return Boolean(meta?.writeGuard?.leasePath);}
   revoked(meta){const fence=meta&&this.service.store.setting('cloud-write-revoked:'+meta.id);return fence&&fence.requestId===meta.deliveryRequestId&&Number(meta.turnSequence??0)<=fence.turnSequence;}
   writer(t){
-    const s=this.service,meta=t.terminalId&&s.store.terminal(t.terminalId),run=t.runs?.at(-1);
+    const s=this.service,meta=t.terminalId&&s.store.terminal(t.terminalId);
     if(this.revoked(meta)||meta?.lastTurnReason==='error')return null;
     const active=s.active.get(t.id);if(active)return ['running','queued'].includes(t.status)&&!active.controller.signal.aborted?active:null;
     // Host Retry continues the same binding without service.retry(). Only a
     // fresh turn of a failed native run may regain permission; never cancellation.
-    const started = Date.parse(meta?.lastTurnStartedAt);
-    const elapsed = this.now() - started;
-    if(t.nativeSession&&t.status==='failed'&&run?.status==='failed'&&run.terminalId===t.terminalId&&meta?.activity==='working'&&meta.agent==='dsh-native'&&meta.taskId===t.id&&meta.sessionId===run.sessionId&&Number(meta.turnSequence)>Number(run.failedTurnSequence??0)&&started>=Date.parse(run.endedAt)&&elapsed>=0&&elapsed<=RESEARCH_TIMEOUT_MS)return {controller:new AbortController()};
-    return null;
+    return isNativeRetry(t, meta, this.now()) ? {controller:new AbortController()} : null;
   }
   operationKey(t,terminalId=t.terminalId){return this.service.store.setting('cloud-write-operation-key:'+terminalId)??'cloud-write-operations:'+libraryNamespaceKey(t.feishuRoot,t.feishuApp);}
   completedOperations(t,key=this.operationKey(t)){

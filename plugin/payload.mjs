@@ -1,3 +1,4 @@
+import { isNativeRetry } from '../server/cloud-writes.mjs';
 import { modelIssue } from '../server/native-model-failure.mjs';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -26,6 +27,12 @@ export async function connectRuntime(config = {}, host) {
   const runtime = await startRuntime({ env, port, dataDir, host });
   return { ...runtime, owned: true };
 }
+// Project the in-progress turn only. The save handler owns the durable run.
+export function sessionProgress(task, meta) {
+  const retrying = !task.queuedSave && task.nativeSessionId === meta?.sessionId && isNativeRetry(task, meta);
+  return { retrying, status: retrying ? 'running' : task.status, runCount: task.runs.length + Number(retrying) };
+}
+
 export function apply(ctx, config = {}) {
   let stopped = false, runtime;
   let status = { state: 'starting', version };
@@ -68,9 +75,11 @@ export function apply(ctx, config = {}) {
       const task = runtime?.service?.require(id);
       if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
       const store = runtime.service.store;
-      const issue = task.status === 'failed' && task.terminalId && modelIssue(store, task, store.terminal(task.terminalId));
+      const meta = task.status === 'failed' && task.terminalId ? store.terminal(task.terminalId) : null;
+      const progress = sessionProgress(task, meta);
+      const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
       const modelError = issue && task.error === issue.message ? issue.message : undefined;
-      res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, status: task.status, createdAt: task.createdAt, sources: task.sources, runCount: task.runs.length }));
+      res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources }));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   });
   ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await runtime?.close(); });
