@@ -64,7 +64,10 @@ test('原生会话直接收到完整需求、绑定上下文和回执地址，Ag
   f.end();
   await until(()=>!f.service.active.size);
   assert.equal(f.current().status,'ready',f.current().error);
-  assert.equal(f.current().deliveredFiles[0].name,'阅读版.html');
+  assert.equal(context.本地文件展示位置,'原生对话中的 Agent 回复');
+  assert.equal(f.current().deliveredFiles,undefined);
+  assert.equal(f.current().publication.files,undefined);
+  assert.ok(!JSON.stringify(f.current()).includes('阅读版.html'));
   assert.equal(f.current().publication.owner,'agent');
   assert.deepEqual(f.calls,[['list','subject'],['read',url]]);
   assert.deepEqual(f.notices,['wechat','feishu']);

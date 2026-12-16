@@ -69,7 +69,6 @@ export function analysisTaskCards(store, library, root, app) {
     claimed.add(index);
     const report = reports[index];
     report.taskId = report.taskId ?? task.id;
-    if (task.deliveredFiles?.length) report.deliveredFiles = task.deliveredFiles;
     report.status = task.status;
     report.stage = task.stage;
   }

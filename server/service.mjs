@@ -256,8 +256,8 @@ export class ResearchService {
             catch (error) {
               if (!signal.aborted && delivery.url) {
                 checkScope(this,t,meta,delivery);
-                t.previousDelivery = { 待核对文档:delivery.url, 本地交付目录:meta.outputDir,
-                  已报文件:delivery.files, 其他文档:delivery.companies?.map(({name,url})=>({name,url})), 纪要:delivery.minutesUrl };
+                t.previousDelivery = { 待核对文档:delivery.url,
+                  其他文档:delivery.companies?.map(({name,url})=>({name,url})), 纪要:delivery.minutesUrl };
               }
               throw error;
             }
@@ -459,7 +459,7 @@ export class ResearchService {
 
   }
   async acceptHandoff(task, meta, receipt, signal, retry = false) {
-    const files = await verifyHandoff(this,task,meta,receipt,signal);
+    await verifyHandoff(this,task,meta,receipt,signal);
     const latest = this.require(task.id), state = this.store.terminal(meta.id);
     if (this.closed || state.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
         latest.status !== (retry ? 'failed' : 'running') || retry && this.active.has(task.id))
@@ -482,7 +482,6 @@ export class ResearchService {
       latest.newReportUrls = newReceiptUrls(this.store,latest,receipt);
       latest.publication = agentPublication(receipt);
       delete latest.previousDelivery;
-      latest.deliveredFiles = files;
       latest.status = 'ready'; latest.stage = 'done'; latest.error = null;
       if (latest.topicDigest) this.topicDigest.acceptAgentResult(latest);
       else this.markReportNotificationPending(latest);
