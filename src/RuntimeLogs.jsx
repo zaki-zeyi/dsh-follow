@@ -21,6 +21,8 @@ const labels = {
   'feishu.registration.started':'已开始应用扫码登记',
   'feishu.registration.completed':'飞书应用登记完成',
   'feishu.registration.failed':'飞书应用登记或保存失败',
+  'feishu.notification.deferred':'等待飞书恢复后检查通知',
+  'feishu.notification.review_failed':'未能核对飞书送达记录',
   'feishu.notification.sent':'机器人消息已发送',
   'feishu.notification.redirected':'历史任务已通过当前绑定发送通知',
   'feishu.notification.failed':'机器人消息发送失败',

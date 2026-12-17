@@ -5,7 +5,7 @@ import './feishu-monitor.css';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs';
 
-const phases = { directory_resolution: '目录唯一性检查', notification_preflight: '通知发送前检查', binding_validation: '绑定结果校验', app_registration: '应用扫码登记', credential_storage: '本机凭据保存', qr_generation: '二维码生成', identity_check: '身份及服务验证', authorization_start: '发起个人授权', authorization_confirm: '确认个人授权', bot_message: '机器人消息', cli_request: '飞书 CLI 调用', application: '应用配置', local_key: '本机登录密钥', user_authorization: '个人授权', document_permissions: '文档及云盘权限', account: '账号一致性', bot_identity: '机器人身份' };
+const phases = { directory_resolution: '目录唯一性检查', notification_preflight: '通知发送前检查', binding_validation: '绑定结果校验', app_registration: '应用扫码登记', credential_storage: '本机凭据保存', qr_generation: '二维码生成', identity_check: '身份及服务验证', authorization_start: '发起个人授权', authorization_confirm: '确认个人授权', bot_message: '机器人消息', bot_receipt: '核对机器人送达记录', cli_request: '飞书 CLI 调用', application: '应用配置', local_key: '本机登录密钥', user_authorization: '个人授权', document_permissions: '文档及云盘权限', account: '账号一致性', bot_identity: '机器人身份' };
 const codes = {
   [policyCode]: [policyTitle, policyAdvice],
   MISSING_RECIPIENT:['任务缺少接收账号','历史任务没有账号快照，无法安全推断接收人。请重新生成报告。'],

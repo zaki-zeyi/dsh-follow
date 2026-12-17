@@ -346,7 +346,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (name==='feishu.notification.sent' && details.taskId) return retry('notify:'+details.taskId,null,null,1);
     if (name==='feishu.notification.failed' && details.taskId) {
       const key='retry:'+hash('notify:'+details.taskId);
-      const prior=failure(name,details);
+      const prior=failure(name,details,{code:details.code});
       save(key,{prior,firstFailure:state(key)?.firstFailure ?? now()}); return;
     }
     failure(name,details);

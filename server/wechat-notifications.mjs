@@ -139,8 +139,9 @@ export class WeChatNotifications {
             documentsFor(current).some(d=>d.url===url) && isNewReport(current,url) && this.available(current,url);
         };
         try { if (!this.available(task,url)) continue; } catch { continue; }
+        const notice = separate && s.documentNotifications ? s.documentNotifications.record(task.id,url) : task.notification;
         yield { generation:task.wechatGeneration, event:'report', title, url, guard, task,
-          feishu:separate && s.documentNotifications ? s.documentNotifications.status(task.id,url) : task.notification?.status ?? 'none',
+          feishu:notice?.status ?? 'none', notice,
           feishuTaskId:separate && s.documentNotifications ? task.id : undefined };
       }
     }
@@ -157,7 +158,7 @@ export class WeChatNotifications {
       };
       try { if (!guard()) continue; } catch { continue; }
       yield { generation, event:'digest:'+scope+':'+date, title:TOPIC_DIGEST_FOLDER+' · '+date, url:day.url, guard, task,
-        feishu:day.sent ? 'sent' : day.retryAt ? 'failed' : 'sending' };
+        notice:day.notification, feishu:day.sent ? 'sent' : day.notification?.status ?? (day.retryAt ? 'failed' : 'sending') };
     }
   }
 
@@ -188,7 +189,12 @@ export class WeChatNotifications {
       const link = canonicalDocumentUrl(url);
       if (result.has(link) && (result.get(link).wechat !== 'none' || !row)) continue;
       const connected = this.binding.canSend(generation);
+      const notice = item.notice;
       result.set(link, { link, feishu, wechat:status, version, connected,
+        ...(notice?.status === 'failed' ? {feishuDetail:{
+          code:notice.diagnostic?.code, reason:notice.error, retryCount:notice.retryCount,
+          retryAt:notice.retryAt, review:notice.review,
+        }} : {}),
         ...(status === 'failed' && needsReply(row) ? {awaitingReply:true} : {}),
         ...(item.feishuTaskId ? {feishuTaskId:item.feishuTaskId} : {}),
         recipientLabel:status === 'missing' && connected ? this.binding.status?.().userName : undefined,

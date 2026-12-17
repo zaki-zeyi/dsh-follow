@@ -51,6 +51,8 @@ export function ReportDelivery({url, notification, label}) {
   },[link]);
   if (!link) return null;
   const wechat = data?.wechat, feishu = data?.feishu ?? notification?.status;
+  const detail = feishu === 'failed' && (data?.feishuDetail ?? notification);
+  const feishuState = detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
   const missing = wechat === 'missing';
   const review = missing || ['unknown','failed'].includes(wechat);
   async function notifyFeishu() {
@@ -70,7 +72,7 @@ export function ReportDelivery({url, notification, label}) {
   }
   return <div className="report-delivery">
     {label && <strong>{label}</strong>}
-    {!label && <span data-state={feishu}>{feishu==='sent' ? '飞书机器人已通知' : '飞书 '+(labels[feishu] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
+    {!label && <span data-state={feishuState}>{feishu==='sent' ? '飞书机器人已通知' : '飞书 '+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
     {data?.feishuTaskId && ['none','failed'].includes(feishu) &&
       <button type="button" disabled={busy} onClick={notifyFeishu}>补发飞书</button>}
     <span data-state={wechat}>微信 {labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中')}
@@ -85,7 +87,23 @@ export function ReportDelivery({url, notification, label}) {
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
       {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
     </>)}
+    {!label && detail && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
     {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
     {error && <span role="alert">{error}</span>}
   </div>;
+}
+
+function FeishuFailure({detail,showReason}) {
+  const code = detail.code ?? detail.diagnostic?.code;
+  const reason = detail.reason ?? detail.error;
+  const parts = [];
+  if (showReason && reason) parts.push(reason);
+  if (code) parts.push(code);
+  if (Number.isInteger(detail.retryCount)) parts.push('已自动补发 '+detail.retryCount+'/3 次');
+  if (detail.retryAt) {
+    const time = new Date(detail.retryAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+    parts.push('北京时间 '+time+(detail.review ? ' 核对送达结果' : ' 重试'));
+  }
+  if (detail.review === 'unknown' && !reason?.includes('核对')) parts.push('请先核对飞书聊天记录');
+  return parts.length ? <span className="feishu-delivery-detail" role="status">{parts.join(' · ')}</span> : null;
 }

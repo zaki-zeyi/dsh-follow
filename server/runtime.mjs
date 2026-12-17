@@ -1,4 +1,5 @@
 import { DocumentNotifications } from './document-notifications.mjs';
+import { FeishuRecovery } from './feishu-recovery.mjs';
 import { ScheduledRecovery } from './scheduled-recovery.mjs';
 import { DocumentDeletions } from './document-deletions.mjs';
 import { InternalReconciliation } from './internal-reconciliation.mjs';
@@ -167,7 +168,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       nativeSessions.paused = false;
     }
     if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
+    service.feishuRecovery = new FeishuRecovery(service);
     service.recover();
+    service.feishuRecovery.start();
     service.wechatNotifications?.start();
     service.cloudWrites.start();
     service.queuedSaves?.start();
@@ -187,7 +190,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
           record: details => store.runtimeLog('feishu.chat.connection', details),
-          onStatus: (status,operation) => store.runtimeLog('feishu.private_reports.listener', { status,operation }, status === 'connection_failed' ? 'warn' : 'info'),
+          onStatus: (status,operation) => {
+            store.runtimeLog('feishu.private_reports.listener', { status,operation }, status === 'connection_failed' ? 'warn' : 'info');
+            if (status === 'ready') service.binding.onNotificationReady?.();
+          },
         });
       service.feishuConnection = () => privateReportEvents.connection();
       privateReportEvents.start();
