@@ -8,6 +8,7 @@ on:
       - '.github/workflows/release.yml'
       - 'packaging/npm/**'
       - 'scripts/pack-npm-bundle.mjs'
+      - 'scripts/npm-readme.mjs'
       - 'scripts/npm-bundle-release.mjs'
       - 'scripts/release-validation.mjs'
   workflow_dispatch:

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { npmCommand } from './npm-command.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
+import { npmReadme } from './npm-readme.mjs';
 import { verifyRelease } from './release-validation.mjs';
 
 const name = npmPackageName(process.env.DSH_NPM_PACKAGE_NAME);
@@ -48,8 +49,7 @@ try {
     cpSync(resolve('locale'), resolve(dir, 'locale'), { recursive: true });
   }
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  const readme = readFileSync(resolve('packaging/npm/README.md'), 'utf8');
-  writeFileSync(resolve(dir, 'README.md'), readme.replaceAll('{{PACKAGE_NAME}}', name));
+  writeFileSync(resolve(dir, 'README.md'), npmReadme(dir, source.version, source.sourceCommit, name));
 
   // Only change the Cordis module reference and the client registration. Keep
   // the stable row/workspace IDs, storage keys and repository links intact.
