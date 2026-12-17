@@ -522,6 +522,11 @@ test('manual generation retries an unconfirmed notice without creating a new dig
   assert.deepEqual(worker.manualStatus(f.scope), { date:DATE, status:'notification_failed' });
   assert.deepEqual(worker.latest(), { date:DATE, url:digestUrl });
   f.control.loseNotificationReply = false;
+  assert.equal(worker.retryBatch(f.scope),null);
+  f.control.now+=31_000;
+  await worker.tick();
+  assert.equal(worker.days(f.scope)[DATE].notification.review,'unknown');
+  assert.equal(f.control.notices.length,1);
   assert.equal(worker.retryBatch(f.scope), 'notification');
   await worker.active;
   assert.deepEqual(worker.manualStatus(f.scope), { date:DATE, status:'sent' });
@@ -547,6 +552,16 @@ test('uncertain create and message recover across workers without another docume
   // A second listing entry for the same URL is not another document.
   f.documents.archive.push({type:'shortcut',name:`汇总日报 · ${DATE}.DOCX`,url:digestUrl,shortcut_info:{target_type:'docx'}});
   f.control.loseNotificationReply = true;
+  let checks = 0;
+  f.service.feishuRecovery = {receipts:{
+    remember(){},
+    async find(binding,app,row,links) {
+      checks++;
+      assert.deepEqual(links,[digestUrl]);
+      assert.equal(row.recipient,APP.ownerOpenId);
+      return false;
+    },
+  }};
   // The stored write intent is authoritative after the remote create, even
   // if a source becomes unavailable before restarting and confirming it.
   f.record(first, 'First', '已不可用', 'failed');
@@ -561,6 +576,7 @@ test('uncertain create and message recover across workers without another docume
   await f.worker().tick();
   assert.equal(f.control.creates.length, 1);
   assert.deepEqual(f.control.notices[0], f.control.notices[1]);
+  assert.equal(checks,1);
   assert.match(f.control.notices[1].at(-1), /^[a-f0-9-]{36}$/);
 });
 

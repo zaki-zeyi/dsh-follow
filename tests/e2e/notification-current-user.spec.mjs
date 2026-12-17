@@ -17,3 +17,21 @@ test('历史报告手动重试成功后展示当前用户通知提醒，失败�
   await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
   await page.screenshot({path:'artifacts/notification-current-user.png',fullPage:true});
 });
+
+test('已完成日报分开显示飞书送达待核对、补发时间和微信成功', async({page})=>{
+  const url='https://example.feishu.cn/docx/Confirmed';
+  const notification={status:'failed',retryCount:1,retryAt:Date.parse('2026-12-17T02:52:33Z'),
+    review:'checking',diagnostic:{code:'TIMEOUT'},error:'飞书发送超时'};
+  const task={id:'99999999-9999-4999-8999-999999999991',status:'ready',direction:'测试日报',
+    createdAt:'2026-12-17T02:01:00Z',briefing:{kind:'daily',window:{display:'昨天'}},
+    publication:{status:'published',url},notification};
+  await page.route('**/api/briefings?kind=daily*',r=>r.fulfill({json:{items:[task]}}));
+  await page.route('**/api/wechat/deliveries',r=>r.fulfill({json:[{link:url,feishu:'failed',wechat:'sent',
+    feishuDetail:{...notification,code:'TIMEOUT'}}]}));
+  await page.goto('/?view=daily');
+  await expect(page.getByText('飞书 待核对',{exact:true})).toBeVisible();
+  await expect(page.getByText('微信 已发送',{exact:true})).toBeVisible();
+  await expect(page.getByText(/TIMEOUT.*1\/3.*10:52:33.*核对/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'重试通知',exact:true})).toBeVisible();
+  await expect(page.getByText(/修复配置/)).toHaveCount(0);
+});

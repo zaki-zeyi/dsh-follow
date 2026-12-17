@@ -34,7 +34,7 @@ function stage(args) {
   if (command[0] === 'auth' && command[1] === 'qrcode') return 'qr_generation';
   if (command[0] === 'auth' && command[1] === 'status') return 'identity_check';
   if (command[0] === 'auth' && command[1] === 'login') return command.includes('--device-code') ? 'authorization_confirm' : 'authorization_start';
-  if (command[0] === 'im') return 'bot_message';
+  if (command[0] === 'im') return ['+messages-mget','+chat-messages-list'].includes(command[1]) ? 'bot_receipt' : 'bot_message';
   return 'cli_request';
 }
 

@@ -133,6 +133,7 @@ export class FeishuBinding {
         if (state.bound && !state.verifyDeferred) {
           if (previous?.reported) this.store?.telemetry?.authorization?.(key,true);
           this.#blocked.delete(key);
+          if (previous) this.onNotificationReady?.();
         } else if (!state.bound && (state.available || state.code === policyCode)) {
           this.#blocked.set(key,{state,until:Date.now()+60_000,reported:previous?.reported});
         }

@@ -1,6 +1,6 @@
 import { cardTask } from './native-progress.mjs';
 import { createHash } from 'node:crypto';
-import { notificationContext } from './notification-context.mjs';
+import { deliverFeishu } from './feishu-delivery.mjs';
 import { documentToken, escapeXml, plainXml } from './queued-save-documents.mjs';
 import { assertDigestArchive, digestArchiveFolders, digestTitleDate, isDigestDate, mergeDigestHistory, ownsLegacyDigestTopic, uniqueDigestDocument } from './topic-digest-archive.mjs';
 export { digestFileDate } from './topic-digest-archive.mjs';
@@ -252,9 +252,10 @@ export class TopicDigest {
     const day = this.days(scope)[date];
     const key = scope + ':' + date;
     if (!day || day.sent || day.retryRequested || this.starting.has(key) || this.publishing === key) return false;
+    if (day.notification?.review === 'checking' && day.notification.retryAt > this.now()) return false;
     const task = day.taskId && this.store.get(day.taskId);
     if (task && !day.url && !day.intent && !task.queuedSave && this.modelBusy(task)) return false;
-    return Boolean(day.retryAt || ['failed', 'interrupted'].includes(task?.status));
+    return Boolean(day.notification?.status === 'failed' || day.retryAt || ['failed', 'interrupted'].includes(task?.status));
   }
 
   retryBatch(scope) {
@@ -488,7 +489,7 @@ export class TopicDigest {
     if (day.sent) return {date, ...details, status:'sent'};
     const ready = day.url || day.intent || this.readyTasks(scope, date, this.roster(scope, date, day));
     let status;
-    if (day.url) status = day.retryAt ? 'notification_failed' : 'notifying';
+    if (day.url) status = day.retryAt || day.notification?.status === 'failed' ? 'notification_failed' : 'notifying';
     else if (!ready && (day.retryRequested || task?.queuedSave)) status = 'waiting';
     else if (day.intent || task?.queuedSave) status = day.retryAt ? 'archive_failed' : 'archiving';
     else if (day.retryRequested || task?.stage === 'dispatch' && task.status === 'running') status = 'retry_queued';
@@ -557,6 +558,14 @@ export class TopicDigest {
         if (day.url && task?.status === 'running') this.completeSession(task.id, day.url);
         continue;
       }
+      if (day.notification?.status === 'sent') {
+        this.service.feishuRecovery?.receipts.remember(day.notification);
+        this.save(scope,date,{sent:true,retryAt:undefined});
+        continue;
+      }
+      if (day.notification?.review === 'checking' && day.notification.retryAt > this.now()) continue;
+      if (day.url && day.notification?.status === 'failed' && !day.retryRequested && !day.notification.retryAt) continue;
+      if (day.notification?.status === 'sending' && Date.parse(day.notification.attemptedAt) + 30_000 > this.now()) continue;
       if (day.retryAt > this.now() || this.starting.has(key)) continue;
       this.assertCurrent(scope);
       const snapshot = day.destination ?? day.intent?.destination;
@@ -628,13 +637,9 @@ export class TopicDigest {
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
         if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,
           () => this.assertCurrent(scope)).catch(() => {});
-        try {
-          await this.notify(context, date, url, destination);
-        } catch (error) {
-          this.store.telemetry?.push?.('feishu',false,'digest:'+key,{topicDigest:true});
-          throw error;
-        }
-        this.store.telemetry?.push?.('feishu',true,'digest:'+key,{topicDigest:true});
+        const ok = await this.notify(context, date, url, destination, day);
+        this.store.telemetry?.push?.('feishu',ok,'digest:'+key,{topicDigest:true});
+        if (!ok) continue;
         this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {
         const attempt = (day.attempt ?? 0) + 1;
@@ -809,16 +814,18 @@ export class TopicDigest {
     return url;
   }
 
-  async notify({ app, scope }, date, url, task) {
+  async notify({ app, scope }, date, url, task, day) {
     const recipient = task.notificationRecipient ?? task.feishuApp?.ownerOpenId;
-    if (!recipient) throw Object.assign(new Error('缺少日报通知接收人'), { code: 'MISSING_RECIPIENT' });
     const id = notificationId(url, app, recipient);
-    const { application } = await notificationContext(this.service, {
-      id, notificationRecipient: recipient, notificationApp: task.notificationApp ?? task.feishuApp,
+    const previous = day.notification?.status === 'sending'
+      ? {...day.notification,status:'failed',review:'checking'} : day.notification;
+    return deliverFeishu(this.service,{
+      id,topicDigest:true,notificationRecipient:recipient,notificationApp:task.notificationApp ?? task.feishuApp,
+    },{
+      previous, key:id, links:[url], now:this.now, automatic:!day.retryRequested,
+      validate:()=>this.assertCurrent(scope),
+      text:()=>`${titleFor(date)}已完成\n${url}`,
+      save:notification=>this.save(scope,date,{notification,retryAt:notification.retryAt}),
     });
-    this.assertCurrent(scope);
-    const response = await this.service.binding.json(['im', '+messages-send', '--as', 'bot', '--user-id', recipient,
-      '--text', `${titleFor(date)}已完成\n${url}`, '--idempotency-key', id], application);
-    if (response?.ok !== true) throw new Error('汇总日报通知尚未确认');
   }
 }

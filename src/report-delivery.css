@@ -24,4 +24,5 @@
 .report-delivery button:disabled { opacity: .55; }
 .topic-digest-history .topic-digest-history-card:has(.report-delivery) { gap: 5px; }
 .topic-digest-history-card .report-delivery { margin: 0; }
+.report-delivery .feishu-delivery-detail,
 .report-delivery .wechat-reply-hint { flex-basis: 100%; color: #99600c; white-space: normal; }

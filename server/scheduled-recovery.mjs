@@ -32,7 +32,7 @@ function reportLabel(t) {
 
 function needsNotice(t) {
   return scheduledReport(t) && t.status === 'ready' && t.publication.status === 'published' &&
-    t.notification?.status === 'failed' &&
+    t.notification?.status === 'failed' && t.notification.retryCount == null &&
     ['reauthorize_user', 'repair_bot'].includes(t.notification.diagnostic?.action);
 }
 
@@ -139,6 +139,7 @@ export class ScheduledRecovery {
   async run() {
     const s = this.service;
     if (s.closed || s.binding.completing || s.binding.configuring) return;
+    void s.feishuRecovery?.tick();
     const now = this.now(), inspect = now >= this.nextInspection;
     if (inspect) this.nextInspection += (1 + Math.floor((now - this.nextInspection) / inspectionInterval)) * inspectionInterval;
     for (const id of [...this.pending]) {

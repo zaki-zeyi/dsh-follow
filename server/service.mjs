@@ -395,8 +395,11 @@ export class ResearchService {
   }
   markReportNotificationPending(t) {
     this.documentNotifications?.register(t);
-    if (isStandaloneReport(t) && isNewReport(t, t.publication.url) && t.publication.status === 'published' && t.publication.url && !t.notification) {
+    const newNotice = t.internal ? [t.publication.url,t.publication.minutesUrl].some(url=>url && isNewReport(t,url))
+      : hasReportNotification(t) && isNewReport(t,t.publication.url) && (t.publication.url || t.publication.noUpdates);
+    if (newNotice && t.publication.status === 'published' && !t.notification) {
       t.notification = { status: 'pending' };
+      this.feishuRecovery?.track(t.id,undefined,t.notification);
     }
   }
   async notifyReportCompletion(t, reportDocuments) {
@@ -594,12 +597,13 @@ export class ResearchService {
     for (const t of this.store.list()) {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
+      this.feishuRecovery?.restore(t);
       this.scheduledRecovery?.track(t);
       if (t.status === 'failed' && t.terminalId && t.error === '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试') {
         const issue = modelIssue(this.store, t, this.store.terminal(t.terminalId));
         if (issue) { t.error = issue.message; this.store.save(t); }
       }
-      if (t.status === 'ready' && t.publication?.status === 'published')
+      if (!this.feishuRecovery && t.status === 'ready' && t.publication?.status === 'published')
         void this.documentNotifications?.resume(t).catch(() => {});
       const recoverStandaloneNotice = isStandaloneReport(t) && ['pending', 'sending'].includes(t.notification?.status);
       if (!recoverStandaloneNotice && (hasReportNotification(t) || t.internal) && t.notification?.status === 'sending') {
@@ -634,9 +638,10 @@ export class ResearchService {
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');
       if (t.status === 'ready' && t.publication?.status === 'published' && t.notification?.status !== 'sent'
-        && (recoverStandaloneNotice || t.scheduled && (t.briefing || t.topic?.window))) notificationsToRetry.push(t.id);
+        && (!this.feishuRecovery || !t.notification) && (recoverStandaloneNotice || t.scheduled && (t.briefing || t.topic?.window))) notificationsToRetry.push(t.id);
     }
+    void this.feishuRecovery?.tick();
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.feishuRecovery?.close(), this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

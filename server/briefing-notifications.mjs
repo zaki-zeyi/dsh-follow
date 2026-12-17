@@ -1,7 +1,5 @@
+import { deliverPrimary } from './feishu-delivery.mjs';
 import { isNewReport } from './new-reports.mjs';
-import { notificationApplicationMatches, notificationFailure } from './notification-errors.mjs';
-import { notificationContext, notificationSent } from './notification-context.mjs';
-import { recordTrace } from './connection-trace.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 import { assertTopicAvailable } from './topics.mjs';
 
@@ -32,36 +30,7 @@ export class BriefingNotifications {
     if (standalone && !t.publication.url) return t;
     assertDocumentAvailable(s,t);
     if (standalone && t.topic) assertTopicAvailable(s,t.topic,t.feishuRoot,t.feishuApp);
-    let attemptedAppId;
-    try {
-      const context=await notificationContext(s,t,options),{recipient,application,idempotencyKey}=context;
-      attemptedAppId=application.appId;
-      if (standalone) {
-        // Authorization is asynchronous. Recheck the binding and deletion state before sending.
-        const selected = s.binding.applicationSnapshot?.();
-        if (!notificationApplicationMatches(application, selected) || application.profile !== selected?.profile
-          || (t.notificationApp ?? t.feishuApp)?.profile !== selected?.profile
-          || (selected?.ownerOpenId && selected.ownerOpenId !== recipient)) {
-          throw Object.assign(new Error('current binding changed'), { code: 'BINDING_CHANGED' });
-        }
-        assertDocumentAvailable(s,t);
-        if (t.topic) assertTopicAvailable(s,t.topic,t.feishuRoot,t.feishuApp);
-      }
-      t.notification={status:'sending',recipient,appId:application.appId,idempotencyKey,attemptedAt:new Date().toISOString()};s.save(t);
-      const text=reportNotificationText(t);
-      const response=await s.binding.json(['im','+messages-send','--as','bot','--user-id',recipient,'--text',text,'--idempotency-key',idempotencyKey],application);
-      if(response.ok!==true)throw Object.assign(new Error('unconfirmed notification'), { stderr: JSON.stringify(response) });
-      const messageId=response.data?.message_id??response.message_id;
-      const notice=notificationSent(t,context);
-      t.notification={...t.notification,status:'sent',sentAt:new Date().toISOString(),...(notice?{notice}:{}),...(messageId?{messageId:String(messageId)}:{})};s.save(t);
-      if(context.changed)recordTrace(s.store,'feishu.notification.redirected',{taskId:t.id,previousAppId:context.previousAppId,appId:application.appId,status:'completed',phase:'bot_message'});
-      recordTrace(s.store,'feishu.notification.sent',{taskId:t.id,appId:application.appId,phase:'bot_message',status:'completed'});
-    } catch (error) {
-      const failure = notificationFailure(error);
-      recordTrace(s.store,'feishu.notification.failed',{taskId:t.id,appId:attemptedAppId,previousAppId:(t.notificationApp??t.feishuApp)?.appId,code:failure.diagnostic.code??'UNKNOWN_ERROR',phase:t.notification?.status==='sending'?'bot_message':'notification_preflight'},'error');
-      t.notification={...t.notification,status:'failed',error:failure.message,diagnostic:failure.diagnostic};s.save(t);
-    }
-    return t;
+    return deliverPrimary(s,t,options,()=>reportNotificationText(t),[t.publication.url].filter(Boolean),standalone);
   }
   async close(){await Promise.allSettled(this.active.values());}
 }

@@ -248,7 +248,15 @@ test('PRD1767 机器人权限错误保留安全诊断并引导更新应用',asyn
 
 test('PRD1767 切换应用后历史任务不向旧账号发送通知',async()=>{const f=await setup();try{f.failNotice(true);const t=await f.service.createAuthorized(briefingTask(input));await until(()=>f.service.require(t.id).notification?.status==='failed');f.failNotice(false);f.service.binding.applicationSnapshot=()=>({mode:'default',appId:'cli_new_fixture',profile:'research-new'});await f.service.notifications.send(t.id);assert.equal(f.messages.length,0);assert.match(f.service.require(t.id).notification.error,/绑定.*发生变化/);}finally{await f.close();}});
 
-test('PRD1814 服务重启后补发定时日报的机器人消息',async()=>{const f=await setup();try{f.failNotice(true);const t=await f.service.createAuthorized(briefingTask(input),'scheduled-notification-retry',{scheduled:{kind:'daily',scheduledFor:'2026-11-04T01:00:00.000Z'}});await until(()=>f.service.require(t.id).status==='ready'&&f.service.require(t.id).notification?.status==='failed');f.failNotice(false);f.service.recover();await until(()=>f.service.require(t.id).notification?.status==='sent');assert.equal(f.messages.length,1);assert.equal(f.service.require(t.id).scheduled.kind,'daily');assert.equal(f.service.require(t.id).runs.length,1);}finally{await f.close();}});
+test('PRD1814 服务重启后补发定时日报的机器人消息',async()=>{const f=await setup();try{f.failNotice(true);const t=await f.service.createAuthorized(briefingTask(input),'scheduled-notification-retry',{scheduled:{kind:'daily',scheduledFor:'2026-11-04T01:00:00.000Z'}});await until(()=>f.service.require(t.id).status==='ready'&&f.service.require(t.id).notification?.status==='failed');f.failNotice(false);
+ const retryAt=f.service.require(t.id).notification.retryAt;
+ assert.ok(retryAt>Date.now());
+ f.service.recover();
+ await f.service.feishuRecovery.tick();
+ assert.equal(f.messages.length,0,'重启不能跳过补发等待时间');
+ f.service.feishuRecovery.now=()=>retryAt;
+ await f.service.feishuRecovery.tick();
+ await until(()=>f.service.require(t.id).notification?.status==='sent');assert.equal(f.messages.length,1);assert.equal(f.service.require(t.id).scheduled.kind,'daily');assert.equal(f.service.require(t.id).runs.length,1);}finally{await f.close();}});
 
 test('不合法的已发布回执不能绕过缺口校验并发送无更新通知',async()=>{const f=await setup(false,{noUpdates:true,partial:true});try{const t=await f.service.createAuthorized(briefingTask(input));await until(()=>f.service.require(t.id).status==='failed');assert.equal(f.messages.length,0);assert.match(f.service.require(t.id).error,/缺口/);}finally{await f.close();}});
 

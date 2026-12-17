@@ -25,7 +25,8 @@ function fixture(t){
     if(args[0]==='auth')return {appId:app.appId,identities:{user:{available:true,verified:true,openId:app.ownerOpenId},bot:{available:true,verified:true}}};
     const text=args[args.indexOf('--text')+1],key=args[args.indexOf('--idempotency-key')+1];
     sent.push({text,key,recipient:args[args.indexOf('--user-id')+1]});
-    return {ok:!state.fail||!text.includes(state.fail),data:{message_id:'om_test'}};
+    if(state.fail && text.includes(state.fail)) return {ok:false,error:{code:429,message:'Too many requests'}};
+    return {ok:true,data:{message_id:'om_test'}};
   }};
   s.wechatNotifications=new WeChatNotifications(s,{canSend:()=>true,send:async(_,text)=>{wx.push(text);return true;}});
   s.documentNotifications=new DocumentNotifications(s);
@@ -45,6 +46,7 @@ test('公司档案按新增链接分别双端推送，同批部分失败时独�
   const rows=s.wechatNotifications.statuses(links);
   assert.deepEqual(rows.map(r=>[r.feishu,r.wechat]),[['sent','sent'],['failed','sent']]);
   assert.equal(rows[1].feishuTaskId,task.id);
+  assert.equal(rows[1].feishuDetail.code,'429');
   assert.equal(sent.length,2);assert.equal(wx.length,2);
   assert.notEqual(sent[0].key,sent[1].key);
   state.fail=null;

@@ -205,7 +205,7 @@ const digestStates = {
   archiving: ['归档中', '正在保存汇总稿并核对飞书文档。', 'active'],
   archive_failed: ['归档待核对', '汇总稿已保留，系统会继续尝试归档。', 'failed'],
   notifying: ['通知中', '汇总已归档，正在发送飞书通知。', 'active'],
-  notification_failed: ['通知待重试', '汇总已归档，系统会继续尝试发送飞书通知。', 'failed'],
+  notification_failed: ['通知待确认', '汇总已归档，请查看卡片上的飞书推送状态。', 'failed'],
   failed: ['失败', '汇总生成失败。', 'failed'],
   interrupted: ['已中断', '汇总任务已中断。', 'failed'],
   sent: ['已完成', '汇总已生成并发送飞书通知。', 'done'],
