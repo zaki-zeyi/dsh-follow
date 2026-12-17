@@ -44,3 +44,28 @@ test('only old archives can use the historical npm template', t => {
   assert.match(old,/dsh-follow@具体版本号/);
   assert.doesNotMatch(old,/\{\{PACKAGE_NAME\}\}/);
 });
+
+test('npm omits the history section through its subsections but keeps subsequent sections', t => {
+  const dir = snapshot(t, [
+    '## 最新版本 · v0.13.171', '[完整说明](docs/release-0.13.171.md)',
+    '## 历史版本说明', '保留相似标题', '```md', '## 历史版本', '```',
+    '## 历史版本', '<details>', '<summary>查看历史版本更新</summary>',
+    '### v0.13.170', '旧更新', '~~~md', '## 示例标题', '~~~', '</details>',
+    '## 联系我们', '[帮助](docs/help.md)', '',
+  ].join('\r\n'));
+  assert.equal(npmReadme(dir, '0.13.171', commit, 'dsh-follow'), [
+    '## 最新版本 · v0.13.171', '[完整说明](https://github.com/zaki-zeyi/dsh-follow/blob/'+commit+'/docs/release-0.13.171.md)',
+    '## 历史版本说明', '保留相似标题', '```md', '## 历史版本', '```',
+    '## 联系我们', '[帮助](https://github.com/zaki-zeyi/dsh-follow/blob/'+commit+'/docs/help.md)', '',
+  ].join('\n'));
+});
+
+test('npm strips trailing history only for new releases, keeping older repacks reproducible', t => {
+  const history = '## 历史版本\n\n### 旧版本\n旧版说明\n';
+  for (const version of ['0.13.170', '0.13.171']) {
+    const intro = '## 最新版本 · v' + version + '\n\n本版说明\n\n';
+    const dir = snapshot(t, intro + history);
+    const text = npmReadme(dir, version, commit, 'dsh-follow');
+    assert.equal(text, version === '0.13.170' ? intro + history : intro.trimEnd() + '\n');
+  }
+});

@@ -21,18 +21,27 @@ export function npmReadme(dir, sourceVersion, sourceCommit, name) {
     return base + '/' + sourceCommit + '/' + path.replace(/^\.?\//, '');
   }
 
-  // DSH renders Markdown images, but treats raw HTML as text. Preserve code
-  // examples, external URLs, section fragments and the full release history.
-  let fence;
-  return readme.split(/\r?\n/).map(line => {
+  // Preserve previously published package contents when repacking older releases.
+  const omitHistory = newerVersion(sourceVersion, '0.13.170');
+  const lines = [];
+  let fence, inHistory = false;
+  for (const line of readme.split(/\r?\n/)) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !line.slice(marker[0].length).trim()) fence = undefined;
-      return line;
     }
-    if (fence) return line;
-    return line
+    if (marker || fence) {
+      if (!inHistory) lines.push(line);
+      continue;
+    }
+    // Only a peer or parent heading ends the section. Ignore headings in examples.
+    if (omitHistory && /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)) {
+      inHistory = /^ {0,3}##[ \t]+历史版本(?:[ \t]+#+)?[ \t]*$/.test(line);
+    }
+    if (inHistory) continue;
+    // DSH renders Markdown images but treats raw HTML as text.
+    lines.push(line
       .replace(/^\s*<\/?details>\s*$/i, '')
       .replace(/^\s*<summary>(.*?)<\/summary>\s*$/i, '**$1**')
       .replace(/<img\b[^>]*>/gi, tag => {
@@ -41,6 +50,8 @@ export function npmReadme(dir, sourceVersion, sourceCommit, name) {
         return src ? '![' + alt + '](' + src + ')' : tag;
       })
       .replace(/(!?)\[([^\]]*)\]\(([^\s)]+)\)/g, (_, image, title, path) =>
-        image + '[' + title + '](' + destination(path, image) + ')');
-  }).join('\n');
+        image + '[' + title + '](' + destination(path, image) + ')'));
+  }
+  const text = lines.join('\n');
+  return inHistory ? text.trimEnd() + '\n' : text;
 }
