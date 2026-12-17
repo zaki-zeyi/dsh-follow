@@ -21,6 +21,8 @@ function run(command, args, env = process.env) {
 try {
   // The temp installation is outside the repository, so missing dependencies cannot fall back to the development node_modules.
   run('npm', ['install', '--prefix', temp, '--offline', '--ignore-scripts', '--no-audit', '--no-fund', resolve(root, 'artifacts', manifest.filename)]);
+  assert.deepEqual(readFileSync(resolve(temp, 'node_modules', manifest.name, 'docs/github-readme.md')),
+    readFileSync(resolve(root, 'README.md')), 'Release must contain its source README');
   const args = [resolve(root, 'scripts/plugin-acceptance.mjs'), '--package-root', resolve(temp, 'node_modules', manifest.name), ...withoutPty];
   run(process.execPath, args);
   const i = process.argv.indexOf('--desktop-runtime');

@@ -8,10 +8,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
 import { npmCommand } from './npm-command.mjs';
 import { npmPackageName } from './npm-package-name.mjs';
+import { npmReadme } from './npm-readme.mjs';
 import { newerVersion } from './release-validation.mjs';
 
 const artifacts = resolve('artifacts/npm-bundle');
-const { name, version, tag, file, integrity, sourceVersion } = JSON.parse(
+const { name, version, tag, file, integrity, sourceVersion, sourceCommit } = JSON.parse(
   readFileSync(resolve(artifacts, 'package-release.json'), 'utf8'));
 assert.equal(name, npmPackageName(process.env.DSH_NPM_PACKAGE_NAME));
 assert.equal(basename(file), file);
@@ -34,6 +35,8 @@ if (process.argv[2] === 'verify') {
     const manifest = requireInstalled(name + '/package.json');
     assert.equal(manifest.name, name);
     assert.equal(manifest.version, version);
+    assert.equal(readFileSync(resolve(installed, 'README.md'), 'utf8').replaceAll('\r\n', '\n'),
+      npmReadme(installed, sourceVersion, sourceCommit, name).replaceAll('\r\n', '\n'), 'Installed npm README does not match the release');
     assert.equal(manifest.publishConfig.tag, tag);
     assert.notEqual(manifest.private, true);
     assert.ok(readFileSync(resolve(installed, manifest.dsh.bundle.patch), 'utf8').includes(`name: '${name}'`));
