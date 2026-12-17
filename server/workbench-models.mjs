@@ -19,8 +19,13 @@ function catalogModel({ id, name, reasoning }) {
   } };
 }
 
+function optionalModelController(host) {
+  // Some older hosts reject lookups of undeclared optional services.
+  try { return host?.get?.('modelController'); } catch { return undefined; }
+}
+
 function modelCatalogReader(host) {
-  const controller = host?.get?.('modelController');
+  const controller = optionalModelController(host);
   if (typeof controller?.catalog === 'function') return () => controller.catalog();
   const sessions = host?.sessionController;
   if (typeof sessions?.modelCatalog === 'function') return () => sessions.modelCatalog();
@@ -30,7 +35,7 @@ function modelCatalogReader(host) {
 // Earlier hosts have a catalog but their model setter also changes the global default.
 export async function supportsWorkbenchModels(host) {
   // DSH 0.3 exposes the same catalog through the settings model controller.
-  if (typeof host?.get?.('modelController')?.catalog === 'function') return true;
+  if (typeof optionalModelController(host)?.catalog === 'function') return true;
   if (typeof host?.sessionController?.modelCatalog !== 'function') return false;
   try {
     const anchor = host.get('profileContext')?.installAnchor;

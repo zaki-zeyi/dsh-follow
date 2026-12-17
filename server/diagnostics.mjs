@@ -1,3 +1,5 @@
+import { startupFields, exitContext } from './runtime-diagnostics.mjs';
+import { quotaBlocked } from './native-model-failure.mjs';
 import { gapReason } from './report-coverage.mjs';
 import { researchFields, interruptReason } from './research-trace.mjs';
 import { timing, sessionFields, reportKind } from './health-metrics.mjs';
@@ -130,7 +132,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       else if (name==='feishu.conflict' || name==='feishu.auth.failed' || error?.name==='ServiceError' || error?.saveStep)
         fields.status_source='workbench';
     }
+    if (name==='runtime.start_failed') {
+      code=base;
+      message=description;
+      Object.assign(fields,startupFields(details,error));
+    }
     if (name==='runtime.unexpected' && details.previous) {
+      Object.assign(fields,exitContext(details.previous,env));
       Object.assign(fields,sessionFields(details.previous,now()),{previous_version:safeVersion(details.previous.version)});
     }
     if (details.task && (name==='task.failed' || name==='publication.failed')) {
@@ -144,7 +152,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
-      fields.operation,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.vendor_code,
+      fields.operation,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.vendor_code,
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
@@ -200,14 +208,17 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
       const interrupt_reason = result==='interrupted' || interruption ? interruptReason(interruption,turn?.lastTurnReason) : undefined;
       const metrics={...env,interrupt_reason,...researchFields(turn),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      const paused = result==='failed' && quotaBlocked(t,turn);
+      const modelTurn = error?.status===428 && !paused ? undefined : turn;
+      if (paused) metrics.retry_state='paused_quota';
       if (result==='partial') metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
       if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
       if (result==='failed') {
         firstFailure ??= now();
-        const exhausted = t.dailyRecovery?.attempts >= 3 || error?.supplements === 2;
+        const exhausted = !paused && (t.dailyRecovery?.attempts >= 3 || error?.supplements === 2);
         prior=failure(pub==='failed'?'publication.failed':'task.failed',{
-          task:t, terminal:turn, interrupt_reason, modelCategory:turn?.modelCategory, attempt:retries, turnEnd:turn?.lastTurnReason, modelCode:turn?.lastTurnErrorCode,
-          supplements:error?.supplements, retryState:exhausted?'exhausted':undefined,
+          task:t, terminal:turn, interrupt_reason, modelCategory:modelTurn?.modelCategory, attempt:retries, turnEnd:modelTurn?.lastTurnReason, modelCode:modelTurn?.lastTurnErrorCode,
+          supplements:error?.supplements, retryState:paused?'paused_quota':exhausted?'exhausted':undefined,
         },error,ctx,module);
         if (exhausted || retries) emit(exhausted?'retry_exhausted':'retry_failed',
           {...env,...prior,retry_count:retries,elapsed_ms:number(now()-firstFailure)});
@@ -242,11 +253,16 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     let ended=false;
     const fields={...env,metric_id,channel,rebind:Boolean(rebind)};
     emit('binding_started',fields);
-    return guard((outcome,phase) => {
+    return guard((outcome,phase,details={}) => {
       if (ended || !['success','failed','expired','cancelled','interrupted'].includes(outcome)) return;
       ended=true;
       const binding_phase=['setup','qr','authorization','verification','confirmed'].includes(phase) ? phase : 'unknown';
-      emit('service_result',{...fields,metric:'binding',binding_phase,binding_outcome:outcome,
+      const binding_step=['cli_check','identity_check','login_start','qr_render','await_scan','login_confirm','identity_confirm']
+        .includes(details.step) ? details.step : undefined;
+      emit('service_result',{...fields,metric:'binding',binding_phase,binding_outcome:outcome,binding_step,
+        qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
+        setup_retried:details.retried===true,
+        failure_reason:outcome==='success' ? undefined : diagnosticFields({},{code:details.reason}).failure_reason,
         result:outcome==='expired'?'failed':outcome==='cancelled'?'interrupted':outcome,
         retry_count:0,elapsed_ms:number(now()-start)});
     });
@@ -281,13 +297,21 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (name!=='wechat.receive' && name!=='feishu.receive') return failure(name,details,error,begin(key));
     const ctx=last?.ctx ?? begin(key);
     const count=(last?.count ?? 0)+1;
-    const prior=failure(name,{...details,attempt:count-1},error,ctx);
+    const retryState=key==='wechat' && number(details.delayMs)!==undefined ? 'waiting' : undefined;
+    const prior=failure(name,{...details,retryState,attempt:count-1},error,ctx);
     channels.set(key,{ctx,count,prior});
+  }
+  function startup(details,error) {
+    const ctx=begin();
+    const elapsed_ms=number(now()-details.started);
+    if (error) failure('runtime.start_failed',{...details,durationMs:elapsed_ms},error,ctx);
+    emit('service_result',{...env,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
+      ...startupFields(details,error),elapsed_ms,result:error?'failed':'success',retry_count:0});
   }
   function previousSession(previous) {
     if (!previous || !['running','stopped'].includes(previous.status)) return;
     const unclean=previous.status==='running';
-    const fields=sessionFields(previous,now());
+    const fields={...sessionFields(previous,now()),...exitContext(previous,env)};
     if (unclean) failure('runtime.unexpected',{previous});
     if (fields.last_phase==='unknown' || fields.last_phase==='startup_failed') return;
     emit('service_result',{...env,...fields,plugin_version:safeVersion(previous.version),
@@ -351,7 +375,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     failure(name,details);
   }
-  return { begin, binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, startup:guard(startup), binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };

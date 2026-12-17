@@ -203,7 +203,7 @@ export class NativeSessions {
       meta.activity = 'waiting_input';
       meta.lastTurnReason = reason?.kind;
       meta.lastTurnCompletedAt = new Date().toISOString();
-      // Keep diagnostic classification separate from the retry policy.
+      // Store a fixed category even when optional telemetry is disabled.
       meta.lastTurnErrorCode = turnErrorCode(reason);
       meta.modelCategory = reason?.kind === 'error' ? modelCategory(reason.error) : null;
     }

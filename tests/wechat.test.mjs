@@ -563,3 +563,9 @@ test('微信仅补发当前绑定被 -2 拒绝的历史推送，确认收到、�
   await api.recover();
   assert.deepEqual(sends.map(s=>s.split('\n')[0]).sort(),['报告0','报告1']);
 });
+
+test('微信短时断线快速重试，持续断线随机错峰且最长不超过五分钟',async()=>{
+  const {reconnectDelay}=await import('../server/wechat-binding.mjs');
+  assert.deepEqual([1,2,3,8,9,100].map(n=>reconnectDelay(n,()=>0)),[1000,2000,4000,128000,240000,240000]);
+  assert.equal(reconnectDelay(99,()=>1),300000);
+});

@@ -24,7 +24,7 @@ export function modelCategory(error) {
   const lookup = code => typeof code==='string' ? categories.get(code.toUpperCase()) : undefined;
   const known=lookup(error?.code) ?? lookup(error?.cause?.code);
   const message=typeof error?.message==='string' ? error.message.slice(0,1024) : '';
-  if (/预扣费额度失败|余额不足|额度不足|insufficient[ _-](balance|quota)/i.test(message)) return 'QUOTA_EXCEEDED';
+  if (/预扣费额度失败|余额不足|额度不足|额度(?:已)?耗尽|insufficient[ _-](balance|quota)/i.test(message)) return 'QUOTA_EXCEEDED';
   if (known) return known;
   const finish=message.match(/^\s*Provider finish_reason:\s*(content_filter|length)\s*$/i);
   if (finish) return finish[1].toLowerCase()==='length' ? 'OUTPUT_LIMIT' : 'CONTENT_FILTER';

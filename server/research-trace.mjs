@@ -14,16 +14,18 @@ const searchReasons = new Set(['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','PERMISSI
 
 function recordSearch(trace,message) {
   const pending=pendingSearches.get(trace);
-  if (!pending?.delete(message?.toolCallId)) return false;
+  const kind=pending?.get(message?.toolCallId);
+  if (!kind) return false;
+  pending.delete(message.toolCallId);
   const content=message.content;
   const text=typeof content==='string' ? content : Array.isArray(content) ? content.find(c=>c?.type==='text')?.text : '';
   const prefix=typeof text==='string' ? text.slice(0,1024) : '';
   const status=prefix.match(/^(?:[a-z0-9 ._-]{1,50} API error \(HTTP |HTTP )(\d{3})\b/i)?.[1];
   if (message.isError===true || Number(status)>=400) {
-    trace.searchFailed++;
+    trace[kind+"Failed"]++;
     const reason=modelCategory({status,message:prefix});
-    trace.searchReason=searchReasons.has(reason) ? reason : 'OTHER';
-  } else if (message.isError===false) trace.searchSucceeded++;
+    trace[kind+'Reason']=searchReasons.has(reason) ? reason : 'OTHER';
+  } else if (message.isError===false) trace[kind+'Succeeded']++;
   return true;
 }
 
@@ -40,14 +42,16 @@ export function observeResearch(meta,event,now=Date.now()) {
     trace.model=label(models,route?.model);
   } else if (type==='tool/call') {
     trace.tool=label(tools,data?.name);
-    if (trace.tool!=='web_search') return;
+    // A fetch after a failed search is an observable follow-up, not proof of verified coverage.
+    const kind=trace.tool==='web_search' ? 'search' : trace.tool==='web_fetch' && trace.searchFailed ? 'fetch' : null;
+    if (!kind) return;
     let pending=pendingSearches.get(trace);
-    if (!pending) pendingSearches.set(trace,pending=new Set());
+    if (!pending) pendingSearches.set(trace,pending=new Map());
     if (pending.has(data.callId)) return;
-    if (typeof data.callId==='string' && data.callId) pending.add(data.callId);
-    trace.searchCalls=(trace.searchCalls ?? 0)+1;
-    trace.searchFailed ??= 0;
-    trace.searchSucceeded ??= 0;
+    if (typeof data.callId==='string' && data.callId) pending.set(data.callId,kind);
+    trace[kind+'Calls']=(trace[kind+'Calls'] ?? 0)+1;
+    trace[kind+'Failed'] ??= 0;
+    trace[kind+'Succeeded'] ??= 0;
     return true;
   } else if (type==='tool/result') return recordSearch(trace,data?.message);
   else if (type==='step/start') {
@@ -68,6 +72,10 @@ export function researchFields(terminal) {
   return { host_error_code, model_provider:label(providers,trace.provider), model_name:label(models,trace.model),
     ...(count(trace.searchCalls) ? {
       search_calls:trace.searchCalls, search_failed:count(trace.searchFailed), search_succeeded:count(trace.searchSucceeded),
+      post_failure_fetch_calls:count(trace.fetchCalls) ?? 0,
+      post_failure_fetch_successes:count(trace.fetchSucceeded) ?? 0,
+      post_failure_fetch_failures:count(trace.fetchFailed) ?? 0,
+      post_failure_fetch_last_error:searchReasons.has(trace.fetchReason) ? trace.fetchReason : undefined,
       search_last_error:searchReasons.has(trace.searchReason) ? trace.searchReason : undefined,
     } : {}),
     last_tool:label(tools,trace.tool), model_step_ms:count(trace.elapsed), model_retry_count:count(trace.retries) };

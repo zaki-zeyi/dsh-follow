@@ -1,3 +1,4 @@
+import { renderFeishuQr } from './feishu-qr.mjs';
 import { isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -83,9 +84,10 @@ export class FeishuRegistration {
           f.url = info.url; f.expires = Date.now() + Math.min(info.expireIn, 600) * 1000;
           // The first screen renders the image as soon as awaiting_scan is visible.
           // Do not publish that state while the CLI is still writing the PNG.
-          qrWork = this.binding.run(['auth', 'qrcode', f.url, '--output', './qrcode.png'], { cwd: f.directory }).then(() => {
+          qrWork = renderFeishuQr(this.binding,f,['auth', 'qrcode', f.url, '--output', './qrcode.png']).then(renderer => {
             if (this.flow !== f || f.controller.signal.aborted || f.status !== 'initializing') return;
             f.status = 'awaiting_scan';
+            if (renderer==='local') recordTrace(this.binding.store,'feishu.qr.recovered',{phase:'qr_generation',status:'completed'});
             recordTrace(this.binding.store,'feishu.registration.waiting',{phase:'app_registration',status:'waiting',flowId:f.id});
           });
           // Observe immediately, even when registration continues polling for several minutes.
@@ -133,7 +135,7 @@ export class FeishuRegistration {
   qr(id) {
     this.snapshot(); const f = this.flow;
     if (!f || f.id !== id || f.status !== 'awaiting_scan') throw new ServiceError(404, '应用绑定二维码已失效，请重新获取');
-    let bytes; try { bytes = readFileSync(f.qrPath); } catch { throw new ServiceError(404, '二维码生成中，请稍后重试'); }
+    let bytes; try { bytes = f.qrBytes ?? readFileSync(f.qrPath); } catch { throw new ServiceError(404, '二维码生成中，请稍后重试'); }
     if (bytes.length > 1024 * 1024 || !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new ServiceError(404, '二维码格式无效'); return bytes;
   }
   cancel() {

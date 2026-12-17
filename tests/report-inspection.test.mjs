@@ -76,3 +76,19 @@ test('跳过跨日、取消、已保存、正在续聊及暂停保存的报告�
   assert.equal(f.calls.length,1);
   assert.equal(f.sent.length,0);
 });
+
+test('额度不足跨重启暂停自动调研，保存重试、搜索失败、旧会话和其他错误互不影响',async()=>{
+  const f=setup();
+  for (const id of ['quota','saved','search','different','network']) {
+    f.add(id,{industry:{companies:['测试']},nativeSessionId:id,...(id==='saved'?{queuedSave:{}}:{})});
+    f.sessions.set(id,{agent:'dsh-native',id,taskId:id,sessionId:id==='different'?'old':id,
+      activity:'waiting_input',lastTurnReason:id==='search'?'completed':'error',
+      modelCategory:id==='network'?'NETWORK_ERROR':'QUOTA_EXCEEDED'});
+  }
+  await f.advance();
+  f.restart();
+  await f.advance();
+  assert.deepEqual(f.calls.map(c=>c[0]),['saved','search','different','network','saved','search','different','network']);
+  assert.equal(f.service.require('quota').dailyRecovery,undefined);
+  assert.equal(f.sent.length,0);
+});

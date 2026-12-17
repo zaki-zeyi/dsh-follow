@@ -548,3 +548,54 @@ test('飞书复用二维码、重复确认和已绑定查询不重复计数', as
   assert.deepEqual(outcomes(store).map(x=>[x.channel,x.result]),[['feishu','success']]);
   assert.doesNotMatch(JSON.stringify(outcomes(store)),/private/);
 });
+
+test('启动阶段、绑定失败与退出上下文采用白名单，不上传进程号或异常原文',async t=>{
+  const {store,start}=setup(t),q=start();
+  const error=Object.assign(new Error('private-path'),{code:'EBUSY'});
+  q.startup({step:'workspace',retries:2,started:Date.parse('2026-12-14T15:59:57Z')},error);
+  q.startup({step:'private-step'},Object.assign(Error('private-message'),{code:'private-code'}));
+  q.binding('feishu',false)('failed','setup',{step:'cli_check',reason:'LARK_CLI_INSTALL_FAILED',renderer:'private'});
+  q.binding('feishu',false)('failed','setup',{step:'private',reason:'private'});
+  q.previousSession({status:'running',phase:'ready',version:'1.2.2',pid:9876543,processStart:42});
+  const values=outcomes(store);
+  assert.deepEqual([values[0].startup_step,values[0].startup_code,values[0].startup_retries,values[0].elapsed_ms],['workspace','EBUSY',2,2000]);
+  assert.equal(values[1].startup_code,'unknown');
+  assert.equal(values[2].failure_reason,'LARK_CLI_INSTALL_FAILED');
+  assert.equal(values[4].exit_context,'plugin_changed');
+  assert.equal(values[4].same_process,false);
+  const log=store.db.prepare('SELECT body FROM diagnostic_log').all();
+  assert.doesNotMatch(JSON.stringify([values,log]),/private|9876543/);
+  assert.equal(JSON.parse(log[0].body).startup_step,'workspace');
+});
+
+test('搜索失败后跟踪网页读取结果，调用参数和结果正文不离开会话',async()=>{
+  const {observeResearch,researchFields}=await import('../server/research-trace.mjs');
+  const meta={};
+  function simulate(name,callId,isError){
+    observeResearch(meta,{type:'tool/call',data:{name,callId,arguments:'private-query'}});
+    observeResearch(meta,{type:'tool/result',data:{message:{toolCallId:callId,isError,content:'private-result'}}});
+  }
+  simulate('web_fetch','private-initial',false);
+  simulate('web_search','private-search',true);
+  simulate('web_fetch','private-retry',false);
+  const row=researchFields(meta);
+  assert.deepEqual([row.search_failed,row.post_failure_fetch_calls,row.post_failure_fetch_successes],[1,1,1]);
+  assert.doesNotMatch(JSON.stringify([meta,row]),/private/);
+});
+
+test('当轮模型额度不足的报告按暂停统计，飞书复检不会沿用上轮模型错误',t=>{
+  const {store,start}=setup(t); start();
+  const daily={...task,briefing:{kind:'daily'},status:'failed',publication:{status:'pending'},
+    nativeSession:true,cloudOnly:true,nativeSessionId:'host',terminalId:'term',runs:[{failedTurnSequence:1}]};
+  store.saveTerminal({agent:'dsh-native',id:'term',taskId:daily.id,sessionId:'host',turnSequence:1,
+    lastTurnReason:'error',modelCategory:'QUOTA_EXCEEDED',lastTurnCompletedAt:'2026-12-14T15:55:00Z'});
+  store.save(daily);
+  assert.equal(outcomes(store)[0].retry_state,'paused_quota');
+  store.save({...daily,status:'running'});
+  daily.runs.push({startedAt:'2026-12-14T15:59:00Z'});
+  store.save(daily,{status:428,code:'FEISHU_CHECK_TIMEOUT'});
+  const last=JSON.parse(store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq DESC LIMIT 1').get().body);
+  assert.equal(last.failure_reason,'FEISHU_CHECK_TIMEOUT');
+  assert.notEqual(last.code,'QUOTA_EXCEEDED');
+  assert.equal(outcomes(store)[1].retry_state,undefined);
+});
