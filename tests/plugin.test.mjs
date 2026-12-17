@@ -289,3 +289,30 @@ test('原生会话轮询同步失败、重新调研和保存状态，保存后�
   assert.match(text(f.render()), /已保存飞书.*4 次执行/);
   stop(); f.dispose();
 });
+
+test('启动临时占用限次恢复，权限错误直接返回，失败后释放数据目录锁',async t=>{
+  const {retryBusy}=await import('../server/runtime-diagnostics.mjs');
+  const startup={retries:0};
+  let calls=0;
+  const value=await retryBusy(()=>{
+    if(!calls++)throw Object.assign(Error('busy'),{code:'EBUSY'});
+    return 'ok';
+  },startup);
+  assert.equal(value,'ok');
+  assert.equal(startup.retries,1);
+  await assert.rejects(retryBusy(()=>{throw Object.assign(Error('denied'),{code:'EACCES'});},startup),/denied/);
+  assert.equal(startup.retries,1);
+  const dataDir=temp(t);
+  await assert.rejects(startRuntime({dataDir,port:0,env:{RESEARCH_MODE:'native',DO_NOT_TRACK:'1'}}),/原生会话模式/);
+  const runtime=await startRuntime({dataDir,port:0,env:{RESEARCH_MODE:'demo'}});
+  await runtime.close();
+});
+
+test('宿主拒绝可选模型服务访问时仍可加载工作台',async()=>{
+  const {supportsWorkbenchModels,WorkbenchModels}=await import('../server/workbench-models.mjs');
+  const host={get(){throw Error('undeclared service');},sessionController:{}};
+  assert.equal(await supportsWorkbenchModels(host),false);
+  const models=new WorkbenchModels({},host,()=>false,true);
+  assert.equal(models.enabled,false);
+  models.close();
+});

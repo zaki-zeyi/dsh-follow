@@ -1,6 +1,6 @@
 import { freshContinuation, isNativeRetry } from './native-progress.mjs';
 import { verifyHandoff, checkScope } from './agent-handoff.mjs';
-import { modelIssue } from './native-model-failure.mjs';
+import { modelIssue, quotaBlocked, quotaMessage } from './native-model-failure.mjs';
 import { scheduledReport } from './scheduled-recovery.mjs';
 import { locationKey } from './storage-locations.mjs';
 import { isNewReport, newReceiptUrls } from './new-reports.mjs';
@@ -304,7 +304,8 @@ export class ResearchService {
     } catch (e) {
       if (t.cloudOnly && this.require(id).queuedSave) return;
       const cancelled = e.code === 'USER_CANCELLED';
-      const message = signal.aborted ? '执行已中断，已保留内容和记录' : (e.message ?? '任务执行失败');
+      const quota = !signal.aborted && !cancelled && t.terminalId && quotaBlocked(t,this.store.terminal(t.terminalId));
+      const message = signal.aborted ? '执行已中断，已保留内容和记录' : quota ? quotaMessage : (e.message ?? '任务执行失败');
       if (t.stage === 'publish') { t.publication.status = signal.aborted ? 'interrupted' : 'failed'; t.publication.error = message; }
       else { t.status = (cancelled || signal.aborted && !(this.closed && t.topicDigest)) ? 'interrupted' : 'failed'; t.error = message; const run = t.runs.at(-1); if (run) { run.status = t.status; run.endedAt = new Date().toISOString(); if(t.nativeSession&&t.terminalId)run.failedTurnSequence=this.store.terminal(t.terminalId)?.turnSequence??0; } }
       if (t.cloudOnly) { const saved = this.require(id); if (saved.feishuRoot?.folderToken) t.feishuRoot = saved.feishuRoot; }
@@ -313,7 +314,7 @@ export class ResearchService {
           t.resumeReason = 'restart';
           t.error = '工作台重启后将核对原计划和账号，继续本期任务。';
         }
-        else if (!signal.aborted && e.status === 428) t.resumeReason = 'authorization';
+        else if (!signal.aborted && !quota && e.status === 428) t.resumeReason = 'authorization';
       }
       const interruption = signal.aborted ? (signal.reason?.code === 'RUNTIME_STOP' ? 'plugin_shutdown' : 'user_cancel')
         : cancelled ? 'session_cancel' : undefined;

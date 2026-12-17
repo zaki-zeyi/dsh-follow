@@ -99,3 +99,16 @@ ORDER BY seq;
 - 筛选 `retry_exhausted`、`retry_state=exhausted`，按 `save_role` 和 `save_step` 查看创建核对（create_check）、事实读回（facts_verify）等环节。`save_wait_ms` 从本轮首次记录失败起算，升级前等待时间可能缺失。用 `task_trace_id` 对应报告的 `trace_id`。
 - `binding_started` 与绑定终态共用随机 `metric_id`。按 `channel`、`rebind`、`binding_phase` 和 `binding_outcome` 细分。过期计失败，取消计中断。复用二维码和重复轮询不另计。插件异常退出可能没有终态。
 - 这些诊断沿用现有开关。不上报搜索词、工具原文、报告正文、验证码、账号或文档链接。
+
+## v0.13.170 启动、授权和重试诊断
+
+[七天统计表](service-rates.sql) 自动包含 startup 行。在 PostHog Activity 选择事件和相应字段即可下钻。
+
+| 事件与过滤条件 | 如何定位 |
+| --- | --- |
+| `service_result` 的 `metric=startup` | 每次可观测启动计一次，按 `os`、`plugin_version` 分组。失败时用 `trace_id` 关联 `START_FAILED`，查看 `startup_step`、`startup_code`、`sqlite_code`、`startup_retries` 和 `elapsed_ms`。重试次数只统计初始化时的临时忙。数据库或采集队列建立前的故障可能无法上报，离线记录要等下次可发送时才能看到。 |
+| `service_result` 的 `metric=binding` | 飞书按 `binding_step` 区分 CLI 检查、账号检查、发起授权、生成码、扫码、设备码兑换、在线身份核验。结合 `failure_reason`、`setup_retried` 及 `qr_renderer` 查看原因和恢复路径。仅统计个人授权，应用注册单独查看本机日志。 |
+| `error_summary` 的 `retry_state=paused_quota` | 当前任务因模型额度暂停巡检。按 `trace_id` 关联后续手动重试。工具搜索失败不会触发这项暂停。 |
+| `service_result` 的 `metric=generation` | `post_failure_fetch_calls`、`post_failure_fetch_successes`、`post_failure_fetch_failures`、`post_failure_fetch_last_error` 表示同轮首次搜索失败后观察到的网页读取。仍需配合 `gap_reason` 和最终结果判断资料是否补齐。 |
+| `error_summary` 的 `operation=wechat_connect` 或 `wechat_poll` | `next_retry_ms` 为样本的重连等待时间。用 `trace_id` 关联 `error_recovered`，查看恢复耗时。 |
+| `service_result` 的 `metric=shutdown` | `exit_context` 区分正常关闭、启动或关闭中断、版本变化以及进程变更。`plugin_changed`、`host_changed`、`same_process` 为独立信号。进程号和启动时间仅在本机比较，无法判断时留空。未确认正常关闭不等于崩溃，版本变化也不能单独证明退出原因。 |

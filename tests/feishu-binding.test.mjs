@@ -321,3 +321,42 @@ test('联网核验超时不会被当作飞书账号失效',async()=>{
     assert.equal(binding.backgroundPaused(selected),false);
   } finally {binding.close();}
 });
+
+test('飞书绑定仅重查短暂网络故障，本机生成官方二维码，换码成功后仅重试联网核验',async()=>{
+  let probes=0,exchanges=0,starts=0;
+  const records=[];
+  const store={setting(){},telemetry:{binding:()=> (...args)=>records.push(args)}};
+  const binding=new FeishuBinding({store,run:async args=>{
+    if(args[1]==='status'){
+      if(!args.includes('--verify'))throw Error('local unavailable');
+      if(++probes===1 || probes===3)throw Object.assign(Error('private-network'),{code:'ECONNRESET'});
+      return status(probes===4);
+    }
+    if(args[1]==='qrcode')throw Object.assign(Error('private-path'),{code:'ENOENT'});
+    if(args.includes('--device-code')){exchanges++;return {success:true};}
+    starts++;
+    return {device_code:'secret',verification_url:'https://accounts.feishu.cn/device?code=private'};
+  }});
+  try {
+    const flow=await binding.start();
+    const qr=binding.qr(flow.flowId);
+    assert.deepEqual(qr.subarray(0,8),png.subarray(0,8));
+    await assert.rejects(binding.complete(flow.flowId),e=>e.status===428);
+    assert.equal((await binding.complete(flow.flowId)).bound,true);
+    assert.deepEqual([probes,starts,exchanges],[4,1,1]);
+    assert.equal(records.length,1);
+    assert.equal(records[0][0],'success');
+    assert.equal(records[0][2].renderer,'local');
+    assert.equal(records[0][2].retried,true);
+    assert.doesNotMatch(JSON.stringify(records),/private|secret/);
+  }finally{binding.close();}
+});
+
+test('策略限制不发起授权、不重复尝试、不降级',async()=>{
+  let calls=0;
+  const binding=new FeishuBinding({run:async()=>{calls++;return {code:21001};}});
+  try {
+    await assert.rejects(binding.start(),e=>e.code==='FEISHU_POLICY_RESTRICTED');
+    assert.equal(calls,1);
+  }finally{binding.close();}
+});

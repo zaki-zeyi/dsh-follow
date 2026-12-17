@@ -930,6 +930,7 @@ test('周报重启后等待原账号恢复，复用任务和会话，手动取�
 });
 
 for (const [code, message, expected, fresh] of [
+  ['FORBIDDEN', '403 预扣费额度失败 private', /模型额度不足/, true],
   ['INVALID_REQUEST', '400 private', /INVALID_REQUEST/, true],
   ['PI_AI_ERROR', 'Provider finish_reason: content_filter', /内容过滤/, true],
   ['PI_AI_ERROR', 'private', /PI_AI_ERROR/, true],

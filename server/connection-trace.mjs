@@ -54,6 +54,7 @@ export function recordRuntimePhase(store,phase,service) {
     const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
     const metrics=store.telemetry ? {
       startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
+      pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
       dshVersion:store.telemetry.env?.dsh_version,active:service?.active?.size,queued:service?.queue?.length,
     } : {};
     store.saveSetting('monitor-runtime-state',{status,instanceId,...metrics});

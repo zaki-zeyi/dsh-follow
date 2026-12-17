@@ -13,16 +13,37 @@ const reasons = new Map([
   ['PI_AI_ERROR', '模型调用失败（PI_AI_ERROR），请在原生会话中查看详情。'],
 ]);
 
+// Only a failed model turn on this task can block automatic research.
+// Tool failures, previous sessions and saves already accepted by the queue are independent.
+function quotaTurn(task, meta) {
+  if (!task?.nativeSession || !task.cloudOnly || task.queuedSave || !meta ||
+      meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
+      !task.nativeSessionId || meta.sessionId !== task.nativeSessionId ||
+      meta.lastTurnReason !== 'error' || meta.modelCategory !== 'QUOTA_EXCEEDED') return false;
+  return true;
+}
+
+export function quotaBlocked(task, meta) {
+  if (!quotaTurn(task,meta)) return false;
+  const run = task.runs?.at(-1);
+  if (run?.failedTurnSequence != null && run.failedTurnSequence !== meta.turnSequence) return false;
+  return !(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt));
+}
+
+export const quotaMessage = '模型额度不足，已暂停此任务的自动调研。请补充额度或切换可用模型，再点击「重试」。';
+
 export function modelIssue(store, task, meta) {
   if (!task?.nativeSession || !task.cloudOnly || (!meta?.queuedSavePath && !meta?.agentHandoff) ||
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       meta.sessionId !== task.nativeSessionId || meta.activity !== 'waiting_input' ||
       meta.lastTurnReason !== 'error' || task.queuedSave) return;
-  const reason = reasons.get(meta.lastTurnErrorCode);
+  const quota = quotaTurn(task,meta);
+  const reason = quota ? quotaMessage : reasons.get(meta.lastTurnErrorCode);
   if (!reason) return;
   // A draft creation can be outstanding even without a queue acknowledgement.
   const fresh = task.publication?.status === 'pending' && !task.publication.url &&
     !meta.delivery && !store.setting('save-stage:' + meta.deliveryRequestId);
+  if (quota) return { fresh, message: fresh ? reason : reason + '已有保存记录，请先核对原会话和飞书文档。' };
   return { fresh, message: reason + (fresh
     ? '在工作台点击「重试」将新建会话，保留原任务和历史记录。'
     : '已有保存记录，请先核对原会话和飞书文档。') };

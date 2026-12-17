@@ -8,6 +8,12 @@ import { ServiceError } from './service-error.mjs';
 import { createWeChatApi, trustedWeChatUrl, weChatBase } from './wechat-ilink.mjs';
 import { WeChatChat } from './wechat-chat.mjs';
 
+// Fast recovery for a short interruption. Spread retries across clients during an outage.
+export function reconnectDelay(failures, random = Math.random) {
+  const base = Math.min(240_000, 1000 * 2 ** Math.min(8, failures - 1));
+  return failures <= 2 ? base : Math.round(base * (1 + random() / 4));
+}
+
 const qrLifetime = 5 * 60_000;
 const string = (value, max) => typeof value === 'string' && value.length <= max ? value.trim() : '';
 
@@ -305,8 +311,10 @@ export class WeChatBinding {
         await sleep(750, undefined, { signal });
       } catch (error) {
         if (signal.aborted) return;
-        if (error.name !== 'TimeoutError' || operation!=='wechat_poll') this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.receive',error,operation);
-        if (error.expired) { this.#expire(account); return; }
+        if (error.expired) {
+          this.diagnose?.('wechat.session',error,operation);
+          this.#expire(account); return;
+        }
         // An empty long poll may time out normally. A connect timeout must back off.
         if (error.name === 'TimeoutError' && operation === 'wechat_poll') {
           // Check the connection independently after repeated empty long polls.
@@ -316,20 +324,25 @@ export class WeChatBinding {
             await this.api.connect(account, signal);
             signal.throwIfAborted();
             this.#health.up();
+            if (failures) this.diagnose?.('wechat.restored',undefined,'wechat_connect');
             failures = 0;
             continue;
           } catch (probeError) {
             if (signal.aborted) return;
-            if (probeError.expired) { this.#expire(account); return; }
+            if (probeError.expired) {
+              this.diagnose?.('wechat.session',probeError,'wechat_connect');
+              this.#expire(account); return;
+            }
             error = probeError;
             operation = 'wechat_connect';
-            this.diagnose?.('wechat.receive', error, operation);
           }
         }
         this.#health.down(error.name === 'TimeoutError' ? 'timeout' : operation);
         this.#state = 'offline';
         connected = false;
-        const delay = Math.min(60_000, 1000 * 2 ** Math.min(6,failures++));
+        timeouts = 0;
+        const delay = reconnectDelay(++failures);
+        this.diagnose?.('wechat.receive', error, operation, delay);
         await sleep(delay, undefined, { signal }).catch(() => {});
       }
     }

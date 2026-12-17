@@ -1,3 +1,4 @@
+import { quotaBlocked } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { topicDailyDocumentKey, topicDocumentKey, assertTopicAvailable } from './topics.mjs';
@@ -91,6 +92,7 @@ export class ScheduledRecovery {
     if (t.feishuRoot?.folderToken !== root.folderToken ||
         (!root.folderToken && (t.feishuRoot?.folderUrl ?? t.feishuRoot?.rootName) !== (root.folderUrl ?? root.rootName))) return false;
     if (needsNotice(t)) return true;
+    if (t.terminalId && quotaBlocked(t,s.store.terminal(t.terminalId))) return false;
     if (!this.inRetryWindow(t)) return false;
     if (s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
     if (t.topicDigest) {
