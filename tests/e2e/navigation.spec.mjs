@@ -17,8 +17,8 @@ test('主题追踪默认显示，公司追踪子导航按顺序排列', async ({
   const topic = nav.getByRole('button', { name: '主题追踪', exact: true });
   const company = nav.getByRole('button', { name: '公司追踪', exact: true });
   const children = companyNav(page);
-  await expect(nav.locator(':scope > ul > li > button')).toHaveText(['主题追踪', '公司追踪']);
-  await expect(children.getByRole('button')).toHaveText(companyViews.map(([, , name]) => name));
+  await expect(nav.locator(':scope > ul > li > button')).toHaveText([/^主题追踪\s*\d+$/, '公司追踪']);
+  await expect(children.getByRole('button')).toHaveText(companyViews.map(([, title]) => new RegExp('^' + title + '\\s*\\d+$')));
   await expect(nav.getByText('历史 AI 任务', { exact: true })).toHaveCount(0);
   await expect(topic).toHaveAttribute('aria-current', 'page');
   await expect(topic).toHaveCSS('background-color', 'rgb(228, 237, 253)');
@@ -224,4 +224,41 @@ test('窄屏保留紧凑侧栏，并仍可访问公司追踪子导航', async ({
   await company.getByRole('button', { name: '其他资料', exact: true }).click();
   await expect(heading(page, '其他资料')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('侧栏从本地缓存统计主题和其他资料，切换及搜索不改变总数', async ({ page }) => {
+  const topics = ['芯片', '汽车'].map((question, i) => ({
+    id: 'topic-' + i, topic: { topicId: 't' + i, question }, dailyReports: [], schedule: { enabled: false },
+  }));
+  const materials = ['访谈', '研报', '公告'].map((sourceTitle, i) => ({
+    id: 'material-' + i, direction: sourceTitle, status: 'ready', createdAt: '2026-12-18T01:00:00Z',
+    internal: { sourceLabel: sourceTitle, sourceType: 'url', source: 'https://example.com/' + i },
+    publication: { sourceTitle },
+  }));
+  const syncs = [];
+  for (const [path, items] of [['topics', topics], ['internal-materials', [...materials, { id: 'other' }]]]) {
+    await page.route('**/api/' + path + '{,?*}', route => {
+      if (route.request().url().includes('refresh=true')) syncs.push(path);
+      return route.fulfill({ json: { items, syncedAt: '2020-01-01T00:00:00Z' } });
+    });
+  }
+  await page.goto('/?view=library');
+  const nav = workbenchNav(page);
+  const topic = nav.getByRole('button', { name: '主题追踪', exact: true });
+  const internal = nav.getByRole('button', { name: '其他资料', exact: true });
+  await expect(topic.locator('span')).toHaveText('2');
+  await expect(internal.locator('span')).toHaveText('3');
+  await expect(topic).toHaveAccessibleDescription('2');
+  await expect(internal).toHaveAccessibleDescription('3');
+  expect(syncs).toEqual([]);
+  await topic.click();
+  await page.getByRole('textbox', { name: '搜索主题' }).fill('芯片');
+  await expect(page.locator('.topic-card')).toHaveCount(1);
+  await expect(topic.locator('span')).toHaveText('2');
+  await internal.click();
+  await page.getByRole('textbox', { name: '搜索其他资料' }).fill('访谈');
+  await expect(page.locator('.materials-page article')).toHaveCount(1);
+  await expect(internal.locator('span')).toHaveText('3');
+  await expect(topic.locator('span')).toHaveText('2');
+  await expect.poll(() => syncs).toEqual(['topics', 'internal-materials']);
 });

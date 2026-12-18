@@ -12,7 +12,7 @@ import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
 import { createTabStore } from './tab-store.mjs';
-import { useTabEntry, useTabPolling } from './use-tab-store.js';
+import { useTabCount, useTabEntry, useTabPolling } from './use-tab-store.js';
 import { NotificationRetry } from './NotificationRetry.jsx';
 import './topic-history.css';
 const store=createTabStore({ selectExtra: value => ({
@@ -29,11 +29,19 @@ const store=createTabStore({ selectExtra: value => ({
 const digestIsActive = generation => ['preparing', 'start_failed', 'queued', 'running', 'waiting', 'retrying',
   'retry_queued', 'archiving', 'archive_failed', 'notifying', 'notification_failed'].includes(generation?.status);
 async function api(path,options={}){const r=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const v=await r.json();if(!r.ok){const error=new Error(v.error??'请求失败');error.code=v.code;throw error;}return v;}
+const scopeKey = config => JSON.stringify(['topics', config.cacheSession, config.topicScope ?? config.publicationScope]);
+const loaders = {
+  cached: () => api('/topics'),
+  sync: ({ force }) => api('/topics?refresh=true' + (force ? '&force=true' : '')),
+};
+export function useTopicCount(config, active) {
+  return useTabCount(store, config ? scopeKey(config) : null, loaders, active, items => items);
+}
 const selectedTopics=new Map();
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const taskStatus=t=>t.status==='running'&&t.stage==='dispatch'?'等待发送重试 Prompt':t.status==='running'&&t.stage==='waiting_save'?'等待保存':t.status==='running'&&t.stage==='saving'?'正在保存':({ready:'已完成',queued:'排队中',running:'调研中',failed:'失败',interrupted:'已中断'})[t.status]??t.status;
 export function Topics({setup,onLocationChange,restricted,requireFeishu,initialIntent,config,onOpen,onRetry,onFixNotification,onRebind}){
- const key=restricted ? null : JSON.stringify(['topics',config.cacheSession,config?.topicScope??config?.publicationScope]);
+ const key=restricted ? null : scopeKey(config);
  const selectionKey=restricted ? null : JSON.stringify([config.cacheSession,config?.topicSelectionScope??key]);
  const firstAction = useRef(initialIntent);
  const [query,setQuery]=useState(''),[modal,setModal]=useState(() => initialIntent === 'topic-create' ? {key} : null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>firstAction.current || restricted ? null : selectedTopics.get(selectionKey)??null);
@@ -57,7 +65,6 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
      historyButton.current?.focus();
    }
  }, [historyOpen]);
- const loaders={cached:()=>api('/topics'),sync:({force})=>api('/topics?refresh=true'+(force?'&force=true':''))};
  const state=useTabEntry(store,key,loaders),items=state.items;
  const active=items.some(t=>t.autoDaily?.status==='pending'||[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
  const generation = state.extra?.generation;

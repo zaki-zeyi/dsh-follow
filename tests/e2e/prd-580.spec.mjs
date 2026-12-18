@@ -27,4 +27,5 @@ test('PRD580 核对已完成结果清除假失败，无重新解析；内部资�
  await page.screenshot({path:'artifacts/prd580-internal-reconciled.png',fullPage:true});
  await card.getByRole('button',{name:'删除其他资料：'+title,exact:true}).click();const dialog=page.getByRole('dialog',{name:'删除其他资料？'});await expect(dialog.getByRole('link',{name:'查看'})).toHaveCount(2);
  await dialog.getByRole('button',{name:'确认删除',exact:true}).click();await expect(dialog.getByRole('button',{name:'继续核对',exact:true})).toBeVisible();await expect(card).toHaveCount(1);await dialog.getByRole('button',{name:'继续核对',exact:true}).click();await expect(dialog).toHaveCount(0);await expect(card).toHaveCount(0);expect(creates).toBe(0);
+ await expect(page.locator('.industry-workbench-nav [title="其他资料"] span')).toHaveText('0');
 });
