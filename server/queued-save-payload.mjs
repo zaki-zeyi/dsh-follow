@@ -1,3 +1,4 @@
+import { normalizeAnalysisGaps } from './analysis-gaps.mjs';
 import { gapReason } from './report-coverage.mjs';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -28,14 +29,20 @@ export const savePayloadSchema = z.object({
   partial: z.boolean().default(false),
 }).strict();
 
+const analysisPayloadSchema = savePayloadSchema.extend({
+  insufficientReasons: z.array(z.string().max(1800)).max(60).optional(),
+});
+
 export const saveDigest = value => createHash('sha256').update(value).digest('hex');
 export const companyResearch = task => task.industry ?? task.briefing ?? task.internal?.research;
 export const companyResource = (folder, name) => 'company:' + folder + ':' + name.normalize('NFKC');
 
 export function validateSavePayload(task, input) {
-  const payload = savePayloadSchema.parse(input);
+  const payload = task.analysis && input && typeof input === 'object' && !Array.isArray(input)
+    ? analysisPayloadSchema.parse(normalizeAnalysisGaps(input, task.analysis.companies))
+    : savePayloadSchema.parse(input);
   const research = companyResearch(task);
-  if (payload.noUpdates && (payload.partial || payload.facts.length || payload.insufficient.length)) throw new ServiceError(400, '有事实增量或资料缺口时不能标记为无更新');
+  if (payload.noUpdates && (payload.partial || payload.facts.length || payload.insufficient.length || payload.insufficientReasons?.length)) throw new ServiceError(400, '有事实增量或资料缺口时不能标记为无更新');
   if (payload.noUpdates && (task.briefing || task.topic?.window) && !payload.report) {
     payload.report = task.briefing?.kind === 'weekly' ? '本周无更新' : '本日无更新';
   }
@@ -44,7 +51,6 @@ export function validateSavePayload(task, input) {
   if (task.briefing && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '日报或周报请提交公司事实或明确报告资料状态');
   if (task.topic && !task.topic.window && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '请提交专题事实或明确报告资料状态');
   if (task.internal && !payload.minutes) throw new ServiceError(400, '缺少会议纪要');
-  if (task.analysis && payload.insufficient.some(name => !task.analysis.companies.includes(name))) throw new ServiceError(400, '资料不足的公司必须属于本次对比范围');
   for (const entry of payload.facts) {
     if (task.topic) {
       if (entry.company) throw new ServiceError(400, '专题事实按专题提交，请省略 company');

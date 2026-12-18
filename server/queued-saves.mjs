@@ -1,3 +1,4 @@
+import { analysisMarkdown } from './analysis-gaps.mjs';
 import { saveError } from './diagnostic-fields.mjs';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -508,7 +509,7 @@ export class QueuedSaves {
     if (job.role === 'companyIndex' || job.role === 'analysisIndex') return this.writeIndex(job, task, payload, dependency);
     if (job.role === 'source') return this.writeSource(job, task);
     const previous = job.url && !job.creating;
-    let content = job.role === 'minutes' ? payload.minutes.body : payload.report;
+    let content = job.role === 'minutes' ? payload.minutes.body : task.analysis ? analysisMarkdown(payload) : payload.report;
     const source = dependency?.url ?? task.publication.sourceMaterialUrl ?? (task.internal?.sourceType === 'url' ? task.internal.source : null);
     if (task.internal && job.role === 'report' && source) content += '\n\n原始资料：' + source;
     if (job.role === 'minutes') content += '\n\n逐字稿：' + dependency.url + (task.publication.sourceMaterialUrl ? '\n\n原始资料：' + task.publication.sourceMaterialUrl : '');
@@ -552,7 +553,8 @@ export class QueuedSaves {
     const parse = company ? parseLibraryManifest : parseAnalysisManifest;
     const entry = company ? { ...dependency, taskId: task.id } : {
       title: task.direction, url: dependency.url, companies: task.analysis.companies, dimensions: task.analysis.dimensions,
-      insufficient: payload.insufficient, taskId: task.id, updatedAt: job.updatedAt ?? stamp(),
+      insufficient: payload.insufficient, ...(payload.insufficientReasons && { insufficientReasons: payload.insufficientReasons }),
+      taskId: task.id, updatedAt: job.updatedAt ?? stamp(),
     };
     job.updatedAt = entry.updatedAt;
     this.store.putSaveJob(job);

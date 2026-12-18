@@ -104,3 +104,19 @@ test('友商分析：缓存读取后仍展示进行中和失败任务卡片', as
   await expect(page.locator('.analysis-report').getByText('报告保存失败')).toBeVisible();
   await expect(page.locator('.analysis-report a.company-title')).toHaveCount(0);
 });
+
+test('已完成的友商分析展示资料不足的公司和原因，只有原因时也可见', async ({page}) => {
+  const report = { companies:['甲公司','乙公司'], dimensions:['技术路线'], status:'ready', updatedAt:new Date().toISOString() };
+  await page.route('**/api/analysis/reports*', route => route.fulfill({ json: { reports:[
+    {...report, title:'对比一',url:'https://example.feishu.cn/docx/First', insufficient:['甲公司'], insufficientReasons:['甲公司未披露规格']},
+    {...report, title:'对比二',url:'https://example.feishu.cn/docx/Second', insufficient:[], insufficientReasons:['双方缺少同条件测试']},
+  ], tasks:[], syncedAt:new Date().toISOString() } }));
+  await page.goto('/');
+  await page.locator('.industry-sidebar').getByRole('button', { name: /友商分析/ }).click();
+  const cards = page.locator('.analysis-report');
+  await expect(cards.locator('.company-state.ready')).toHaveText(['已完成','已完成']);
+  await expect(cards.filter({hasText:'对比一'}).locator('.analysis-gaps')).toContainText('资料不足：甲公司');
+  await expect(cards.getByText('甲公司未披露规格')).toBeVisible();
+  await expect(cards.getByText('双方缺少同条件测试')).toBeVisible();
+  await expect(cards.getByRole('button', {name:'重试'})).toHaveCount(0);
+});

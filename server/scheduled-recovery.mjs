@@ -94,7 +94,7 @@ export class ScheduledRecovery {
     if (needsNotice(t)) return true;
     if (t.terminalId && quotaBlocked(t,s.store.terminal(t.terminalId))) return false;
     if (!this.inRetryWindow(t)) return false;
-    if (s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
+    if (s.gapChecks?.has(t.id) || s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
     if (t.topicDigest) {
       const day = this.digestDay(t);
       if (day?.taskId !== t.id || day.url || day.intent || day.creating || day.sent || day.retryRequested) return false;
