@@ -87,19 +87,33 @@ export function parseAgentDelivery(text, handoffTask) {
   // Some agents used the coverage flag as the status. Only a completed native
   // handoff can use this alias and it must still pass full document verification.
   if (handoffTask && value && !value.error) {
-    const company = handoffTask.industry && value.companies?.length && value.manifestUrl && value.libraryFolderToken;
-    const analysis = handoffTask.analysis && value.report && value.analysisManifestUrl && value.analysisFolderToken;
-    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis)) {
+    const company = handoffTask.industry && Array.isArray(value.companies) && value.companies.some(c=>c.url===value.url) && value.libraryFolderToken;
+    const analysis = handoffTask.analysis && value.url && value.analysisFolderToken;
+    const report = value.url && ((handoffTask.briefing && value.reportFolderToken) ||
+      (handoffTask.topic && value.topicFolderToken) || (handoffTask.topicDigest && value.folderToken));
+    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis || report)) {
       value.status = 'published';
       value.partial = true;
     }
     // A retry may report an unchanged document. Require the exact prior link,
     // then verify the report and index again before accepting it.
     if (value.status === 'noUpdates' && analysis && !value.partial && value.noUpdates !== false &&
-        value.url && value.report.url === value.url && handoffTask.previousDelivery?.待核对文档 === value.url) {
+        value.url && value.report?.url === value.url && handoffTask.previousDelivery?.待核对文档 === value.url) {
       value.status = 'published';
       value.noUpdates = true;
     }
+  }
+  if (handoffTask?.analysis && value?.status === 'published' && value.report && value.url && value.analysisFolderToken) {
+    // Missing descriptive fields can be filled from the requested scope.
+    const report = value.report;
+    if (report.companies?.length === 1 && !handoffTask.analysis.companies.includes(report.companies[0]))
+      throw new Error('友商分析公司与本次任务不一致');
+    value.report = {
+      ...report, url:report.url ?? value.url, title:report.title || handoffTask.direction || '友商分析',
+      updatedAt:report.updatedAt ?? handoffTask.createdAt,
+      companies:report.companies?.length >= 2 ? report.companies : handoffTask.analysis.companies,
+      dimensions:report.dimensions?.length ? report.dimensions : handoffTask.analysis.dimensions,
+    };
   }
   return agentDeliverySchema.parse(value);
 }

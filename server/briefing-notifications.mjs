@@ -14,7 +14,7 @@ function reportNotificationText(task) {
   const b = task.briefing ?? { kind: 'daily', window: task.topic.window };
   const name = task.topic ? '专题日报 · ' + task.topic.question : b.kind === 'daily' ? '日报' : '周报';
   return task.publication.noUpdates ? `${task.topic ? name + '\n' : ''}本${b.kind === 'daily' ? '日' : '周'}无更新\n${b.window.display}${task.publication.url ? '\n'+task.publication.url : ''}`
-    : `${name}已完成${task.publication.partial ? '（部分资料缺失，详见报告）' : ''}\n${b.window.display}\n${task.publication.url}`;
+    : `${name}已完成\n${b.window.display}\n${task.publication.url}`;
 }
 
 export class BriefingNotifications {
