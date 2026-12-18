@@ -13,7 +13,7 @@ test('历史报告手动重试成功后展示当前用户通知提醒，失败�
   await expect(page.getByText(notice,{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'重试通知',exact:true}).click();
   await expect(page.getByText(notice,{exact:true})).toBeVisible();
-  await expect(page.getByText('飞书机器人已通知',{exact:true})).toBeVisible();
+  await expect(page.getByText('飞书已推送',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
   await page.screenshot({path:'artifacts/notification-current-user.png',fullPage:true});
 });
@@ -30,7 +30,7 @@ test('已完成日报分开显示飞书送达待核对、补发时间和微信�
     feishuDetail:{...notification,code:'TIMEOUT'}}]}));
   await page.goto('/?view=daily');
   await expect(page.getByText('飞书 待核对',{exact:true})).toBeVisible();
-  await expect(page.getByText('微信 已发送',{exact:true})).toBeVisible();
+  await expect(page.getByText('微信已推送',{exact:true})).toBeVisible();
   await expect(page.getByText(/TIMEOUT.*1\/3.*10:52:33.*核对/)).toBeVisible();
   await expect(page.getByRole('button',{name:'重试通知',exact:true})).toBeVisible();
   await expect(page.getByText(/修复配置/)).toHaveCount(0);

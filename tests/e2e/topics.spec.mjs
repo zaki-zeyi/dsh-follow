@@ -49,7 +49,7 @@ test('FR05 专题追踪创建、提示预览、续聊、独立日报与页签隔
  await page.getByRole('button',{name:'← 返回工作台'}).click();
  await expect(page.getByRole('link',{name:'打开初始总报'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await expect(page.locator('.topic-report-card .task-status')).toHaveText('已完成');
-  await expect(page.locator('.topic-report-card').getByText('飞书机器人已通知')).toBeVisible();
+  await expect(page.locator('.topic-report-card').getByText('飞书已推送')).toBeVisible();
   const scheduled=page.getByText('主题日报 · 每天 10:00（北京时间）',{exact:true});
   await expect(scheduled).toBeVisible();
   await testInfo.attach('新专题的默认日报已启用',{body:await scheduled.screenshot(),contentType:'image/png'});
@@ -1014,6 +1014,7 @@ for(const asynchronous of [false,true])test(`PRD519 删除专题确认、取消�
  if(asynchronous){await expect(dialog.getByRole('status')).toHaveText('飞书正在处理删除，请稍后继续核对。');await expect(page.locator('.topic-card')).toHaveCount(1);await dialog.getByRole('button',{name:'继续核对',exact:true}).click();}
  await expect(dialog).toHaveCount(0);await expect(page.locator('.topic-card')).toHaveCount(0);release();
  await page.getByRole('button',{name:'刷新',exact:true}).click();await expect(page.locator('.topic-card')).toHaveCount(0);
+ await expect(page.locator('.industry-workbench-nav [title="主题追踪"] span')).toHaveText('0');
  expect(attempts).toBe(asynchronous?2:1);
  await page.screenshot({path:'artifacts/prd519-topic-deleted.png',fullPage:true});
 });

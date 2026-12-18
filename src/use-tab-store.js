@@ -15,6 +15,21 @@ export function useTabEntry(store, key, loaders) {
   return state;
 }
 
+// The sidebar shares the tab's scoped list. Prime unopened tabs from local
+// data only, leaving remote refreshes and polling to the visible page.
+export function useTabCount(store, key, loaders, active, select) {
+  const snapshot = () => {
+    if (key == null) return null;
+    const state = store.get(key);
+    return state.status === 'ready' && !state.error ? select(state.items).length : null;
+  };
+  const count = useSyncExternalStore(key == null ? noopSubscribe : store.subscribe, snapshot, snapshot);
+  useEffect(() => {
+    if (!active && key != null && store.get(key).status === 'idle') store.reload(key, loaders);
+  }, [store, key, loaders, active]);
+  return count;
+}
+
 // Poll the local cache while the tab is visible. `delay` should be short only
 // while the tab actually has work in flight.
 export function useTabPolling(store, key, loaders, delay) {

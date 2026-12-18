@@ -205,7 +205,7 @@ test('重试通知缺权限时修复后自动补发，成功后卡片立即更�
  await page.goto('/?view=daily');
  await page.getByRole('button',{name:'重试通知',exact:true}).click();await expect(page.getByRole('heading',{name:'确认应用权限更新'})).toBeVisible();expect(sends).toBe(1);
  done=true;await expect.poll(()=>sends).toBe(2);await expect(page.getByRole('dialog')).toHaveCount(0);
- await expect(page.getByText('飞书机器人已通知')).toBeVisible();await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
+ await expect(page.getByText('飞书已推送')).toBeVisible();await expect(page.getByRole('button',{name:'重试通知',exact:true})).toHaveCount(0);
 });
 
 test('公司日报先保存正文，首页与历史页保留可用链接并区分公司档案同步失败',async({page})=>{
@@ -244,14 +244,14 @@ test('报告卡片分开显示双端状态，微信补发须核对并确认',asy
   });
   await page.goto('/?view=library');
   const daily=card(page,'公司追踪日报');
-  await expect(daily).toContainText('飞书机器人已通知');
+  await expect(daily).toContainText('飞书已推送');
   await expect(daily).toContainText('微信 待核对');
   await button(daily,'补发微信').click();
   await button(daily,'取消').click();
   expect(count).toBe(0);
   await button(daily,'补发微信').click();
   await button(daily,'未收到，确认补发').click();
-  await expect(daily).toContainText('微信 已发送');
+  await expect(daily.locator('.report-delivery')).toHaveText('飞书已推送，微信已推送');
   expect(count).toBe(1);
 });
 
@@ -273,7 +273,7 @@ test('微信触限提示和按文档补发飞书各自独立',async({page})=>{
   const hint='微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。';
   await expect(daily.getByText(hint,{exact:true})).toBeVisible();
   await button(daily,'补发飞书').click();
-  await expect(daily).toContainText('飞书机器人已通知');
+  await expect(daily).toContainText('飞书已推送');
   await expect(button(daily,'补发飞书')).toHaveCount(0);
   await expect(daily.getByText(hint,{exact:true})).toBeVisible();
   expect(sent).toBe(1);

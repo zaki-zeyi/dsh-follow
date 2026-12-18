@@ -6,7 +6,7 @@ import { NotificationRetry } from './NotificationRetry.jsx';
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowUpRight, FileText, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { createTabStore } from './tab-store.mjs';
-import { useTabEntry, useTabPolling } from './use-tab-store.js';
+import { useTabCount, useTabEntry, useTabPolling } from './use-tab-store.js';
 import { DEFAULT_MATERIAL_DIRECTORY, isDefaultMaterialDirectory } from '../server/material-directory-names.mjs';
 import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 
@@ -64,6 +64,14 @@ const loaders = {
   sync: ({ force }) => api('?refresh=true' + (force ? '&force=true' : '')),
 };
 
+const materialItems = items => items.filter(task => task.internal);
+export function useMaterialCount(config, active) {
+  return useTabCount(internalMaterialsStore, config ? scopeKey(config) : null, loaders, active, materialItems);
+}
+export function reloadMaterials(config) {
+  return internalMaterialsStore.reload(scopeKey(config), loaders, { supersede: true });
+}
+
 export function InternalMaterials({ restricted, requireFeishu, config, onCreate, onOpen, onRebind, onRetry, retrying, onFixNotification, notificationRevision, focusRequest }) {
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -71,7 +79,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
   const [reconciling,setReconciling]=useState(null),[deleting,setDeleting]=useState(null);
   const key = restricted ? null : scopeKey(config);
   const state = useTabEntry(internalMaterialsStore, key, loaders);
-  const items = state.items.filter(task => task.internal);
+  const items = materialItems(state.items);
   const active = items.some(task => ['running', 'queued'].includes(task.status));
   useTabPolling(internalMaterialsStore, key, loaders, active ? 4000 : 30000);
   useEffect(() => { if (!restricted && notificationRevision) internalMaterialsStore.reload(key, loaders); }, [notificationRevision]);
