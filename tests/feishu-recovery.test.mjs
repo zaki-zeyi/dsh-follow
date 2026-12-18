@@ -201,3 +201,41 @@ test('通知的多个资料链接只匹配一部分时不能重复发送整条�
   assert.equal(get().review,'unknown');
   assert.equal(fake.sends.length,1);
 });
+
+test('飞书断网和授权中断不扣补发次数，恢复后只执行应到的那一次',async t=>{
+  const {fake,s,task,get,advance,reset}=fixture(t);
+  fake.fail='rate';
+  await s.notifyReportCompletion(task);
+  const online=s.binding.json;
+  s.binding.json=async args=>{
+    if(args[0]==='auth') throw Object.assign(new Error(),{code:'ENETUNREACH'});
+    return online(args);
+  };
+  await advance(30_000);
+  assert.equal(get().paused,'network');
+  assert.equal(get().retryCount,0);
+  s.binding.json=online;
+  fake.unauthorized=true;
+  reset();s.recover();await s.feishuRecovery.tick();
+  await advance(60_000);
+  assert.equal(get().paused,'authorization');
+  assert.equal(get().retryCount,0);
+  assert.equal(fake.sends.length,1);
+  fake.unauthorized=false;fake.fail=null;
+  await s.feishuRecovery.tick(true);
+  assert.equal(get().status,'sent');
+  assert.equal(get().retryCount,1);
+  assert.equal(fake.sends.length,2);
+});
+
+test('首发前已确认离线，恢复后仍有三次补发机会',async t=>{
+  const {s,fake,get,task}=fixture(t);
+  s.offline=()=>true;
+  await s.notifyReportCompletion(task);
+  assert.equal(get().paused,'network');
+  assert.equal(fake.sends.length,0);
+  s.offline=()=>false;
+  await s.feishuRecovery.tick(true);
+  assert.equal(get().retryCount,0);
+  assert.equal(get().retryAt,fake.now+30_000);
+});

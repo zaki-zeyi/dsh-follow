@@ -485,7 +485,7 @@ export class TopicDigest {
     if (!task && !day.url && !day.intent && day.startIssue && !day.retryRequested) {
       return {date,status:'start_failed',startIssue:day.startIssue};
     }
-    const details = task ? {taskId:task.id,prompt:task.prompt} : {};
+    const details = task ? {taskId:task.id,prompt:task.prompt,...(!day.retryRequested && task.reportRetry && {reportRetry:task.reportRetry})} : {};
     if (day.sent) return {date, ...details, status:'sent'};
     const ready = day.url || day.intent || this.readyTasks(scope, date, this.roster(scope, date, day));
     let status;
@@ -527,7 +527,7 @@ export class TopicDigest {
 
   tick() {
     const s = this.service;
-    if (this.active || this.closed || s.closed || s.binding.completing ||
+    if (this.active || this.closed || s.closed || s.offline?.() || s.binding.completing ||
       s.binding.configuring || s.binding.registration?.busy) return this.active;
     this.active = this.process().catch(() => this.store.runtimeLog('topic.digest.worker_failed', {}, 'error')).finally(() => {
       this.active = null;
@@ -638,7 +638,8 @@ export class TopicDigest {
         if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,
           () => this.assertCurrent(scope)).catch(() => {});
         const ok = await this.notify(context, date, url, destination, day);
-        this.store.telemetry?.push?.('feishu',ok,'digest:'+key,{topicDigest:true});
+        if (!this.days(scope)[date]?.notification?.paused)
+          this.store.telemetry?.push?.('feishu',ok,'digest:'+key,{topicDigest:true});
         if (!ok) continue;
         this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {

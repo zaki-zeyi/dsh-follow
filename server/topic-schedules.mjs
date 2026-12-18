@@ -342,6 +342,7 @@ export class TopicSchedules {
     return this.catchingUp;
   }
   async catchUpMissed(at, graceMs = 0) {
+    if (this.service.offline?.()) return;
     const now = at ?? Date.now();
     const scope = this.scope(), failures = this.#failures(scope);
     const today = topicScheduleDate(new Date(now));

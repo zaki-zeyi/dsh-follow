@@ -1,3 +1,4 @@
+import { waitReason } from './retry-policy.mjs';
 import { analysisMarkdown } from './analysis-gaps.mjs';
 import { saveError } from './diagnostic-fields.mjs';
 import { randomUUID } from 'node:crypto';
@@ -356,7 +357,7 @@ export class QueuedSaves {
   }
 
   pump() {
-    if (this.closed) return;
+    if (this.closed || this.service.offline?.()) return;
     this.pumpDraftCleanup();
     const byTask = new Map();
     const reserved = new Set([...this.running.values()].flatMap(run => this.keys(run.job)));
@@ -400,6 +401,7 @@ export class QueuedSaves {
     let saveStep = 'preflight';
     try {
       this.check(job, task);
+      delete job.paused;
       job.status = 'running';
       this.store.putSaveJob(job);
       if (task.stage !== 'saving') {
@@ -407,7 +409,7 @@ export class QueuedSaves {
         this.service.save(task);
       }
       saveStep = 'verify_owner';
-      const bound = await this.service.binding.requireBound(task.feishuApp,{background:true});
+      const bound = await this.service.binding.requireBound(task.feishuApp,{background:true,allowDeferred:false});
       if (!sameDraftOwner(task.queuedSave, bound)) throw saveError(new ServiceError(428, '请恢复提交时的飞书账号后继续保存'),saveStep,'OWNER_MISMATCH');
       saveStep = 'draft_read';
       const payload = await this.readDraft(task);
@@ -441,7 +443,10 @@ export class QueuedSaves {
     } catch (error) {
       // If the original account needs authorization, keep its job intact.
       // The pump will skip this scope until revalidation or successful binding.
-      if (saveStep==='verify_owner' && error.status===428 && this.service.binding.backgroundPaused?.(task.feishuApp)) {
+      const paused = this.closed || error.saveStep === 'shutdown' ? 'restart' : waitReason(error);
+      if (paused && error.diagnosticCause !== 'OWNER_MISMATCH') {
+        job.paused = paused;
+        if (paused !== 'restart' && !this.service.binding.backgroundPaused?.(task.feishuApp)) job.nextAt = Date.now() + 15_000;
         job.status = 'pending';
         this.store.putSaveJob(job);
         return;

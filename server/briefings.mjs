@@ -214,6 +214,7 @@ export class BriefingSchedules {
     return work;
   }
   async catchUpMissed(now = Date.now()) {
+    if (this.service.offline?.()) return [];
     const saved=this.service.store.setting('briefing-schedule');if(!saved)return [];
     const plans={...saved.plans};
     let migrated=false;
