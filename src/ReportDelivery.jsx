@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import './report-delivery.css';
 
 const labels = { missing:'未推送（创建时无绑定记录）', none:'无记录', unused:'不适用', pending:'待发送', sending:'发送中', retrying:'待重试',
-  failed:'发送失败', unknown:'待核对', confirmed:'已确认收到', sent:'已发送' };
+  failed:'发送失败', unknown:'待核对', confirmed:'已确认收到' };
 
 async function request(path, body) {
   const response = await fetch('/api/'+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -53,6 +53,7 @@ export function ReportDelivery({url, notification, label}) {
   const wechat = data?.wechat, feishu = data?.feishu ?? notification?.status;
   const detail = feishu === 'failed' && (data?.feishuDetail ?? notification);
   const feishuState = detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
+  const bothSent = !label && feishuState === 'sent' && wechat === 'sent';
   const missing = wechat === 'missing';
   const review = missing || ['unknown','failed'].includes(wechat);
   async function notifyFeishu() {
@@ -72,11 +73,12 @@ export function ReportDelivery({url, notification, label}) {
   }
   return <div className="report-delivery">
     {label && <strong>{label}</strong>}
-    {!label && <span data-state={feishuState}>{feishu==='sent' ? '飞书机器人已通知' : '飞书 '+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
+    {bothSent && <span data-state="sent">飞书已推送，微信已推送</span>}
+    {!label && !bothSent && <span data-state={feishuState}>{feishuState==='sent' ? '飞书已推送' : '飞书 '+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
     {data?.feishuTaskId && ['none','failed'].includes(feishu) &&
       <button type="button" disabled={busy} onClick={notifyFeishu}>补发飞书</button>}
-    <span data-state={wechat}>微信 {labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中')}
-      {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>
+    {!bothSent && <span data-state={wechat}>{wechat==='sent' ? '微信已推送' : '微信 '+(labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中'))}
+      {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>}
     {review && (reviewing && reviewing === data.version ? <>
       {missing && <span>原接收账号无法核实。确认将报告标题和链接发至当前微信「{data.recipientLabel || '当前用户'}」？</span>}
       <span>请核对微信聊天记录，重复补发会收到两条消息。</span>
