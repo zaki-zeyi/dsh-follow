@@ -142,7 +142,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       Object.assign(fields,sessionFields(details.previous,now()),{previous_version:safeVersion(details.previous.version)});
     }
     if (details.task && (name==='task.failed' || name==='publication.failed')) {
-      Object.assign(fields,timing(details.task,now()),researchFields(details.terminal));
+      Object.assign(fields,timing(details.task,now()),researchFields(details.terminal),receiptFields(details.terminal));
       if (details.interrupt_reason) fields.interrupt_reason=interruptReason(details.interrupt_reason);
     }
     const parent = details.taskId && area === 'archive' ? state('task:'+hash(details.taskId))?.ctx?.id : undefined;
@@ -152,7 +152,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
-      fields.operation,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.vendor_code,
+      fields.operation,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
@@ -239,7 +239,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const times=timing(t,now());
       const turn = terminal && terminal.taskId===t.id && terminal.id===t.terminalId && terminal.sessionId===t.nativeSessionId ? terminal : undefined;
       const interrupt_reason = result==='interrupted' || interruption ? interruptReason(interruption,turn?.lastTurnReason) : undefined;
-      const metrics={...env,interrupt_reason,...researchFields(turn),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      const metrics={...env,interrupt_reason,...researchFields(turn),...receiptFields(turn,result==='success'),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
       const paused = result==='failed' && quotaBlocked(t,turn);
       const modelTurn = error?.status===428 && !paused ? undefined : turn;
       if (paused) metrics.retry_state='paused_quota';
@@ -409,4 +409,20 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };
+}
+
+const receiptErrors = new Set(['missing','read_failed','invalid_json','invalid_format','request_mismatch',
+  'field_conflict','folder_mismatch','agent_failed','missing_field','incomplete','verification_failed']);
+function receiptFields(turn,success=false) {
+  const trace = turn?.receiptTrace;
+  if (!trace) return {};
+  const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
+  return {
+    receipt_error:receiptErrors.has(trace.error) ? trace.error : receiptErrors.has(trace.last) ? trace.last : undefined,
+    receipt_last_error:receiptErrors.has(trace.last) ? trace.last : undefined,
+    receipt_wait_ms:Number.isInteger(trace.wait) && trace.wait>=0 && trace.wait<=15000 ? trace.wait : undefined,
+    receipt_repair_count:[0,1,2].includes(trace.count) ? trace.count : undefined,
+    receipt_recovery_method:method, receipt_recovered:success && method!=='none',
+    document_verified:trace.verified===true,
+  };
 }

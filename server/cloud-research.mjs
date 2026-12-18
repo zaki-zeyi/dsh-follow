@@ -1,3 +1,4 @@
+import { waitHandoff } from './receipt-recovery.mjs';
 import { modelIssue } from './native-model-failure.mjs';
 import { topicCloudPrompt } from './topics.mjs';
 import { briefingCloudPrompt } from './briefings.mjs';
@@ -38,6 +39,7 @@ ${task.feishuRoot.folderToken ? `目标文件夹 ID：${task.feishuRoot.folderTo
 不把报告正文写到回执、其他本地文件或对话输出。成功或失败后结束当前轮次，保持会话供用户继续提出要求，不重复调研。`;
 }
 export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RESEARCH_TIMEOUT_MS, now = Date.now, pause = delay, beforeSupplement }) {
+  if (meta.agentHandoff) return waitHandoff(sessions,meta,{signal,timeoutMs,now,pause,beforeSupplement});
   const started = now();
   let supplements = 0, lastTurn;
   while (now() - started <= timeoutMs) {
@@ -46,11 +48,10 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
     let receipt;
     try {
       const text = readFileSync(meta.deliveryPath, 'utf8');
-      if (text.length <= 524288) receipt = parseAgentDelivery(text, meta.agentHandoff ? sessions.store.get(meta.taskId) : undefined);
+      if (text.length <= 524288) receipt = parseAgentDelivery(text);
     } catch {}
     const state = sessions.get(meta.id);
-    if (receipt?.requestId === meta.deliveryRequestId && (!meta.agentHandoff ||
-        state.lastTurnReason === 'completed' && state.activity === 'waiting_input' && state.lastTurnCompletedAt)) {
+    if (receipt?.requestId === meta.deliveryRequestId) {
       if (receipt.folderToken && meta.targetFolderToken && receipt.folderToken !== meta.targetFolderToken) throw new Error('交付目录与指定文件夹不一致，请在原会话核对');
       if (receipt.status === 'published' && !receipt.folderToken) throw new Error('飞书交付缺少实际目标目录 ID，请在原会话核对');
       if (receipt.status === 'published' && receipt.report && !receipt.analysisFolderToken) throw new Error('友商分析交付缺少分析目录 ID，请在原会话核对');
@@ -60,19 +61,9 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
     if (['cancelled','canceled','aborted'].includes(state.lastTurnReason) && state.lastTurnCompletedAt) {
       throw Object.assign(new Error('用户已取消本次调研'), { code:'USER_CANCELLED' });
     }
-    if (state.lastTurnReason === 'error' && (meta.agentHandoff || meta.queuedSavePath)) {
+    if (state.lastTurnReason === 'error' && meta.queuedSavePath) {
       const issue = modelIssue(sessions.store, sessions.store.get(meta.taskId), state);
       if (issue) throw Object.assign(new Error(issue.message), { code: state.lastTurnErrorCode });
-    }
-    if (meta.agentHandoff && state.lastTurnCompletedAt) {
-      if (state.lastTurnReason === 'completed' && lastTurn === undefined) {
-        // One read-only grace period for hosts flushing the result at turn/end.
-        lastTurn = state.lastTurnCompletedAt;
-        await pause(400,null,{signal});
-        continue;
-      }
-      throw new Error(state.lastTurnReason === 'error' ? '原生会话执行失败，请查看会话详情' :
-        '本轮未交付有效的完成回执，请在原会话核对结果');
     }
     // The queue acknowledgement can race turn/end. A supplement is only a
     // handoff in this exact session, never a second research or cloud write.
