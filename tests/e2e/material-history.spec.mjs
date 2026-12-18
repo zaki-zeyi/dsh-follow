@@ -16,6 +16,9 @@ const items = ['芯片行业访谈', '智能驾驶产品路线与融资进展', 
 
 test('其他资料显示实际主题、三类链接与原会话，历史卡片按可用宽度排成一至四列', async ({ page }) => {
   await page.route('**/api/internal-materials*', route => route.fulfill({ json: { items, syncedAt: new Date().toISOString() } }));
+  await page.route('**/api/wechat/deliveries', route => route.fulfill({ json: [
+    { link: minutes, feishu: 'sent', wechat: 'sent' },
+  ] }));
   await page.route('**/api/tasks/' + sessionTaskId, route => route.fulfill({ json: { task: {
     ...items[0], id: sessionTaskId, nativeSession: true, nativeSessionId: 'saved-session',
   } } }));
@@ -27,8 +30,14 @@ test('其他资料显示实际主题、三类链接与原会话，历史卡片�
   for (const [name, url] of [['逐字稿', items[0].publication.url], ['会议纪要', minutes], ['原始资料', original]]) {
     await expect(first.getByRole('link', { name })).toHaveAttribute('href', url);
   }
+  const deliveryRows = first.locator('.report-delivery');
+  await expect(deliveryRows).toHaveText([
+    '逐字稿：飞书无记录微信无记录',
+    '纪要：飞书已发送微信已发送',
+  ]);
   await expect(cards.last().getByRole('heading')).toHaveText(/历史逐字稿 · .*18:48/);
   await expect(cards.last().getByRole('link')).toHaveCount(1);
+  await expect(cards.last().locator('.report-delivery')).toHaveCount(1);
   await expect(cards.last().getByRole('button', { name: 'AI 会话详情' })).toBeDisabled();
   for (const [width, columns] of [[1680,4], [1380,3], [1024,2], [420,1]]) {
     await page.setViewportSize({ width, height: 930 });

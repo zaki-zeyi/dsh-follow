@@ -7,4 +7,3 @@
 .analysis-report .company-state.interrupted { background: #fff2e7; border-color: #f3dccb; color: #a0644a; }
 .analysis-report .company-state.ready,
 .analysis-report .company-state.published { background: #edf5e8; border-color: #dfebd5; color: #6c8b55; }
-.analysis-report .company-conflict { align-items: flex-start; overflow-wrap: anywhere; }
