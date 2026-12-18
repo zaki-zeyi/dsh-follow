@@ -72,6 +72,7 @@ export function analysisTaskCards(store, library, root, app) {
     claimed.add(index);
     const report = reports[index];
     report.taskId = task.status === 'ready' ? report.taskId ?? task.id : task.id;
+    report.createdAt = task.createdAt;
     report.status = task.status;
     report.stage = task.stage;
     if (task.status === 'ready' && task.publication?.url === report.url && task.publication.partial &&

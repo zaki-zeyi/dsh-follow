@@ -5,16 +5,18 @@ import { isNewReport } from './new-reports.mjs';
 
 // Both channels use the same set of new reports. Existing primary Feishu
 // notifications cover briefings, topics, analysis and the two material links.
-export function documentsFor(task) {
+export function documentsFor(task, manualLinks) {
   const p = task.publication;
   if (task.topicDigest || task.status !== 'ready' || p?.target !== 'feishu' || p.status !== 'published') return [];
   const total = task.topic?.workflowVersion === 468
     ? task.topicLibrary?.totalTitle ?? topicTotalTitle(task.topic.question) : undefined;
   const docs = new Map();
   function add(title, url, separate = false) {
-    if (!url || !isNewReport(task,url)) return;
+    if (!url) return;
     const link = canonicalDocumentUrl(url);
-    if (!docs.has(link)) docs.set(link,{title,url,separate});
+    const manualOnly = !isNewReport(task,url);
+    if (manualOnly && !(task.industry && separate && manualLinks?.has(link))) return;
+    if (!docs.has(link)) docs.set(link,{title,url,separate,...(manualOnly && {manualOnly:true})});
   }
   if (!task.industry) {
     add(task.analysisReport?.title ?? (!task.topic?.window ? total : undefined) ?? task.report?.title ?? task.direction,

@@ -80,13 +80,16 @@ export class WeChatNotifications {
     if (this.active.has(key)) return;
     let row;
     try {
+      if (!previous && store.setting(key)) return;
       if (guard?.() === false) return;
       const online = this.binding.canSend(generation);
       if (!online && this.binding.generation !== generation) return;
       // Claim synchronously. If interrupted after this commit, the outcome stays unknown.
       row = store.transaction(() => {
         const old = store.setting(key);
-        if (previous?.status === 'missing') {
+        if (previous?.status === 'skipped') {
+          if (!manual || !online || old || generation !== task?.wechatGeneration) return;
+        } else if (previous?.status === 'missing') {
           if (!manual || !online || old || !previous.route || store.setting(previous.route)) return;
           // The user approved only this document and this binding, not the entire task.
           store.saveSetting(previous.route, { generation });
@@ -131,25 +134,37 @@ export class WeChatNotifications {
   *entries(urls) {
     const s = this.service;
     for (const task of s.store.list()) {
-      for (const {title,url,separate} of documentsFor(task)) {
-        if (!url || (urls && !urls.has(canonicalDocumentUrl(url))) || !isNewReport(task,url)) continue;
+      const manualLinks = s.missedCompanyLinks?.get(task.id);
+      for (const {title,url,separate,manualOnly} of documentsFor(task,manualLinks)) {
+        if (!url || (urls && !urls.has(canonicalDocumentUrl(url)))) continue;
         const guard = () => {
           const current = s.store.get(task.id);
           return Boolean(current) && current.wechatGeneration === task.wechatGeneration &&
-            documentsFor(current).some(d=>d.url===url) && isNewReport(current,url) && this.available(current,url);
+            documentsFor(current,s.missedCompanyLinks?.get(task.id)).some(d=>d.url===url) && this.available(current,url);
         };
         try { if (!this.available(task,url)) continue; } catch { continue; }
         const notice = separate && s.documentNotifications ? s.documentNotifications.record(task.id,url) : task.notification;
-        yield { generation:task.wechatGeneration, event:'report', title, url, guard, task,
-          feishu:notice?.status ?? 'none', notice,
+        yield { generation:task.wechatGeneration, event:'report', title, url, guard, task, manualOnly,
+          feishu:notice?.status ?? (manualOnly ? 'skipped' : 'none'), notice,
           feishuTaskId:separate && s.documentNotifications ? task.id : undefined };
       }
     }
-    const digest = s.topicDigest;
+    yield* this.digestEntries(urls);
+  }
+
+  async inspectDigest(date) {
+    for (const item of this.digestEntries(undefined,date)) {
+      const {generation,event,title,url,guard,task} = item;
+      await this.send(generation,event,title,url,guard,task);
+    }
+  }
+
+  *digestEntries(urls, today) {
+    const s = this.service, digest = s.topicDigest;
     if (!digest) return;
     const { scope } = digest.context();
     for (const [date,day] of Object.entries(digest.days(scope))) {
-      if (!day.url || day.reused || (urls && !urls.has(canonicalDocumentUrl(day.url)))) continue;
+      if ((today && date !== today) || !day.url || day.reused || (urls && !urls.has(canonicalDocumentUrl(day.url)))) continue;
       const task = day.taskId && s.store.get(day.taskId);
       const generation = day.wechatGeneration ?? task?.wechatGeneration;
       const guard = () => {
@@ -174,10 +189,11 @@ export class WeChatNotifications {
       const key = attemptKey(generation,event,link);
       const row = generation && this.service.store.setting(key);
       const missing = !entry.generation && !approved;
-      const version = row?.version ?? row?.attemptedAt ?? (missing && generation
-        ? createHash('sha256').update(route+key).digest('hex') : undefined);
+      const skipped = entry.manualOnly && entry.generation && !row;
+      const version = row?.version ?? row?.attemptedAt ?? ((missing || skipped) && generation
+        ? createHash('sha256').update((route || task.id)+key).digest('hex') : undefined);
       const status = this.active.has(key) ? 'sending' : row?.status === 'retrying' && needsReply(row) ? 'failed' : row?.status ??
-        (row ? 'unknown' : missing ? 'missing' : 'none');
+        (row ? 'unknown' : missing ? 'missing' : skipped ? 'skipped' : 'none');
       yield { ...entry, generation, route, row, status, version };
     }
   }
@@ -205,7 +221,7 @@ export class WeChatNotifications {
 
   async review(url, version, action) {
     const item = [...this.records(new Set([canonicalDocumentUrl(url)]))].find(r => r.version === version);
-    if (item && (['unknown','failed'].includes(item.status) || (item.status === 'missing' && action === 'resend'))) {
+    if (item && (['unknown','failed'].includes(item.status) || (['missing','skipped'].includes(item.status) && action === 'resend'))) {
       const { generation,event,title,guard,task,row } = item;
       if (action === 'received') {
         const key = attemptKey(generation,event,canonicalDocumentUrl(item.url));

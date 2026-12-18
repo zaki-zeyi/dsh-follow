@@ -18,8 +18,8 @@ async function readFolders(tokens, read) {
   for await (const [, files] of listInBatches(tokens, read)) results.push(files);
   return results.flat();
 }
-const timestamp = file => {
-  const n = Number(file.modified_time ?? file.created_time);
+const timestamp = (file, useCreation = true) => {
+  const n = Number(useCreation ? file.created_time ?? file.modified_time : file.modified_time ?? file.created_time);
   return Number.isFinite(n) && n > 0 ? new Date(n > 1e12 ? n : n * 1000).toISOString() : null;
 };
 export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MATERIAL_DIRECTORY) {
@@ -98,7 +98,7 @@ export async function cloudPublications(service, kind, { refresh = false, run, f
   for (const entry of entries) if (!files.has(entry.file.url ?? entry.file.token)) files.set(entry.file.url ?? entry.file.token, entry);
   const items = [...files.values()].filter(({ file }) => isDocument(file)).map(({ file, directory, location }) => {
     const title = String(file.name ?? '').trim() || (labels[kind] ?? DEFAULT_MATERIAL_DIRECTORY);
-    const common = { id: idFor(file.url), remoteOnly: true, direction: title, status: 'ready', createdAt: timestamp(file), publication: { status: 'published', url: file.url } };
+    const common = { id: idFor(file.url), remoteOnly: true, direction: title, status: 'ready', createdAt: timestamp(file, kind === 'topic' || kind === 'internal'), publication: { status: 'published', url: file.url } };
     return kind === 'topic' ? {...common,topic:{question:title,sources:[],requirements:'',topicId:idFor(file.url).slice(6,14)+'-0000-4000-8000-'+createHash('sha256').update(file.url).digest('hex').slice(8,20)}} : kind === 'internal'
       ? { ...common, internal: { directoryName: directory, sourceType: 'url', source: file.url, sourceLabel: title }, publication: { ...common.publication, ...location, sourceTitle: title } }
       : { ...common, briefing: { kind, window: { display: '飞书历史报告 · 统计区间见文档' } } };

@@ -156,7 +156,7 @@ function HistoryCard({ task, kind, onOpen, onRetry, onFixNotification, onUpdated
     <div className="company-top"><span className="company-monogram"><CalendarDays size={18} aria-hidden="true"/></span><span className={'task-status ' + task.status}>{statusLabel(task)}</span></div>
     <h2 title={task.direction}>{task.direction}</h2>
     {task.briefing?.window?.display && <p className="card-meta">{task.briefing.window.display}</p>}
-    {(publication?.partial || publication?.noUpdates) && <div className="company-dimensions briefing-signals">{publication.partial && <span>部分资料获取成功，缺口见文档</span>}{publication.noUpdates && <span>本{kind === 'daily' ? '日' : '周'}无更新</span>}</div>}
+    {publication?.noUpdates && <div className="company-dimensions briefing-signals"><span>本{kind === 'daily' ? '日' : '周'}无更新</span></div>}
     {task.dailySave?.saved && <p className="card-meta daily-save-detail">{task.dailySave.detail}</p>}
     {(publication?.status === 'published' || task.dailySave?.saved) && publication?.url && <a className="briefing-action" href={publication.url} target="_blank" rel="noreferrer">打开飞书{name}<ArrowUpRight size={16} aria-hidden="true"/></a>}
     <ReportDelivery url={task.publication?.url} notification={task.notification}/>

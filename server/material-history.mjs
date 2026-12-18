@@ -49,6 +49,7 @@ function restoreCard(remote, task) {
   // notification retries, expose its local path, or persist links in Drive cache.
   return {
     ...remote,
+    createdAt: task.createdAt ?? remote.createdAt,
     materialTitle: task.materialTitle,
     sessionTaskId: task.nativeSession && task.nativeSessionId ? task.id : undefined,
     publication: {

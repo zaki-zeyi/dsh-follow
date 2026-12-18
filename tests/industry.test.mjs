@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../server/store.mjs';
-import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, preferences, preferencesSchema, companyTaskInput, mergeCompanyDelivery, library, refreshLibrary } from '../server/industry.mjs';
+import { companyLibraryCards, DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, preferences, preferencesSchema, companyTaskInput, mergeCompanyDelivery, library, refreshLibrary } from '../server/industry.mjs';
 import { startRuntime } from './fixtures/legacy-runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
@@ -64,6 +64,12 @@ test('AC-IND-04 部分失败保留已完成文档，重试同一会话并补齐�
  let calls=0;const f=await setup(r=>++calls===1?{...r,status:'failed',error:'测试信源暂不可用',companies:[company('后摩智能')]}:r);try{
  const a=await f.service.createAuthorized(companyTaskInput(input));await until(()=>f.service.require(a.id).status==='failed');await until(()=>!f.service.active.size);assert.equal(library(f.service.store,f.service.feishuSettings()).companies.length,1);const session=f.service.require(a.id).nativeSessionId;
  f.service.retry(a.id,'research');await until(()=>f.service.require(a.id).status==='ready');assert.equal(f.service.require(a.id).nativeSessionId,session);assert.equal(f.host.created,1);assert.equal(library(f.service.store,f.service.feishuSettings()).companies.length,2);
+ const completed=f.service.require(a.id);
+ assert.deepEqual(completed.initialCompanyUrls,[]);
+ assert.deepEqual(completed.newReportUrls.sort(),[url('HoumoDoc'),url('OtherDoc')].sort());
+ const update=await f.service.createAuthorized(companyTaskInput(input));
+ await until(()=>f.service.require(update.id).status==='ready');
+ assert.deepEqual(f.service.require(update.id).newReportUrls,[]);
  }finally{await f.close();}
 });
 test('AC-IND-05 假成功缺少公司时失败，保留已完成卡片',async()=>{
@@ -139,4 +145,14 @@ test('AC-IND-11 旧版超时但 60 分钟内有有效交付可恢复；真正超
      assert.equal(f.service.require(task.id).error, expected === 'ready' ? null : error);
    }
  } finally { await f.close(); }
+});
+
+test('公司卡片仅关联当前目录的同名同链接任务启动时间，不修改云端索引',()=>{
+  const root={folderToken:'root'},app={ownerOpenId:'ou_1'}, createdAt='2026-12-18T00:10:00Z';
+  const company={name:'公司甲',taskId:'t',url:url('One'),updatedAt:'2026-12-18T02:10:00Z'};
+  const index={companies:[company,{...company,url:url('Two')}]};
+  const store={get:id=>({id,createdAt,feishuApp:app,feishuRoot:root,publication:{companies:[company]}})};
+  assert.deepEqual(companyLibraryCards(store,root,app,index).companies.map(c=>c.createdAt),[createdAt,undefined]);
+  assert.equal(companyLibraryCards(store,root,{ownerOpenId:'ou_2'},index).companies[0].createdAt,undefined);
+  assert.equal(company.createdAt,undefined);
 });

@@ -123,6 +123,24 @@ export function library(store, root, app) {
   }
   return {companies:[],folderToken:null};
 }
+// Decorate the private response only. Never put local session fields in the
+// shared library or rely on the first page of task history for card ordering.
+export function companyLibraryCards(store, root, app, index) {
+  const cache = new Map(), key = libraryKey(root, app);
+  const companies = index.companies.map(company => {
+    if (!company.taskId || !store.get) return company;
+    if (!cache.has(company.taskId)) cache.set(company.taskId, store.get(company.taskId));
+    const task = cache.get(company.taskId);
+    if (!task?.feishuRoot || task.feishuApp?.ownerOpenId !== app?.ownerOpenId ||
+        libraryKey(task.feishuRoot, task.feishuApp) !== key) return company;
+    const matches = c => c.name === company.name && canonicalDocumentUrl(c.url) === canonicalDocumentUrl(company.url);
+    if (!task.publication?.companies?.some(matches) && !task.industryLibrary?.companies?.some(matches) &&
+        !(task.industry?.companies?.includes(company.name) && task.publication?.url === company.url)) return company;
+    return {...company, createdAt:task.createdAt};
+  });
+  return {...index,companies};
+}
+
 const sharedCompanyCard = z.object({ name: label, url: companyReceiptSchema.shape.url.transform(canonicalDocumentUrl) });
 export function sharedCompanyCards(store, root, app) {
   const token = rootToken(root);

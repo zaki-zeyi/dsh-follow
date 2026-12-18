@@ -1,5 +1,4 @@
 .analysis-report .company-monogram { display: inline-flex; align-items: center; justify-content: center; }
-.analysis-report .company-state.insufficient { background: #fff2e7; color: #a07b50; }
 .analysis-report .analysis-companies { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.7; }
 /* The card badge reports the task state, not just "a report exists". */
 .analysis-report .company-state.running,
@@ -9,5 +8,3 @@
 .analysis-report .company-state.ready,
 .analysis-report .company-state.published { background: #edf5e8; border-color: #dfebd5; color: #6c8b55; }
 .analysis-report .company-conflict { align-items: flex-start; overflow-wrap: anywhere; }
-.analysis-gaps > svg { flex-shrink: 0; margin-top: 2px; }
-.analysis-gaps > div > div { margin-top: 4px; }

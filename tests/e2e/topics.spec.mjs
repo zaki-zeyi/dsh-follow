@@ -312,6 +312,8 @@ test('PRD468 专题列表进入详情，分别展示总报与全部日期日报�
  const topicId='99999999-9999-4999-8999-999999999999',question='AI 推理产业发展';
  const report=(id,name,url,daily)=>({id,direction:name,status:'ready',nativeSessionId:'session-'+id,createdAt:'2026-11-15T01:00:00Z',topic:{topicId,question,workflowVersion:468,...(daily?{window:{start:name,end:name,display:name}}:{})},publication:{status:'published',url}});
  const total=report('total','总报','https://example.feishu.cn/docx/Total'),daily1=report('day1','2026-11-13','https://example.feishu.cn/docx/Day1',true),daily2=report('day2','2026-11-14','https://example.feishu.cn/docx/Day2',true);
+ daily1.publication.partial=true;
+ daily2.publication.noUpdates=true;
  await page.route(/\/api\/industry\/library(?:\?.*)?$/,route=>route.fulfill({json:{companies:[]}}));
  let reads=0;await page.route(/\/api\/topics(?:\?.*)?$/,route=>{reads++;return route.fulfill({json:{items:[{...total,totalReport:total,dailyReports:[daily2,daily1],schedule:{enabled:false}}],syncedAt:new Date().toISOString()}});});
  await page.goto('/');await page.getByRole('button',{name:'主题追踪',exact:true}).click();
@@ -323,6 +325,8 @@ test('PRD468 专题列表进入详情，分别展示总报与全部日期日报�
  await page.getByRole('button',{name:'查看主题：'+question,exact:true}).click({position:{x:8,y:8}});await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
  await expect(page.getByRole('link',{name:'打开初始总报',exact:false})).toHaveAttribute('href',total.publication.url);
  await expect(page.getByRole('link',{name:'打开主题日报',exact:false})).toHaveCount(2);await expect(page.locator('.topic-report-card')).toHaveCount(3);
+ await expect(page.locator('.topic-report-card').getByText('部分资料缺失，详见报告')).toHaveCount(0);
+ await expect(page.locator('.topic-report-card').getByText('本日无更新')).toBeVisible();
  await expect(page.getByText('2026-11-13',{exact:true})).toBeVisible();await expect(page.getByText('2026-11-14',{exact:true})).toBeVisible();
  const before=reads;await page.getByRole('button',{name:'刷新',exact:true}).click();await expect.poll(()=>reads).toBeGreaterThan(before);await expect(page.getByRole('heading',{name:question,exact:true})).toBeVisible();
  await page.screenshot({path:'artifacts/prd468-topic-detail.png',fullPage:true});
