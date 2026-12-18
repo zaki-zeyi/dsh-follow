@@ -1,3 +1,4 @@
+import { normalizeAnalysisGaps } from './analysis-gaps.mjs';
 import { gapReason } from './report-coverage.mjs';
 import { z } from 'zod';
 import { folderTokenSchema } from './feishu-folder.mjs';
@@ -13,14 +14,16 @@ const feishuUrl = (value, auth = false) => {
 };
 export const companyReceiptSchema = z.object({ name: z.string().trim().min(1).max(120), url: z.string().max(2000).refine(v => feishuUrl(v), '必须是飞书文档链接'), updatedAt: z.string().datetime({ offset: true }).transform(v => new Date(v).toISOString()).optional(), dimensions: z.array(z.string().min(1).max(120)).max(60), conflicts: z.number().int().min(0).max(100000).default(0), added: z.number().int().min(0).max(100000).default(0) }).strict();
 const reportLabel = z.string().trim().min(1).max(120).refine(v => !/[\x00-\x1f\x7f]/.test(v), '名称不能包含控制字符');
-export const analysisReportSchema = z.object({
+export const analysisReportFields = z.object({
   title: z.string().trim().min(1).max(200).transform(cleanAnalysisTitle),
   url: z.string().max(2000).refine(v => feishuUrl(v), '必须是飞书文档链接'),
   companies: z.array(reportLabel).min(2).max(60).transform(v => [...new Set(v)]),
   dimensions: z.array(reportLabel).min(1).max(60).transform(v => [...new Set(v)]),
   updatedAt: z.string().datetime({ offset: true }).transform(v => new Date(v).toISOString()),
-  insufficient: z.array(reportLabel).max(60).transform(v => [...new Set(v)]).default([]),
+  insufficient: z.unknown().optional(),
+  insufficientReasons: z.unknown().optional(),
 }).strict();
+export const analysisReportSchema = analysisReportFields.transform(report => normalizeAnalysisGaps(report));
 const industryReceipt = {
   topicRootFolderToken: folderTokenSchema.optional(),
   topicFolderToken: folderTokenSchema.optional(),
@@ -79,6 +82,24 @@ export class AgentPublisher {
 
 // Windows PowerShell can emit UTF-8 JSON with a BOM. Strip only that prefix;
 // malformed JSON and invalid receipt fields still fail normal validation.
-export function parseAgentDelivery(text) {
-  return agentDeliverySchema.parse(JSON.parse(text.replace(/^\uFEFF/, '')));
+export function parseAgentDelivery(text, handoffTask) {
+  const value = JSON.parse(text.replace(/^\uFEFF/, ''));
+  // Some agents used the coverage flag as the status. Only a completed native
+  // handoff can use this alias and it must still pass full document verification.
+  if (handoffTask && value && !value.error) {
+    const company = handoffTask.industry && value.companies?.length && value.manifestUrl && value.libraryFolderToken;
+    const analysis = handoffTask.analysis && value.report && value.analysisManifestUrl && value.analysisFolderToken;
+    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis)) {
+      value.status = 'published';
+      value.partial = true;
+    }
+    // A retry may report an unchanged document. Require the exact prior link,
+    // then verify the report and index again before accepting it.
+    if (value.status === 'noUpdates' && analysis && !value.partial && value.noUpdates !== false &&
+        value.url && value.report.url === value.url && handoffTask.previousDelivery?.待核对文档 === value.url) {
+      value.status = 'published';
+      value.noUpdates = true;
+    }
+  }
+  return agentDeliverySchema.parse(value);
 }

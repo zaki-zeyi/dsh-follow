@@ -1,3 +1,4 @@
+import { legacyGapReceipt } from './gap-recovery.mjs';
 import { freshContinuation, isNativeRetry } from './native-progress.mjs';
 import { verifyHandoff, checkScope } from './agent-handoff.mjs';
 import { modelIssue, quotaBlocked, quotaMessage } from './native-model-failure.mjs';
@@ -467,11 +468,30 @@ export class ResearchService {
     }
 
   }
-  async acceptHandoff(task, meta, receipt, signal, retry = false) {
+  gapChecks = new Map();
+  recheckGap(task) {
+    if (!this.queuedSaves?.documents || task.status !== 'failed' || !(task.analysis || task.industry) ||
+        !task.terminalId || this.gapChecks.has(task.id) || this.active.has(task.id)) return;
+    const meta = this.store.terminal(task.terminalId);
+    const receipt = legacyGapReceipt(task, meta);
+    if (!receipt) return;
+    const check = this.acceptHandoff(task, meta, receipt, undefined, 'recheck').catch(() => {
+      if (!this.closed) this.store.runtimeLog('handoff.recheck.unverified', {}, 'warn');
+    }).finally(() => this.gapChecks.delete(task.id));
+    this.gapChecks.set(task.id, check);
+    return check;
+  }
+  async acceptHandoff(task, meta, receipt, signal, mode = 'initial') {
+    const retry = mode === 'continuation', recheck = mode === 'recheck';
+    const original = recheck && JSON.stringify(receipt);
     await verifyHandoff(this,task,meta,receipt,signal);
     const latest = this.require(task.id), state = this.store.terminal(meta.id);
-    if (this.closed || state.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
-        latest.status !== (retry ? task.status : 'running') || retry && (this.active.has(task.id) || !freshContinuation(latest,state,Date.parse(state.lastTurnCompletedAt))))
+    if (this.closed || state?.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
+        latest.status !== (retry || recheck ? task.status : 'running') ||
+        (retry || recheck) && this.active.has(task.id) ||
+        retry && !freshContinuation(latest,state,Date.parse(state.lastTurnCompletedAt)) ||
+        recheck && (latest.updatedAt !== task.updatedAt || latest.runs.at(-1)?.id !== task.runs.at(-1)?.id ||
+          JSON.stringify(legacyGapReceipt(latest,state)) !== original))
       throw new Error('原会话状态已变化，未接收旧结果');
     checkScope(this,latest,state,receipt);
     this.store.transaction(() => {
@@ -486,19 +506,27 @@ export class ResearchService {
       } else {
         if (latest.industry?.companies.some(name=>!receipt.companies?.some(c=>c.name===name)))
           throw new Error('公司档案交付不完整');
-        mergeCompanyDelivery(this.store,latest,receipt);
+        mergeCompanyDelivery(this.store,latest,receipt,{preserveExisting:recheck});
       }
-      latest.newReportUrls = newReceiptUrls(this.store,latest,receipt);
+      const unchanged = latest.analysis && receipt.noUpdates && latest.previousDelivery?.待核对文档 === receipt.url;
+      latest.newReportUrls = recheck || unchanged ? [] : newReceiptUrls(this.store,latest,receipt);
       latest.publication = agentPublication(receipt);
       delete latest.previousDelivery;
       latest.status = 'ready'; latest.stage = 'done'; latest.error = null;
       if (latest.topicDigest) this.topicDigest.acceptAgentResult(latest);
-      else this.markReportNotificationPending(latest);
+      else if (!recheck) this.markReportNotificationPending(latest);
       if (retry) latest.runs.push({id:newId(), startedAt:state.lastTurnStartedAt,
         sessionId:meta.sessionId,terminalId:meta.id,feishuApp:latest.feishuApp});
-      Object.assign(latest.runs.at(-1),{status:'completed',endedAt:new Date().toISOString()});
+      const run = latest.runs.at(-1);
+      run.status = 'completed';
+      if (recheck) delete run.failedTurnSequence;
+      else run.endedAt = new Date().toISOString();
       this.save(latest);
     });
+    if (recheck) {
+      this.event(task.id,'system','已核对原飞书文档和索引，资料不足提示已保留。');
+      return;
+    }
     this.event(task.id,'system','Agent 已完成交付，工作台验收通过。');
     if (latest.topicDigest) this.topicDigest.notifyAgentResult(latest);
     else await this.notifyReportCompletion(latest);
@@ -521,7 +549,7 @@ export class ResearchService {
         if (!nativeRetryCompleted || meta.reviewedTurn === meta.turnSequence) return;
         meta.reviewedTurn = meta.turnSequence;
         this.store.saveTerminal(meta);
-        void this.acceptHandoff(t,meta,delivery,undefined,true).catch(error=>{
+        void this.acceptHandoff(t,meta,delivery,undefined,'continuation').catch(error=>{
           if (!this.closed) this.event(id,'error',error.message);
         });
         return;
@@ -598,6 +626,7 @@ export class ResearchService {
     for (const t of this.store.list()) {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
+      void this.recheckGap(t);
       this.feishuRecovery?.restore(t);
       this.scheduledRecovery?.track(t);
       if (t.status === 'failed' && t.terminalId && t.error === '本轮会话已结束，但平台未收到可保存的增量，请在工作台重试') {
@@ -644,5 +673,5 @@ export class ResearchService {
     void this.feishuRecovery?.tick();
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([this.feishuRecovery?.close(), this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([...this.gapChecks.values(), this.feishuRecovery?.close(), this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

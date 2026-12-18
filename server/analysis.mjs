@@ -5,7 +5,8 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { analysisReportSchema } from './agent-delivery.mjs';
+import { normalizeAnalysisGaps, withIndexGaps } from './analysis-gaps.mjs';
+import { analysisReportFields } from './agent-delivery.mjs';
 import { ANALYSIS_FOLDER_NAME, analysisDefaultPrompt, cleanAnalysisTitle } from './analysis-defaults.mjs';
 import { library, listDriveFolder } from './industry.mjs';
 import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
@@ -33,7 +34,7 @@ export function analysisLibrary(store, root, app) {
   const cached = store.setting(analysisKey(root, app));
   const current = cached && !(cached.rootFolderToken && root.folderToken && cached.rootFolderToken !== root.folderToken)
     ? cached : { reports: [], folderToken: null, manifestUrl: null, syncedAt: null };
-  return { ...current, reports: (current.reports ?? []).filter(report=>!documentRemoved(store,root,app,report.url)).map(report => ({ ...report, title: cleanAnalysisTitle(report.title) })) };
+  return { ...current, reports: (current.reports ?? []).filter(report=>!documentRemoved(store,root,app,report.url)).map(report => ({ ...normalizeAnalysisGaps(report), title: cleanAnalysisTitle(report.title) })) };
 }
 
 const sameChoices = (left, right) => {
@@ -73,6 +74,10 @@ export function analysisTaskCards(store, library, root, app) {
     report.taskId = task.status === 'ready' ? report.taskId ?? task.id : task.id;
     report.status = task.status;
     report.stage = task.stage;
+    if (task.status === 'ready' && task.publication?.url === report.url && task.publication.partial &&
+        !report.insufficient?.length && !report.insufficientReasons?.length) {
+      report.insufficientReasons = ['部分资料尚未核实，详见报告'];
+    }
   }
   return {
     ...library,
@@ -118,12 +123,11 @@ export function mergeAnalysisDelivery(store, task, delivery) {
   if(documentRemoved(store,task.feishuRoot,task.feishuApp,delivery.report?.url))throw new Error('该友商分析已删除，不能通过旧回执恢复');
   if (!delivery.analysisFolderToken) throw new Error('缺少友商分析目录 ID');
   if (!delivery.report) throw new Error('缺少友商分析报告链接');
-  const report = delivery.report;
+  const report = normalizeAnalysisGaps(delivery.report);
   const expectedCompanies = new Set(task.analysis.companies);
   const expectedDimensions = new Set(task.analysis.dimensions);
   if (report.companies.length !== expectedCompanies.size || report.companies.some(name => !expectedCompanies.has(name))) throw new Error('友商分析报告必须覆盖本次选择的全部公司');
   if (report.dimensions.length !== expectedDimensions.size || report.dimensions.some(name => !expectedDimensions.has(name))) throw new Error('友商分析报告必须覆盖本次选择的全部对比维度');
-  if (report.insufficient.some(name => !expectedCompanies.has(name))) throw new Error('资料不足公司必须属于本次选择范围');
 
   const key = analysisKey(task.feishuRoot, task.feishuApp);
   const current = analysisLibrary(store, task.feishuRoot, task.feishuApp);
@@ -152,7 +156,8 @@ export function mergeAnalysisDelivery(store, task, delivery) {
   return entry;
 }
 
-const manifestReportSchema = analysisReportSchema.extend({ taskId: z.string().uuid().optional() });
+const manifestReportSchema = analysisReportFields.extend({ taskId: z.string().uuid().optional() })
+  .transform(report => normalizeAnalysisGaps(report));
 
 export function parseAnalysisManifest(content) {
   let value;
@@ -228,7 +233,7 @@ export async function refreshAnalysisLibrary(store, root, app, run = defaultExec
     const localReport = localByUrl.get(report.url);
     if (localReport && Date.parse(localReport.updatedAt) > Date.parse(report.updatedAt)) return localReport;
     const taskId = localReport?.taskId ?? tasks.find(task => task.analysis && documentScope(task.feishuRoot, task.feishuApp) === documentScope(root, app) && task.analysisReport?.url === report.url)?.id;
-    return { ...report, ...(taskId ? { taskId } : {}) };
+    return { ...withIndexGaps(report, localReport), ...(taskId ? { taskId } : {}) };
   });
   const remoteUrls = new Set(reports.map(report => report.url));
   for (const localReport of latest.reports) {

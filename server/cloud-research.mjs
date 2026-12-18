@@ -46,7 +46,7 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
     let receipt;
     try {
       const text = readFileSync(meta.deliveryPath, 'utf8');
-      if (text.length <= 524288) receipt = parseAgentDelivery(text);
+      if (text.length <= 524288) receipt = parseAgentDelivery(text, meta.agentHandoff ? sessions.store.get(meta.taskId) : undefined);
     } catch {}
     const state = sessions.get(meta.id);
     if (receipt?.requestId === meta.deliveryRequestId && (!meta.agentHandoff ||
