@@ -12,6 +12,8 @@ export function dailySaveProgress(store, task) {
     current?.role === 'companyIndex' ? '公司索引更新' : saved ? '归档确认' : '日报保存';
   const state = task.status === 'interrupted' ? '已中断' :
     task.status === 'failed' || current?.status === 'failed' ? '失败' :
+    current?.paused === 'authorization' ? '等待原账号重新授权' :
+    current?.paused === 'network' ? '等待网络恢复' :
     current?.attempt ? '重试中' : current?.status === 'pending' ? '排队中' : '进行中';
   return { saved, detail: phase + state };
 }

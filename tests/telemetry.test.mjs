@@ -599,3 +599,34 @@ test('当轮模型额度不足的报告按暂停统计，飞书复检不会沿�
   assert.notEqual(last.code,'QUOTA_EXCEEDED');
   assert.equal(outcomes(store)[1].retry_state,undefined);
 });
+
+test('重试统计按报告与渠道分开，跨重启去重，离线不算首次失败，不上送业务标识',t=>{
+  const {store,start,advance}=setup(t);
+  let q=start('offline');
+  const note=(channel,state,attempts=0,manual=false)=>q.retryStatus(channel,'private-url',task,{state,attempts,manual});
+  note('wechat','network');note('wechat','network');
+  advance(5000);q=start('offline');
+  note('wechat','network');note('wechat','success');
+  note('feishu','unknown');note('feishu','exhausted',3);note('feishu','success',3,true);
+  const daily={...task,briefing:{kind:'daily'},nativeSession:true,cloudOnly:true};
+  store.save({...daily,status:'failed',publication:{status:'pending'},reportRetry:{state:'waiting',attempts:0}});
+  store.save({...daily,status:'queued',publication:{status:'pending'}});
+  advance(300000);
+  store.save({...daily,reportRetry:{state:'recovered',attempts:1}});
+  store.save({...daily,reportRetry:{state:'recovered',attempts:1}});
+  note('other','unknown');
+  note('wechat','private-state');
+  const rows=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'retry_status:%' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  assert.deepEqual(rows.map(r=>r.retry_state),['network','success','unknown','exhausted','success','waiting','success']);
+  assert.equal(new Set(rows.map(r=>r.metric_id)).size,3);
+  assert.equal(rows[1].was_offline,true);
+  assert.equal(rows[1].first_result,'success');
+  assert.equal(rows[1].recovery_ms,5000);
+  assert.equal(rows[4].was_unknown,true);
+  assert.equal(rows[4].was_exhausted,true);
+  assert.equal(rows[4].auto_recovered,false);
+  assert.equal(rows[6].auto_recovered,true);
+  assert.equal(rows[6].first_result,'failed');
+  assert.equal(rows[6].recovery_ms,300000);
+  assert.doesNotMatch(JSON.stringify(rows),/private-|http|prompt/);
+});

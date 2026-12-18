@@ -1,3 +1,4 @@
+import { reportDelays, waitReason } from './retry-policy.mjs';
 import { quotaBlocked } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { documentAvailable, documentsFor } from './report-documents.mjs';
 import { notificationContext } from './notification-context.mjs';
 
 const inspectionInterval = 5 * 60_000;
-const retryLimit = 3;
+const retryLimit = reportDelays.length;
 
 // Missing slots belong to the schedulers. Recovery reuses the original task.
 export function scheduledReport(task) {
@@ -55,12 +56,58 @@ export class ScheduledRecovery {
     this.service = service;
     this.now = now;
     this.pending = new Set();
+    this.deadlines = new Map();
     this.published = new Set();
     this.nextInspection = now() + inspectionInterval;
+  }
+  // Persist the deadline in the same transaction as the failure. Never use
+  // updatedAt for subsequent attempts: saving a notice must not reset the clock.
+  prepare(t,error,interruption) {
+    if (!t.nativeSession || !t.cloudOnly) return;
+    const prior = t.reportRetry;
+    if (t.status === 'ready' && t.publication?.status === 'published') {
+      if (prior && prior.state !== 'recovered') t.reportRetry = {state:'recovered',attempts:this.attempts(t)};
+      return;
+    }
+    if (t.status === 'interrupted' && !t.resumeReason) {
+      if (prior?.state === 'running' && ['plugin_shutdown','restart_recovery'].includes(interruption) &&
+          t.dailyRecovery?.attempts) t.dailyRecovery.attempts--;
+      delete t.reportRetry;
+      return;
+    }
+    if (!failedReport(t) && !t.resumeReason) {
+      if (t.status === 'failed' && prior?.state === 'running') delete t.reportRetry;
+      return;
+    }
+    if (prior && !['running','resuming'].includes(prior.state) && !error && !interruption) return;
+    const restart = t.resumeReason === 'restart' || ['plugin_shutdown','restart_recovery'].includes(interruption);
+    const wait = restart ? 'restart' : waitReason(error) ?? (this.service.offline?.() ? 'network' : t.resumeReason);
+    // A retry interrupted before completion still has its full budget.
+    if (wait && prior?.state === 'running' && t.dailyRecovery?.attempts) t.dailyRecovery.attempts--;
+    const attempts = this.attempts(t);
+    const quota = t.terminalId && quotaBlocked(t,this.service.store.terminal(t.terminalId));
+    const state = quota ? 'quota' : attempts >= retryLimit ? 'exhausted' : wait ?? 'waiting';
+    const now = this.now();
+    const expiresAt = Date.parse(beijingDate(new Date(now))+'T00:00:00+08:00')+86_400_000;
+    t.reportRetry = {state,attempts,
+      ...(wait && prior?.state === 'running' ? {resumeRetry:true} : {}),
+      ...(t.briefing?.kind === 'weekly' && t.resumeReason ? {} : {expiresAt}),
+      ...(state === 'waiting' ? {nextAt:now+reportDelays[attempts]} : {})};
   }
   track(t) {
     if (failedReport(t) || (scheduledReport(t) && t.resumeReason) || needsNotice(t)) this.pending.add(t.id);
     else this.pending.delete(t.id);
+    if (failedReport(t) && this.attempts(t) < retryLimit) {
+      const attempts = this.attempts(t);
+      const last = this.deadlines.get(t.id);
+      // Pre-upgrade records may lack a deadline. Anchor them to the last
+      // completed run, falling back to first observation for incomplete rows.
+      const ended = Date.parse(t.runs?.at(-1)?.endedAt ?? t.updatedAt);
+      const base = Number.isFinite(ended) ? Math.min(ended,this.now()) : this.now();
+      const at = t.reportRetry?.attempts === attempts ? t.reportRetry.nextAt ?? 0
+        : last?.attempts === attempts ? last.at : base + reportDelays[attempts];
+      this.deadlines.set(t.id,{at,attempts});
+    } else this.deadlines.delete(t.id);
     // Index only today's proven creations, never an old import, reused document
     // or ambiguous receipt. Rebuild the index during normal startup recovery.
     if (t.feishuRoot && t.feishuApp && t.status === 'ready' && t.publication?.status === 'published' && !t.topicDigest &&
@@ -103,7 +150,7 @@ export class ScheduledRecovery {
     const previous = t.topicDigest ? this.digestDay(t)?.modelRetries : 0;
     return Math.max(t.dailyRecovery?.attempts ?? 0, previous ?? 0);
   }
-  matches(t, app, inspect) {
+  matches(t, app) {
     const s = this.service;
     if (!app || !t.feishuApp || s.closed || s.binding.completing || s.binding.configuring) return false;
     if (['mode','profile','appId','ownerOpenId'].some(k => t.feishuApp[k] !== app[k])) return false;
@@ -119,7 +166,7 @@ export class ScheduledRecovery {
       if (day?.taskId !== t.id || day.url || day.intent || day.creating || day.sent || day.retryRequested) return false;
     }
     if (failedReport(t)) {
-      if (!inspect && !(this.attempts(t) >= retryLimit)) return false;
+      if (this.deadlines.get(t.id)?.at > this.now()) return false;
       const meta = t.terminalId && s.store.terminal(t.terminalId);
       if (meta?.activity === 'working' || meta?.lastTurnReason === 'aborted') return false;
       // Never restart research while a submission, saved report or newer native turn exists.
@@ -186,7 +233,8 @@ export class ScheduledRecovery {
     if (latest.dailyRecovery?.key !== recovery.key) return;
     const record = latest.dailyRecovery;
     if (sent) record.wechat = 'sent';
-    else if (failure?.rejected || failure?.notConnected) {
+    else if (failure?.notConnected || failure?.expired) record.wechat = 'retrying';
+    else if (failure?.rejected) {
       record.wechatAttempts = (record.wechatAttempts ?? 0) + 1;
       record.wechat = record.wechatAttempts <= retryLimit && !failure.expired ? 'retrying' : 'failed';
     }
@@ -201,7 +249,7 @@ export class ScheduledRecovery {
       ...task, notificationRecipient:task.notificationRecipient ?? task.feishuApp.ownerOpenId,
     });
     const current = s.require(task.id);
-    if (!this.matches(current, s.binding.applicationSnapshot(), true) || !failedReport(current) ||
+    if (!this.matches(current, s.binding.applicationSnapshot()) || !failedReport(current) ||
         current.dailyRecovery?.key !== task.dailyRecovery.key) return;
     s.assertStorageLocation(current);
     assertTopicAvailable(s,current.topic,current.feishuRoot,current.feishuApp);
@@ -217,23 +265,33 @@ export class ScheduledRecovery {
       s.save(latest);
     }
   }
+  pause(t,state) {
+    if (!this.pending.has(t.id) || t.reportRetry?.state === state || this.attempts(t) >= retryLimit) return;
+    if (!(failedReport(t) || t.resumeReason)) return;
+    if (t.reportRetry?.state === 'quota') return;
+    t.reportRetry = {...t.reportRetry,state,attempts:this.attempts(t),nextAt:this.deadlines.get(t.id)?.at || undefined};
+    this.service.save(t);
+    this.service.store.telemetry?.retryStatus?.('report',t.id,t,t.reportRetry);
+  }
   async run() {
     const s = this.service;
     if (s.closed || s.binding.completing || s.binding.configuring) return;
     const now = this.now(), inspect = now >= this.nextInspection;
     if (inspect) this.nextInspection += (1 + Math.floor((now - this.nextInspection) / inspectionInterval)) * inspectionInterval;
-    if (inspect) await this.inspectDeliveries();
+    const offline = s.offline?.();
+    if (inspect && !offline) await this.inspectDeliveries();
     void s.feishuRecovery?.tick();
-    let authUnavailable = false;
+    let blocked;
     for (const id of [...this.pending]) {
       if (s.closed) return;
       try {
         const t = s.store.get(id);
-        if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); continue; }
+        if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); this.deadlines.delete(id); continue; }
         this.track(t);
-        if (failedReport(t) && !inspect && !(this.attempts(t) >= retryLimit)) continue;
+        if (this.deadlines.get(id)?.at > this.now()) continue;
+        if (offline) { this.pause(t,'network'); continue; }
         const app = s.binding.applicationSnapshot();
-        if (!this.matches(t, app, inspect)) continue;
+        if (!this.matches(t, app)) continue;
         if (failedReport(t) && this.attempts(t) >= retryLimit) {
           if (!t.dailyRecovery?.key) {
             t.dailyRecovery = {...t.dailyRecovery, attempts:this.attempts(t), key:randomUUID()};
@@ -243,27 +301,37 @@ export class ScheduledRecovery {
           await this.alertWeChat(t);
           if (t.dailyRecovery.notified || s.closed) continue;
         }
-        if (authUnavailable) continue;
+        if (blocked) { this.pause(t,blocked); continue; }
         const identity = await s.binding.requireBound(app, { allowDeferred:false,background:true });
         const latest = s.require(id);
         const owner = latest.notificationRecipient ?? latest.feishuApp?.ownerOpenId;
-        if (!this.matches(latest, s.binding.applicationSnapshot(), inspect) || !owner || identity.verifyDeferred ||
-            owner !== identity.openId || (app.appId && identity.appId !== app.appId)) continue;
+        if (!this.matches(latest, s.binding.applicationSnapshot())) continue;
+        if (!owner || identity.verifyDeferred || owner !== identity.openId || (app.appId && identity.appId !== app.appId)) {
+          this.pause(latest,identity.verifyDeferred ? 'network' : 'authorization');
+          continue;
+        }
         s.assertStorageLocation(latest);
         if (needsNotice(latest)) await s.notifications.send(id);
-        else if (failedReport(latest)) {
+        else if (failedReport(latest) || latest.reportRetry?.resumeRetry) {
           const attempts = this.attempts(latest);
           if (attempts >= retryLimit) await this.notifyExhausted(latest);
           else s.retry(id, 'research', { dailyRecovery: {
             attempts: attempts + 1,
             key: latest.dailyRecovery?.key ?? randomUUID(),
           } });
-        } else s.retry(id, 'research');
+        } else s.retry(id, 'research', {resume:true});
       } catch (error) {
-        if (error.status === 428) { authUnavailable = true; continue; }
+        const reason = waitReason(error);
+        if (reason) {
+          blocked = reason;
+          const latest = s.store.get(id);
+          if (latest && !s.closed) this.pause(latest,reason);
+          continue;
+        }
         s.store.runtimeLog('schedule.recovery.deferred', { taskId:id, httpStatus:error.status }, 'warn');
       }
     }
+    if (offline) return;
     if (!s.closed) await s.briefingSchedules.catchUpMissed();
     if (!s.closed) await s.topicDigest?.tick();
   }

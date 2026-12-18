@@ -34,7 +34,12 @@ export class ResearchService {
   }
   require(id) { const t = this.store.get(id); if (!t) throw new ServiceError(404, '调研任务不存在'); return t; }
   event(id, type, data) { const e = this.store.event(id, type, data); this.bus.emit(id, e); return e; }
-  save(task, error, interruption) { this.store.save(task,error,interruption); this.scheduledRecovery?.track(task); this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status }); }
+  save(task, error, interruption) {
+    this.scheduledRecovery?.prepare(task,error,interruption);
+    this.store.save(task,error,interruption);
+    this.scheduledRecovery?.track(task);
+    this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status });
+  }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
     const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
@@ -206,8 +211,8 @@ export class ResearchService {
           this.save(t);
         }
         if (t.cloudOnly) {
-          const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled ? {allowDeferred:false,background:true} : undefined);
-          if (scheduledReport(t) && (identity.verifyDeferred || (t.notificationRecipient && identity.openId !== t.notificationRecipient)
+          const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled || t.reportRetry?.state === 'running' ? {allowDeferred:false,background:true} : undefined);
+          if ((scheduledReport(t) || t.reportRetry?.state === 'running') && (identity.verifyDeferred || (t.notificationRecipient && identity.openId !== t.notificationRecipient)
               || (t.notificationApp?.appId && identity.appId !== t.notificationApp.appId))) {
             throw new ServiceError(428, '请恢复定时任务的原飞书账号后继续');
           }
@@ -337,7 +342,7 @@ export class ResearchService {
     if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
-  retry(id, stage, { privateBriefing = false, dailyRecovery } = {}) {
+  retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false } = {}) {
     const t = this.require(id);
     if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.nativeSession && t.terminalId && isNativeRetry(t, this.store.terminal(t.terminalId)))
@@ -348,7 +353,11 @@ export class ResearchService {
     }
     this.assertStorageLocation(t);
     // Save the inspection count in the same write that activates the retry.
-    if (dailyRecovery) t.dailyRecovery = dailyRecovery;
+    if (dailyRecovery) {
+      t.dailyRecovery = dailyRecovery;
+      t.reportRetry = {state:'running', attempts:dailyRecovery.attempts};
+    } else if (resume) t.reportRetry = {state:'resuming',attempts:t.dailyRecovery?.attempts ?? 0};
+    else delete t.reportRetry;
     if (t.queuedSave && this.queuedSaves) return this.queuedSaves.retry(t);
     if (this.queuedSaves?.submissions?.has(id)) throw new ServiceError(409, '正在确认保存结果，请稍后再试');
     assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);

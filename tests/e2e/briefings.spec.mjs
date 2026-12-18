@@ -279,3 +279,21 @@ test('微信触限提示和按文档补发飞书各自独立',async({page})=>{
   await expect(daily.getByText(hint,{exact:true})).toBeVisible();
   expect(sent).toBe(1);
 });
+
+test('报告和双端推送在卡片上独立展示退避、暂停及恢复',async({page})=>{
+  const now=new Date(),url='https://example.feishu.cn/docx/RetryReport';
+  const task={id:'77777777-3333-4333-8333-333333333334',createdAt:now.toISOString(),direction:'公司追踪日报',
+    briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{status:'pending'},status:'failed',
+    reportRetry:{state:'waiting',attempts:1,nextAt:Date.parse('2026-12-18T01:31:00Z')}};
+  await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
+  await page.route('**/api/wechat/deliveries',r=>r.fulfill({json:[{link:url,feishu:'failed',wechat:'retrying',
+    feishuDetail:{paused:'authorization'},wechatDetail:{retryCount:2,retryAt:Date.parse('2026-12-18T01:45:00Z')}}]}));
+  await page.goto('/?view=library');
+  const daily=card(page,'公司追踪日报');
+  await expect(daily).toContainText('已自动重试 1/3 次 · 预计北京时间 09:31:00 重试');
+  Object.assign(task,{publication:{url,status:'published'},status:'ready',reportRetry:{state:'recovered',attempts:2}});
+  await page.reload();
+  await expect(daily).toContainText('第 2 次自动重试成功');
+  await expect(daily).toContainText('飞书推送等待原账号重新授权');
+  await expect(daily).toContainText('微信推送已自动补发 2/3 次 · 北京时间 09:45:00 重试');
+});

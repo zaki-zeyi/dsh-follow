@@ -185,13 +185,38 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       recovery_ms:number(now()-firstFailure), retry_count:number(retries) ?? 1, ...env };
     log(data); emit('error_recovered',data);
   }
+  // A stable random metric_id per report or channel delivery. Never send
+  // task IDs, recipient IDs, URLs, errors or provider payloads to PostHog.
+  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false}) {
+    if (!id || !['report','feishu','wechat'].includes(channel) ||
+        !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
+          'quota','exhausted','stopped','interrupted','reply'].includes(status)) return;
+    const key = 'recovery:'+hash(channel+':'+id);
+    const last = state(key);
+    const count = number(attempts) ?? 0;
+    if (last?.status === status && last.count === count && last.manual === manual) return;
+    const at = now(), start = last?.start ?? at;
+    const paused = ['network','authorization','restart','reply'].includes(status);
+    const delivered = ['success','no_updates'].includes(status);
+    const first = last?.first ?? (paused ? undefined : delivered ? 'success' :
+      status === 'unknown' ? 'unknown' : 'failed');
+    const row = {retried:(!manual && count>0) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
+      start,status,count,first,manual,offline:status === 'network' || Boolean(last?.offline),
+      unknown:status === 'unknown' || Boolean(last?.unknown),
+      exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
+    emit('retry_status',{...env,channel,metric_id:row.metric_id,sequence:row.sequence,
+      report_kind:reportKind(t ?? {}),module:taskModule(t ?? {}),retry_state:status,retry_count:count,
+      first_result:first,was_offline:row.offline,was_unknown:row.unknown,was_exhausted:row.exhausted,
+      manual,was_retried:row.retried,auto_recovered:delivered && !manual && count>0 && !row.exhausted,
+      recovery_ms:delivered && last ? number(at-start) : undefined});
+    save(key,row);
+  }
   function task(t,error,previouslyCompleted=false,terminal,interruption) {
     const key='task:'+hash(t.id);
     const old=state(key);
     const pub=t.publication?.status;
     const special=pub==='published' && t.status==='ready' &&
       (t.publication.partial ? 'partial' : t.publication.noUpdates ? 'no_updates' : null);
-    if (special && !reportKind(t)) return;
     const result = pub==='failed'||t.status==='failed' ? 'failed' :
       t.status==='ready' && pub==='published' ? special || 'success' : (t.status==='interrupted' || pub==='interrupted') ? 'interrupted' : null;
     const trigger = t.scheduled ? 'scheduled' : 'manual';
@@ -199,6 +224,12 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (!old && Number.isFinite(Date.parse(t.createdAt))) ctx.start=Math.min(now(),Date.parse(t.createdAt));
     const module = taskModule(t);
     if (!old && result && previouslyCompleted) return;
+    if (result && t.nativeSession && t.cloudOnly && !previouslyCompleted) {
+      const state = result === 'failed' ? t.reportRetry?.state ?? 'stopped'
+        : result === 'interrupted' ? t.reportRetry?.state ?? result : result;
+      retryStatus('report',t.id,t,{state,attempts:t.reportRetry?.attempts,manual:!t.reportRetry && Boolean(old?.retries)});
+    }
+    if (special && !reportKind(t)) return;
     if (old?.result===result && (result || old?.stage===t.stage)) return;
     step(ctx,t.stage);
     let prior=old?.prior, firstFailure=old?.firstFailure;
@@ -375,7 +406,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     failure(name,details);
   }
-  return { begin, startup:guard(startup), binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };

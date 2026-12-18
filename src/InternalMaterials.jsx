@@ -1,5 +1,5 @@
 import { byLaunchTime } from './card-order.mjs';
-import { ReportDelivery } from './ReportDelivery.jsx';
+import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
@@ -125,6 +125,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
           <span className={'task-status ' + task.status}>{statusLabel(task)}</span>
         </div>
         <h2 title={title}>{title}</h2>
+        <ReportRetry task={task}/>
         {task.error && <div className="industry-error" role="alert">{task.error}</div>}
         <p className="card-caption">目录：{task.internal.directoryName ?? "内部解析资料（历史）"}</p>
         {(task.publication?.url || task.publication?.minutesUrl || task.publication?.sourceMaterialUrl) && <div className="material-actions">

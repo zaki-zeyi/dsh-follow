@@ -71,7 +71,7 @@ export class WeChatBinding {
     try {
       const data = JSON.parse(readFileSync(this.path, 'utf8'));
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
-      this.#account = { id: data.id, userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
+      this.#account = { id: data.id, botId:string(data.botId,512), userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
         replyId: string(data.replyId, 36), cursor: string(data.cursor, 65_536), context: string(data.context, 8192),
         recent: Array.isArray(data.recent) ? data.recent.slice(-256).filter(id => typeof id==='string' && /^[a-f0-9]{64}$/.test(id)) : [] };
       if (data.expired === true) this.#state = 'expired';
@@ -199,7 +199,13 @@ export class WeChatBinding {
         if (result.status === 'confirmed') {
           const owner = string(result.ilink_user_id, 512), token = string(result.bot_token, 8192);
           if (!owner || !token || !string(result.ilink_bot_id, 512)) throw new Error('Incomplete WeChat authorization');
-          const account = { id: randomUUID(), userName: displayName(result), owner, token, base: weChatBase(result.baseurl || flow.base), cursor: '', context: '' };
+          // An expired session may resume only with the original verified
+          // owner and bot. Explicit replacement of a live binding stays isolated.
+          const botId = string(result.ilink_bot_id, 512);
+          const previous = this.#account;
+          const resume = this.#state === 'expired' && previous?.owner === owner &&
+            (!previous.botId || previous.botId === botId);
+          const account = { id:resume ? previous.id : randomUUID(), botId, userName: displayName(result), owner, token, base: weChatBase(result.baseurl || flow.base), cursor: '', context: '' };
           this.#save(account);
           this.#listener?.abort();
           this.#lastDelivery = undefined;
@@ -363,7 +369,10 @@ export class WeChatBinding {
   }
 
   async send(generation, text, onFailure) {
-    if (!this.canSend(generation)) return false;
+    if (!this.canSend(generation)) {
+      onFailure?.({notConnected:true,expired:this.#state === 'expired'});
+      return false;
+    }
     const account = this.#account;
     return this.#send(account, account.context, text, this.#listener.signal, true, onFailure);
   }

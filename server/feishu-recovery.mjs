@@ -49,9 +49,17 @@ export class FeishuRecovery {
   start() {
     this.service.binding.onNotificationReady = () => {
       void this.tick(true);
+      void this.service.scheduledRecovery?.tick();
       void this.service.topicDigest?.tick();
+      this.service.queuedSaves?.wake?.();
+      void this.service.wechatNotifications?.recover().catch(()=>{});
     };
-    this.timer = setInterval(()=>void this.tick(),15_000);
+    this.timer = setInterval(()=>{
+      const offline = this.service.offline?.();
+      if (this.wasOffline && !offline) this.service.binding.onNotificationReady?.();
+      else void this.tick();
+      this.wasOffline = offline;
+    },15_000);
     this.timer.unref?.();
     void this.tick();
   }
@@ -74,6 +82,7 @@ export class FeishuRecovery {
   }
   async run(reconnected) {
     const s = this.service;
+    if (s.offline?.()) return;
     for (const [key,item] of [...this.pending]) {
       if (s.closed || s.binding.completing || s.binding.configuring || s.binding.registration?.busy) return;
       if (item !== this.pending.get(key) || (!reconnected && item.time > this.now())) continue;
@@ -87,7 +96,7 @@ export class FeishuRecovery {
           continue;
         }
         const auth = row.diagnostic?.action === 'reauthorize_user';
-        if (item.time > this.now() && !(auth && reconnected)) continue;
+        if (item.time > this.now() && !((auth || row.paused) && reconnected)) continue;
         const urls = link ? [link] : [t.publication.url,t.publication.minutesUrl].filter(url=>url && isNewReport(t,url));
         if (!urls.length && !t.publication.noUpdates) { this.pending.delete(key); continue; }
         if (!(urls.length ? urls : [undefined]).every(url=>documentAvailable(s,t,url))) continue;

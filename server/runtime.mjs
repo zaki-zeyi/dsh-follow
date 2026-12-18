@@ -1,3 +1,4 @@
+import { networkCheck } from './retry-policy.mjs';
 import { retryBusy } from './runtime-diagnostics.mjs';
 import { DocumentNotifications } from './document-notifications.mjs';
 import { FeishuRecovery } from './feishu-recovery.mjs';
@@ -190,6 +191,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       service.wechatNotifications = new WeChatNotifications(service, service.wechatBinding);
       nativeSessions.paused = false;
     }
+    if (nativeSessions) service.offline = networkCheck();
     if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
     service.feishuRecovery = new FeishuRecovery(service);
     startup.step='recovery';
