@@ -450,7 +450,7 @@ export class ResearchService {
     if (!t.briefing) return;
     assertDocumentAvailable(this,t);
     if (delivery.noUpdates && delivery.partial) throw new Error('资料缺口不能标记为全部无更新');
-    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && !(direct && delivery.companies?.length === 0) && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成公司档案增量同步');
+    if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && !direct && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成公司档案增量同步');
     const key=briefingKey(t), prior=this.store.setting(key) ?? {};
     if (prior.folderToken && delivery.reportFolderToken && prior.folderToken !== delivery.reportFolderToken) throw new Error('日报/周报子目录不一致');
     if (delivery.status === 'published' && !delivery.reportFolderToken) throw new Error('日报/周报交付缺少子目录');
@@ -503,7 +503,7 @@ export class ResearchService {
   async acceptHandoff(task, meta, receipt, signal, mode = 'initial') {
     const retry = mode === 'continuation', recheck = mode === 'recheck';
     const original = recheck && JSON.stringify(receipt);
-    await verifyHandoff(this,task,meta,receipt,signal);
+    await verifyHandoff(this,task,meta,receipt,signal,recheck);
     const latest = this.require(task.id), state = this.store.terminal(meta.id);
     if (this.closed || state?.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
         latest.status !== (retry || recheck ? task.status : 'running') ||
@@ -521,9 +521,9 @@ export class ResearchService {
       if (latest.analysis) {
         if (!receipt.report) throw new Error('友商分析未交付报告元信息');
         if (receipt.report.url !== receipt.url) throw new Error('友商分析报告链接不一致');
-        latest.analysisReport = mergeAnalysisDelivery(this.store,latest,receipt);
+        latest.analysisReport = mergeAnalysisDelivery(this.store,latest,receipt,{delivered:!recheck});
       } else {
-        if (latest.industry?.companies.some(name=>!receipt.companies?.some(c=>c.name===name)))
+        if (recheck && latest.industry?.companies.some(name=>!receipt.companies?.some(c=>c.name===name)))
           throw new Error('公司档案交付不完整');
         mergeCompanyDelivery(this.store,latest,receipt,{preserveExisting:recheck});
       }

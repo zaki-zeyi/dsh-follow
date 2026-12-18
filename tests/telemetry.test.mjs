@@ -36,7 +36,6 @@ test('usage survives reload with Beijing midnight rollover and one full archive'
   const { store, sent, start, until, midnight } = setup(t);
   const q = start();
   q.active(); q.active();
-  store.save({ ...task, publication: { ...task.publication, partial: true } });
   store.save({ ...task, publication: { ...task.publication, noUpdates: true } });
   await until(2);
   assert.equal(store.db.prepare("SELECT key FROM telemetry WHERE key='first_report_saved'").get(), undefined);
@@ -50,6 +49,16 @@ test('usage survives reload with Beijing midnight rollover and one full archive'
   assert.deepEqual(sent.map(x => x.event.event), ['plugin_loaded', 'active_day', 'active_day', 'first_report_saved', 'task_completed']);
   assert.equal(new Set(sent.map(x => x.event.distinct_id)).size, 1);
   assert.doesNotMatch(JSON.stringify(sent), /private-/);
+});
+
+test('有资料缺口的定时报告计入成功和首次归档，补齐资料不重复计数', async t => {
+  const { store, sent, start, until } = setup(t);
+  start();
+  store.save({...task,scheduled:true,publication:{...task.publication,partial:true}});
+  store.save({...task,scheduled:true});
+  await until(4);
+  assert.deepEqual(sent.map(x=>x.event.event),['plugin_loaded','first_report_saved','service_day','task_completed']);
+  assert.equal(sent.at(-1).event.properties.result,'success');
 });
 
 test('existing archives, failed transitions and allowlisted diagnostic fields', async t => {
@@ -280,7 +289,7 @@ test('日报跨日重试沿用匿名编号，分离任务年龄和本轮耗时�
     const saved={...task,id,...extra,publication:{status:'published',...flags}};
     store.save(saved); store.save(saved);
   }
-  assert.deepEqual(outcomes(store).slice(2).map(x=>[x.report_kind,x.result]),[['topic_daily','no_updates'],['company_weekly','partial'],['digest','success']]);
+  assert.deepEqual(outcomes(store).slice(2).map(x=>[x.report_kind,x.result]),[['topic_daily','no_updates'],['company_weekly','success'],['digest','success']]);
 });
 
 test('推送按渠道区分，重试复用编号，跳过和重复发送不计入',async t=>{
@@ -465,6 +474,7 @@ test('部分日报只关联本轮搜索结果，区分额度不足、未知结�
   assert.equal(parse('private').gapReason,undefined);
   store.save({...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id,publication:parse('search_failed')});
   const [row]=outcomes(store);
+  assert.equal(row.result,'success');
   assert.deepEqual([row.search_calls,row.search_failed,row.search_succeeded,row.search_last_error,row.gap_reason],
     [3,1,1,'QUOTA_EXCEEDED','search_failed']);
   assert.doesNotMatch(JSON.stringify([row,meta.researchTrace]),/private|Insufficient Balance|tenant/);
@@ -612,8 +622,8 @@ test('重试统计按报告与渠道分开，跨重启去重，离线不算首�
   store.save({...daily,status:'failed',publication:{status:'pending'},reportRetry:{state:'waiting',attempts:0}});
   store.save({...daily,status:'queued',publication:{status:'pending'}});
   advance(300000);
-  store.save({...daily,reportRetry:{state:'recovered',attempts:1}});
-  store.save({...daily,reportRetry:{state:'recovered',attempts:1}});
+  store.save({...daily,publication:{status:'published',partial:true},reportRetry:{state:'recovered',attempts:1}});
+  store.save({...daily,publication:{status:'published',partial:true},reportRetry:{state:'recovered',attempts:1}});
   note('other','unknown');
   note('wechat','private-state');
   const rows=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'retry_status:%' ORDER BY rowid").all().map(r=>JSON.parse(r.data));

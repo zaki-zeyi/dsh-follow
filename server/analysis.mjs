@@ -120,7 +120,7 @@ export function missingAnalysisSources(sourceLibrary, companies) {
   return companies.filter(name => !available.has(name));
 }
 
-export function mergeAnalysisDelivery(store, task, delivery) {
+export function mergeAnalysisDelivery(store, task, delivery, {delivered=false}={}) {
   if (!task.analysis) return null;
   assertDocumentAvailable({store},task);
   if(documentRemoved(store,task.feishuRoot,task.feishuApp,delivery.report?.url))throw new Error('该友商分析已删除，不能通过旧回执恢复');
@@ -129,13 +129,13 @@ export function mergeAnalysisDelivery(store, task, delivery) {
   const report = normalizeAnalysisGaps(delivery.report);
   const expectedCompanies = new Set(task.analysis.companies);
   const expectedDimensions = new Set(task.analysis.dimensions);
-  if (report.companies.length !== expectedCompanies.size || report.companies.some(name => !expectedCompanies.has(name))) throw new Error('友商分析报告必须覆盖本次选择的全部公司');
-  if (report.dimensions.length !== expectedDimensions.size || report.dimensions.some(name => !expectedDimensions.has(name))) throw new Error('友商分析报告必须覆盖本次选择的全部对比维度');
+  if ((!delivered && report.companies.length !== expectedCompanies.size) || report.companies.some(name => !expectedCompanies.has(name))) throw new Error('友商分析报告必须覆盖本次选择的全部公司');
+  if (!delivered && (report.dimensions.length !== expectedDimensions.size || report.dimensions.some(name => !expectedDimensions.has(name)))) throw new Error('友商分析报告必须覆盖本次选择的全部对比维度');
 
   const key = analysisKey(task.feishuRoot, task.feishuApp);
   const current = analysisLibrary(store, task.feishuRoot, task.feishuApp);
   const manifestUrl = delivery.analysisManifestUrl ?? current.manifestUrl;
-  if (!manifestUrl) throw new Error('缺少友商分析报告索引链接');
+  if (!manifestUrl && !delivered) throw new Error('缺少友商分析报告索引链接');
   if (current.folderToken && current.folderToken !== delivery.analysisFolderToken) throw new Error('友商分析目录与已有目录不一致');
   if (current.manifestUrl && current.manifestUrl !== manifestUrl) throw new Error('必须复用已有友商分析报告索引');
   const previous = current.reports.find(item => item.taskId === task.id);

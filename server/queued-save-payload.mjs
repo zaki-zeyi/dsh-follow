@@ -48,7 +48,7 @@ export function validateSavePayload(task, input) {
   }
   if (!task.industry && (!task.topic || task.topic.window) && !payload.report) throw new ServiceError(400, '缺少报告正文');
   if (task.industry && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '请提交公司事实或明确报告资料状态');
-  if (task.briefing && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '日报或周报请提交公司事实或明确报告资料状态');
+  if (task.briefing && payload.report && !payload.facts.length && !payload.noUpdates) payload.partial = true;
   if (task.topic && !task.topic.window && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '请提交专题事实或明确报告资料状态');
   if (task.internal && !payload.minutes) throw new ServiceError(400, '缺少会议纪要');
   for (const entry of payload.facts) {

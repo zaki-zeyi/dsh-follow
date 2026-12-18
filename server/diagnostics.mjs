@@ -215,8 +215,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const key='task:'+hash(t.id);
     const old=state(key);
     const pub=t.publication?.status;
-    const special=pub==='published' && t.status==='ready' &&
-      (t.publication.partial ? 'partial' : t.publication.noUpdates ? 'no_updates' : null);
+    const special=pub==='published' && t.status==='ready' && t.publication.noUpdates ? 'no_updates' : null;
     const result = pub==='failed'||t.status==='failed' ? 'failed' :
       t.status==='ready' && pub==='published' ? special || 'success' : (t.status==='interrupted' || pub==='interrupted') ? 'interrupted' : null;
     const trigger = t.scheduled ? 'scheduled' : 'manual';
@@ -224,6 +223,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (!old && Number.isFinite(Date.parse(t.createdAt))) ctx.start=Math.min(now(),Date.parse(t.createdAt));
     const module = taskModule(t);
     if (!old && result && previouslyCompleted) return;
+    // Before 0.13.179 a delivered report with coverage gaps was stored as partial.
+    if (old?.result==='partial' && result==='success' && previouslyCompleted) return;
     if (result && t.nativeSession && t.cloudOnly && !previouslyCompleted) {
       const state = result === 'failed' ? t.reportRetry?.state ?? 'stopped'
         : result === 'interrupted' ? t.reportRetry?.state ?? result : result;
@@ -242,7 +243,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const paused = result==='failed' && quotaBlocked(t,turn);
       const modelTurn = error?.status===428 && !paused ? undefined : turn;
       if (paused) metrics.retry_state='paused_quota';
-      if (result==='partial') metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
+      if (result==='success' && t.publication.partial) metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
       if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
       if (result==='failed') {
         firstFailure ??= now();
@@ -255,10 +256,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
           {...env,...prior,retry_count:retries,elapsed_ms:number(now()-firstFailure)});
       }
       if (result==='success') {
-        if (!t.publication.noUpdates && !t.publication.partial) {
-          emit('first_report_saved',{...env,module});
-          if (t.scheduled) emit('service_day',{...env,module});
-        }
+        emit('first_report_saved',{...env,module});
+        if (t.scheduled) emit('service_day',{...env,module});
         recover(prior,Math.max(1,retries),firstFailure); prior=undefined; firstFailure=undefined;
       }
       if (!special) emit('task_completed',{...metrics,duration_ms:number(now()-ctx.start)});
