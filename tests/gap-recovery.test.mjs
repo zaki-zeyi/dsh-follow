@@ -60,6 +60,7 @@ function fixture(t, analysis = false) {
 
 test('公司原生会话将有档案与索引的 partial 回执送交核验，缺少链接、错误回执和其他类型不能转成功', async t => {
   const {store,task,meta,receipt} = fixture(t);
+  store.save({...task,status:"running"});
   const result = await waitCloudDelivery({store,get:id=>store.terminal(id)},meta,{signal:new AbortController().signal});
   assert.equal(result.cloudDelivery.status,'published');
   assert.equal(result.cloudDelivery.partial,true);

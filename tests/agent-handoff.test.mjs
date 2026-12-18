@@ -92,7 +92,7 @@ for (const [requirements,extra] of [
 });
 
 for (const [label,options,changes,reason] of [
-  ['没有回执',{},null,/回执/],
+
   ['旧编号',{}, {requestId:crypto.randomUUID()},/回执/],
   ['空文档',{content:' '},{},/为空/],['目录不符',{wrongParent:true},{},/未找到/],
   ['错误主题目录',{requirements:'不用生成 HTML 文件'}, {topicFolderToken:'another'},/本专题对应目录/],
@@ -134,4 +134,20 @@ test('飞书验收失败后在原会话纠正报告链接，核验通过后只�
   await until(()=>f.current().status==='ready');
   assert.equal(f.current().previousDelivery,undefined);
   assert.deepEqual(f.notices,['wechat','feishu']);
+});
+
+test('回执缺失在原会话补交，单次运行只通知一次',async t=>{
+  const f=await setup(t);
+  f.end();
+  await until(()=>f.messages.length===2,9000);
+  assert.match(f.messages[1],/第1次补交/);
+  assert.ok(f.messages[1].includes(f.meta.deliveryRequestId));
+  f.write(); f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'ready',f.current().error);
+  assert.equal(f.current().runs.length,1);
+  assert.deepEqual(f.notices,['wechat','feishu']);
+  const trace=f.service.store.terminal(f.meta.id).receiptTrace;
+  assert.equal(trace.method,'ai_resubmit');
+  assert.equal(trace.verified,true);
 });

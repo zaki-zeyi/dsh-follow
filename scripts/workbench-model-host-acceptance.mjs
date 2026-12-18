@@ -307,9 +307,9 @@ try {
   assert.match(failed.error, /回执/);
   assert.equal(failed.nativeSessionId, active.nativeSessionId);
   const firstTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(firstTurn.turns, ['completed']);
-  assert.deepEqual(supplements, [], 'the platform must not send follow-up instructions');
-  assert.deepEqual(firstTurn.requestHeader, heldHeader);
+  assert.deepEqual(firstTurn.turns, Array(3).fill('completed'));
+  assert.deepEqual(supplements, [1,2].map(attempt=>({attempt,call:providerCall(nextModel,providerEffort,active.nativeSessionId)})));
+  assert.deepEqual(firstTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
   assert.deepEqual(activeContinuations, [firstCall], 'the active turn keeps its original model and effort after its tool call');
   await api('/api/tasks/' + created.id + '/retry', { method: 'POST', body: {stage:'research'}, status: 202 });
   const recovered = await until('the retry publishes from the same native session', async () => {
@@ -322,7 +322,7 @@ try {
   assert.deepEqual(recovered.runs.map(run => run.status), ['failed', 'completed']);
   assert.deepEqual([...workbenchCalls.values()], [firstCall, providerCall(nextModel, providerEffort, active.nativeSessionId)]);
   const retryTurn = await hostProbe(active.nativeSessionId);
-  assert.deepEqual(retryTurn.turns, ['completed', 'completed']);
+  assert.deepEqual(retryTurn.turns, Array(4).fill('completed'));
   // A low payload alone could come from an explicit override. The native header must mark it as adapter-defaulted.
   assert.deepEqual(retryTurn.requestHeader, requestHeader(nextModel, providerEffort, true));
 

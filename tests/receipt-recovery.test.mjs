@@ -1,0 +1,75 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {waitCloudDelivery} from '../server/cloud-research.mjs';
+
+function fixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),'receipt-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const meta={id:'t',sessionId:'s',taskId:'a',deliveryRequestId:crypto.randomUUID(),agentHandoff:true,
+    targetFolderToken:'root',deliveryPath:join(dir,'receipt.json'),activity:'waiting_input',
+    lastTurnReason:'completed',lastTurnCompletedAt:'now',turnSequence:1};
+  const task={terminalId:'t',nativeSessionId:'s',status:'running'};
+  const receipt={status:'published',folderToken:'root',requestId:meta.deliveryRequestId,url:'https://example.feishu.cn/docx/TestAgentReport'};
+  const write=value=>writeFileSync(meta.deliveryPath,typeof value==='string'?value:JSON.stringify(value));
+  const prompts=[];
+  const sessions={store:{get:()=>task,saveTerminal(){}},get:()=>({...meta}),send:async(id,text)=>{
+    assert.equal(id,meta.id); prompts.push(text); meta.turnSequence++;
+  }};
+  sessions.store.saveTerminal=state=>{meta.receiptTrace=state.receiptTrace;};
+  let now=0;
+  const run=(options={})=>waitCloudDelivery(sessions,meta,{signal:new AbortController().signal,now:()=>now,
+    pause:async ms=>{now+=ms;options.tick?.(now);},beforeSupplement:async()=>{},...options});
+  return {run,meta,task,receipt,write,prompts};
+}
+
+test('最后一次轮询收到回执，不追加指令',async t=>{
+  const f=fixture(t);
+  f.write('{');
+  await f.run({tick:ms=>{if(ms===5000)f.write(f.receipt);}});
+  assert.deepEqual(f.prompts,[]);
+  assert.equal(f.meta.receiptTrace.method,'delayed_read');
+  assert.equal(f.meta.receiptTrace.error,'invalid_json');
+  assert.equal(f.meta.receiptTrace.wait,5000);
+});
+
+test('仅兼容整体 JSON 代码块和无冲突别名',async t=>{
+  const f=fixture(t);
+  const {requestId,url}=f.receipt;
+  f.write('```json\n'+JSON.stringify({request_id:requestId,document_url:url,folder_token:'root',status:'published',partial:null})+'\n```');
+  assert.equal((await f.run()).cloudDelivery.requestId,requestId);
+  assert.equal(f.meta.receiptTrace.method,'format_repair');
+  f.write({...f.receipt,request_id:crypto.randomUUID()});
+  await assert.rejects(f.run(),/回执/);
+  assert.equal(f.meta.receiptTrace.error,'request_mismatch');
+  assert.deepEqual(f.prompts,[]);
+});
+
+test('两轮补交后仍无结果即失败，不算调研重试耗尽',async t=>{
+  const f=fixture(t);
+  await assert.rejects(f.run(),e=>!e.supplements && /回执/.test(e.message));
+  assert.equal(f.prompts.length,2);
+  assert.equal(f.meta.receiptTrace.wait,15000);
+  assert.equal(f.meta.receiptTrace.count,2);
+});
+
+test('兜底只接收待远程核验的本次链接，未完成状态不能推断成功',async t=>{
+  const f=fixture(t);
+  f.write({...f.receipt,status:undefined});
+  const report=await f.run();
+  assert.equal(report.requireReadback,true);
+  assert.equal(f.meta.receiptTrace.method,'feishu_readback');
+  f.write({...f.receipt,status:'publishing'});
+  await assert.rejects(f.run(),/回执/);
+});
+
+test('补交前重新检查会话、账号、取消信号和晚到回执',async t=>{
+  const f=fixture(t), controller=new AbortController();
+  await assert.rejects(f.run({beforeSupplement:async()=>{throw Error('账号');}}),/账号/);
+  await assert.rejects(f.run({signal:controller.signal,beforeSupplement:async()=>controller.abort()}),{name:'AbortError'});
+  await assert.rejects(f.run({beforeSupplement:async()=>{f.meta.turnSequence++;}}),/会话/);
+  assert.equal((await f.run({beforeSupplement:async()=>f.write(f.receipt)})).cloudDelivery.url,f.receipt.url);
+  assert.deepEqual(f.prompts,[]);
+});

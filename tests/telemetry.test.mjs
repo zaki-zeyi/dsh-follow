@@ -640,3 +640,16 @@ test('重试统计按报告与渠道分开，跨重启去重，离线不算首�
   assert.equal(rows[6].recovery_ms,300000);
   assert.doesNotMatch(JSON.stringify(rows),/private-|http|prompt/);
 });
+
+test('回执恢复埋点只保留固定类别、计数和核验结果',t=>{
+  const {store,start}=setup(t);
+  start();
+  const meta={id:'private-terminal',taskId:task.id,sessionId:'private-host',
+    receiptTrace:{error:'missing',last:'private-link',count:2,wait:12000,method:'ai_resubmit',verified:true,raw:'private'}};
+  store.saveTerminal(meta);
+  store.save({...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id});
+  const [row]=outcomes(store);
+  assert.deepEqual([row.receipt_error,row.receipt_repair_count,row.receipt_wait_ms,row.receipt_recovery_method,
+    row.receipt_recovered,row.document_verified],['missing',2,12000,'ai_resubmit',true,true]);
+  assert.doesNotMatch(JSON.stringify(row),/private/);
+});
