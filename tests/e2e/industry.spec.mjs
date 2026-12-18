@@ -57,7 +57,7 @@ test('完整公司调研流程：默认配置、自定义持久化、Prompt 预�
  await dialog.getByRole('textbox',{name:'其他要求',exact:true}).fill('优先最近一年信息');await expect(dialog.getByLabel('任务 Prompt',{exact:false})).toHaveValue(/优先最近一年信息/);await expect(dialog.getByLabel('任务 Prompt',{exact:false})).not.toBeEditable();await dialog.getByRole('button',{name:'启动',exact:true}).click();
  await expect(page.getByRole('heading',{name:'更新公司档案 · 17 家公司'})).toBeVisible();await page.getByRole('button',{name:'← 返回工作台'}).click();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17,{timeout:10000});
  await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.company-monogram svg[aria-hidden="true"]')).toHaveCount(17);
- await expect(page.getByText('1 处信息冲突，请在文档中核对来源')).toBeVisible();await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
+ await expect(page.getByRole('tabpanel',{name:'公司档案'}).getByText('处信息冲突')).toHaveCount(0);await page.screenshot({path:'artifacts/industry-library.png',fullPage:true});await expect(page.getByRole('link',{name:'后摩智能'})).toHaveAttribute('href',/feishu.cn\/docx\//);
  await page.getByRole('textbox',{name:'搜索',exact:true}).fill('后摩');await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(1);await page.reload();await expect(page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company')).toHaveCount(17);
  await page.getByRole('tab',{name:'历史 AI 任务'}).click();await expect(page.locator('.industry-history article').first()).toContainText('已完成');await page.locator('.industry-history article').first().getByRole('button',{name:'继续会话'}).click();await expect(page.getByRole('heading',{name:'更新公司档案 · 17 家公司'})).toBeVisible();
  const tasks=await(await request.get('/api/tasks')).json();expect(tasks.items[0].status).toBe('ready');
@@ -213,7 +213,8 @@ test('FR04 其他资料链接可生成逐字稿、展示文档和原始资料并
  await expect(page.getByRole('heading',{name:'其他资料解析 · interview.mp4'})).toBeVisible({timeout:10000});
  await expect(count).toHaveText(String(previousCount + 1));
  await page.getByRole('button',{name:'← 返回工作台'}).click();
- const sourceTitle='后摩智能项之初：硅基算力会改变我们的生活吗？',list=page.locator('.industry-company').filter({hasText:sourceTitle});await expect(list).toContainText('已完成',{timeout:10000});await expect(list.locator('h2')).toHaveAttribute('title',sourceTitle);await expect(list.locator('h2')).toHaveCSS('-webkit-line-clamp','2');await expect(list.locator('.material-actions .material-action')).toHaveCount(3);await expect(list.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',/InternalTranscript/);await expect(list.getByRole('link',{name:'原始资料'})).toHaveAttribute('href',/FixtureSource/);await expect(list).toContainText('飞书已推送');
+ const sourceTitle='后摩智能项之初：硅基算力会改变我们的生活吗？',list=page.locator('.industry-company').filter({hasText:sourceTitle});await expect(list).toContainText('已完成',{timeout:10000});await expect(list.locator('h2')).toHaveAttribute('title',sourceTitle);await expect(list.locator('h2')).toHaveCSS('-webkit-line-clamp','2');await expect(list.locator('.material-actions .material-action')).toHaveCount(3);await expect(list.getByRole('link',{name:'逐字稿'})).toHaveAttribute('href',/InternalTranscript/);await expect(list.getByRole('link',{name:'原始资料'})).toHaveAttribute('href',/FixtureSource/);
+ await expect(list.locator('.report-delivery').getByText('飞书已发送',{exact:true})).toHaveCount(2);
  await page.screenshot({path:'artifacts/fr04-internal-card.png',fullPage:true});
  await expect(list.getByRole('link',{name:'会议纪要',exact:true})).toHaveAttribute('href',/InternalMinutes/);
  const api=await(await request.get('/api/internal-materials')).json();const task=api.items.find(item=>item.internal.source==='https://example.com/interview.mp4');expect(task.internal.sourceLabel).toBe(sourceTitle);expect(task.publication.sourceTitle).toBe(sourceTitle);expect(task.publication.sourceMaterialUrl).toContain('FixtureSource');expect(task.notification.status).toBe('sent');expect(task.internal.directoryName).toBe('其他资料');
@@ -343,7 +344,7 @@ for (const [view,title] of [['library','公司档案'],['analysis','友商分析
   });
 }
 
-test('公司档案卡片隐藏资料不足，保留收录状态、冲突提示和推送记录', async ({page}) => {
+test('公司档案卡片隐藏资料不足和信息冲突，保留收录状态和推送记录', async ({page}) => {
   const id = 'aaaa1111-1111-4111-8111-111111111111', updatedAt = new Date().toISOString();
   const url = 'https://example.feishu.cn/docx/CompanyWithGaps';
   const company = {name:'示例公司', taskId:id, url, dimensions:['技术路线'], updatedAt, added:0, conflicts:1};
@@ -357,7 +358,7 @@ test('公司档案卡片隐藏资料不足，保留收录状态、冲突提示�
   await expect(card.getByText('已收录')).toBeVisible();
   await expect(card.getByText('微信已推送')).toBeVisible();
   await expect(card.getByText('飞书 无记录')).toBeVisible();
-  await expect(card).toContainText('1 处信息冲突');
+  await expect(card).not.toContainText('信息冲突');
   await expect(card).not.toContainText('资料不足');
 });
 
