@@ -41,7 +41,7 @@ export function createWeChatApi(fetchImpl = fetch) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }).catch(error => {
       if (signal?.aborted || error.name === 'TimeoutError') throw error;
-      const notConnected = ['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
+      const notConnected = ['ENETDOWN','ENETUNREACH','EHOSTUNREACH','ENOTFOUND','EAI_AGAIN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
       throw Object.assign(new Error('WeChat network unavailable'), { transient: true, notConnected, cause: error });
     });
     const result = await response.json().catch(error => {

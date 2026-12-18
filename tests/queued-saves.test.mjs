@@ -264,6 +264,9 @@ test('PRD 6282 digest creation shares readiness, fixed template and the retry se
       }
       return {accepted:true};
     };
+    const inspections = service.scheduledRecovery;
+    inspections.now = () => now;
+    inspections.nextInspection = now + 300_000;
     assert.equal((await generate(prompt)).status,202);
     const failed = await until(() => store.list().find(candidate => candidate.topicDigest && candidate.status === 'failed' && !service.active.has(candidate.id)));
     assert.ok(prompts[0].text.startsWith(prompt));
@@ -276,9 +279,6 @@ test('PRD 6282 digest creation shares readiness, fixed template and the retry se
     assert.deepEqual(await (await saveRequirements(scope, requirements)).json(), {requirements,prompt:configuredPrompt});
     assert.equal((await card()).digestRequirements,requirements);
     assert.equal(host.created, 1);
-    const inspections = service.scheduledRecovery;
-    inspections.now = () => now;
-    inspections.nextInspection = now + 300_000;
     now += 299_999;
     await digest.tick();
     await inspections.tick();
@@ -715,7 +715,7 @@ async function verifyNativeQueuedRetry(legacyDraft) {
   documents.create = async (app, folder, ...args) => {
     if (folder === 'daily-folder') {
       reportAttempts++;
-      if (!restored) throw Object.assign(new ServiceError(428, '请恢复原飞书账号的授权后重试保存'), { definitelyRejected: true });
+      if (!restored) throw Object.assign(new ServiceError(400, '请修正保存请求后重试保存'), { definitelyRejected: true });
       await allowReport.promise;
     }
     return create(app, folder, ...args);
@@ -1012,7 +1012,7 @@ test('专题日报连续遇到参数错误和内容过滤时保留原日期，�
   } finally { await runtime.close(); rmSync(dir, {recursive:true,force:true}); }
 });
 
-test('PRD10545 公司日报按五分钟巡检，自动重试跨重启最多三次，失败通知独立去重', async () => {
+test('PRD10545 公司日报按失败后 5、15、30 分钟重试，自动重试跨重启最多三次，失败通知独立去重', async () => {
   const dir = mkdtempSync(resolve(tmpdir(),'daily-inspection-')), host = mockHost(), fixture = cliFixture();
   const midnight = Date.parse(topicScheduleDate(new Date()) + 'T00:00:00+08:00');
   let runtime, now = midnight + 12 * 3600000;
@@ -1057,7 +1057,7 @@ test('PRD10545 公司日报按五分钟巡检，自动重试跨重启最多三�
     await runtime.close();
     await open();
     for (const n of [2,3]) {
-      await advance(300000);
+      await advance((n===2 ? 15 : 30)*60000);
       await failed();
       assert.equal(runtime.service.require(id).dailyRecovery.attempts,n);
       assert.equal(sessions[n],sessions[1]);
@@ -1137,5 +1137,32 @@ test('后台授权暂停不消耗保存重试次数，授权恢复后继续原�
   await until(()=>!queue.running.size);
   assert.equal(writes,1);
   assert.equal(store.saveJobs(task.id)[0].status,'done');
+  await queue.close();
+});
+
+test('保存中断网或失去授权后继续同一保存作业，保留已经使用的次数', async t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const task={id:'paused-write',status:'running',stage:'saving',createdAt:new Date().toISOString(),
+    publication:{status:'publishing'},queuedSave:{ownerOpenId:'ou_one'},feishuApp:app,feishuRoot:root};
+  store.save(task);
+  const service={store,binding:{requireBound:async()=>({openId:'ou_one'})},cloudWrites:{completedOperations:()=>[]},
+    require:id=>store.get(id),save:task=>store.save(task)};
+  const queue=new QueuedSaves(service,{});
+  queue.readDraft=async()=>({});
+  queue.recordProgress=()=>{};
+  queue.finish=()=>{};
+  let issue;
+  queue.write=async()=>{if(issue)throw issue;return {};};
+  store.putSaveJob({taskId:task.id,id:'one',role:'report',status:'pending',attempt:2});
+  for(const [expected,error] of [['network',Object.assign(Error(),{code:'ENETDOWN'})],
+      ['authorization',new ServiceError(428,'请重新授权')],[undefined,null]]) {
+    issue=error;
+    await queue.run(store.saveJobs()[0],task);
+    const job=store.saveJobs(task.id)[0];
+    assert.equal(job.paused,expected);
+    assert.equal(job.attempt,2);
+    assert.equal(job.status,issue?'pending':'done');
+  }
   await queue.close();
 });

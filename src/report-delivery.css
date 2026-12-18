@@ -26,3 +26,15 @@
 .topic-digest-history-card .report-delivery { margin: 0; }
 .report-delivery .feishu-delivery-detail,
 .report-delivery .wechat-reply-hint { flex-basis: 100%; color: #99600c; white-space: normal; }
+.report-retry, .report-delivery .retry-detail {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #99600c;
+}
+.report-retry { margin-block: 5px; }
+.report-retry[data-state="exhausted"], .report-retry[data-state="quota"] { color: #b44034; }
+.report-retry[data-state="recovered"], .report-delivery .retry-detail[data-state="sent"] { color: #18704f; }

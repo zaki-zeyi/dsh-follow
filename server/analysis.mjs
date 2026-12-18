@@ -75,6 +75,7 @@ export function analysisTaskCards(store, library, root, app) {
     report.createdAt = task.createdAt;
     report.status = task.status;
     report.stage = task.stage;
+    if (task.reportRetry) report.reportRetry = task.reportRetry;
     if (task.status === 'ready' && task.publication?.url === report.url && task.publication.partial &&
         !report.insufficient?.length && !report.insufficientReasons?.length) {
       report.insufficientReasons = ['部分资料尚未核实，详见报告'];
@@ -93,6 +94,7 @@ export function analysisTaskCards(store, library, root, app) {
       insufficient: [],
       status: task.status,
       stage: task.stage,
+      reportRetry:task.reportRetry,
       error: task.error ?? null,
       createdAt: task.createdAt ?? null,
       updatedAt: task.updatedAt ?? task.createdAt ?? null,

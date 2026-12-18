@@ -1,4 +1,4 @@
-import { ReportDelivery } from './ReportDelivery.jsx';
+import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowUpRight, CalendarDays, CalendarRange, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -94,6 +94,7 @@ function CurrentBriefingCard({ kind, onOpen, task, loading, error, restricted, o
       {task?.dailySave?.saved && <p className="daily-save-detail">{task.dailySave.detail}</p>}
       {task?.briefing.window.display && <p>{task.briefing.window.display}</p>}
     </div>
+    <ReportRetry task={task}/>
     <ReportDelivery url={url} notification={task?.notification}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
@@ -159,6 +160,7 @@ function HistoryCard({ task, kind, onOpen, onRetry, onFixNotification, onUpdated
     {publication?.noUpdates && <div className="company-dimensions briefing-signals"><span>本{kind === 'daily' ? '日' : '周'}无更新</span></div>}
     {task.dailySave?.saved && <p className="card-meta daily-save-detail">{task.dailySave.detail}</p>}
     {(publication?.status === 'published' || task.dailySave?.saved) && publication?.url && <a className="briefing-action" href={publication.url} target="_blank" rel="noreferrer">打开飞书{name}<ArrowUpRight size={16} aria-hidden="true"/></a>}
+    <ReportRetry task={task}/>
     <ReportDelivery url={task.publication?.url} notification={task.notification}/>
     {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
     {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15} aria-hidden="true"/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="briefings" onRepair={onFixNotification} onUpdated={onUpdated}/></div></div>}
