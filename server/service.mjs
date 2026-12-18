@@ -225,7 +225,13 @@ export class ResearchService {
         }
         const report = await this.researcher.run(t, {
           signal,
-          beforeSupplement: this.queuedSaves && !t.topicDigest ? async () => {
+          beforeSupplement: t.topicDigest ? async () => {
+            if (!await this.topicDigest.checkTaskOwner(t)) throw new ServiceError(428, '请恢复本次汇总绑定的飞书账号后重试');
+            this.topicDigest.assertTask(t);
+            this.topicDigest.assertSources(t);
+            this.topicDigest.assertNativeIdle(t.terminalId);
+          } : this.queuedSaves ? async () => {
+            if (t.privateBriefingRetry) await verifyPrivateBriefingScope(this,t);
             const pending = this.queuedSaves.submissions?.get(id);
             if (pending) await pending.promise.catch(() => {});
             if (this.require(id).queuedSave) return;
@@ -267,7 +273,10 @@ export class ResearchService {
           const latest=this.require(id);t.feishuRoot=latest.feishuRoot;t.industryLibrary=latest.industryLibrary??t.industryLibrary;
           const meta = this.store.terminal(t.terminalId);
           if (meta?.agentHandoff) {
-            try { await this.acceptHandoff(t,meta,delivery,signal); }
+            try {
+              if (report.requireReadback && !this.queuedSaves?.documents) throw new Error('无法核对飞书文档，请补交完整回执');
+              await this.acceptHandoff(t,meta,delivery,signal);
+            }
             catch (error) {
               if (!signal.aborted && delivery.url) {
                 checkScope(this,t,meta,delivery);
@@ -503,7 +512,16 @@ export class ResearchService {
   async acceptHandoff(task, meta, receipt, signal, mode = 'initial') {
     const retry = mode === 'continuation', recheck = mode === 'recheck';
     const original = recheck && JSON.stringify(receipt);
-    await verifyHandoff(this,task,meta,receipt,signal,recheck);
+    try {
+      await verifyHandoff(this,task,meta,receipt,signal,recheck);
+    } catch (error) {
+      const current = this.store.terminal(meta.id);
+      if (mode === 'initial' && current?.receiptTrace && current.turnSequence === meta.turnSequence) {
+        current.receiptTrace.last = 'verification_failed';
+        this.store.saveTerminal(current);
+      }
+      throw error;
+    }
     const latest = this.require(task.id), state = this.store.terminal(meta.id);
     if (this.closed || state?.turnSequence !== meta.turnSequence || state.lastTurnReason !== 'completed' ||
         latest.status !== (retry || recheck ? task.status : 'running') ||
@@ -538,6 +556,10 @@ export class ResearchService {
         sessionId:meta.sessionId,terminalId:meta.id,feishuApp:latest.feishuApp});
       const run = latest.runs.at(-1);
       run.status = 'completed';
+      if (mode === 'initial' && state.receiptTrace && this.queuedSaves?.documents) {
+        state.receiptTrace.verified = true;
+        this.store.saveTerminal(state);
+      }
       if (recheck) delete run.failedTurnSequence;
       else run.endedAt = new Date().toISOString();
       this.save(latest);

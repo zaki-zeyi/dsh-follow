@@ -130,3 +130,12 @@ ORDER BY seq;
 | unknown_pct | 曾有送达结果未知的通知占该渠道样本的比例，仅适用于飞书和微信 |
 
 网络判断使用本机网络接口、原账号在线核验和通道返回的连接错误。工作台关闭期间本机没有定时器，不产生尝试。重新启动后，先复核原账号、目录及任务有效期。若未能确认消息是否已发出，飞书会尝试核对私聊记录，微信保留人工核对入口。自动重试统计与历史 `service_result` 按结果上报的次数可能不同。
+
+## 原生报告回执（v0.13.180 起）
+
+在 PostHog 查看 `service_result` 的 `metric=generation`，按 `receipt_error` 分组，筛选 `receipt_recovered=true` 看最终验收成功的恢复任务。失败可用相同 `trace_id` 查看 `error_summary`。同一任务也可能上报 `task_completed`，请分开统计。
+
+- `receipt_error` 记录首次异常，`receipt_last_error` 记录最近一次异常。常见值包括 missing、invalid_json、missing_field、request_mismatch、verification_failed。
+- `receipt_wait_ms` 累计各轮文件轮询等待，最多 15000 毫秒，不含模型耗时。`receipt_repair_count` 是本次运行发起补交的次数，范围 0 至 2，独立于任务重试次数。
+- `receipt_recovery_method` 区分直接读取（none）、晚到（delayed_read）、格式修正（format_repair）、原会话补交（ai_resubmit）及缺状态时的飞书核对（feishu_readback）。采用某种方式不代表验收成功，须结合 `receipt_recovered` 和 `document_verified` 判断。
+- 新字段只记录枚举、数值和布尔值，不上传回执原文、任务编号、路径或链接。
