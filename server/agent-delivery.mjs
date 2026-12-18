@@ -89,7 +89,9 @@ export function parseAgentDelivery(text, handoffTask) {
   if (handoffTask && value && !value.error) {
     const company = handoffTask.industry && value.companies?.length && value.manifestUrl && value.libraryFolderToken;
     const analysis = handoffTask.analysis && value.report && value.analysisManifestUrl && value.analysisFolderToken;
-    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis)) {
+    const report = value.url && ((handoffTask.briefing && value.reportFolderToken) ||
+      (handoffTask.topic && value.topicFolderToken) || (handoffTask.topicDigest && value.folderToken));
+    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis || report)) {
       value.status = 'published';
       value.partial = true;
     }

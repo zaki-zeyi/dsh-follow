@@ -258,6 +258,17 @@ test('PRD1814 服务重启后补发定时日报的机器人消息',async()=>{con
  await f.service.feishuRecovery.tick();
  await until(()=>f.service.require(t.id).notification?.status==='sent');assert.equal(f.messages.length,1);assert.equal(f.service.require(t.id).scheduled.kind,'daily');assert.equal(f.service.require(t.id).runs.length,1);}finally{await f.close();}});
 
+test('已交付日报仅在正文说明搜索缺口，推送正常完成通知',async()=>{
+ const f=await setup(true,{status:'partial',partial:undefined,gapReason:'search_failed'});
+ try {
+   const t=await f.service.createAuthorized(briefingTask(input));
+   await until(()=>f.service.require(t.id).notification?.status==='sent');
+   const message=f.messages[0].args.join(' ');
+   assert.match(message,/日报已完成/);
+   assert.doesNotMatch(message,/缺失|缺口|搜索失败/);
+ } finally {await f.close();}
+});
+
 test('不合法的已发布回执不能绕过缺口校验并发送无更新通知',async()=>{const f=await setup(false,{noUpdates:true,partial:true});try{const t=await f.service.createAuthorized(briefingTask(input));await until(()=>f.service.require(t.id).status==='failed');assert.equal(f.messages.length,0);assert.match(f.service.require(t.id).error,/缺口/);}finally{await f.close();}});
 
 test('飞书恢复授权后自动补发定时日报通知，不重做调研或重复推送',async()=>{

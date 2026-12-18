@@ -36,7 +36,7 @@ export function briefingCloudPrompt(task, meta) {
 每次一份独立文档，每份对应当前原生会话；文档标题严格使用 ${JSON.stringify(task.direction)}，不得附加任务 ID、request ID、版本号或其他内部标识。重试复用原文档，同时按以下规则增量更新公司档案。文档注明精确到分钟的统计区间。通过 stdin/内存传正文，不保存本地报告。完成后读取核对文档。
 原子更新 ${meta.deliveryPath}，本次 requestId 固定为 ${meta.deliveryRequestId}：
 {"requestId":"${meta.deliveryRequestId}","status":"published","folderToken":"根目录token","reportFolderToken":"${name}子目录token","url":"真实飞书文档链接","noUpdates":false,"partial":false,"libraryFolderToken":"公司档案子目录token","manifestUrl":"公司索引飞书链接","companies":[{"name":"本次有更新公司","url":"公司飞书文档链接","dimensions":["维度"],"added":1,"conflicts":0}]}
-公司档案无更新时 companies 为 []，已有目录与索引仍保留。仅当日报/周报与全部应更新的公司资料都保存并核对完成后回传 published，部分成功标 partial true 并明确未完成公司。摘要列出每家公司新增条数、冲突与资料缺口。
+公司档案无更新时 companies 为 []，已有目录与索引仍保留。仅当日报/周报与全部应更新的公司资料都保存并核对完成后回传 published，资料有缺口时仍使用 published，另标 partial true。仅在报告正文中说明搜索失败等资料缺口。摘要列出每家公司新增条数与冲突。
 创建子目录后先回传 status publishing 及目录 token。失败 status failed，error 填原因，保留目录 token 与已有链接。不要自行发送 IM，工作台会以绑定应用的机器人身份通知当前绑定用户。成功后在用户 AI 会话呈现最终飞书文档链接；确认全部无更新则同时发送“本${b.kind === 'daily' ? '日' : '周'}无更新”。回执仅含元信息，无正文或凭据。结束本轮，保留会话供续聊。`;
 }
 const defaultTime = '10:00';

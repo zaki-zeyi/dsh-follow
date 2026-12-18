@@ -54,8 +54,7 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
     // An upgrade with existing archives must not be counted as a new activation.
     if (db.prepare(`SELECT 1 FROM tasks WHERE json_valid(body) AND json_extract(body,'$.status')='ready'
       AND json_extract(body,'$.publication.status')='published'
-      AND NOT coalesce(json_extract(body,'$.publication.noUpdates'),0)
-      AND NOT coalesce(json_extract(body,'$.publication.partial'),0) LIMIT 1`).get()) {
+      AND NOT coalesce(json_extract(body,'$.publication.noUpdates'),0) LIMIT 1`).get()) {
       insert.run('first_report_saved', null, null, null, null);
     }
     insert.run('profile', id, null, null, null);
