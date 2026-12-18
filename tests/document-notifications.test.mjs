@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../server/app.mjs';
 import { Store } from '../server/store.mjs';
@@ -100,4 +103,67 @@ test('飞书补发接口只接收任务和原链接，不能指定收件人或�
     assert.equal(sent.length,1);
     assert.equal(sent[0].recipient,'ou_owner');
   } finally { await new Promise(resolve=>server.close(resolve)); }
+});
+
+test('重试按首次执行前的档案判断新增，同一文档只推一次，跳过原档和其他任务已发布的链接',async t=>{
+  const {s,task,links,sent,wx,register,store}=fixture(t);
+  task.initialCompanyUrls=[links[2]+'?from=share'];
+  task.industryLibrary.companies=task.publication.companies;
+  store.save({...task,id:randomUUID(),publication:{status:'published',url:links[1]}});
+  register();
+  assert.deepEqual(task.newReportUrls,[links[0]]);
+  await s.notifyReportCompletion(task);
+  await s.notifyReportCompletion(task);
+  assert.equal(sent.length,1);
+  assert.equal(wx.length,1);
+  assert.ok([sent[0].text,wx[0]].every(text=>text.includes(links[0])));
+});
+
+test('旧版重试漏发的公司档案仅开放手动补发，校验原回执、账号与链接，重复点击不重复发送',async t=>{
+  const {s,task,links,sent,wx,store,state}=fixture(t);
+  const dir=mkdtempSync(join(tmpdir(),'missed-company-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const terminalId=randomUUID(), requestId=randomUUID(), deliveryPath=join(dir,'delivery.json');
+  task.nativeSession=true;
+  task.newReportUrls=[];
+  task.runs=[{terminalId,status:'failed',sessionId:'first',failedTurnSequence:1},{status:'completed'}];
+  Object.assign(task.publication,{owner:'agent',folderToken:'root',libraryFolderToken:'folder',manifestUrl:links[3]});
+  const receipt={...task.publication,status:'partial',requestId,companies:[task.publication.companies[0]]};
+  store.saveTerminal({taskId:task.id,id:terminalId,agentHandoff:true,sessionId:'first',lastTurnReason:'completed',
+    turnSequence:1,deliveryPath,deliveryRequestId:requestId});
+  store.save(task);
+  const rows=()=>s.wechatNotifications.statuses(links);
+  writeFileSync(deliveryPath,JSON.stringify({...receipt,requestId:randomUUID()}));
+  s.recover();
+  assert.deepEqual(rows(),[]);
+  writeFileSync(deliveryPath,JSON.stringify(receipt));
+  s.recover();
+  await s.wechatNotifications.recover();
+  await s.notifyReportCompletion(task);
+  assert.deepEqual([sent.length,wx.length],[0,0]);
+  const [row]=rows();
+  assert.equal(rows().length,1);
+  assert.equal(row.feishuTaskId,task.id);
+  assert.equal(row.feishu,'skipped');
+  assert.equal(row.wechat,'skipped');
+  assert.ok(row.version);
+  const manual=()=>s.wechatNotifications.review(links[0],row.version,'resend');
+  const feishu=()=>s.documentNotifications.send(task.id,links[0]);
+  state.app={...task.feishuApp,ownerOpenId:'ou_other'};
+  await assert.rejects(manual());
+  await assert.rejects(feishu());
+  state.app=task.feishuApp;
+  await assert.rejects(s.documentNotifications.send(task.id,links[2]));
+  await assert.rejects(s.wechatNotifications.review(links[0],row.version,'received'));
+  s.wechatNotifications.binding.canSend=()=>false;
+  await assert.rejects(manual());
+  assert.deepEqual([sent.length,wx.length],[0,0]);
+  s.wechatNotifications.binding.canSend=g=>g===task.wechatGeneration;
+  await Promise.all([feishu(),feishu()]);
+  assert.equal(rows()[0].wechat,'skipped');
+  await manual();
+  await assert.rejects(manual());
+  s.recover();
+  assert.deepEqual(rows().map(r=>[r.feishu,r.wechat]),[['sent','sent']]);
+  assert.deepEqual([sent.length,wx.length],[1,1]);
 });

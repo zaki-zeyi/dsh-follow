@@ -233,7 +233,7 @@ test('公司日报先保存正文，首页与历史页保留可用链接并区�
 test('报告卡片分开显示双端状态，微信补发须核对并确认',async({page})=>{
   const now=new Date(), url='https://example.feishu.cn/docx/ReviewReport';
   const task={id:'77777777-3333-4333-8333-333333333333',createdAt:now.toISOString(),direction:'公司追踪日报',status:'ready',
-    briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'published'}};
+    briefing:{kind:'daily',window:reportWindow('daily',now)},publication:{url,status:'published',partial:true}};
   await page.route('**/api/briefings?kind=**',r=>r.fulfill({json:{items:r.request().url().includes('kind=daily')?[task]:[]}}));
   let count=0;
   await page.route('**/api/wechat/deliveries',r=>r.fulfill({json:[{link:url,version:'v1',connected:true,feishu:'sent',wechat:count?'sent':'unknown'}]}));
@@ -245,6 +245,7 @@ test('报告卡片分开显示双端状态，微信补发须核对并确认',asy
   await page.goto('/?view=library');
   const daily=card(page,'公司追踪日报');
   await expect(daily).toContainText('飞书已推送');
+  await expect(daily).not.toContainText('部分资料');
   await expect(daily).toContainText('微信 待核对');
   await button(daily,'补发微信').click();
   await button(daily,'取消').click();

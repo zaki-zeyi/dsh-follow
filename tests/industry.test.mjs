@@ -64,6 +64,12 @@ test('AC-IND-04 部分失败保留已完成文档，重试同一会话并补齐�
  let calls=0;const f=await setup(r=>++calls===1?{...r,status:'failed',error:'测试信源暂不可用',companies:[company('后摩智能')]}:r);try{
  const a=await f.service.createAuthorized(companyTaskInput(input));await until(()=>f.service.require(a.id).status==='failed');await until(()=>!f.service.active.size);assert.equal(library(f.service.store,f.service.feishuSettings()).companies.length,1);const session=f.service.require(a.id).nativeSessionId;
  f.service.retry(a.id,'research');await until(()=>f.service.require(a.id).status==='ready');assert.equal(f.service.require(a.id).nativeSessionId,session);assert.equal(f.host.created,1);assert.equal(library(f.service.store,f.service.feishuSettings()).companies.length,2);
+ const completed=f.service.require(a.id);
+ assert.deepEqual(completed.initialCompanyUrls,[]);
+ assert.deepEqual(completed.newReportUrls.sort(),[url('HoumoDoc'),url('OtherDoc')].sort());
+ const update=await f.service.createAuthorized(companyTaskInput(input));
+ await until(()=>f.service.require(update.id).status==='ready');
+ assert.deepEqual(f.service.require(update.id).newReportUrls,[]);
  }finally{await f.close();}
 });
 test('AC-IND-05 假成功缺少公司时失败，保留已完成卡片',async()=>{

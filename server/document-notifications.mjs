@@ -49,7 +49,7 @@ export class DocumentNotifications {
     const s = this.service;
     const resolve = () => {
       const task = s.require(id);
-      const doc = documentsFor(task).find(d=>d.separate && canonicalDocumentUrl(d.url)===link);
+      const doc = documentsFor(task,s.missedCompanyLinks?.get(id)).find(d=>d.separate && canonicalDocumentUrl(d.url)===link);
       if (s.closed || !doc || !agentDeliverySchema.safeParse({status:'published',url:link}).success ||
           !documentAvailable(s,task,link))
         throw new ServiceError(409,'报告或绑定已变化，请刷新后核对');

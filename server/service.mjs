@@ -1,3 +1,4 @@
+import { missedCompanyLinks } from './company-notification-recovery.mjs';
 import { legacyGapReceipt } from './gap-recovery.mjs';
 import { freshContinuation, isNativeRetry } from './native-progress.mjs';
 import { verifyHandoff, checkScope } from './agent-handoff.mjs';
@@ -189,7 +190,14 @@ export class ResearchService {
         const run = { id: newId(), ...(t.cloudOnly ? { feishuApp: t.feishuApp ?? { mode: 'default' } } : {}), startedAt: new Date().toISOString(), sessionId: null, status: 'running' }; t.runs.push(run); this.save(t);
         if (t.briefing) { t.briefingLibrary = this.store.setting(briefingKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); }
         if (t.internal) { t.internalFolders = this.store.setting(internalFolderKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
-        if (t.industry) { t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
+        if (t.industry) {
+          t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp);
+          // Refresh the agent's links on every attempt, but compare against the
+          // original library when deciding whether this task created a document.
+          t.initialCompanyUrls ??= t.industryLibrary.companies
+            .filter(c => t.industry.companies.includes(c.name) && c.url).map(c => c.url);
+          this.save(t);
+        }
         if (t.analysis) {
           t.analysisSources = library(this.store, t.feishuRoot, t.feishuApp);
           const missing = missingAnalysisSources(t.analysisSources, t.analysis.companies);
@@ -358,6 +366,7 @@ export class ResearchService {
         if (chosen.profile !== previous.profile || chosen.mode !== previous.mode || chosen.appId !== previous.appId) {
           if (t.runs.at(-1) && !t.runs.at(-1).feishuApp) t.runs.at(-1).feishuApp = previous;
           delete t.previousDelivery;
+          delete t.initialCompanyUrls;
           t.feishuApp = chosen; t.feishuRoot = this.feishuSettings(chosen);
           this.event(id, 'system', '本次重试使用当前已选的飞书应用，历史执行配置保留。');
         }
@@ -623,7 +632,9 @@ export class ResearchService {
   }
   recover() {
     const notificationsToRetry = [];
-    for (const t of this.store.list()) {
+    const tasks = this.store.list();
+    this.missedCompanyLinks = missedCompanyLinks(this.store, tasks);
+    for (const t of tasks) {
       try{assertDocumentAvailable(this,t);}catch{continue;}
       if(t.topic){try{assertTopicAvailable(this,t.topic,t.feishuRoot,t.feishuApp);}catch{continue;}}
       void this.recheckGap(t);

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import './report-delivery.css';
 
-const labels = { missing:'未推送（创建时无绑定记录）', none:'无记录', unused:'不适用', pending:'待发送', sending:'发送中', retrying:'待重试',
+const labels = { skipped:'未推送', missing:'未推送（创建时无绑定记录）', none:'无记录', unused:'不适用', pending:'待发送', sending:'发送中', retrying:'待重试',
   failed:'发送失败', unknown:'待核对', confirmed:'已确认收到' };
 
 async function request(path, body) {
@@ -55,7 +55,7 @@ export function ReportDelivery({url, notification, label}) {
   const feishuState = detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
   const bothSent = !label && feishuState === 'sent' && wechat === 'sent';
   const missing = wechat === 'missing';
-  const review = missing || ['unknown','failed'].includes(wechat);
+  const review = missing || ['skipped','unknown','failed'].includes(wechat);
   async function notifyFeishu() {
     setBusy(true); setError('');
     try {
@@ -75,7 +75,7 @@ export function ReportDelivery({url, notification, label}) {
     {label && <strong>{label}</strong>}
     {bothSent && <span data-state="sent">飞书已推送，微信已推送</span>}
     {!label && !bothSent && <span data-state={feishuState}>{feishuState==='sent' ? '飞书已推送' : '飞书 '+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
-    {data?.feishuTaskId && ['none','failed'].includes(feishu) &&
+    {data?.feishuTaskId && ['none','skipped','failed'].includes(feishu) &&
       <button type="button" disabled={busy} onClick={notifyFeishu}>补发飞书</button>}
     {!bothSent && <span data-state={wechat}>{wechat==='sent' ? '微信已推送' : '微信 '+(labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中'))}
       {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>}
@@ -85,7 +85,7 @@ export function ReportDelivery({url, notification, label}) {
       <button type="button" disabled={busy || !data.connected} onClick={()=>resolve('resend')}>未收到，确认补发</button>
       <button type="button" onClick={()=>setReviewing(undefined)}>取消</button>
     </> : <>
-      {!missing && <button type="button" disabled={busy} onClick={()=>resolve('received')}>确认已收到</button>}
+      {!missing && wechat !== 'skipped' && <button type="button" disabled={busy} onClick={()=>resolve('received')}>确认已收到</button>}
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
       {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
     </>)}
