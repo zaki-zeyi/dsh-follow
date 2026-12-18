@@ -19,10 +19,10 @@ function setup() {
       }},
     topicDigest:{days:()=>({'2026-12-17':day}),tick(){}},
     briefingSchedules:{catchUpMissed:async()=>{}},
-    require:id=>tasks.get(id),save(task){tasks.set(task.id,task);worker.track(task);},
+    require:id=>tasks.get(id),save(task){worker.prepare(task);tasks.set(task.id,task);worker.track(task);},
     retry(id,stage,{dailyRecovery}) {
       calls.push([id,stage,dailyRecovery.attempts]);
-      this.save({...tasks.get(id),dailyRecovery});
+      this.save({...tasks.get(id),dailyRecovery,reportRetry:{state:'running',attempts:dailyRecovery.attempts}});
     },
   };
   let now=start, worker;
@@ -38,7 +38,7 @@ function setup() {
   };
 }
 
-test('所有当日报告共享五分钟巡检，每份跨重启最多三次，耗尽后飞书只提醒一次',async()=>{
+test('所有当日报告按失败后 5、15、30 分钟递增重试，每份跨重启最多三次，耗尽后飞书只提醒一次',async()=>{
   const f=setup();
   const types={industry:{industry:{companies:['甲']}},analysis:{analysis:{companies:['甲','乙']}},
     internal:{internal:{}},weekly:{briefing:{kind:'weekly'}},daily:{briefing:{kind:'daily'}},
@@ -49,7 +49,13 @@ test('所有当日报告共享五分钟巡检，每份跨重启最多三次，�
   assert.equal(f.calls.length,0);
   await f.advance(1);
   f.restart();
-  for (let i=0;i<4;i++) await f.advance();
+  for (const [index,minutes] of [15,30].entries()) {
+    await f.advance(minutes*60000-1);
+    assert.equal(f.calls.length,8*(index+1));
+    await f.advance(1);
+  }
+  await f.advance();
+  await f.advance();
   for (const id of Object.keys(types)) {
     assert.deepEqual(f.calls.filter(([key])=>key===id).map(([,stage,n])=>[stage,n]),[['research',1],['research',2],['research',3]]);
     assert.equal(f.service.require(id).dailyRecovery.notified,true);
@@ -70,7 +76,7 @@ test('跳过跨日、取消、已保存、正在续聊及暂停保存的报告�
   f.sessions.set('continuing',{activity:'working'});
   f.sessions.set('aborted',{lastTurnReason:'aborted'});
   f.sessions.set('delivered',{delivery:{status:'published'}});
-  await f.advance();
+  await f.advance(30*60000);
   assert.deepEqual(f.calls,[['digest','research',3]]);
   await f.advance(24*3600000);
   assert.equal(f.calls.length,1);
@@ -87,7 +93,7 @@ test('额度不足跨重启暂停自动调研，保存重试、搜索失败、�
   }
   await f.advance();
   f.restart();
-  await f.advance();
+  await f.advance(15*60000);
   assert.deepEqual(f.calls.map(c=>c[0]),['saved','search','different','network','saved','search','different','network']);
   assert.equal(f.service.require('quota').dailyRecovery,undefined);
   assert.equal(f.sent.length,0);
@@ -99,7 +105,7 @@ test('当天报告重试耗尽后独立提醒飞书和原微信，跨重启不�
   f.service.wechatBinding={canSend:g=>g===online,send:async (g,text)=>{messages.push([g,text]);return true;}};
   f.add('company',{industry:{companies:['公司甲']},wechatGeneration:'wx'});
   f.add('changed',{internal:{},wechatGeneration:'other'});
-  for(let i=0;i<3;i++)await f.advance();
+  for(const minutes of [5,15,30])await f.advance(minutes*60000);
   assert.equal(messages.length,0);
   const bound=f.service.binding.requireBound;
   f.service.binding.requireBound=async()=>{throw Object.assign(Error(),{status:428});};
@@ -139,4 +145,54 @@ test('微信明确拒收后可重试，超时或进程中断后不盲发，飞�
   assert.equal(f.calls.length,0);
   assert.equal(f.service.require('timeout').dailyRecovery.wechat,'unknown');
   assert.equal(f.service.require('reject').dailyRecovery.wechat,'sent');
+});
+
+test('关机跨过多个退避点只补一次，离线和未授权均不扣次数，恢复后沿用原截止时间',async()=>{
+  const f=setup(),s=f.service;
+  f.add('doc',{industry:{companies:['甲']}});
+  const first=s.require('doc').reportRetry.nextAt;
+  await f.advance(240000);
+  f.restart();
+  await f.advance(59999);
+  assert.equal(f.calls.length,0);
+  s.offline=()=>true;
+  await f.advance(3600000);
+  assert.equal(s.require('doc').reportRetry.state,'network');
+  assert.equal(s.require('doc').reportRetry.nextAt,first);
+  f.restart();
+  s.offline=()=>false;
+  const ready=s.binding.requireBound;
+  s.binding.requireBound=async()=>{throw Object.assign(Error(),{status:428});};
+  await f.advance(0);
+  assert.equal(s.require('doc').reportRetry.state,'authorization');
+  assert.equal(s.require('doc').dailyRecovery,undefined);
+  s.binding.requireBound=ready;
+  await f.advance(0);
+  assert.equal(f.calls.length,1);
+  f.restart();
+  await f.advance(899999);
+  assert.equal(f.calls.length,1);
+  await f.advance(1);
+  assert.equal(f.calls.length,2);
+});
+
+test('已启动的重试因关机或原授权失效中断，恢复后使用原序号，不重复扣减',async()=>{
+  for (const reason of ['restart','authorization']) {
+    const f=setup(),s=f.service;
+    s.briefingSchedules.get=()=>({enabled:true});
+    f.add('doc',{status:reason==='restart'?'interrupted':'failed',resumeReason:reason,
+      scheduled:{scheduledFor:'2026-12-17T00:01:00+08:00'},briefing:{kind:'daily'},dailyRecovery:{attempts:3,key:'same'},
+      reportRetry:{state:'running',attempts:3}});
+    assert.equal(s.require('doc').dailyRecovery.attempts,2);
+    f.restart();
+    await f.advance(0);
+    assert.deepEqual(f.calls,[['doc','research',3]]);
+  }
+});
+
+test('仅回环和链路本地地址时等待联网，系统查询异常不阻塞工作台',async()=>{
+  const {networkCheck}=await import('../server/retry-policy.mjs');
+  assert.ok(networkCheck(()=>({lo:[{internal:true}],en:[{address:'fe80::1'},{address:'169.254.5.1'}]}))());
+  assert.equal(networkCheck(()=>({en:[{address:'192.168.0.2'}]}))(),false);
+  assert.equal(networkCheck(()=>{throw Error('unavailable');})(),false);
 });

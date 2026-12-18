@@ -301,3 +301,12 @@ test('PRD10568 飞书授权跨天恢复时跳过往期公司日报，保留当�
   ['daily','2026-11-04T01:00:00.000Z'],['weekly','2026-11-02T01:00:00.000Z'],
  ]);
 });
+
+test('日报正文已交付，缺少公司增量信息也通过平台验收',async()=>{
+ const f=await setup(true,{companies:undefined,libraryFolderToken:undefined,manifestUrl:undefined});
+ try {
+   const t=await f.service.createAuthorized(briefingTask(input));
+   await until(()=>f.service.require(t.id).status==='ready');
+   assert.equal(f.service.require(t.id).publication.status,'published');
+ } finally {await f.close();}
+});

@@ -51,8 +51,9 @@ export function ReportDelivery({url, notification, label}) {
   },[link]);
   if (!link) return null;
   const wechat = data?.wechat, feishu = data?.feishu ?? notification?.status;
-  const detail = feishu === 'failed' && (data?.feishuDetail ?? notification);
-  const feishuState = detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
+  const feishuDetail = data?.feishuDetail ?? notification;
+  const detail = feishu === 'failed' && feishuDetail;
+  const feishuState = feishuDetail?.paused ? 'pending' : detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
   const bothSent = !label && feishuState === 'sent' && wechat === 'sent';
   const sentLabel = label ? '已发送' : '已推送';
   const statusSpace = label ? '' : ' ';
@@ -91,7 +92,9 @@ export function ReportDelivery({url, notification, label}) {
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
       {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
     </>)}
-    {detail && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
+    <RetryDetail name="飞书" status={feishu} detail={feishuDetail}/>
+    <RetryDetail name="微信" status={wechat} detail={data?.wechatDetail}/>
+    {detail && !detail.paused && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
     {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
     {error && <span role="alert">{error}</span>}
   </div>;
@@ -104,10 +107,50 @@ function FeishuFailure({detail,showReason}) {
   if (showReason && reason) parts.push(reason);
   if (code) parts.push(code);
   if (Number.isInteger(detail.retryCount)) parts.push('已自动补发 '+detail.retryCount+'/3 次');
+  if (detail.retryCount >= 3 && !detail.review && !detail.retryAt) parts.push('已停止自动补发');
   if (detail.retryAt) {
     const time = new Date(detail.retryAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
     parts.push('北京时间 '+time+(detail.review ? ' 核对送达结果' : ' 重试'));
   }
   if (detail.review === 'unknown' && !reason?.includes('核对')) parts.push('请先核对飞书聊天记录');
   return parts.length ? <span className="feishu-delivery-detail" role="status">{parts.join(' · ')}</span> : null;
+}
+
+const beijingTime = at => new Date(at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+const pausedText = {
+  network:'等待网络恢复', authorization:'等待原账号重新授权', restart:'重启后等待核对原任务',
+  reply:'请在微信私聊中回复机器人', binding:'请恢复原账号连接',
+};
+
+function RetryDetail({name,status,detail}) {
+  if (!detail) return null;
+  const {paused,retryCount = 0,retryAt} = detail;
+  let text;
+  if (paused) text = pausedText[paused]+'，等待期间不消耗次数';
+  else if (status === 'sent' && retryCount) text = '已在第 '+retryCount+' 次补发后送达';
+  else if (name === '微信' && status === 'retrying' && retryAt)
+    text = '已自动补发 '+retryCount+'/3 次 · 北京时间 '+beijingTime(retryAt)+' 重试';
+  else if (name === '微信' && status === 'failed' && retryCount >= 3) text = '已自动补发 3/3 次，已停止自动补发';
+  if (!text) return null;
+  return <span className="retry-detail" role="status" data-state={status === 'sent' ? 'sent' : 'retrying'}>{name}推送{text}</span>;
+}
+
+export function ReportRetry({task}) {
+  const retry = task?.reportRetry;
+  if (!retry) return null;
+  const {state,attempts,nextAt} = retry;
+  const count = '已自动重试 '+attempts+'/3 次';
+  const messages = {
+    quota:'模型额度不足，请补充额度或切换模型后重试',
+    exhausted:'自动重试 3/3 次后仍未完成，请手动重试',
+    resuming:'正在恢复任务',
+    running:'正在自动重试 '+attempts+'/3 次',
+    recovered:attempts ? '第 '+attempts+' 次自动重试成功' : '已恢复完成',
+    waiting:count+(nextAt ? ' · 预计北京时间 '+beijingTime(nextAt)+' 重试' : ''),
+  };
+  const expired = (state === 'waiting' || pausedText[state]) && retry.expiresAt &&
+    Math.max(Date.now(),nextAt ?? 0) >= retry.expiresAt;
+  const text = expired ? '已超出当日自动重试时段，请手动重试' : pausedText[state] ? pausedText[state]+' · '+count+'，等待期间不消耗次数' : messages[state];
+  if (!text) return null;
+  return <div className="report-retry" role="status" data-state={state}>报告{text}</div>;
 }

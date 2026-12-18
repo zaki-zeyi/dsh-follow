@@ -87,7 +87,7 @@ export function handoffContext(task, meta, store) {
 export function handoffPrompt(task, meta, store) {
   const { context, receipt } = handoffContext(task,meta,store);
   const coverage = task.briefing || task.topic?.window ? coveragePrompt :
-    task.industry || task.analysis ? '已保存文档并更新索引时使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。已交付的资料缺口不要写入 error 字段。复用已有报告且无更新时另填 noUpdates=true，status 仍用 "published"。' :
+    task.industry || task.analysis ? '已保存文档即可使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。已交付的资料缺口不要写入 error 字段。复用已有报告且无更新时另填 noUpdates=true，status 仍用 "published"。' :
       '无更新可标记 noUpdates，资料缺失可标记 partial。';
   return [task.prompt, '【工作台背景】', JSON.stringify(context),
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
@@ -125,16 +125,21 @@ export function checkScope(service, task, meta, receipt) {
 }
 
 // Verification has no create, overwrite or retry side effects.
-export async function verifyHandoff(service, task, meta, receipt, signal) {
+export async function verifyHandoff(service, task, meta, receipt, signal, recheck = false) {
   checkScope(service,task,meta,receipt);
   const documents = service.queuedSaves?.documents;
   const urls = new Map();
-  if (task.industry && (!receipt.libraryFolderToken || !receipt.manifestUrl ||
+  if (task.industry && (!receipt.libraryFolderToken || (recheck && !receipt.manifestUrl) ||
     !receipt.companies?.some(c=>c.url===receipt.url))) throw new Error('缺少公司档案、索引或目录信息');
   if (task.topicDigest && !receipt.reportFolderToken) throw new Error('缺少汇总目录');
   urls.set(receipt.url, receipt.reportFolderToken ?? receipt.analysisFolderToken ?? receipt.libraryFolderToken ?? receipt.folderToken);
-  for (const c of receipt.companies ?? []) urls.set(c.url, receipt.libraryFolderToken);
+  for (const c of receipt.companies ?? []) {
+    if (c.url === receipt.url && !task.industry) throw new Error('不能将公司档案当作其他报告交付');
+    urls.set(c.url, receipt.libraryFolderToken);
+  }
   if (receipt.minutesUrl) urls.set(receipt.minutesUrl,receipt.minutesFolderToken);
+  if ([receipt.manifestUrl,receipt.analysisManifestUrl].includes(receipt.url))
+    throw new Error('不能将索引当作报告交付');
   if (receipt.manifestUrl) urls.set(receipt.manifestUrl,receipt.libraryFolderToken);
   if (receipt.analysisManifestUrl) urls.set(receipt.analysisManifestUrl,receipt.analysisFolderToken);
   if (documents) {
@@ -152,7 +157,7 @@ export async function verifyHandoff(service, task, meta, receipt, signal) {
         return operation();
       }
     }
-    for (const [url,parent] of urls) {
+    async function verifyDocument(url,parent) {
       signal?.throwIfAborted();
       if (!parent) throw new Error('回执缺少文档所在目录');
       const content = await readBack(async () => {
@@ -165,6 +170,11 @@ export async function verifyHandoff(service, task, meta, receipt, signal) {
         if (!doc.content.trim()) throw new Error('交付的飞书文档为空');
         return doc.content;
       });
+      if (!recheck && task.analysis && url === receipt.url && !receipt.report) {
+        // Only after reading the non-empty report in the verified folder.
+        receipt.report = {url, title:task.direction || '友商分析', updatedAt:meta.lastTurnCompletedAt,
+          companies:task.analysis.companies, dimensions:task.analysis.dimensions, insufficient:[]};
+      }
       if (url === receipt.manifestUrl) {
         const index = parseLibraryManifest(content);
         if (receipt.companies?.some(c=>!index.some(row=>row.name === c.name && row.url === c.url)))
@@ -175,8 +185,23 @@ export async function verifyHandoff(service, task, meta, receipt, signal) {
         if (!entry) throw new Error('分析报告索引中未找到本次交付的报告');
         if (receipt.report) receipt.report = withIndexGaps(receipt.report, entry);
       }
-      if (task.topicDigest && url === receipt.url && task.topicDigest.sources.some(s=>!content.includes(s.url)))
-        throw new Error('汇总文档缺少日报链接');
+    }
+    for (const [url,parent] of urls) {
+      // A secondary index or company sync cannot invalidate a verified report.
+      // Never import an unchecked link, or relax historical recovery checks.
+      try { await verifyDocument(url,parent); }
+      catch (error) {
+        signal?.throwIfAborted();
+        if (recheck || task.internal || url === receipt.url || url === receipt.minutesUrl) throw error;
+        checkScope(service,task,meta,receipt);
+        receipt.partial = true;
+        receipt.gapReason ??= 'sync_incomplete';
+        if (url === receipt.analysisManifestUrl) delete receipt.analysisManifestUrl;
+        else if (url === receipt.manifestUrl) delete receipt.manifestUrl;
+        else if (receipt.companies?.some(c=>c.url===url)) {
+          receipt.companies = receipt.companies.filter(c=>c.url!==url);
+        } else throw error;
+      }
     }
   }
   signal?.throwIfAborted();

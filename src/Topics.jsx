@@ -1,5 +1,5 @@
 import { byLaunchTime } from './card-order.mjs';
-import { ReportDelivery } from './ReportDelivery.jsx';
+import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { GettingStarted } from './GettingStarted.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -377,6 +377,7 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
         {startPending ? '正在提交…' : '生成汇总'}
       </button>}
     </div>
+    <ReportRetry task={currentGeneration}/>
     <ReportDelivery url={digest?.url}/>
     {(digestDate || generation) && <div className="topic-digest-state" role="status">
       {(digestDate || currentGeneration) && <DigestStatus label="本期任务" date={digestDate ?? currentGeneration?.date} status={currentStatus}
@@ -513,7 +514,7 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
   </article>;
 }
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
- return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}<ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
+ return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{t.error&&<p role="alert">{t.error}</p>}{t.publication?.noUpdates&&<p>本日无更新</p>}<ReportRetry task={t}/><ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
 }
 const startStages = {
   queued:'等待上一项提交完成…', checking:'正在核对本地专题…', authorizing:'正在核验飞书账号…',

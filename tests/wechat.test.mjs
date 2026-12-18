@@ -569,3 +569,53 @@ test('微信短时断线快速重试，持续断线随机错峰且最长不超�
   assert.deepEqual([1,2,3,8,9,100].map(n=>reconnectDelay(n,()=>0)),[1000,2000,4000,128000,240000,240000]);
   assert.equal(reconnectDelay(99,()=>1),300000);
 });
+
+test('微信重试期间未连接或凭据过期不扣次数，重启恢复后按原进度退避',async t=>{
+  let error={rejected:true};
+  const {api,task,tick,status,open,binding}=deliveryFixture(t,async()=>{
+    if(error)throw error;
+    return true;
+  });
+  await api.report(task);
+  tick(30_000);
+  for (const problem of [{notConnected:true},{rejected:true,expired:true}]) {
+    error=problem;
+    await open().recover();
+    assert.equal(status().wechat,'pending');
+    assert.equal(status().wechatDetail.retryCount,0);
+    assert.equal(status().wechatDetail.paused,problem.expired?'authorization':'network');
+  }
+  binding.online=false;
+  await open().recover();
+  binding.online=true;
+  error={rejected:true};
+  await open().recover();
+  assert.equal(status().wechatDetail.retryCount,1);
+  assert.equal(status().wechatDetail.retryAt,150000);
+  tick(120_000);
+  error=null;
+  await open().recover();
+  assert.equal(status().wechat,'sent');
+  assert.equal(status().wechatDetail.retryCount,2);
+});
+
+test('微信过期后仅原账号原机器人可续接，需收到新的私聊',async t=>{
+  const path=fixture(t);
+  let current=confirmed;
+  const api={begin:async()=>initial,login:async()=>current,connect:async()=>{},
+    updates:async()=>({msgs:[{message_type:1,from_user_id:current.ilink_user_id,context_token:'inbox'}]}),
+    send:async()=>{throw {expired:true,rejected:true};}};
+  const binding=new WeChatBinding(path,{api});
+  t.after(()=>binding.close());
+  await binding.begin();
+  await until(()=>binding.status().state==='ready');
+  const original=binding.generation;
+  for (const next of [confirmed,{...confirmed,ilink_user_id:'other'}]) {
+    await binding.send(original,'test');
+    assert.equal(binding.status().state,'expired');
+    current=next;
+    await binding.begin(true);
+    await until(()=>binding.status().state==='ready');
+    assert.equal(binding.generation===original,next===confirmed);
+  }
+});
