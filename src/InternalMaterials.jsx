@@ -1,3 +1,4 @@
+import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery } from './ReportDelivery.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -79,7 +80,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
   const [reconciling,setReconciling]=useState(null),[deleting,setDeleting]=useState(null);
   const key = restricted ? null : scopeKey(config);
   const state = useTabEntry(internalMaterialsStore, key, loaders);
-  const items = materialItems(state.items);
+  const items = byLaunchTime(materialItems(state.items));
   const active = items.some(task => ['running', 'queued'].includes(task.status));
   useTabPolling(internalMaterialsStore, key, loaders, active ? 4000 : 30000);
   useEffect(() => { if (!restricted && notificationRevision) internalMaterialsStore.reload(key, loaders); }, [notificationRevision]);

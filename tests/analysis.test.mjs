@@ -239,6 +239,7 @@ test('AC-AN-07 友商分析卡片带任务状态，未发布任务补出卡片�
   };
   const store = { setting: key => settings.get(key), saveSetting: (key, value) => settings.set(key, value), list: () => tasks };
   const cards = analysisTaskCards(store, library, root);
+  assert.equal(cards.reports[1].createdAt,failed.createdAt);
 
   assert.equal(cards.reports.length, 2);
   assert.equal(cards.reports[0].status, 'ready');

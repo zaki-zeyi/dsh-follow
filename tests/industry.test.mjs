@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../server/store.mjs';
-import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, preferences, preferencesSchema, companyTaskInput, mergeCompanyDelivery, library, refreshLibrary } from '../server/industry.mjs';
+import { companyLibraryCards, DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, preferences, preferencesSchema, companyTaskInput, mergeCompanyDelivery, library, refreshLibrary } from '../server/industry.mjs';
 import { startRuntime } from './fixtures/legacy-runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { until } from './helpers.mjs';
@@ -145,4 +145,14 @@ test('AC-IND-11 旧版超时但 60 分钟内有有效交付可恢复；真正超
      assert.equal(f.service.require(task.id).error, expected === 'ready' ? null : error);
    }
  } finally { await f.close(); }
+});
+
+test('公司卡片仅关联当前目录的同名同链接任务启动时间，不修改云端索引',()=>{
+  const root={folderToken:'root'},app={ownerOpenId:'ou_1'}, createdAt='2026-12-18T00:10:00Z';
+  const company={name:'公司甲',taskId:'t',url:url('One'),updatedAt:'2026-12-18T02:10:00Z'};
+  const index={companies:[company,{...company,url:url('Two')}]};
+  const store={get:id=>({id,createdAt,feishuApp:app,feishuRoot:root,publication:{companies:[company]}})};
+  assert.deepEqual(companyLibraryCards(store,root,app,index).companies.map(c=>c.createdAt),[createdAt,undefined]);
+  assert.equal(companyLibraryCards(store,root,{ownerOpenId:'ou_2'},index).companies[0].createdAt,undefined);
+  assert.equal(company.createdAt,undefined);
 });

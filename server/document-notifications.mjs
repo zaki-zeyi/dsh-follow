@@ -19,9 +19,9 @@ export class DocumentNotifications {
   record(id,url) { return this.service.store.setting(keyFor(id,url)); }
   status(id,url) { return this.record(id,url)?.status ?? 'none'; }
 
-  register(task) {
-    for (const {url,separate} of documentsFor(task)) {
-      if (separate && this.status(task.id,url)==='none') {
+  register(task, documents = documentsFor(task)) {
+    for (const {url,separate} of documents) {
+      if (separate && !this.record(task.id,url)) {
         this.save(task.id,url,{status:'pending'});
         this.service.feishuRecovery?.track(task.id,canonicalDocumentUrl(url),{status:'pending'});
       }

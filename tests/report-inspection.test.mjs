@@ -92,3 +92,51 @@ test('额度不足跨重启暂停自动调研，保存重试、搜索失败、�
   assert.equal(f.service.require('quota').dailyRecovery,undefined);
   assert.equal(f.sent.length,0);
 });
+
+test('当天报告重试耗尽后独立提醒飞书和原微信，跨重启不重复或改投',async()=>{
+  const f=setup(), messages=[];
+  let online='wx';
+  f.service.wechatBinding={canSend:g=>g===online,send:async (g,text)=>{messages.push([g,text]);return true;}};
+  f.add('company',{industry:{companies:['公司甲']},wechatGeneration:'wx'});
+  f.add('changed',{internal:{},wechatGeneration:'other'});
+  for(let i=0;i<3;i++)await f.advance();
+  assert.equal(messages.length,0);
+  const bound=f.service.binding.requireBound;
+  f.service.binding.requireBound=async()=>{throw Object.assign(Error(),{status:428});};
+  await f.advance();
+  assert.equal(f.sent.length,0);
+  assert.equal(messages.length,1);
+  assert.match(messages[0][1],/公司甲.*重试 3 次/);
+  f.restart();
+  f.service.binding.requireBound=bound;
+  await f.advance();
+  assert.equal(f.sent.length,2);
+  assert.equal(messages.length,1);
+  assert.equal(f.service.require('company').dailyRecovery.wechat,'sent');
+  online='other';
+  f.restart();
+  await f.advance();
+  await f.advance();
+  assert.equal(f.sent.length,2);
+  assert.deepEqual(messages.map(([g])=>g),['wx','other']);
+  assert.equal(f.calls.length,6);
+});
+
+test('微信明确拒收后可重试，超时或进程中断后不盲发，飞书只提醒一次',async()=>{
+  const f=setup(), messages=[];
+  f.service.store.runtimeLog=()=>{};
+  f.service.wechatBinding={canSend:()=>true,send:async (g,text,onError)=>{
+    messages.push(g);
+    if(g==='timeout') throw new Error('timeout');
+    if(messages.filter(id=>id===g).length===1){onError({rejected:true,errcode:403});return false;}
+    return true;
+  }};
+  for (const name of ['timeout','reject','crash']) f.add(name,{internal:{},wechatGeneration:name,
+    dailyRecovery:{attempts:3,key:name,...(name==='crash'?{wechat:'unknown'}:{})}});
+  await f.advance();f.restart();await f.advance();await f.advance();
+  assert.deepEqual(messages,['timeout','reject','reject']);
+  assert.equal(f.sent.length,3);
+  assert.equal(f.calls.length,0);
+  assert.equal(f.service.require('timeout').dailyRecovery.wechat,'unknown');
+  assert.equal(f.service.require('reject').dailyRecovery.wechat,'sent');
+});

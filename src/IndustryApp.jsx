@@ -1,3 +1,4 @@
+import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery } from './ReportDelivery.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { StorageLocation } from './StorageLocation.jsx';
@@ -48,7 +49,7 @@ function companyCards(companies, active, stopped) {
     saved.delete(task.name);
     cards.push({...company,...task, retryable:true});
   }
-  return [...cards, ...saved.values()];
+  return byLaunchTime([...cards, ...saved.values()]);
 }
 
 function CompanyCard({ company: c, index, onDelete, onRetry, retrying }) {
@@ -341,7 +342,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     if (config.analysisAvailable && sourceCompanies.length >= 2) setModal('analysis');
     else setError(!config.analysisAvailable ? '友商分析需要在 DSH 原生会话中运行并保存到飞书' : '至少需要 2 家已有公司档案报告的公司');
   }, [catalogChecked, loading, tab, dataPaused, config.analysisAvailable, sourceCompanies.length]);
-  const analysisCards = [...analysisTasks, ...reports];
+  const analysisCards = byLaunchTime([...analysisTasks, ...reports]);
   const companyCounts = { library: cards.length, analysis: analysisCards.length, internal: materialCount };
   const visibleAnalysis = analysisCards.filter(r => [r.title, ...(r.companies ?? []), ...(r.dimensions ?? [])].join(' ').toLowerCase().includes(query.toLowerCase()));
   const history = tasks.filter(t => !t.briefing && !t.internal && !t.topic && t.direction.includes(query) && (filter === 'all' || t.status === filter));

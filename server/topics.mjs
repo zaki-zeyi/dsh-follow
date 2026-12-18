@@ -223,6 +223,7 @@ export function topicCards(service,remote){
     const path=rootName?{rootName,...(folderName?{folderName}:{})}:undefined;
     let group=[...groups.values()].find(g=>g.topic.topicId===t.topic.topicId||(folder&&g.topicFolderToken===folder)||(!t.topic.window&&t.publication?.url&&g.totalReport?.publication?.url===t.publication.url));
     if(!group){group={...t,topicFolderToken:folder,topicPath:path,totalReport:null,dailyReports:[],schedule:service.topicSchedules?.get(t.topic.topicId)};groups.set(t.topic.topicId,group);}
+    if (t.createdAt && (!group.startedAt || Date.parse(t.createdAt) < Date.parse(group.startedAt))) group.startedAt = t.createdAt;
     if(!group.topicFolderToken&&folder){group.topicFolderToken=folder;group.topicPath=path;}
     if(t.topicPath&&(!group.topicFolderToken||group.topicFolderToken===t.topicFolderToken)) group.topicPath=path;
     if(t.topic.workflowVersion===468&&t.topic.window){

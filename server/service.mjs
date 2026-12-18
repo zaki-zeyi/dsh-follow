@@ -404,8 +404,9 @@ export class ResearchService {
     }
     return this.require(id);
   }
-  markReportNotificationPending(t) {
-    this.documentNotifications?.register(t);
+  markReportNotificationPending(t, documents) {
+    this.documentNotifications?.register(t, documents);
+    if (documents && !documents.some(doc => !doc.separate)) return;
     const newNotice = t.internal ? [t.publication.url,t.publication.minutesUrl].some(url=>url && isNewReport(t,url))
       : hasReportNotification(t) && isNewReport(t,t.publication.url) && (t.publication.url || t.publication.noUpdates);
     if (newNotice && t.publication.status === 'published' && !t.notification) {

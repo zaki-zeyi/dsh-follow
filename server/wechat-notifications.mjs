@@ -80,6 +80,7 @@ export class WeChatNotifications {
     if (this.active.has(key)) return;
     let row;
     try {
+      if (!previous && store.setting(key)) return;
       if (guard?.() === false) return;
       const online = this.binding.canSend(generation);
       if (!online && this.binding.generation !== generation) return;
@@ -148,11 +149,22 @@ export class WeChatNotifications {
           feishuTaskId:separate && s.documentNotifications ? task.id : undefined };
       }
     }
-    const digest = s.topicDigest;
+    yield* this.digestEntries(urls);
+  }
+
+  async inspectDigest(date) {
+    for (const item of this.digestEntries(undefined,date)) {
+      const {generation,event,title,url,guard,task} = item;
+      await this.send(generation,event,title,url,guard,task);
+    }
+  }
+
+  *digestEntries(urls, today) {
+    const s = this.service, digest = s.topicDigest;
     if (!digest) return;
     const { scope } = digest.context();
     for (const [date,day] of Object.entries(digest.days(scope))) {
-      if (!day.url || day.reused || (urls && !urls.has(canonicalDocumentUrl(day.url)))) continue;
+      if ((today && date !== today) || !day.url || day.reused || (urls && !urls.has(canonicalDocumentUrl(day.url)))) continue;
       const task = day.taskId && s.store.get(day.taskId);
       const generation = day.wechatGeneration ?? task?.wechatGeneration;
       const guard = () => {
