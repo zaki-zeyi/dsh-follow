@@ -62,7 +62,6 @@ function CompanyCard({ company: c, index, onDelete, onRetry, retrying }) {
       : <div className="company-title">{c.name}</div>}
     <p>{c.dimensions.length} 个研究维度 · {c.retryable ? (c.url ? '可查看上次档案' : '尚未收录') : c.inProgress ? (c.url ? '可查看上次档案' : '保存后可查看档案') : '本次新增 ' + c.added + ' 条'}</p>
     <div className="company-dimensions">{c.dimensions.slice(0,3).map(d => <span key={d}>{d}</span>)}{c.dimensions.length > 3 && <span>+{c.dimensions.length - 3}</span>}</div>
-    {!c.inProgress && c.conflicts > 0 && <div className="company-conflict"><AlertCircle size={14}/>{c.conflicts} 处信息冲突，请在文档中核对来源</div>}
     {!c.inProgress && <ReportDelivery url={c.url}/>}
     <footer className="document-card-footer">
       <span>{time(c.updatedAt)}</span>

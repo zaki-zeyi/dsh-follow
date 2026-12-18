@@ -54,6 +54,8 @@ export function ReportDelivery({url, notification, label}) {
   const detail = feishu === 'failed' && (data?.feishuDetail ?? notification);
   const feishuState = detail?.review ? 'unknown' : detail?.retryAt ? 'retrying' : feishu;
   const bothSent = !label && feishuState === 'sent' && wechat === 'sent';
+  const sentLabel = label ? '已发送' : '已推送';
+  const statusSpace = label ? '' : ' ';
   const missing = wechat === 'missing';
   const review = missing || ['skipped','unknown','failed'].includes(wechat);
   async function notifyFeishu() {
@@ -72,12 +74,12 @@ export function ReportDelivery({url, notification, label}) {
     finally { setBusy(false); refresh(); }
   }
   return <div className="report-delivery">
-    {label && <strong>{label}</strong>}
+    {label && <strong>{label}：</strong>}
     {bothSent && <span data-state="sent">飞书已推送，微信已推送</span>}
-    {!label && !bothSent && <span data-state={feishuState}>{feishuState==='sent' ? '飞书已推送' : '飞书 '+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
+    {!bothSent && <span data-state={feishuState}>飞书{feishuState==='sent' ? sentLabel : statusSpace+(labels[feishuState] ?? (data?.unavailable?'读取失败':'无记录'))}</span>}
     {data?.feishuTaskId && ['none','skipped','failed'].includes(feishu) &&
       <button type="button" disabled={busy} onClick={notifyFeishu}>补发飞书</button>}
-    {!bothSent && <span data-state={wechat}>{wechat==='sent' ? '微信已推送' : '微信 '+(labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中'))}
+    {!bothSent && <span data-state={wechat}>微信{wechat==='sent' ? sentLabel : statusSpace+(labels[wechat] ?? (data?.unavailable?'读取失败':data?'无记录':'查询中'))}
       {data?.code && wechat!=='confirmed' ? ' ('+data.code+')' : ''}</span>}
     {review && (reviewing && reviewing === data.version ? <>
       {missing && <span>原接收账号无法核实。确认将报告标题和链接发至当前微信「{data.recipientLabel || '当前用户'}」？</span>}
@@ -89,7 +91,7 @@ export function ReportDelivery({url, notification, label}) {
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>补发微信</button>
       {!data.connected && <span>{missing ? '请先连接微信' : '需恢复原微信连接后补发'}</span>}
     </>)}
-    {!label && detail && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
+    {detail && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
     {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
     {error && <span role="alert">{error}</span>}
   </div>;
