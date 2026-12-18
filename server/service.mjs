@@ -508,7 +508,8 @@ export class ResearchService {
           throw new Error('公司档案交付不完整');
         mergeCompanyDelivery(this.store,latest,receipt,{preserveExisting:recheck});
       }
-      latest.newReportUrls = recheck ? [] : newReceiptUrls(this.store,latest,receipt);
+      const unchanged = latest.analysis && receipt.noUpdates && latest.previousDelivery?.待核对文档 === receipt.url;
+      latest.newReportUrls = recheck || unchanged ? [] : newReceiptUrls(this.store,latest,receipt);
       latest.publication = agentPublication(receipt);
       delete latest.previousDelivery;
       latest.status = 'ready'; latest.stage = 'done'; latest.error = null;

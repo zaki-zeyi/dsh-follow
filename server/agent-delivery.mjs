@@ -86,11 +86,20 @@ export function parseAgentDelivery(text, handoffTask) {
   const value = JSON.parse(text.replace(/^\uFEFF/, ''));
   // Some agents used the coverage flag as the status. Only a completed native
   // handoff can use this alias and it must still pass full document verification.
-  if (value?.status === 'partial' && !value.error && !value.noUpdates && value.partial !== false &&
-      ((handoffTask?.industry && value.companies?.length && value.manifestUrl && value.libraryFolderToken) ||
-       (handoffTask?.analysis && value.report && value.analysisManifestUrl && value.analysisFolderToken))) {
-    value.status = 'published';
-    value.partial = true;
+  if (handoffTask && value && !value.error) {
+    const company = handoffTask.industry && value.companies?.length && value.manifestUrl && value.libraryFolderToken;
+    const analysis = handoffTask.analysis && value.report && value.analysisManifestUrl && value.analysisFolderToken;
+    if (value.status === 'partial' && !value.noUpdates && value.partial !== false && (company || analysis)) {
+      value.status = 'published';
+      value.partial = true;
+    }
+    // A retry may report an unchanged document. Require the exact prior link,
+    // then verify the report and index again before accepting it.
+    if (value.status === 'noUpdates' && analysis && !value.partial && value.noUpdates !== false &&
+        value.url && value.report.url === value.url && handoffTask.previousDelivery?.待核对文档 === value.url) {
+      value.status = 'published';
+      value.noUpdates = true;
+    }
   }
   return agentDeliverySchema.parse(value);
 }

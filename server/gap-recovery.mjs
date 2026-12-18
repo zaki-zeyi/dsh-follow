@@ -12,12 +12,12 @@ export function legacyGapReceipt(task, meta) {
   if (run?.status !== 'failed' || run.terminalId !== meta.id || run.sessionId !== meta.sessionId ||
       !meta.turnSequence || run.failedTurnSequence !== meta.turnSequence || meta.turnInitialDeliveryKey) return;
   const rejectedNotes = task.analysis && task.error === '资料不足公司必须属于本次选择范围';
-  const rejectedPartial = (task.industry || task.analysis) && task.error === '本轮未交付有效的完成回执，请在原会话核对结果';
-  if (!rejectedNotes && !rejectedPartial) return;
+  const rejectedCoverage = (task.industry || task.analysis) && task.error === '本轮未交付有效的完成回执，请在原会话核对结果';
+  if (!rejectedNotes && !rejectedCoverage) return;
   try {
     const text = readFileSync(meta.deliveryPath, 'utf8');
     if (text.length > 524288) return;
-    if (rejectedPartial && JSON.parse(text.replace(/^\uFEFF/, '')).status !== 'partial') return;
+    if (rejectedCoverage && !['partial', 'noUpdates'].includes(JSON.parse(text.replace(/^\uFEFF/, '')).status)) return;
     const receipt = parseAgentDelivery(text, task);
     if (receipt.status !== 'published' || receipt.requestId !== meta.deliveryRequestId) return;
     if (rejectedNotes && task.previousDelivery?.待核对文档 !== receipt.url) return;

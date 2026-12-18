@@ -95,6 +95,24 @@ for (const analysis of [false,true]) test((analysis?'友商分析':'公司档案
   assert.deepEqual(notices,[]);
 });
 
+test('友商分析重试将无更新写成状态时，只复核原报告并保留资料缺口', async t => {
+  const {service,store,task,meta,receipt,notices} = fixture(t,true);
+  task.error = '本轮未交付有效的完成回执，请在原会话核对结果';
+  store.save(task);
+  const text = JSON.stringify({...receipt,status:'noUpdates'});
+  writeFileSync(meta.deliveryPath,text);
+  assert.throws(()=>parseAgentDelivery(text,{...task,previousDelivery:undefined}));
+  assert.throws(()=>parseAgentDelivery(text,{...task,previousDelivery:{待核对文档:index}}));
+  assert.throws(()=>parseAgentDelivery(JSON.stringify({...receipt,status:'noUpdates',report:undefined}),task));
+  await service.recheckGap(task);
+  const updated = service.require(task.id);
+  assert.equal(updated.status,'ready');
+  assert.equal(updated.publication.noUpdates,true);
+  assert.deepEqual(updated.analysisReport.insufficientReasons,['双方均未披露完整规格']);
+  assert.deepEqual(updated.newReportUrls,[]);
+  assert.deepEqual(notices,[]);
+});
+
 test('历史核验只接受原轮次、原文档、原账号及有效索引，核验期间继续会话也不覆盖', async t => {
   const {service,store,task,meta,documents,notices} = fixture(t,true);
   for (const changes of [{status:'interrupted'},{previousDelivery:{}},{error:'其他错误'},{terminalId:randomUUID()}])

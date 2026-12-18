@@ -87,7 +87,7 @@ export function handoffContext(task, meta, store) {
 export function handoffPrompt(task, meta, store) {
   const { context, receipt } = handoffContext(task,meta,store);
   const coverage = task.briefing || task.topic?.window ? coveragePrompt :
-    task.industry || task.analysis ? '已保存文档并更新索引时使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。' :
+    task.industry || task.analysis ? '已保存文档并更新索引时使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。复用已有报告且无更新时另填 noUpdates=true，status 仍用 "published"。' :
       '无更新可标记 noUpdates，资料缺失可标记 partial。';
   return [task.prompt, '【工作台背景】', JSON.stringify(context),
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
