@@ -9,3 +9,5 @@
 .analysis-report .company-state.ready,
 .analysis-report .company-state.published { background: #edf5e8; border-color: #dfebd5; color: #6c8b55; }
 .analysis-report .company-conflict { align-items: flex-start; overflow-wrap: anywhere; }
+.analysis-gaps > svg { flex-shrink: 0; margin-top: 2px; }
+.analysis-gaps > div > div { margin-top: 4px; }

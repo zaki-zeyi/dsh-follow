@@ -1,3 +1,5 @@
+import { analysisMarkdown } from '../server/analysis-gaps.mjs';
+import { validateSavePayload } from '../server/queued-save-payload.mjs';
 import { parseHandoff } from '../scripts/fixtures/agent-result.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +21,7 @@ const input = { companies: ['后摩智能', '光羽芯辰'], dimensions: ['主�
 const requirements = '使用框图对比公司营收增长趋势';
 const sourceCompany = name => ({ name, url: url(name === '后摩智能' ? 'HoumoSource' : 'OtherSource'), updatedAt: '2026-11-03T12:00:00+08:00', dimensions: ['主营业务及产品', '技术路线'], conflicts: 0, added: 3 });
 
-async function setup({ omitReport = false, reportCompanies } = {}) {
+async function setup({ omitReport = false, reportCompanies, insufficient = [] } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'analysis-ac-')), host = mockHost(), prompts = [], notifications = [];
   const binding = {
     requireBound: async () => ({ openId: 'ou_analysis', appId: 'cli_analysis' }),
@@ -51,7 +53,7 @@ async function setup({ omitReport = false, reportCompanies } = {}) {
       analysisFolderToken: 'analysisFolder',
       analysisManifestUrl: url('AnalysisManifest'),
       url: reportUrl,
-      ...(omitReport ? {} : { report: { title: '友商分析 · 后摩智能 × 光羽芯辰', url: reportUrl, companies: reportCompanies ?? config.analysis.companies, dimensions: config.analysis.dimensions, updatedAt: '2026-11-03T18:00:00+08:00', insufficient: [] } }),
+      ...(omitReport ? {} : { report: { title: '友商分析 · 后摩智能 × 光羽芯辰', url: reportUrl, companies: reportCompanies ?? config.analysis.companies, dimensions: config.analysis.dimensions, updatedAt: '2026-11-03T18:00:00+08:00', insufficient } }),
     };
     writeFileSync(deliveryPath, JSON.stringify(receipt));
     host.emit(request.sessionId, 'turn/end', { kind: 'completed' });
@@ -191,7 +193,7 @@ test('AC-AN-04 友商分析索引校验与刷新保留本地会话关联', async
   }
 });
 
-test('AC-AN-05 报告索引、维度、资料不足与文档链接必须完整匹配', () => {
+test('AC-AN-05 保留公司、维度和索引校验，旧版资料缺口说明不阻断交付', () => {
   const settings = new Map();
   const store = { setting: key => settings.get(key), saveSetting: (key, value) => settings.set(key, value) };
   const task = { id: '11111111-1111-4111-8111-111111111111', analysis: { companies: ['后摩智能', '光羽芯辰'], dimensions: ['技术路线'] }, feishuRoot: { rootName: '行研工作台' }, feishuApp: { mode: 'default' } };
@@ -199,7 +201,10 @@ test('AC-AN-05 报告索引、维度、资料不足与文档链接必须完整�
   const delivery = { analysisFolderToken: 'analysisFolder', analysisManifestUrl: url('AnalysisManifest'), report };
   assert.throws(() => mergeAnalysisDelivery(store, task, { ...delivery, analysisManifestUrl: undefined }), /缺少友商分析报告索引链接/);
   assert.throws(() => mergeAnalysisDelivery(store, task, { ...delivery, report: { ...report, dimensions: ['主营业务及产品'] } }), /全部对比维度/);
-  assert.throws(() => mergeAnalysisDelivery(store, task, { ...delivery, report: { ...report, insufficient: ['未选择公司'] } }), /资料不足公司必须属于本次选择范围/);
+  assert.throws(() => mergeAnalysisDelivery(store, task, { ...delivery, report: { ...report, companies: ['后摩智能','其他'] } }), /全部公司/);
+  const entry = mergeAnalysisDelivery(store, task, { ...delivery, report: { ...report, insufficient: ['未选择公司'] } });
+  assert.deepEqual(entry.insufficient, []);
+  assert.deepEqual(entry.insufficientReasons, ['未选择公司']);
   assert.equal(mergeAnalysisDelivery(store, task, delivery).url, report.url);
   assert.equal(analysisLibrary(store, task.feishuRoot, task.feishuApp).manifestUrl, delivery.analysisManifestUrl);
 });
@@ -307,4 +312,38 @@ test('友商分析中断后在原会话继续，目录先同步也只显示一�
     assert.equal(actual.reports[0].status,'ready');
     assert.deepEqual(store.get(task.id).runs.map(r=>r.status),['interrupted','completed']);
   } finally { await f.close(); }
+});
+
+test('原生友商分析把旧版整句缺口保留在已完成卡片，回执和索引提示分别填报', async t => {
+  const insufficient = ['后摩未披露后续规格', '双方缺乏同条件性能测试'];
+  const f = await setup({ insufficient });
+  t.after(() => f.close());
+  const task = await f.service.createAuthorized(analysisTaskInput(input));
+  await until(() => f.service.require(task.id).status === 'ready');
+  assert.match(f.prompts[0], /insufficientReasons/);
+  const { reports, tasks } = await (await fetch(f.url + '/api/analysis/reports')).json();
+  assert.equal(tasks.length, 0);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].status, 'ready');
+  assert.deepEqual(reports[0].insufficient, []);
+  assert.deepEqual(reports[0].insufficientReasons, insufficient);
+});
+
+test('回执、索引、旧缓存和排队保存统一拆分资料缺口，公司名只做精确匹配', () => {
+  const long = '尚未披露'.repeat(45);
+  const gaps = { insufficient:[' 后摩智能 ', '后摩智能', '双方缺少营收数据', long, null],
+    insufficientReasons:['双方缺少营收数据', '后摩智能未披露量产时间'] };
+  const report = { ...input, title:'分析报告', url:url('Comparison'), updatedAt:new Date().toISOString(), ...gaps };
+  const task = { analysis: input };
+  const payload = validateSavePayload(task, { report:'对比正文', ...gaps });
+  for (const r of [payload, analysisReportSchema.parse(report), parseAnalysisManifest(JSON.stringify({reports:[report]}))[0],
+      analysisLibrary({setting:key => key.startsWith('industry-analysis:') ? {reports:[report]} : null}, {}, {}).reports[0]]) {
+    assert.deepEqual(r.insufficient, ['后摩智能']);
+    assert.deepEqual(r.insufficientReasons, ['双方缺少营收数据', long, '后摩智能未披露量产时间']);
+  }
+  const text = analysisMarkdown(payload);
+  assert.match(text, /资料不足[\s\S]*后摩智能[\s\S]*双方缺少营收数据/);
+  assert.equal(analysisMarkdown({...payload,report:text}),text);
+  assert.throws(() => validateSavePayload(task, gaps), /缺少报告正文/);
+  assert.throws(() => analysisReportSchema.parse({...report,url:'https://example.com/fake'}));
 });

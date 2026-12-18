@@ -193,7 +193,7 @@ export class NativeSessions {
       meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
       meta.lastTurnStartedAt = new Date().toISOString();
-      try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'))); }
+      try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'), meta.agentHandoff ? this.store.get(meta.taskId) : undefined)); }
       catch { meta.turnInitialDeliveryKey = null; }
     }
     else if (event.type === 'turn/end') {
@@ -246,7 +246,7 @@ export class NativeSessions {
         // conversation has no active runner, so reconcile only a newer turn.
         if (meta.lastTurnReason !== 'completed' || meta.reviewedTurn === meta.turnSequence || !canContinue(this.store.get(meta.taskId))) continue;
       }
-      let receipt; try { const text = readFileSync(meta.deliveryPath, 'utf8'); if (text.length > 524288) continue; receipt = parseAgentDelivery(text); } catch { continue; }
+      let receipt; try { const text = readFileSync(meta.deliveryPath, 'utf8'); if (text.length > 524288) continue; receipt = parseAgentDelivery(text, meta.agentHandoff ? this.store.get(meta.taskId) : undefined); } catch { continue; }
       // A completed host retry can publish while the previous service run is
       // still unwinding. Its first callback cannot reconcile an active task;
       // replay the valid receipt after that run exits instead of losing it.

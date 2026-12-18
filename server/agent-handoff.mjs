@@ -1,3 +1,4 @@
+import { analysisGapPrompt, withIndexGaps } from './analysis-gaps.mjs';
 import { coveragePrompt } from './report-coverage.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseAnalysisManifest } from './analysis.mjs';
@@ -71,7 +72,8 @@ export function handoffContext(task, meta, store) {
     context.存储位置 = '公司追踪 / 友商分析';
     receipt.analysisFolderToken = locations.analysis?.token ?? task.analysisIndex?.folderToken ?? '友商分析目录ID';
     receipt.analysisManifestUrl = task.analysisIndex?.manifestUrl ?? '分析报告索引链接';
-    receipt.report = { title:'报告标题', url:'报告链接', companies:analysis.companies, dimensions:analysis.dimensions, updatedAt:'ISO 8601 时间', insufficient:[] };
+    context.资料不足 = analysisGapPrompt + '报告索引和回执的 report 使用相同的两组字段。';
+    receipt.report = { title:'报告标题', url:'报告链接', companies:analysis.companies, dimensions:analysis.dimensions, updatedAt:'ISO 8601 时间', insufficient:[], insufficientReasons:[] };
     context.分析报告索引格式 = { reports:[receipt.report] };
   }
   if (topicDigest) {
@@ -84,11 +86,14 @@ export function handoffContext(task, meta, store) {
 
 export function handoffPrompt(task, meta, store) {
   const { context, receipt } = handoffContext(task,meta,store);
+  const coverage = task.briefing || task.topic?.window ? coveragePrompt :
+    task.industry || task.analysis ? '已保存文档并更新索引时使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。复用已有报告且无更新时另填 noUpdates=true，status 仍用 "published"。' :
+      '无更新可标记 noUpdates，资料缺失可标记 partial。';
   return [task.prompt, '【工作台背景】', JSON.stringify(context),
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
     JSON.stringify(meta.deliveryPath), '本次回执示例（填写实际链接和目录 ID）', JSON.stringify(receipt),
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +
-    (task.briefing || task.topic?.window ? coveragePrompt : '无更新可标记 noUpdates，资料缺失可标记 partial。') +
+    coverage +
     '失败回执包含相同 requestId、status="failed" 和 error。'
   ].join('\n\n');
 }
@@ -164,8 +169,11 @@ export async function verifyHandoff(service, task, meta, receipt, signal) {
         if (receipt.companies?.some(c=>!index.some(row=>row.name === c.name && row.url === c.url)))
           throw new Error('公司索引与交付链接不一致');
       }
-      if (url === receipt.analysisManifestUrl && !parseAnalysisManifest(content).some(r=>r.url === receipt.url))
-        throw new Error('分析报告索引中未找到本次交付的报告');
+      if (url === receipt.analysisManifestUrl) {
+        const entry = parseAnalysisManifest(content).find(r => r.url === receipt.url);
+        if (!entry) throw new Error('分析报告索引中未找到本次交付的报告');
+        if (receipt.report) receipt.report = withIndexGaps(receipt.report, entry);
+      }
       if (task.topicDigest && url === receipt.url && task.topicDigest.sources.some(s=>!content.includes(s.url)))
         throw new Error('汇总文档缺少日报链接');
     }
