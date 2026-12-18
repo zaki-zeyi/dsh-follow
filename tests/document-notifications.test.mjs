@@ -1,5 +1,10 @@
+import { ScheduledRecovery } from '../server/scheduled-recovery.mjs';
+import { FeishuRecovery } from '../server/feishu-recovery.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../server/app.mjs';
 import { Store } from '../server/store.mjs';
@@ -100,4 +105,145 @@ test('飞书补发接口只接收任务和原链接，不能指定收件人或�
     assert.equal(sent.length,1);
     assert.equal(sent[0].recipient,'ou_owner');
   } finally { await new Promise(resolve=>server.close(resolve)); }
+});
+
+test('重试按首次执行前的档案判断新增，同一文档只推一次，跳过原档和其他任务已发布的链接',async t=>{
+  const {s,task,links,sent,wx,register,store}=fixture(t);
+  task.initialCompanyUrls=[links[2]+'?from=share'];
+  task.industryLibrary.companies=task.publication.companies;
+  store.save({...task,id:randomUUID(),publication:{status:'published',url:links[1]}});
+  register();
+  assert.deepEqual(task.newReportUrls,[links[0]]);
+  await s.notifyReportCompletion(task);
+  await s.notifyReportCompletion(task);
+  assert.equal(sent.length,1);
+  assert.equal(wx.length,1);
+  assert.ok([sent[0].text,wx[0]].every(text=>text.includes(links[0])));
+});
+
+test('旧版重试漏发的公司档案仅开放手动补发，校验原回执、账号与链接，重复点击不重复发送',async t=>{
+  const {s,task,links,sent,wx,store,state}=fixture(t);
+  const dir=mkdtempSync(join(tmpdir(),'missed-company-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const terminalId=randomUUID(), requestId=randomUUID(), deliveryPath=join(dir,'delivery.json');
+  task.nativeSession=true;
+  task.newReportUrls=[];
+  task.runs=[{terminalId,status:'failed',sessionId:'first',failedTurnSequence:1},{status:'completed'}];
+  Object.assign(task.publication,{owner:'agent',folderToken:'root',libraryFolderToken:'folder',manifestUrl:links[3]});
+  const receipt={...task.publication,status:'partial',requestId,companies:[task.publication.companies[0]]};
+  store.saveTerminal({taskId:task.id,id:terminalId,agentHandoff:true,sessionId:'first',lastTurnReason:'completed',
+    turnSequence:1,deliveryPath,deliveryRequestId:requestId});
+  store.save(task);
+  const rows=()=>s.wechatNotifications.statuses(links);
+  writeFileSync(deliveryPath,JSON.stringify({...receipt,requestId:randomUUID()}));
+  s.recover();
+  assert.deepEqual(rows(),[]);
+  writeFileSync(deliveryPath,JSON.stringify(receipt));
+  s.recover();
+  await s.wechatNotifications.recover();
+  await s.notifyReportCompletion(task);
+  assert.deepEqual([sent.length,wx.length],[0,0]);
+  const [row]=rows();
+  assert.equal(rows().length,1);
+  assert.equal(row.feishuTaskId,task.id);
+  assert.equal(row.feishu,'skipped');
+  assert.equal(row.wechat,'skipped');
+  assert.ok(row.version);
+  const manual=()=>s.wechatNotifications.review(links[0],row.version,'resend');
+  const feishu=()=>s.documentNotifications.send(task.id,links[0]);
+  state.app={...task.feishuApp,ownerOpenId:'ou_other'};
+  await assert.rejects(manual());
+  await assert.rejects(feishu());
+  state.app=task.feishuApp;
+  await assert.rejects(s.documentNotifications.send(task.id,links[2]));
+  await assert.rejects(s.wechatNotifications.review(links[0],row.version,'received'));
+  s.wechatNotifications.binding.canSend=()=>false;
+  await assert.rejects(manual());
+  assert.deepEqual([sent.length,wx.length],[0,0]);
+  s.wechatNotifications.binding.canSend=g=>g===task.wechatGeneration;
+  await Promise.all([feishu(),feishu()]);
+  assert.equal(rows()[0].wechat,'skipped');
+  await manual();
+  await assert.rejects(manual());
+  s.recover();
+  assert.deepEqual(rows().map(r=>[r.feishu,r.wechat]),[['sent','sent']]);
+  assert.deepEqual([sent.length,wx.length],[1,1]);
+});
+
+function inspection(f) {
+  const {s,task,store}=f;
+  let now=Date.parse('2026-12-17T10:00:00+08:00');
+  task.createdAt=new Date(now).toISOString();
+  s.briefingSchedules={catchUpMissed:async()=>{}};
+  function restart() {
+    s.feishuRecovery=new FeishuRecovery(s,()=>now);
+    s.scheduledRecovery=new ScheduledRecovery(s,()=>now);
+    for (const row of store.list()) {
+      s.feishuRecovery.restore(row);
+      s.scheduledRecovery.track(row);
+    }
+  }
+  restart();
+  return {restart,async tick(ms=300000){
+    now+=ms;
+    await s.scheduledRecovery.tick();
+    await s.feishuRecovery.tick();
+  }};
+}
+
+test('五分钟逐文档补齐当天缺失的飞书或微信，跳过已推送、更新旧文档和跨日任务',async t=>{
+  const f=fixture(t),{s,task,store,links,sent,wx}=f,{restart,tick}=inspection(f);
+  task.newReportUrls=links.slice(0,2);
+  store.save(task);
+  await s.documentNotifications.send(task.id,links[0]);
+  await s.wechatNotifications.report(task,[{title:'公司1',url:links[1]}]);
+  for(const extra of [{createdAt:'2026-12-16T15:59:59Z'},{feishuRoot:{folderToken:'another'}},{newReportUrls:[]},
+      {newReportUrls:undefined},{status:'interrupted'},{feishuApp:undefined},{feishuRoot:{...task.feishuRoot,locations:{library:{token:'other'}}}}]) {
+    const id=randomUUID(),url=links[3]+id;
+    store.save({...task,id,newReportUrls:[url],publication:{...task.publication,companies:[{name:'外部',url}]},...extra});
+  }
+  restart();
+  await tick(299999);
+  assert.equal(sent.length,1);assert.equal(wx.length,1);
+  await tick(1);restart();await tick();
+  assert.deepEqual(sent.map(m=>m.text.split('\n')[1]),links.slice(0,2));
+  assert.deepEqual(wx.map(m=>m.split('\n')[1]),[links[1],links[0]]);
+  assert.equal(s.require(task.id).status,'ready');
+});
+
+test('主报告漏发巡检不重复发送结果不确定的消息，微信断线时排队，只恢复原绑定',async t=>{
+  const f=fixture(t),{s,task,store,links,sent,wx}=f,{restart,tick}=inspection(f);
+  delete task.industry;
+  task.analysis={companies:['甲','乙']};
+  task.newReportUrls=[links[0]];
+  task.publication.companies=[];
+  const binding=s.wechatNotifications.binding;
+  binding.generation='wx';
+  binding.canSend=()=>false;
+  store.save(task);restart();await tick();
+  assert.equal(sent.length,1);
+  assert.equal(s.wechatNotifications.statuses(links)[0].wechat,'pending');
+  binding.generation='other';binding.canSend=g=>g===binding.generation;
+  await tick();await s.wechatNotifications.recover();
+  assert.equal(wx.length,0);
+  binding.generation='wx';
+  binding.send=async(g,text)=>{wx.push(text);throw Error('timeout');};
+  await s.wechatNotifications.recover();
+  store.save({...s.require(task.id),notification:{status:'failed',review:'unknown'}});
+  restart();await tick();await tick();
+  assert.equal(wx.length,1);assert.equal(sent.length,1);
+  assert.equal(s.wechatNotifications.statuses(links)[0].wechat,'unknown');
+  assert.equal(s.require(task.id).notification.review,'unknown');
+});
+
+test('汇总日报单独巡检当天的微信漏发，已复用、过期、无绑定快照和已送达的汇总不补发',async t=>{
+  const f=fixture(t),{s,links,wx}=f,{tick}=inspection(f);
+  const day={url:links[0],wechatGeneration:'wx',sent:true};
+  s.topicDigest={context:()=>({scope:'s'}),days:()=>({'2026-12-17':day,'2026-12-16':{...day,url:links[1]}}),
+    assertCurrent(){},tick(){},close(){}};
+  await tick();await tick();
+  day.reused=true;day.url=links[2];await tick();
+  delete day.reused;delete day.wechatGeneration;await tick();
+  assert.equal(wx.length,1);
+  assert.ok(wx[0].includes(links[0]));
 });

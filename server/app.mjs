@@ -12,7 +12,7 @@ import { createTopicLookup, cloudPublications, mergePublicationCards, publicatio
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { libraryReadError } from './library-errors.mjs';
-import { activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
+import { companyLibraryCards, activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -172,7 +172,10 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/industry/preference-options', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(preferenceOptions(service.store)); });
   app.post('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(addPreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
-  app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); res.json(req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
+  app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
+    const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app);
+    res.json(companyLibraryCards(service.store, root, app, index));
+  } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
   app.post('/api/industry/tasks', async (req, res, next) => { try {
     const key = req.headers['idempotency-key'];
     if (key) z.string().min(1).max(100).parse(key);

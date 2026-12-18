@@ -342,3 +342,54 @@ for (const [view,title] of [['library','公司档案'],['analysis','友商分析
     await expect(card.getByRole('button',{name:'重试',exact:true})).toBeEnabled();
   });
 }
+
+test('公司档案卡片隐藏资料不足，保留收录状态、冲突提示和推送记录', async ({page}) => {
+  const id = 'aaaa1111-1111-4111-8111-111111111111', updatedAt = new Date().toISOString();
+  const url = 'https://example.feishu.cn/docx/CompanyWithGaps';
+  const company = {name:'示例公司', taskId:id, url, dimensions:['技术路线'], updatedAt, added:0, conflicts:1};
+  const task = {id, status:'ready', direction:'更新公司档案', createdAt:updatedAt, updatedAt,
+    publication:{status:'published', partial:true, url, companies:[company]}};
+  await page.route('**/api/tasks?limit=100', route => route.fulfill({json:{items:[task]}}));
+  await page.route('**/api/industry/library*', route => route.fulfill({json:{companies:[company],syncedAt:updatedAt}}));
+  await page.route('**/api/wechat/deliveries', route => route.fulfill({json:[{link:url,feishu:'none',wechat:'sent'}]}));
+  await page.goto('/?view=library');
+  const card = page.locator('article.industry-company').filter({hasText:'示例公司'});
+  await expect(card.getByText('已收录')).toBeVisible();
+  await expect(card.getByText('微信已推送')).toBeVisible();
+  await expect(card.getByText('飞书 无记录')).toBeVisible();
+  await expect(card).toContainText('1 处信息冲突');
+  await expect(card).not.toContainText('资料不足');
+});
+
+test('旧公司档案可分渠道补发，微信在确认前不发送', async ({page}) => {
+  const id = '77777777-1111-4111-8111-111111111111', updatedAt = new Date().toISOString();
+  const url = 'https://example.feishu.cn/docx/ManualCompany';
+  const company = {name:'重试收录公司', taskId:id, url, dimensions:['融资轮次'], updatedAt, added:0, conflicts:0};
+  const row = {link:url, feishu:'skipped', feishuTaskId:id, wechat:'skipped', connected:true, version:'generation-1'};
+  const requests = [];
+  await page.route('**/api/industry/library*', route => route.fulfill({json:{companies:[company],syncedAt:updatedAt}}));
+  await page.route('**/api/wechat/deliveries', route => route.fulfill({json:[row]}));
+  await page.route('**/api/notifications/feishu-document', route => {
+    requests.push(route.request().postDataJSON());
+    row.feishu='sent';
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.route('**/api/wechat/review', route => {
+    requests.push(route.request().postDataJSON());
+    row.wechat='sent';
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.goto('/?view=library');
+  const card = page.locator('article.industry-company').filter({hasText:company.name});
+  await expect(card.getByText('微信 未推送')).toBeVisible();
+  await expect(card.getByText('飞书 未推送')).toBeVisible();
+  expect(requests).toEqual([]);
+  await card.getByRole('button',{name:'补发飞书'}).click();
+  await expect(card.getByText('飞书已推送')).toBeVisible();
+  await card.getByRole('button',{name:'补发微信'}).click();
+  await expect(card.getByText('未收到，确认补发')).toBeVisible();
+  expect(requests).toEqual([{id,url}]);
+  await card.getByRole('button',{name:'未收到，确认补发'}).click();
+  await expect(card.getByText('飞书已推送，微信已推送')).toBeVisible();
+  expect(requests).toEqual([{id,url},{url,version:row.version,action:'resend'}]);
+});

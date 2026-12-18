@@ -262,3 +262,28 @@ test('侧栏从本地缓存统计主题和其他资料，切换及搜索不改�
   await expect(topic.locator('span')).toHaveText('2');
   await expect.poll(() => syncs).toEqual(['topics', 'internal-materials']);
 });
+
+test('四个栏目均按最近启动排序，旧任务较晚结束或新增日报不置顶', async ({page}) => {
+  const rows = ['早启动', '晚启动'].map((name,i) => ({
+    id:'d'+i, name, direction:name, title:name, status:'ready', dimensions:[],
+    createdAt:'2026-12-18T0'+i+':00:00Z',updatedAt:'2026-12-18T0'+(4-i)+':00:00Z',
+    url:'https://example.feishu.cn/docx/Item'+i,
+  }));
+  const topics = rows.map((r,i) => ({
+    ...r, createdAt:r.updatedAt, topic:{question:r.name,topicId:r.id},
+    totalReport:{...r,topic:{question:r.name,topicId:r.id},publication:{url:r.url,status:'published'}},
+    dailyReports:[],schedule:{enabled:false},
+  }));
+  for (const [path, json] of [
+    ['tasks?limit=100',{items:[],activeCompanies:[{...rows[0],status:'running',taskId:'task'}]}],
+    ['industry/library*',{companies:rows}],
+    ['analysis/reports*',{tasks:[{...rows[0],status:'failed',taskId:'task',url:null}],reports:[rows[1]]}],
+    ['topics{,?*}',{items:topics}],
+    ['internal-materials{,?*}',{items:rows.map(r=>({...r,internal:{sourceLabel:r.name,sourceType:'url',source:r.url},publication:{sourceTitle:r.name}}))}],
+  ]) await page.route('**/api/'+path,route=>route.fulfill({json}));
+  for (const [view, selector] of [['library','.industry-company .company-title'],['analysis','.analysis-report .company-title'],
+      ['internal','.materials-page article'],['topic','.topic-card-title']]) {
+    await page.goto('/?view='+view);
+    await expect(page.locator(selector)).toContainText(['晚启动','早启动']);
+  }
+});

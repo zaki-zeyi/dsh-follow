@@ -39,7 +39,7 @@ export class FeishuRecovery {
     };
     if (task.status !== 'ready' || task.publication?.status !== 'published' || task.topicDigest) return;
     restoreRow(undefined,task.notification,row=>{task.notification=row;s.store.save(task);});
-    if (s.documentNotifications) for (const doc of documentsFor(task)) {
+    if (s.documentNotifications) for (const doc of documentsFor(task,s.missedCompanyLinks?.get(task.id))) {
       if (!doc.separate) continue;
       const link = canonicalDocumentUrl(doc.url);
       restoreRow(link,s.documentNotifications.record(task.id,link),row=>s.documentNotifications.save(task.id,link,row));

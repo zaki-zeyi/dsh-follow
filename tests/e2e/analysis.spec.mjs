@@ -105,7 +105,10 @@ test('友商分析：缓存读取后仍展示进行中和失败任务卡片', as
   await expect(page.locator('.analysis-report a.company-title')).toHaveCount(0);
 });
 
-test('已完成的友商分析展示资料不足的公司和原因，只有原因时也可见', async ({page}) => {
+test('友商分析卡片保留完成状态和推送结果，隐藏资料不足的公司与原因', async ({page}) => {
+  await page.route('**/api/wechat/deliveries', route => route.fulfill({ json:[
+    {link:'https://example.feishu.cn/docx/First',feishu:'sent',wechat:'sent'},
+  ] }));
   const report = { companies:['甲公司','乙公司'], dimensions:['技术路线'], status:'ready', updatedAt:new Date().toISOString() };
   await page.route('**/api/analysis/reports*', route => route.fulfill({ json: { reports:[
     {...report, title:'对比一',url:'https://example.feishu.cn/docx/First', insufficient:['甲公司'], insufficientReasons:['甲公司未披露规格']},
@@ -115,8 +118,10 @@ test('已完成的友商分析展示资料不足的公司和原因，只有原�
   await page.locator('.industry-sidebar').getByRole('button', { name: /友商分析/ }).click();
   const cards = page.locator('.analysis-report');
   await expect(cards.locator('.company-state.ready')).toHaveText(['已完成','已完成']);
-  await expect(cards.filter({hasText:'对比一'}).locator('.analysis-gaps')).toContainText('资料不足：甲公司');
-  await expect(cards.getByText('甲公司未披露规格')).toBeVisible();
-  await expect(cards.getByText('双方缺少同条件测试')).toBeVisible();
+  const first = cards.filter({hasText:'对比一'});
+  await expect(first.getByText('甲公司 × 乙公司')).toBeVisible();
+  await expect(first.getByText('飞书已推送，微信已推送')).toBeVisible();
+  await expect(first.getByRole('link')).toHaveAttribute('href', 'https://example.feishu.cn/docx/First');
+  await expect(cards.getByText(/资料不足|甲公司未披露规格|双方缺少同条件测试/)).toHaveCount(0);
   await expect(cards.getByRole('button', {name:'重试'})).toHaveCount(0);
 });

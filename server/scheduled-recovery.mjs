@@ -3,6 +3,7 @@ import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { topicDailyDocumentKey, topicDocumentKey, assertTopicAvailable } from './topics.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
+import { documentAvailable, documentsFor } from './report-documents.mjs';
 import { notificationContext } from './notification-context.mjs';
 
 const inspectionInterval = 5 * 60_000;
@@ -16,9 +17,15 @@ export function scheduledReport(task) {
 
 // Keep the original dailyRecovery field so upgrades retain the attempt count
 // and notification idempotency key for reports already under inspection.
+function needsWeChatAlert(t) {
+  const recovery = t.dailyRecovery;
+  return t.wechatGeneration && recovery?.attempts >= retryLimit &&
+    (!recovery.wechat || recovery.wechat === 'retrying');
+}
+
 function failedReport(t) {
   return t.nativeSession && t.cloudOnly && t.status === 'failed' && !t.resumeReason &&
-    !t.queuedSave?.retryPaused && !t.dailyRecovery?.notified && t.publication.status !== 'published' &&
+    !t.queuedSave?.retryPaused && (!t.dailyRecovery?.notified || needsWeChatAlert(t)) && t.publication.status !== 'published' &&
     (t.queuedSave || (!t.publication.url && !t.previousDelivery && !t.analysisReport?.url));
 }
 
@@ -29,6 +36,12 @@ function reportLabel(t) {
   if (t.analysis) return '友商分析 · ' + t.analysis.companies.join(' × ');
   if (t.industry) return '公司追踪 · ' + t.industry.companies.join('、');
   return t.internal ? '其他资料解析' : '调研报告';
+}
+
+function failureText(t) {
+  const period = t.topic?.window?.display ?? t.briefing?.window?.display ?? t.topicDigest?.date;
+  return reportLabel(t) + (period ? '（' + period + '）' : '') +
+    '自动重试 3 次后仍未完成。请打开资讯追踪平台，查看失败原因并手动重试。';
 }
 
 function needsNotice(t) {
@@ -42,11 +55,17 @@ export class ScheduledRecovery {
     this.service = service;
     this.now = now;
     this.pending = new Set();
+    this.published = new Set();
     this.nextInspection = now() + inspectionInterval;
   }
   track(t) {
     if (failedReport(t) || (scheduledReport(t) && t.resumeReason) || needsNotice(t)) this.pending.add(t.id);
     else this.pending.delete(t.id);
+    // Index only today's proven creations, never an old import, reused document
+    // or ambiguous receipt. Rebuild the index during normal startup recovery.
+    if (t.feishuRoot && t.feishuApp && t.status === 'ready' && t.publication?.status === 'published' && !t.topicDigest &&
+        t.newReportUrls?.length && this.inRetryWindow(t)) this.published.add(t.id);
+    else this.published.delete(t.id);
   }
   start() {
     this.timer = setInterval(() => void this.tick(), 60_000);
@@ -114,6 +133,67 @@ export class ScheduledRecovery {
     const plan = t.topic ? s.topicSchedules.get(t.topic.topicId) : s.briefingSchedules.get(t.briefing.kind);
     return plan?.enabled && (!plan.activatedAt || Date.parse(plan.activatedAt) <= Date.parse(t.scheduled.scheduledFor));
   }
+  async inspectDeliveries() {
+    const s = this.service;
+    for (const id of [...this.published]) {
+      if (s.closed) return;
+      try {
+        const t = s.store.get(id);
+        if (!t || !t.feishuApp || !t.feishuRoot || !t.newReportUrls?.length || !this.inRetryWindow(t)) {
+          this.published.delete(id);
+          continue;
+        }
+        s.assertStorageLocation(t);
+        const docs = documentsFor(t).filter(d => documentAvailable(s,t,d.url));
+        if (!docs.length) continue;
+        // The two queues claim missing records synchronously before sending.
+        // Existing failures, unknown outcomes and retries remain queue-owned.
+        try {
+          s.store.transaction(() => {
+            const previous = t.notification;
+            s.markReportNotificationPending(t,docs);
+            if (!previous && t.notification) s.store.save(t);
+          });
+        } catch {
+          s.store.runtimeLog('schedule.feishu.deferred',{taskId:id},'warn');
+        }
+        if (t.wechatGeneration) await s.wechatNotifications?.report(t,docs);
+      } catch {
+        s.store.runtimeLog('schedule.delivery.deferred',{taskId:id},'warn');
+      }
+    }
+    try {
+      if (!s.closed) await s.wechatNotifications?.inspectDigest?.(beijingDate(new Date(this.now())));
+    } catch {
+      s.store.runtimeLog('schedule.digest.deferred',{},'warn');
+    }
+  }
+  async alertWeChat(t) {
+    const s = this.service, binding = s.wechatBinding;
+    if (!needsWeChatAlert(t) || !binding?.canSend(t.wechatGeneration)) return;
+    s.assertStorageLocation(t);
+    assertTopicAvailable(s,t.topic,t.feishuRoot,t.feishuApp);
+    assertDocumentAvailable(s,t);
+    const recovery = t.dailyRecovery;
+    // WeChat has no idempotency key. A crash or timeout after claiming a
+    // message must never produce a second alert on restart.
+    recovery.wechat = 'unknown';
+    s.save(t);
+    let sent, failure;
+    try { sent = await binding.send(t.wechatGeneration,failureText(t),error => { failure = error; }); }
+    catch (error) { failure = error; }
+    const latest = s.require(t.id);
+    if (latest.dailyRecovery?.key !== recovery.key) return;
+    const record = latest.dailyRecovery;
+    if (sent) record.wechat = 'sent';
+    else if (failure?.rejected || failure?.notConnected) {
+      record.wechatAttempts = (record.wechatAttempts ?? 0) + 1;
+      record.wechat = record.wechatAttempts <= retryLimit && !failure.expired ? 'retrying' : 'failed';
+    }
+    if (!sent) s.store.runtimeLog('schedule.wechat.failed',{taskId:t.id,status:record.wechat,
+      errcode:failure?.errcode,ret:failure?.ret},'warn');
+    s.save(latest);
+  }
   async notifyExhausted(task) {
     const s = this.service;
     // Failure and success notifications must not share a deduplication key.
@@ -126,9 +206,8 @@ export class ScheduledRecovery {
     s.assertStorageLocation(current);
     assertTopicAvailable(s,current.topic,current.feishuRoot,current.feishuApp);
     assertDocumentAvailable(s,current);
-    const period = current.topic?.window?.display ?? current.briefing?.window?.display ?? current.topicDigest?.date;
-    const text = reportLabel(current) + (period ? '（' + period + '）' : '') +
-      '自动重试 3 次后仍未完成。请打开资讯追踪平台，查看失败原因并手动重试。';
+    if (current.dailyRecovery.notified) return;
+    const text = failureText(current);
     const response = await s.binding.json(['im','+messages-send','--as','bot','--user-id',recipient,
       '--text',text,'--idempotency-key',current.dailyRecovery.key],application);
     if (response.ok !== true) throw new Error('飞书尚未确认报告失败通知');
@@ -141,9 +220,11 @@ export class ScheduledRecovery {
   async run() {
     const s = this.service;
     if (s.closed || s.binding.completing || s.binding.configuring) return;
-    void s.feishuRecovery?.tick();
     const now = this.now(), inspect = now >= this.nextInspection;
     if (inspect) this.nextInspection += (1 + Math.floor((now - this.nextInspection) / inspectionInterval)) * inspectionInterval;
+    if (inspect) await this.inspectDeliveries();
+    void s.feishuRecovery?.tick();
+    let authUnavailable = false;
     for (const id of [...this.pending]) {
       if (s.closed) return;
       try {
@@ -153,6 +234,16 @@ export class ScheduledRecovery {
         if (failedReport(t) && !inspect && !(this.attempts(t) >= retryLimit)) continue;
         const app = s.binding.applicationSnapshot();
         if (!this.matches(t, app, inspect)) continue;
+        if (failedReport(t) && this.attempts(t) >= retryLimit) {
+          if (!t.dailyRecovery?.key) {
+            t.dailyRecovery = {...t.dailyRecovery, attempts:this.attempts(t), key:randomUUID()};
+            s.save(t);
+          }
+          // A Feishu auth outage must not block the original WeChat binding.
+          await this.alertWeChat(t);
+          if (t.dailyRecovery.notified || s.closed) continue;
+        }
+        if (authUnavailable) continue;
         const identity = await s.binding.requireBound(app, { allowDeferred:false,background:true });
         const latest = s.require(id);
         const owner = latest.notificationRecipient ?? latest.feishuApp?.ownerOpenId;
@@ -162,19 +253,14 @@ export class ScheduledRecovery {
         if (needsNotice(latest)) await s.notifications.send(id);
         else if (failedReport(latest)) {
           const attempts = this.attempts(latest);
-          if (attempts >= retryLimit) {
-            if (!latest.dailyRecovery?.key) {
-              latest.dailyRecovery = {attempts, key:randomUUID()};
-              s.save(latest);
-            }
-            await this.notifyExhausted(latest);
-          } else s.retry(id, 'research', { dailyRecovery: {
+          if (attempts >= retryLimit) await this.notifyExhausted(latest);
+          else s.retry(id, 'research', { dailyRecovery: {
             attempts: attempts + 1,
             key: latest.dailyRecovery?.key ?? randomUUID(),
           } });
         } else s.retry(id, 'research');
       } catch (error) {
-        if (error.status === 428) break;
+        if (error.status === 428) { authUnavailable = true; continue; }
         s.store.runtimeLog('schedule.recovery.deferred', { taskId:id, httpStatus:error.status }, 'warn');
       }
     }

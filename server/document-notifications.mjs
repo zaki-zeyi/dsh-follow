@@ -19,9 +19,9 @@ export class DocumentNotifications {
   record(id,url) { return this.service.store.setting(keyFor(id,url)); }
   status(id,url) { return this.record(id,url)?.status ?? 'none'; }
 
-  register(task) {
-    for (const {url,separate} of documentsFor(task)) {
-      if (separate && this.status(task.id,url)==='none') {
+  register(task, documents = documentsFor(task)) {
+    for (const {url,separate} of documents) {
+      if (separate && !this.record(task.id,url)) {
         this.save(task.id,url,{status:'pending'});
         this.service.feishuRecovery?.track(task.id,canonicalDocumentUrl(url),{status:'pending'});
       }
@@ -49,7 +49,7 @@ export class DocumentNotifications {
     const s = this.service;
     const resolve = () => {
       const task = s.require(id);
-      const doc = documentsFor(task).find(d=>d.separate && canonicalDocumentUrl(d.url)===link);
+      const doc = documentsFor(task,s.missedCompanyLinks?.get(id)).find(d=>d.separate && canonicalDocumentUrl(d.url)===link);
       if (s.closed || !doc || !agentDeliverySchema.safeParse({status:'published',url:link}).success ||
           !documentAvailable(s,task,link))
         throw new ServiceError(409,'报告或绑定已变化，请刷新后核对');
