@@ -13,6 +13,26 @@ function PolicyAlert() {
   return <div className="form-error binding-policy-error" role="alert"><strong>{policyTitle}</strong>{policyAdvice}</div>;
 }
 
+function useExpiredAuthorization(state, error) {
+  const expires = Date.parse(state?.expiresAt);
+  const [invalid,setInvalid]=useState(null);
+  useEffect(()=>{
+    if (!state?.flowId) return;
+    if (error?.code==='FEISHU_FLOW_STALE' || expires<=Date.now()) {
+      setInvalid(state);
+      return;
+    }
+    if (!Number.isFinite(expires)) return;
+    const timer=setTimeout(()=>setInvalid(state), expires-Date.now()+1);
+    return ()=>clearTimeout(timer);
+  },[state,error,expires]);
+  return Boolean(state?.flowId) && (state===invalid || error?.code==='FEISHU_FLOW_STALE' || expires<=Date.now());
+}
+
+function ExpiredAuthorization() {
+  return <p role="status">当前二维码已失效，请重新获取个人授权二维码。</p>;
+}
+
 // Adapter for the manual device-flow API in release@59371f1.
 export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, repair, initialAction, onLocateTask, onOpenTask }) {
   const [state, setState] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -51,6 +71,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     } catch (e) { setError(e); }
     finally { lock.current = false; setBusy(false); }
   }
+  const expired = useExpiredAuthorization(state,error);
   const repairingPrivateChat = registrationAction === 'repair-private-chat';
   if (registrationAction) return <Registration action={registrationAction} onLocateTask={onLocateTask} onOpenTask={onOpenTask} trace={trace.current}
     repairBot={Boolean(repair) && !repairingPrivateChat} repairPrivateReports={repairingPrivateChat}
@@ -67,14 +88,14 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
     {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
     <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换飞书应用</button></section>
-    {state?.bound ? <p role="status">已绑定：{state.userName || '当前账号'} - {state.appName || state.appId || '飞书应用'}</p> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
+    {state?.bound ? <p role="status">已绑定：{state.userName || '当前账号'} - {state.appName || state.appId || '飞书应用'}</p> : expired ? <ExpiredAuthorization/> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
     {state?.bound && state.canRepairPrivateChat && <FeishuConnection key={state.appId}
       disconnected={state.privateChatDisconnected} missing={state.privateChatPermissionMissing && !privateRepairSubmitted}/>}
     {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>当前应用缺少单聊消息接收权限，请扫码补充授权。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
     {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
     {state?.available === false && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
-    <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && <button className="primary" disabled={busy} onClick={() => authorize(true)}>我已授权</button>}</>}</div>
+    <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && !expired && <button className="primary" disabled={busy} onClick={() => authorize(true)}>我已授权</button>}</>}</div>
   </Dialog>;
 }
 
@@ -86,6 +107,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   const [step, setStep] = useState(canRebind(binding.code) ? 'mismatch' : resumeRegistration ? 'registration' : 'personal');
   const [registrationState, setRegistrationState] = useState(registration);
   const [state, setState] = useState(binding), [error, setError] = useState(null), [busy, setBusy] = useState(false);
+  const expired = useExpiredAuthorization(state,error);
   const [trace] = useState(() => newConnectionTrace('bind'));
   const lock = useRef(false), live = useRef(true);
   const api = (path, body) => tracedConnectionRequest(path, body, 'POST', trace);
@@ -143,11 +165,11 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   return <Dialog title="完成个人文档授权" onClose={onClose}>
     <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。</p>
     <section className="binding-application"><div><strong>当前应用</strong><p>{state.appName || state.appId || '已选择的飞书应用'}</p></div><button className="secondary" disabled={busy} onClick={replaceApplication}>更换应用</button></section>
-    {state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">正在生成个人授权二维码…</p>}
+    {expired ? <ExpiredAuthorization/> : state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">正在生成个人授权二维码…</p>}
     {error && <BindingError error={error}/>}
     <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button>
       <button className="secondary" disabled={busy} onClick={() => personal(state.flowId ? 'refresh' : 'resume')}>重新获取个人授权二维码</button>
-      {state.flowId && <button className="primary" disabled={busy} onClick={() => personal('complete')}>我已授权</button>}</div>
+      {state.flowId && !expired && <button className="primary" disabled={busy} onClick={() => personal('complete')}>我已授权</button>}</div>
   </Dialog>;
 }
 

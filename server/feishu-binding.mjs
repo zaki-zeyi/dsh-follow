@@ -23,6 +23,14 @@ function bindingFailure(error, status, fallback) {
     : new ServiceError(status, fallback);
 }
 
+function conflict(reason,message) {
+  const error = new ServiceError(409,message);
+  error.conflictReason=reason;
+  if (['flow_missing','flow_replaced','expired','app_mismatch'].includes(reason))
+    error.code='FEISHU_FLOW_STALE';
+  return error;
+}
+
 export class FeishuBinding {
   constructor({ command, run, store, registerApp, inspectCLI, installCLI, privateChat = false } = {}) {
     this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes;
@@ -211,10 +219,10 @@ export class FeishuBinding {
     throw error;
   }
   async start({ rebind = false } = {}) {
-    if (this.registration.busy || this.configuring) throw new ServiceError(409, '飞书应用配置正在处理中，请稍后再试');
-    if (this.completing) throw new ServiceError(409, '授权确认正在处理中，请稍后再重新绑定');
+    if (this.registration.busy || this.configuring) throw conflict('setup_busy','飞书应用配置正在处理中，请稍后再试');
+    if (this.completing) throw conflict('confirmation_busy','授权确认正在处理中，请稍后再重新绑定');
     if (this.starting) {
-      if (this.startingRebind !== rebind) throw new ServiceError(409, '授权二维码正在生成，请稍后再试');
+      if (this.startingRebind !== rebind) throw conflict('qr_busy','授权二维码正在生成，请稍后再试');
       return this.starting;
     }
     this.startingRebind = rebind;
@@ -243,7 +251,7 @@ export class FeishuBinding {
     if (!state.available || state.code === 'APP_MISMATCH_OR_MISSING')
       this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:state.code});
     if (!state.available) throw Object.assign(new ServiceError(503, state.error), { code: state.code });
-    if (state.code === 'APP_MISMATCH_OR_MISSING') throw new ServiceError(409, state.error);
+    if (state.code === 'APP_MISMATCH_OR_MISSING') throw conflict('app_mismatch',state.error);
     if (!rebind && this.flow && this.flow.expires > Date.now()) return this.publicFlow();
     this.clear();
     const finish = this.store?.telemetry?.binding?.('feishu',rebind);
@@ -283,7 +291,9 @@ export class FeishuBinding {
     if (bytes.length > 1024 * 1024 || !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new ServiceError(404, '二维码格式无效'); return bytes;
   }
   async complete(id) {
-    if (!this.flow || this.flow.id !== id || this.flow.expires <= Date.now()) throw new ServiceError(409, '授权已过期，请重新发起绑定');
+    if (!this.flow) throw conflict('flow_missing','授权已过期，请重新检查绑定状态或获取新二维码');
+    if (this.flow.id !== id) throw conflict('flow_replaced','此二维码已过期，请使用最新的个人授权二维码');
+    if (this.flow.expires <= Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     if (this.completing) return this.completing;
     const flow = this.flow;
     this.completing = (async () => {
@@ -293,7 +303,18 @@ export class FeishuBinding {
         try { await this.json(['auth', 'login', '--device-code', flow.deviceCode, '--json'], flow.application); }
         catch (error) {
           flow.details.reason=classifyFeishuError(error);
-          throw bindingFailure(error, 409, '尚未完成授权或确认超时，请确认扫码账号有当前应用的使用权限；其他企业的账号请先更换对应应用再扫码');
+          const reason = flow.details.reason;
+          const denied = reason==='PERMISSION_DENIED';
+          const expired = flow.expires<=Date.now() || reason==='AUTH_EXPIRED';
+          const pending = /\bauthorization_pending\b/i.test([error.code,error.message,error.stderr,error.stdout].join(' '));
+          const failure=bindingFailure(error,409, expired ? '授权已过期，请重新获取个人授权二维码' :
+            denied ? '当前账号没有应用权限，请检查飞书应用可用范围或更换应用' :
+            reason==='TIMEOUT' ? '确认超时，请检查网络和飞书授权状态后再确认' :
+            '尚未完成授权，请先用有应用权限的飞书账号扫码授权，再点击“我已授权”');
+          if (expired && failure.code!==policyCode) throw conflict('expired',failure.message);
+          failure.conflictReason = failure.code===policyCode ? 'policy_restricted' : denied ? 'exchange_denied' :
+            reason==='TIMEOUT' ? 'exchange_timeout' : pending ? 'exchange_pending' : 'exchange_failed';
+          throw failure;
         }
         flow.verifying = true;
       }
@@ -306,7 +327,7 @@ export class FeishuBinding {
       delete flow.details.reason;
       if (flow.appId && state.appId !== flow.appId) {
         flow.details.reason='APP_MISMATCH_OR_MISSING';
-        throw new ServiceError(409, '授权应用已发生变化，请重新扫码，未完成绑定');
+        throw conflict('app_mismatch','授权应用已发生变化，请重新扫码，未完成绑定');
       }
       recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id});
       this.clear('success');

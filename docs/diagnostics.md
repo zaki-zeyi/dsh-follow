@@ -147,3 +147,10 @@ ORDER BY seq;
 - 任务模型错误按 `model_code`、`host_error_code`、`model_http_status` 排查。只有当轮宿主明确返回模型配置问题才暂停，`paused_model_auth` 表示需修正模型鉴权，`paused_model_missing` 表示需重新选模型。搜索工具失败不会暂停自动重试。
 - `ai_failure_stage`、`agent_failure_reason`、`ai_output_started`、`report_generated` 区分模型、生成、写入与交付。AI 自述已生成不能替代飞书交付核验。没有结果时保留未知。按 `receipt_missing_field`、`receipt_request_match`、`receipt_resubmit_result` 和 `document_verification_step` 排查。目录未找到文档只表示未在该目录确认，不推断文档不存在。
 - 启动重试看 `startup_recovered`、`startup_error_kind` 和已有的步骤、错误码。退出查看 `exit_context` 和上次心跳的活跃、排队任务数。重启影响按 `restart_affected` 和同任务最后一次结果统计，包含人工恢复。未正常关闭不能直接计为程序崩溃。CLI 安装按 `cli_install_stage` 和 `cli_install_reason` 聚合。
+
+## 保存恢复、工作区和消息关联（v0.13.182 起）
+
+- 飞书队列保存出错时，在 `error_summary` 按 `module=archive` 和 `trace_id` 查看同一保存项。用 `task_trace_id` 关联所属任务。创建结果 `create_result` 区分 success、rejected、timeout、missing_url、unknown。目录核对的 `lookup_result` 区分 by_id、by_title、not_found、multiple、invalid_link、denied、truncated 和 query_failed。仅在完成目录匹配时提供 `lookup_match_count`。未找到不能证明文档没有创建。保存等待、暂停、次数耗尽时 `save_recovery_result` 分别为 waiting、stopped、exhausted。关联同一编号的 `error_recovered` 查看 auto_success 或 manual_success。未发生错误的保存不额外上报。
+- `service_result` 筛选 `metric=startup`，查看 `workspace_step`、`workspace_error_kind`、`workspace_retries`、`workspace_recovered` 和 `workspace_unbound_sessions`。最后一个字段统计未能重新关联的历史会话数。启动成功时也可能有历史会话未关联。重试仅针对工作区初始化，最多两次。
+- 飞书 HTTP 409 的 `error_summary` 筛选 `code=FEISHU_CONFLICT`。按 `operation` 和 `conflict_reason` 区分流程缺失、替换、过期、应用变化、并发占用、权限、扫码待确认、设备码兑换超时等。请求冲突次数与授权失败流程数分别统计，授权终态仍看 `service_result` 的 binding。
+- 微信按同一匿名配置与 `delivery_trace_id` 关联 `error_summary`、`retry_status` 和 `service_result`。按最大 `sequence` 读取重试状态，用 `waited_for_reply` 和 `reply_delivery_result` 判断收到回复后有无恢复。通知计数仍按原 `metric_id` 去重。关联号随机生成，跨重启保留，连续七天没有活动后可能重建。历史记录不回填。文档编号、标题、目录、账号、授权码、消息内容和原始错误均不上传。

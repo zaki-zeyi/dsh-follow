@@ -1166,3 +1166,36 @@ test('保存中断网或失去授权后继续同一保存作业，保留已经�
   }
   await queue.close();
 });
+
+test('飞书返回创建编号但无链接，重启后按原目录和编号恢复，拒绝错误链接和同名替代',async t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const docs=new QueuedSaveDocuments('fixture');
+  let creates=0,files=[];
+  docs.call=async()=>{creates++;return {document:{document_id:'knownDoc'}};};
+  docs.files=async(_app,parent)=>{assert.equal(parent,'original');return files;};
+  const job={id:'lookup',taskId:'task',role:'company',title:'file.md',unique:true,status:'running',parent:'original'};
+  const load=()=>store.saveJobs('task')[0];
+  const ensure=item=>{
+    const queue=new QueuedSaves({store},docs);
+    queue.check=()=>{};
+    return queue.ensure(item,{feishuApp:app});
+  };
+  await assert.rejects(ensure(job),e=>e.diagnosticCause==='MISSING_URL');
+  assert.equal(load().createResult,'missing_url');
+  assert.equal(load().pendingCreateId,'knownDoc');
+  files=[{type:'docx',token:'wrong',name:'file.md',url:url('wrong')}];
+  await assert.rejects(ensure(load()),e=>e.saveStep==='create_check');
+  files.push({type:'docx',token:'knownDoc',name:'renamed',url:url('wrong')});
+  await assert.rejects(ensure(load()),e=>e.diagnosticCause==='MISSING_URL');
+  files[1].url=url('knownDoc');
+  assert.equal(await ensure(load()),url('knownDoc'));
+  assert.deepEqual(load().lookup,{result:'by_id',count:1});
+  assert.equal(load().pendingCreateId,undefined);
+  assert.equal(creates,1);
+  const lookup={};
+  assert.equal(await docs.find(app,'original','file.md',{lookup}),url('wrong'));
+  files.push({...files[0],url:url('copy')});
+  await assert.rejects(docs.find(app,'original','file.md',{lookup}),{status:409});
+  assert.deepEqual(lookup,{result:'multiple',count:2});
+});

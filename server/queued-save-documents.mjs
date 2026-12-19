@@ -60,19 +60,50 @@ export class QueuedSaveDocuments {
     if (listing.truncated) throw saveError(new ServiceError(503, '飞书目录读取不完整，稍后重新核对保存结果'),'directory','TRUNCATED');
     return listing.files;
   }
-  async find(app, parent, title, { draft = false } = {}) {
-    const matches = (await this.files(app, parent)).filter(file =>
-      (draft ? file.type === 'docx' && !file.shortcut_info : ['docx', 'doc', 'wiki'].includes(file.shortcut_info?.target_type ?? file.type)) &&
-      String(file.name).replace(/\.(docx?|md)$/i, '') === title);
-    if (matches.length > 1) throw new ServiceError(409, '该目录存在多个同名文档，请核对后重试保存');
-    if (matches.length && !documentToken(matches[0].url, draft ? 'docx' : undefined)) throw saveError(new ServiceError(503, '飞书未返回有效文档链接'),'directory','MISSING_URL');
-    return matches[0]?.url;
+  async find(app, parent, title, { draft = false, createId, lookup } = {}) {
+    const result = (type,count) => { if (lookup) Object.assign(lookup,{result:type,count}); };
+    let files;
+    try { files = await this.files(app, parent); }
+    catch (error) {
+      result(error.diagnosticCause==='TRUNCATED' ? 'truncated' :
+        ['AUTH_EXPIRED','PERMISSION_DENIED'].includes(error.diagnosticCause) || [403,428].includes(error.status)
+          ? 'denied' : 'query_failed');
+      throw error;
+    }
+    // Never follow a similarly titled document if create returned an exact identity.
+    // Require a direct document in this same folder and verify the link's token too.
+    const matches = files.filter(file => {
+      if (createId) return file.type==='docx' && !file.shortcut_info &&
+        (file.token ?? documentToken(file.url,'docx'))===createId;
+      const name = String(file.name);
+      return (draft ? file.type==='docx' && !file.shortcut_info :
+        ['docx','doc','wiki'].includes(file.shortcut_info?.target_type ?? file.type)) &&
+        (name===title || name.replace(/\.(docx?|md)$/i, '')===title);
+    });
+    if (!matches.length) { result('not_found',0); return; }
+    if (matches.length > 1) {
+      result('multiple',matches.length);
+      throw saveError(new ServiceError(409, '该目录存在多个匹配文档，请核对后重试保存'),'directory');
+    }
+    const token = documentToken(matches[0].url, draft || createId ? 'docx' : undefined);
+    if (!token || (createId && token!==createId)) {
+      result('invalid_link',1);
+      throw saveError(new ServiceError(503, '飞书未返回有效文档链接'),'directory','MISSING_URL');
+    }
+    result(createId ? 'by_id' : 'by_title',1);
+    return matches[0].url;
   }
   async create(app, parent, title, content, format = 'xml') {
     const data = await this.call(app, ['docs', '+create', ...(parent ? ['--parent-token', parent] : ['--parent-position', 'my_library']),
       '--title', title, ...(content === undefined ? [] : ['--doc-format', format, '--content', '-'])], content);
     const url = data?.document?.url;
-    if (!documentToken(url)) throw saveError(new ServiceError(503, '飞书创建结果缺少链接，平台将核对目录'),'create','MISSING_URL');
+    const id = data?.document?.document_id;
+    if (!documentToken(url) || (id && documentToken(url,'docx') && documentToken(url,'docx')!==id)) {
+      const error = saveError(new ServiceError(503, '飞书创建结果缺少可确认的链接，平台将核对目录'),'create','MISSING_URL');
+      if (typeof id==='string' && /^[\w-]{1,160}$/.test(id))
+        Object.defineProperty(error,'createdDocumentId',{value:id});
+      throw error;
+    }
     return url;
   }
   async read(app, url, format = 'xml') {

@@ -38,3 +38,27 @@ test('受限账号可以主动重新绑定', async ({page}) => {
   await expect(page.getByAltText('飞书账号登录与应用绑定二维码')).toBeVisible();
   await expect(page.getByText(hint)).toBeVisible();
 });
+
+test('个人授权流程过期后隐藏旧二维码，主动刷新后可继续确认',async({page})=>{
+  const flow=await firstRunFixture(page);
+  let confirms=0;
+  await page.route('**/api/feishu-binding/complete',route=>{
+    confirms++;
+    return route.fulfill({status:409,json:{code:'FEISHU_FLOW_STALE',error:'此二维码已过期'}});
+  });
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByAltText('飞书账号登录与应用绑定二维码')).toBeVisible();
+  flow.registration={status:'completed',appId:bound.appId};
+  const qr=dialog.getByAltText('绑定飞书授权二维码');
+  await expect(qr).toBeVisible();
+  await click(dialog,'我已授权');
+  await expect(dialog.getByText(/当前二维码已失效/)).toBeVisible();
+  await expect(qr).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'我已授权'})).toHaveCount(0);
+  await click(dialog,'重新获取个人授权二维码');
+  await expect(qr).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'我已授权'})).toBeVisible();
+  expect(confirms).toBe(1);
+});
