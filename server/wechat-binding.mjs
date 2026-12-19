@@ -265,6 +265,7 @@ export class WeChatBinding {
   async #listen(account, signal, chat) {
     let connected = false, failures = 0, timeouts = 0;
     while (!signal.aborted) {
+      const cycleStart = Date.now();
       let operation = 'wechat_connect';
       try {
         if (!connected) {
@@ -348,7 +349,7 @@ export class WeChatBinding {
         connected = false;
         timeouts = 0;
         const delay = reconnectDelay(++failures);
-        this.diagnose?.('wechat.receive', error, operation, delay);
+        this.diagnose?.('wechat.receive', error, operation, delay, Date.now()-cycleStart);
         await sleep(delay, undefined, { signal }).catch(() => {});
       }
     }

@@ -15,35 +15,46 @@ const reasons = new Map([
 
 // Only a failed model turn on this task can block automatic research.
 // Tool failures, previous sessions and saves already accepted by the queue are independent.
-function quotaTurn(task, meta) {
+const pauses = new Map([
+  ['QUOTA_EXCEEDED','quota'], ['AUTHENTICATION_ERROR','model_auth'], ['MODEL_NOT_FOUND','model_missing'],
+]);
+
+function blockedTurn(task, meta) {
   if (!task?.nativeSession || !task.cloudOnly || task.queuedSave || !meta ||
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       !task.nativeSessionId || meta.sessionId !== task.nativeSessionId ||
-      meta.lastTurnReason !== 'error' || meta.modelCategory !== 'QUOTA_EXCEEDED') return false;
-  return true;
+      meta.lastTurnReason !== 'error') return;
+  return pauses.get(meta.modelCategory);
 }
 
-export function quotaBlocked(task, meta) {
-  if (!quotaTurn(task,meta)) return false;
+export function modelPause(task, meta) {
+  const pause = blockedTurn(task,meta);
+  if (!pause) return;
   const run = task.runs?.at(-1);
-  if (run?.failedTurnSequence != null && run.failedTurnSequence !== meta.turnSequence) return false;
-  return !(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt));
+  if (run?.failedTurnSequence != null && run.failedTurnSequence !== meta.turnSequence) return;
+  if (!(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt))) return pause;
 }
 
 export const quotaMessage = '模型额度不足，已暂停此任务的自动调研。请补充额度或切换可用模型，再点击「重试」。';
+
+export function pauseMessage(state) {
+  if (state === 'model_auth') return '模型鉴权失败，已暂停自动调研。请检查 DSH 模型的 API Key 或重新登录，再点击「重试」。';
+  if (state === 'model_missing') return '当前模型不存在，已暂停自动调研。请在工作台重新选择可用模型，再点击「重试」。';
+  return quotaMessage;
+}
 
 export function modelIssue(store, task, meta) {
   if (!task?.nativeSession || !task.cloudOnly || (!meta?.queuedSavePath && !meta?.agentHandoff) ||
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       meta.sessionId !== task.nativeSessionId || meta.activity !== 'waiting_input' ||
       meta.lastTurnReason !== 'error' || task.queuedSave) return;
-  const quota = quotaTurn(task,meta);
-  const reason = quota ? quotaMessage : reasons.get(meta.lastTurnErrorCode);
+  const pauseReason = blockedTurn(task,meta);
+  const reason = pauseReason ? pauseMessage(pauseReason) : reasons.get(meta.lastTurnErrorCode);
   if (!reason) return;
   // A draft creation can be outstanding even without a queue acknowledgement.
   const fresh = task.publication?.status === 'pending' && !task.publication.url &&
     !meta.delivery && !store.setting('save-stage:' + meta.deliveryRequestId);
-  if (quota) return { fresh, message: fresh ? reason : reason + '已有保存记录，请先核对原会话和飞书文档。' };
+  if (pauseReason) return { fresh, message: fresh ? reason : reason + '已有保存记录，请先核对原会话和飞书文档。' };
   return { fresh, message: reason + (fresh
     ? '在工作台点击「重试」将新建会话，保留原任务和历史记录。'
     : '已有保存记录，请先核对原会话和飞书文档。') };

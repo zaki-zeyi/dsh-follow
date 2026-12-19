@@ -1,5 +1,5 @@
 import { reportDelays, waitReason } from './retry-policy.mjs';
-import { quotaBlocked } from './native-model-failure.mjs';
+import { modelPause } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { topicDailyDocumentKey, topicDocumentKey, assertTopicAvailable } from './topics.mjs';
@@ -85,8 +85,8 @@ export class ScheduledRecovery {
     // A retry interrupted before completion still has its full budget.
     if (wait && prior?.state === 'running' && t.dailyRecovery?.attempts) t.dailyRecovery.attempts--;
     const attempts = this.attempts(t);
-    const quota = t.terminalId && quotaBlocked(t,this.service.store.terminal(t.terminalId));
-    const state = quota ? 'quota' : attempts >= retryLimit ? 'exhausted' : wait ?? 'waiting';
+    const pauseReason = t.terminalId && modelPause(t,this.service.store.terminal(t.terminalId));
+    const state = pauseReason || (attempts >= retryLimit ? 'exhausted' : wait ?? 'waiting');
     const now = this.now();
     const expiresAt = Date.parse(beijingDate(new Date(now))+'T00:00:00+08:00')+86_400_000;
     t.reportRetry = {state,attempts,
@@ -158,7 +158,7 @@ export class ScheduledRecovery {
     if (t.feishuRoot?.folderToken !== root.folderToken ||
         (!root.folderToken && (t.feishuRoot?.folderUrl ?? t.feishuRoot?.rootName) !== (root.folderUrl ?? root.rootName))) return false;
     if (needsNotice(t)) return true;
-    if (t.terminalId && quotaBlocked(t,s.store.terminal(t.terminalId))) return false;
+    if (t.terminalId && modelPause(t,s.store.terminal(t.terminalId))) return false;
     if (!this.inRetryWindow(t)) return false;
     if (s.gapChecks?.has(t.id) || s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
     if (t.topicDigest) {
@@ -268,7 +268,7 @@ export class ScheduledRecovery {
   pause(t,state) {
     if (!this.pending.has(t.id) || t.reportRetry?.state === state || this.attempts(t) >= retryLimit) return;
     if (!(failedReport(t) || t.resumeReason)) return;
-    if (t.reportRetry?.state === 'quota') return;
+    if (['quota','model_auth','model_missing'].includes(t.reportRetry?.state)) return;
     t.reportRetry = {...t.reportRetry,state,attempts:this.attempts(t),nextAt:this.deadlines.get(t.id)?.at || undefined};
     this.service.save(t);
     this.service.store.telemetry?.retryStatus?.('report',t.id,t,t.reportRetry);

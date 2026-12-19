@@ -59,6 +59,9 @@ export function observeResearch(meta,event,now=Date.now()) {
     trace.attempts=0;
     delete trace.elapsed;
   } else if (type==='assistant/attempt' || type==='assistant/message') {
+    const content=data?.message?.content;
+    if (type==='assistant/message' && !data?.interrupted && (typeof content==='string' ? content.trim() :
+      Array.isArray(content) && content.some(c=>c?.type==='text' && typeof c.text==='string' && c.text.trim()))) trace.output=true;
     if (trace.start===undefined) return;
     if (trace.attempts++) trace.retries=(trace.retries ?? 0)+1;
     trace.elapsed=count(now-trace.start);

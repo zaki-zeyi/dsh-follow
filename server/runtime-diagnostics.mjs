@@ -4,12 +4,13 @@ const steps = new Set(('lock listen database settings host_session service works
   'model_catalog wechat_binding pin_sessions recovery schedules routes listener ready').split(' '));
 const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFILE EIO EEXIST ECONNRESET ECONNREFUSED ' +
   'ETIMEDOUT ERR_SQLITE_ERROR ERR_MODULE_NOT_FOUND MODULE_NOT_FOUND ERR_INVALID_ARG_TYPE ERR_REQUIRE_ESM ' +
-  'ERR_DLOPEN_FAILED ABORT_ERR workspace/not-found').split(' '));
+  'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found').split(' '));
 
 export function startupFields(details,error) {
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
   return {
     startup_step:steps.has(details.step) ? details.step : 'unknown',
+    startup_error_kind:error ? (['TypeError','SyntaxError','TimeoutError','RangeError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'other') : undefined,
     startup_code:code ?? (error ? 'unknown' : undefined),
     sqlite_code:code==='ERR_SQLITE_ERROR' && Number.isInteger(error?.errcode) && error.errcode>=0 && error.errcode<=65535 ? error.errcode : undefined,
     startup_retries:Number.isInteger(details.retries) && details.retries>=0 && details.retries<=10 ? details.retries : undefined,

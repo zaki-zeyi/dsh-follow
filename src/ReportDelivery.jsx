@@ -141,6 +141,8 @@ export function ReportRetry({task}) {
   const {state,attempts,nextAt} = retry;
   const count = '已自动重试 '+attempts+'/3 次';
   const messages = {
+    model_auth:'自动重试已暂停，请检查 DSH 模型密钥或重新登录后重试',
+    model_missing:'自动重试已暂停，请重新选择可用模型后重试',
     quota:'模型额度不足，请补充额度或切换模型后重试',
     exhausted:'自动重试 3/3 次后仍未完成，请手动重试',
     resuming:'正在恢复任务',
