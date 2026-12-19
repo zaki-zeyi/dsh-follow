@@ -95,7 +95,7 @@ export function handoffPrompt(task, meta, store) {
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +
     '报告已交付时使用 status="published"。搜索失败、来源不可用或资料无法核实等质量问题只在报告正文中说明，不作为任务失败原因，也不在通知中另行提示。' +
     coverage +
-    '失败回执包含相同 requestId、status="failed" 和 error。'
+    '失败回执包含相同 requestId、status="failed" 和 error。另填 failureStage（generation、feishu_write、receipt、unknown）和 failureReason（model、network、permission、invalid_document、storage、unknown），如实填写 reportGenerated 布尔值。无法判断则省略 reportGenerated。'
   ].join('\n\n');
 }
 
@@ -125,7 +125,8 @@ export function checkScope(service, task, meta, receipt) {
 }
 
 // Verification has no create, overwrite or retry side effects.
-export async function verifyHandoff(service, task, meta, receipt, signal, recheck = false) {
+export async function verifyHandoff(service, task, meta, receipt, signal, recheck = false, check = {}) {
+  check.step='scope';
   checkScope(service,task,meta,receipt);
   const documents = service.queuedSaves?.documents;
   const urls = new Map();
@@ -143,6 +144,7 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
   if (receipt.manifestUrl) urls.set(receipt.manifestUrl,receipt.libraryFolderToken);
   if (receipt.analysisManifestUrl) urls.set(receipt.analysisManifestUrl,receipt.analysisFolderToken);
   if (documents) {
+    check.step='identity';
     const owner = await service.binding.requireBound(task.feishuApp,{allowDeferred:false});
     if (owner.verifyDeferred || (task.notificationRecipient && task.notificationRecipient !== owner.openId) ||
         (task.feishuApp?.ownerOpenId && task.feishuApp.ownerOpenId !== owner.openId) ||
@@ -160,13 +162,18 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
     async function verifyDocument(url,parent) {
       signal?.throwIfAborted();
       if (!parent) throw new Error('回执缺少文档所在目录');
+      const primary=url===receipt.url;
       const content = await readBack(async () => {
+        check.step=primary ? 'directory' : 'secondary';
         if (!folders.has(parent)) folders.set(parent,await documents.files(task.feishuApp,parent));
         if (!folders.get(parent).some(f=> (f.shortcut_info?.target_token ?? f.token ?? documentToken(f.url)) === documentToken(url))) {
+          if (primary) check.inFolder=false;
           folders.delete(parent);
           throw new Error('在回执所列目录中未找到交付文档，请核对飞书链接');
         }
+        if (primary) { check.inFolder=true; check.step='read'; }
         const doc = await documents.read(task.feishuApp,url,'markdown');
+        if (primary) { check.step='content'; check.nonempty=Boolean(doc.content.trim()); }
         if (!doc.content.trim()) throw new Error('交付的飞书文档为空');
         return doc.content;
       });
@@ -205,5 +212,6 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
     }
   }
   signal?.throwIfAborted();
+  check.step='scope';
   checkScope(service,task,meta,receipt);
 }

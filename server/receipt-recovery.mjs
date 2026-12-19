@@ -36,18 +36,20 @@ function inspect(meta, task, readback) {
   if (value.folderToken && meta.targetFolderToken && value.folderToken !== meta.targetFolderToken)
     return {error:'folder_mismatch',stop:true};
   if (value.status === 'failed' || value.status === 'awaiting_authorization')
-    return {error:'agent_failed',stop:true,message:value.requestId && typeof value.error === 'string' && value.error.slice(0,500)};
-  if (!value.requestId || !value.folderToken || !value.url) return {error:'missing_field'};
+    return {error:'agent_failed',stop:true,agent:value.requestId ? value : undefined,message:value.requestId && typeof value.error === 'string' && value.error.slice(0,500)};
+  const missing=['requestId','folderToken','url'].find(key=>!value[key]);
+  if (missing) return {error:'missing_field',missing};
   // Only a missing status can be inferred, and only behind mandatory remote verification.
   const candidate = !Object.hasOwn(value,'status') && !value.error;
   if (candidate && readback) value.status = 'published';
-  if (!value.status) return {error:'missing_field'};
+  if (!value.status) return {error:'missing_field',missing:'status'};
   try {
     const receipt = parseAgentDelivery(JSON.stringify(value), task);
     if (receipt.status !== 'published') return {error:'incomplete'};
-    if ((receipt.report && !receipt.analysisFolderToken) || (task.topicDigest && !receipt.reportFolderToken) ||
-        (task.industry && (!receipt.libraryFolderToken || !receipt.companies?.some(c=>c.url===receipt.url))))
-      return {error:'missing_field'};
+    if (receipt.report && !receipt.analysisFolderToken) return {error:'missing_field',missing:'analysisFolderToken'};
+    if (task.topicDigest && !receipt.reportFolderToken) return {error:'missing_field',missing:'reportFolderToken'};
+    if (task.industry && !receipt.libraryFolderToken) return {error:'missing_field',missing:'libraryFolderToken'};
+    if (task.industry && !receipt.companies?.some(c=>c.url===receipt.url)) return {error:'missing_field',missing:'companies'};
     return {receipt, repaired, candidate};
   } catch { return {error:'invalid_format'}; }
 }
@@ -78,6 +80,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         const issue = modelIssue(sessions.store,task,state);
         throw Object.assign(new Error(issue?.message ?? '原生会话执行失败，请查看会话详情'), {code:state.lastTurnErrorCode});
       }
+      trace.completed=true;
       const start = now();
       let guarded = false;
       while (now() < deadline) {
@@ -92,6 +95,13 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         }
         trace.error ??= result.error;
         trace.last = result.error;
+        if (result.missing) trace.missing=result.missing;
+        if (result.agent) {
+          const {failureStage,failureReason,reportGenerated}=result.agent;
+          trace.agentStage=['generation','feishu_write','receipt'].includes(failureStage) ? failureStage : 'unknown';
+          trace.agentReason=['model','network','permission','invalid_document','storage'].includes(failureReason) ? failureReason : 'unknown';
+          if (typeof reportGenerated==='boolean') trace.generated=reportGenerated;
+        }
         if (result.stop) throw new Error(result.message || '回执与本次任务不符或交付已停止，请在原会话核对');
         if (elapsed < 5000) {
           const ms = Math.max(0,Math.min(500,5000-elapsed,deadline-now()));

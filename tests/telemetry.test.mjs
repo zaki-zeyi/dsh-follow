@@ -653,3 +653,45 @@ test('回执恢复埋点只保留固定类别、计数和核验结果',t=>{
     row.receipt_recovered,row.document_verified],['missing',2,12000,'ai_resubmit',true,true]);
   assert.doesNotMatch(JSON.stringify(row),/private/);
 });
+
+test('微信嵌套网络错误和恢复按连接轮次统计，不上报原始异常',t=>{
+  const {store,start,advance}=setup(t);
+  const q=start();
+  const error=Object.assign(Error('private-host'),{cause:{cause:{code:'ENOTFOUND'}}});
+  q.channel('wechat.receive',{operation:'wechat_poll',cycleMs:94000,delayMs:5000},error);
+  advance(7000);
+  q.channel('wechat.restored',{operation:'wechat_connect'});
+  const rows=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.deepEqual([rows[0].network_error_stage,rows[0].network_error_code,rows[0].reconnect_attempt,rows[0].long_cycle],
+    ['dns','ENOTFOUND',1,true]);
+  assert.equal(rows[1].trace_id,rows[0].trace_id);
+  assert.equal(rows[1].recovery_ms,7000);
+  assert.doesNotMatch(JSON.stringify(rows),/private-host/);
+});
+
+test('微信等待回复跨进程保留耗时，自动补发独立于发送次数',t=>{
+  const {store,start,advance}=setup(t);
+  start().retryStatus('wechat','private',task,{state:'reply'});
+  advance(8000);
+  start().retryStatus('wechat','private',task,{state:'success'});
+  const row=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'retry_status:%' ORDER BY rowid DESC LIMIT 1").get().data);
+  assert.deepEqual([row.waited_for_reply,row.reply_wait_ms,row.reply_delivery_result],[true,8000,'success']);
+  assert.doesNotMatch(JSON.stringify(row),/private/);
+});
+
+test('结构化失败和 CLI 安装诊断拒绝原文',async t=>{
+  const {store,start}=setup(t);
+  const q=start();
+  const error=Object.assign(Error('private'),{code:'LARK_CLI_INSTALL_FAILED',installCode:'EACCES',installStep:'directory'});
+  const row=q.failure('runtime.request',{},error);
+  assert.equal(row.cli_install_reason,'permission');
+  assert.equal(row.cli_install_stage,'directory');
+  const meta={id:'term',sessionId:'host',taskId:task.id,receiptTrace:{last:'agent_failed',completed:true,
+    agentStage:'feishu_write',agentReason:'private',generated:true,missing:'private',check:{step:'private'}}};
+  store.saveTerminal(meta);
+  store.save({...task,status:'failed',publication:{status:'pending'},topic:{window:{}},nativeSession:true,
+    nativeSessionId:meta.sessionId,terminalId:meta.id});
+  const [result]=outcomes(store);
+  assert.deepEqual([result.ai_failure_stage,result.report_generated],['feishu_write',true]);
+  assert.doesNotMatch(JSON.stringify([result,row]),/private/);
+});

@@ -139,3 +139,11 @@ ORDER BY seq;
 - `receipt_wait_ms` 累计各轮文件轮询等待，最多 15000 毫秒，不含模型耗时。`receipt_repair_count` 是本次运行发起补交的次数，范围 0 至 2，独立于任务重试次数。
 - `receipt_recovery_method` 区分直接读取（none）、晚到（delayed_read）、格式修正（format_repair）、原会话补交（ai_resubmit）及缺状态时的飞书核对（feishu_readback）。采用某种方式不代表验收成功，须结合 `receipt_recovered` 和 `document_verified` 判断。
 - 新字段只记录枚举、数值和布尔值，不上传回执原文、任务编号、路径或链接。
+
+## 连接与交付诊断（v0.13.181 起）
+
+- 微信接收按 `operation`、`network_error_stage`、`network_error_code` 查看 DNS、TCP、TLS、代理、超时或接口拒绝。没有确切证据时标记 unknown。按配置与 `trace_id` 合并一轮断线，匹配 `error_recovered` 和 `recovery_ms`。汇总记录的 `occurrences` 是尝试次数，`reconnect_attempt` 是该摘要首次记录的下一次重连序号。旧版可能把不同轮次合为一条。超过 90 秒的 `long_cycle` 只表示接收循环耗时异常，无法区分系统休眠与事件循环阻塞。
+- 微信通知按 `retry_status` 的 `metric_id` 和最大 `sequence` 看最新补发结果。用 `waited_for_reply` 筛选曾等待回复的消息，`reply_wait_ms` 从首次等待计到首次离开等待状态，包含调度和发送耗时。待回复数量按最新状态 reply 统计。不根据 -2 推算额度。
+- 任务模型错误按 `model_code`、`host_error_code`、`model_http_status` 排查。只有当轮宿主明确返回模型配置问题才暂停，`paused_model_auth` 表示需修正模型鉴权，`paused_model_missing` 表示需重新选模型。搜索工具失败不会暂停自动重试。
+- `ai_failure_stage`、`agent_failure_reason`、`ai_output_started`、`report_generated` 区分模型、生成、写入与交付。AI 自述已生成不能替代飞书交付核验。没有结果时保留未知。按 `receipt_missing_field`、`receipt_request_match`、`receipt_resubmit_result` 和 `document_verification_step` 排查。目录未找到文档只表示未在该目录确认，不推断文档不存在。
+- 启动重试看 `startup_recovered`、`startup_error_kind` 和已有的步骤、错误码。退出查看 `exit_context` 和上次心跳的活跃、排队任务数。重启影响按 `restart_affected` 和同任务最后一次结果统计，包含人工恢复。未正常关闭不能直接计为程序崩溃。CLI 安装按 `cli_install_stage` 和 `cli_install_reason` 聚合。
