@@ -104,6 +104,9 @@ for (const [label,options,changes,reason] of [
   assert.equal(f.current().status,'failed');assert.match(f.current().error,reason);
   assert.deepEqual(f.notices,[]);assert.equal(f.messages.length,1);
   assert.equal(f.service.store.setting(topicDocumentKey(f.current())),null);
+  const check=f.service.store.terminal(f.meta.id).receiptTrace.check;
+  if (label==='空文档') assert.deepEqual(check,{step:'content',inFolder:true,nonempty:false});
+  if (label==='目录不符') assert.deepEqual(check,{step:'directory',inFolder:false});
 });
 
 test('取消不能被成功回执覆盖',async t=>{
@@ -150,4 +153,28 @@ test('回执缺失在原会话补交，单次运行只通知一次',async t=>{
   const trace=f.service.store.terminal(f.meta.id).receiptTrace;
   assert.equal(trace.method,'ai_resubmit');
   assert.equal(trace.verified,true);
+});
+
+for (const [code,state,hint] of [
+  ['INVALID_API_KEY','model_auth',/鉴权失败/],['MODEL_NOT_FOUND','model_missing',/模型不存在/],
+]) test('模型配置错误暂停自动重试并保留人工操作 '+code,async t=>{
+  const f=await setup(t);
+  f.host.emit(f.meta.sessionId,'turn/end',{kind:'error',error:{code,message:'private-key'}});
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'failed');
+  assert.match(f.current().error,hint);
+  assert.equal(f.current().reportRetry?.state,state);
+  assert.equal(f.current().reportRetry?.nextAt,undefined);
+  assert.equal(f.messages.length,1);
+});
+
+test('Agent 失败只保存分类诊断，不能用已生成标记替代交付',async t=>{
+  const f=await setup(t);
+  f.write({status:'failed',error:'写入未完成',failureStage:'feishu_write',failureReason:'permission',reportGenerated:true});
+  f.end();
+  await until(()=>!f.service.active.size);
+  const trace=f.service.store.terminal(f.meta.id).receiptTrace;
+  assert.equal(f.current().status,'failed');
+  assert.deepEqual([trace.agentStage,trace.agentReason,trace.generated],['feishu_write','permission',true]);
+  assert.deepEqual(f.notices,[]);
 });

@@ -192,6 +192,7 @@ export class NativeSessions {
       // and remember which receipt predates this turn so it cannot revive a task.
       meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null;
       delete meta.receiptTrace;
+      delete meta.modelHttpStatus;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
       meta.lastTurnStartedAt = new Date().toISOString();
       try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'), meta.agentHandoff ? this.store.get(meta.taskId) : undefined)); }
@@ -205,6 +206,8 @@ export class NativeSessions {
       meta.lastTurnReason = reason?.kind;
       meta.lastTurnCompletedAt = new Date().toISOString();
       // Store a fixed category even when optional telemetry is disabled.
+      const status=reason?.error?.status ?? reason?.error?.statusCode ?? reason?.error?.httpStatus;
+      meta.modelHttpStatus=reason?.kind==='error' && Number.isInteger(status) && status>=400 && status<=599 ? status : undefined;
       meta.lastTurnErrorCode = turnErrorCode(reason);
       meta.modelCategory = reason?.kind === 'error' ? modelCategory(reason.error) : null;
     }

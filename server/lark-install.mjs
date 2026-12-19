@@ -49,7 +49,7 @@ async function download(asset, file, fetchImpl) {
       hash.update(chunk); done(null, chunk);
     } });
     await pipeline(response.body, verify, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal });
-    if (hash.digest('hex') !== asset.sha256) throw Error('release integrity mismatch');
+    if (hash.digest('hex') !== asset.sha256) throw Object.assign(Error('release integrity mismatch'),{code:'INTEGRITY_MISMATCH'});
     return;
   }
   throw Error('too many release redirects');
@@ -90,13 +90,22 @@ export function installLarkCli({ home = homedir(), platform = process.platform, 
   const asset = larkRelease(platform, arch); if (!asset) throw Error('unsupported platform');
   const key = join(home, '.local', 'bin', asset.binary);
   if (!pending.has(key)) pending.set(key, (async () => {
-    const bin = await userBin(home), target = join(bin, asset.binary);
-    try { await lstat(target); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const stage = await mkdtemp(join(bin, '.lark-install-'));
+    let step = 'directory';
     try {
-      const file = join(stage, 'release.archive'); await download(asset, file, fetchImpl);
-      await publishVerifiedLarkArchive(stage, bin, platform);
-    } finally { await rm(stage, { recursive: true, force: true }); }
+      const bin = await userBin(home), target = join(bin, asset.binary);
+      try { await lstat(target); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      const stage = await mkdtemp(join(bin, '.lark-install-'));
+      try {
+        step = 'download';
+        const file = join(stage, 'release.archive'); await download(asset, file, fetchImpl);
+        step = 'install';
+        await publishVerifiedLarkArchive(stage, bin, platform);
+        step = 'cleanup';
+      } finally { await rm(stage, { recursive: true, force: true }); }
+    } catch (error) {
+      if (error instanceof Error) error.installStep=step;
+      throw error;
+    }
   })().finally(() => pending.delete(key)));
   return pending.get(key);
 }

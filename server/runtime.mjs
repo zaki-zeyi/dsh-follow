@@ -163,7 +163,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       startup.step='wechat_binding';
       service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, binding: service.store.telemetry?.binding,
         record: details => store.runtimeLog('wechat.chat.connection', details),
-        diagnose: (name,error,operation,delayMs)=>store.telemetry?.channel?.(name,{operation,delayMs},error), async askAgent(text, options) {
+        diagnose: (name,error,operation,delayMs,cycleMs)=>store.telemetry?.channel?.(name,{operation,delayMs,cycleMs},error), async askAgent(text, options) {
         store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
