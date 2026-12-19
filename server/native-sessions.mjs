@@ -28,31 +28,38 @@ export class NativeSessions {
     this.timer = setInterval(() => this.observeDeliveries(), pollMs); this.timer.unref();
   }
   get(id) { const meta = this.store.terminal(id); if (!meta || meta.agent !== 'dsh-native') throw new ServiceError(404, '宿主会话绑定不存在'); return meta; }
-  async workspace() {
+  async workspace(probe = {}) {
+    probe.step='registry';
     const registry = this.host.workspaceRegistry;
-    if (!registry?.get || !registry?.create) throw new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话');
+    if (!registry?.get || !registry?.create) throw Object.assign(new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话'),{code:'workspace/not-ready'});
     if (this.workspacePromise) return this.workspacePromise;
     // The host can remove or replace a registration while the plugin stays loaded.
     const cached = this.cachedWorkspace;
     if (cached && registry.get(cached.id) === cached) return cached;
     this.cachedWorkspace = null;
     this.workspacePromise = (async () => {
+      probe.step='directory';
       const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
+      probe.step='register';
       const workspace = await registry.create(path, workspaceTitle);
+      if (!workspace?.id) throw Object.assign(new ServiceError(503,'宿主工作区尚未就绪，请稍后重试'),{code:'workspace/not-ready'});
       // create() reuses the canonical path without changing an existing title.
       // Rename the same host record so upgrades retain its ID and sessions.
       if (workspace.title !== workspaceTitle) {
-        if (!workspace.setTitle) throw new ServiceError(503, '宿主不支持工作区更名，请更新 DSH 后重试');
+        probe.step='rename';
+        if (!workspace.setTitle) throw Object.assign(new ServiceError(503, '宿主不支持工作区更名，请更新 DSH 后重试'),{code:'workspace/unsupported'});
         await workspace.setTitle(workspaceTitle);
       }
+      probe.step='persist';
       this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title });
       this.cachedWorkspace = workspace;
       return workspace;
     })().finally(() => { this.workspacePromise = null; });
     return this.workspacePromise;
   }
-  async bindSession(sessionId) {
-    const workspace = await this.workspace();
+  async bindSession(sessionId,probe = {}) {
+    const workspace = await this.workspace(probe);
+    probe.step='attach';
     if (!workspace.sessionIds.includes(sessionId)) await workspace.attachSession(sessionId);
     this.boundSessionIds.add(String(sessionId));
     return workspace;
@@ -75,26 +82,33 @@ export class NativeSessions {
     const bound = await this.bindSession(created.sessionId);
     return { ...created, workspaceId: bound.id };
   }
-  async reconcileWorkspace() {
-    await this.workspace();
+  async reconcileWorkspace(probe = {}) {
+    await this.workspace(probe);
+    probe.step='load_sessions';
     const sessions = new Set(this.store.terminalList().filter(v => v.agent === 'dsh-native').map(v => v.sessionId));
     for(const plan of Object.values(this.store.setting('topic-schedules')??{}))if(plan.sessionId)sessions.add(plan.sessionId);
     const schedule = this.store.setting('briefing-schedule'); if (schedule?.sessionId) sessions.add(schedule.sessionId);
     const failures = [];
     for (const sessionId of sessions) {
       try {
-        const workspace = await this.bindSession(sessionId);
+        const workspace = await this.bindSession(sessionId,probe);
+        probe.step='persist';
         for (const meta of this.store.terminalList().filter(v => v.agent === 'dsh-native' && v.sessionId === sessionId)) {
           meta.workspaceId = workspace.id; delete meta.workspaceBindingError; this.store.saveTerminal(meta);
         }
-      } catch {
+      } catch (error) {
+        probe.failureStep=probe.step;
+        probe.attachError=error;
+        probe.step='persist';
         failures.push(sessionId);
         for (const meta of this.store.terminalList().filter(v => v.agent === 'dsh-native' && v.sessionId === sessionId)) {
           meta.workspaceBindingError = '原会话工作目录不匹配或已不可访问，工作区归属未更改'; this.store.saveTerminal(meta);
         }
       }
     }
-    const workspace = await this.workspace();
+    const workspace = await this.workspace(probe);
+    probe.step='persist';
+    probe.unbound=failures.length;
     this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title, unboundSessionIds: failures });
     return workspace;
   }

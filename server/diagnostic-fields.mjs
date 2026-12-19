@@ -12,6 +12,16 @@ const model = allowed('INVALID_REQUEST CONTENT_FILTER PI_AI_ERROR AI_TIMEOUT RAT
 const end = allowed('completed error canceled cancelled aborted interrupted superseded timeout');
 const operation = allowed('background_verify binding_status binding_start binding_complete binding_qr registration_status registration_start registration_cancel registration_qr listener_spawn listener_startup listener_disconnected listener_permission wechat_connect wechat_poll wechat_dispatch wechat_send');
 const policy = allowed('waiting stopped exhausted paused_quota paused_model_auth paused_model_missing');
+const create = allowed('success rejected timeout missing_url unknown');
+const lookup = allowed('by_title by_id not_found invalid_link multiple truncated denied query_failed');
+const conflict = allowed('setup_busy confirmation_busy qr_busy app_mismatch flow_missing flow_replaced expired exchange_timeout exchange_denied exchange_pending exchange_failed policy_restricted tasks_busy unknown');
+export function saveFields(details) {
+  const count = details.lookup?.count;
+  return {
+    create_result:create(details.createResult), lookup_result:lookup(details.lookup?.result),
+    lookup_match_count:Number.isSafeInteger(count) && count>=0 ? Math.min(count,10000) : undefined
+  };
+}
 export function diagnosticFields(details, error) {
   const vendor = details.nativeCode ?? error?.nativeCode;
   const cause = reason(error?.diagnosticCause) ?? reason(error?.code) ?? reason(error?.cause?.code);
@@ -19,6 +29,7 @@ export function diagnosticFields(details, error) {
     ? modelCategory({code:details.modelCategory ?? details.modelCode ?? model(error?.code)})
     : model(details.modelCode) ?? model(error?.code);
   return {
+    conflict_reason:conflict(details.conflictReason),
     save_role:role(details.role), save_step:step(error?.saveStep) ?? step(details.saveStep),
     ...(error?.code==='LARK_CLI_INSTALL_FAILED' ? {
       cli_install_stage:['directory','download','install','cleanup'].includes(error.installStep) ? error.installStep : 'unknown',

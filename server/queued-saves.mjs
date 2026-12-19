@@ -271,7 +271,7 @@ export class QueuedSaves {
   }
 
   resolvedUrl(job) {
-    if (job.url || !job.ref) return job.url;
+    if (job.url || !job.ref || job.pendingCreateId) return job.url;
     const url = this.store.setting(jobRef(job.ref))?.url;
     if (!url || job.role !== 'company') return url;
     const task = this.service.require(job.taskId);
@@ -279,7 +279,7 @@ export class QueuedSaves {
   }
 
   keys(job) {
-    const token = job.documentId ?? documentToken(this.resolvedUrl(job));
+    const token = job.pendingCreateId ?? job.documentId ?? documentToken(this.resolvedUrl(job));
     return [job.ref, token && 'doc:' + token].filter(Boolean);
   }
 
@@ -439,7 +439,9 @@ export class QueuedSaves {
         this.recordProgress(task.id, job);
       });
       if (job.attempt || job.previousFailures)
-        this.store.telemetry?.retry(job.id,null,null,(job.previousFailures ?? 0) + (job.attempt ?? 0));
+        this.store.telemetry?.retry(job.id,null,null,(job.previousFailures ?? 0) + (job.attempt ?? 0),{
+          lookup:job.lookup, createResult:job.createResult, manualSave:Boolean(job.previousFailures)
+        });
     } catch (error) {
       // If the original account needs authorization, keep its job intact.
       // The pump will skip this scope until revalidation or successful binding.
@@ -461,10 +463,11 @@ export class QueuedSaves {
       const stopped = permanent || job.exhausted;
       job.status = stopped ? 'failed' : 'pending';
       this.store.telemetry?.retry(job.id, stopped?'cloud.save.stopped':'cloud.save.retry',error,job.attempt,{
-        taskId:task.id, role:job.role, saveStep, retryState:job.exhausted?'exhausted':permanent?'stopped':'waiting',
+        taskId:task.id, role:job.role, saveStep, lookup:job.lookup, createResult:job.createResult, retryState:job.exhausted?'exhausted':permanent?'stopped':'waiting',
         firstFailureAt:job.firstFailureAt, delayMs:Math.max(0,job.nextAt-Date.now()),
       });
-      job.error = job.exhausted ? '飞书保存连续失败，已暂停自动重试。请核对飞书目录和文档内容后，仅重试保存。'
+      job.error = job.exhausted && error.saveStep==='create_check' ? '飞书创建结果未确认，已暂停自动重试。请核对原目录、文档名称和账号权限，再仅重试保存，避免重复创建。'
+        : job.exhausted ? '飞书保存连续失败，已暂停自动重试。请核对飞书目录和文档内容后，仅重试保存。'
         : awaitingWrite ? '等待飞书同步上次写入的内容，正在重新核对'
         : error instanceof ServiceError ? error.message : '飞书保存暂未完成，平台将重新核对';
       this.store.putSaveJob(job);
@@ -480,20 +483,30 @@ export class QueuedSaves {
     if (url) return url;
     const createTitle = job.unique ? title : '行研保存 ' + job.id;
     if (job.creating || job.unique && reuse) {
-      url = await this.documents.find(app, parent, createTitle);
+      job.lookup = {};
+      if (job.creating) job.createResult ??= 'unknown';
+      url = await this.documents.find(app, parent, createTitle, {createId:job.pendingCreateId, lookup:job.lookup});
       if (!url && job.creating) throw nextStatus('create_check', '创建请求结果尚未确认，平台将继续核对目录');
     }
     if (!url) {
       this.check(job, task);
       job.creating = true;
       this.store.putSaveJob(job);
-      try { url = await this.documents.create(app, parent, createTitle, content, format); }
-      catch (error) {
-        if (error.definitelyRejected) { job.creating = false; this.store.putSaveJob(job); }
+      try {
+        url = await this.documents.create(app, parent, createTitle, content, format);
+        job.createResult = 'success';
+        delete job.lookup;
+      } catch (error) {
+        job.createResult = error.definitelyRejected ? 'rejected' : error.diagnosticCause==='MISSING_URL' ? 'missing_url' :
+          error.diagnosticCause==='TIMEOUT' || error.code==='ETIMEDOUT' ? 'timeout' : 'unknown';
+        if (error.definitelyRejected) job.creating = false;
+        else if (error.createdDocumentId) job.pendingCreateId = error.createdDocumentId;
+        this.store.putSaveJob(job);
         throw error;
       }
     }
     job.url = url;
+    delete job.pendingCreateId;
     if (job.ref) this.store.saveSetting(jobRef(job.ref), { url });
     this.store.putSaveJob(job);
     return url;

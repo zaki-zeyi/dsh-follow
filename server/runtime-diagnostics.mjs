@@ -6,9 +6,57 @@ const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFIL
   'ETIMEDOUT ERR_SQLITE_ERROR ERR_MODULE_NOT_FOUND MODULE_NOT_FOUND ERR_INVALID_ARG_TYPE ERR_REQUIRE_ESM ' +
   'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found').split(' '));
 
+const workspaceSteps = new Set(['registry','directory','register','rename','persist','attach','load_sessions']);
+const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','unknown']);
+
+function workspaceKind(error) {
+  const code = error?.code ?? error?.cause?.code;
+  if (['workspace/not-ready','registry/not-ready','ERR_NOT_READY'].includes(code)) return 'not_ready';
+  if (code==='workspace/not-found') return 'missing';
+  if (code==='workspace/unsupported') return 'unsupported';
+  if (['EBUSY','EAGAIN'].includes(code) || (code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode & 255))) return 'busy';
+  if (['EPERM','EACCES','EROFS','ERR_ACCESS_DENIED'].includes(code)) return 'permission';
+  if (['ENOTDIR','EISDIR','ENOENT','EEXIST','EINVAL'].includes(code)) return 'path';
+  if (['ERR_SQLITE_ERROR','ENOSPC','EIO'].includes(code)) return 'storage';
+  if (code==='ETIMEDOUT' || error?.name==='TimeoutError') return 'timeout';
+  return 'unknown';
+}
+
+// Registration reuses the canonical workspace path. A retry never creates a host session.
+export async function prepareWorkspace(sessions,startup) {
+  const probe={};
+  for (let attempt=0;;attempt++) {
+    try {
+      const workspace = await sessions.reconcileWorkspace(probe);
+      if (attempt) startup.workspaceRecovered=true;
+      startup.unboundSessions=probe.unbound;
+      if (probe.unbound) {
+        startup.workspaceStep=probe.failureStep;
+        startup.workspaceError=workspaceKind(probe.attachError);
+      }
+      return workspace;
+    } catch (error) {
+      const kind=workspaceKind(error);
+      startup.workspaceStep=probe.step;
+      startup.workspaceError=kind;
+      const transient = kind==='busy' ||
+        (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout'].includes(kind));
+      if (!transient || attempt>=2) throw error;
+      startup.retries++;
+      startup.workspaceRetries=attempt+1;
+      await wait(attempt ? 600 : 150);
+    }
+  }
+}
+
 export function startupFields(details,error) {
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
   return {
+    workspace_step:workspaceSteps.has(details.workspaceStep) ? details.workspaceStep : undefined,
+    workspace_error_kind:workspaceKinds.has(details.workspaceError) ? details.workspaceError : undefined,
+    workspace_retries:[1,2].includes(details.workspaceRetries) ? details.workspaceRetries : undefined,
+    workspace_recovered:details.workspaceRetries ? details.workspaceRecovered===true : undefined,
+    workspace_unbound_sessions:Number.isSafeInteger(details.unboundSessions) ? details.unboundSessions : undefined,
     startup_step:steps.has(details.step) ? details.step : 'unknown',
     startup_error_kind:error ? (['TypeError','SyntaxError','TimeoutError','RangeError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'other') : undefined,
     startup_code:code ?? (error ? 'unknown' : undefined),

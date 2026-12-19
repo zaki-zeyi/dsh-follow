@@ -84,7 +84,7 @@ export function traceMiddleware(store) {
       let finished = false;
       res.once('finish', () => {
         finished = true; clearTimeout(timer);
-        if (mutation || res.statusCode >= 400) log('feishu.http.finished', { operation:bindingOperations.get(req.method+' '+req.route?.path), phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode, durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
+        if (mutation || res.statusCode >= 400) log('feishu.http.finished', { operation:bindingOperations.get(req.method+' '+req.route?.path), conflictReason:res.locals?.conflictReason, phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode, durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
       });
       res.once('close', () => { clearTimeout(timer); if (!finished && mutation) log('feishu.http.disconnected',{phase:'http_request',status:'pending_confirmation',durationMs:Date.now()-started},'warn'); });
       next();

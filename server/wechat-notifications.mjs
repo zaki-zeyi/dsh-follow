@@ -146,7 +146,7 @@ export class WeChatNotifications {
         status === 'retrying' ? 'waiting' : 'exhausted',row.attempt);
       store.telemetry?.push?.('wechat',sent,key,source);
       store.runtimeLog(sent ? 'wechat.notification.sent' : 'wechat.notification.failed',
-        { ...details, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');
+        { ...details, deliveryKey:key, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');
       return true;
     } finally { this.active.delete(key); }
   }

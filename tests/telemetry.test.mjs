@@ -525,6 +525,8 @@ test('飞书创建结果不明跨重启累计十次即停，人工重试只核�
   assert.equal(store.get(task.id).queuedSave.retryPaused,true);
   const exhausted=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'retry_exhausted:%'").get().data);
   assert.deepEqual([exhausted.save_step,exhausted.retry_count,exhausted.retry_state],['create_check',10,'exhausted']);
+  assert.equal(exhausted.create_result,'unknown');
+  assert.equal(exhausted.save_recovery_result,'exhausted');
   const queue=worker();
   queue.retry(store.get(task.id));
   assert.equal(load().attempt,0);
@@ -533,6 +535,9 @@ test('飞书创建结果不明跨重启累计十次即停，人工重试只核�
   await queue.run(load(),store.get(task.id));
   assert.equal(load().status,'done');
   assert.equal(creates,1);
+  const recovered=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'error_recovered:%'").get().data);
+  assert.equal(recovered.save_recovery_result,'manual_success');
+  assert.equal(recovered.trace_id,exhausted.trace_id);
   queue.write=async()=>{throw saveError(Object.assign(new Error(),{status:409}),'facts_verify','PRIOR_WRITE_PENDING');};
   await queue.run({...job,id:'second'},store.get(task.id));
   assert.equal(store.saveJobs(task.id)[1].status,'pending');
@@ -694,4 +699,61 @@ test('结构化失败和 CLI 安装诊断拒绝原文',async t=>{
   const [result]=outcomes(store);
   assert.deepEqual([result.ai_failure_stage,result.report_generated],['feishu_write',true]);
   assert.doesNotMatch(JSON.stringify([result,row]),/private/);
+});
+
+test('微信等待、发送失败和成功跨重启共享随机关联号，重复错误按消息隔离',t=>{
+  const {store,start,advance}=setup(t);
+  const q=start();
+  const id='private-wechat-url';
+  for (const key of [id,'private-two','private-three']) {
+    q.retryStatus('wechat',key,task,{state:'reply'});
+    q.push('wechat',false,key,task);
+    store.runtimeLog('wechat.notification.failed',{deliveryKey:key,ret:-2,httpStatus:200,code:'rejected'});
+  }
+  advance(8000);
+  const next=start();
+  next.retryStatus('wechat',id,task,{state:'success'});
+  next.push('wechat',true,id,task);
+  const rows=store.db.prepare('SELECT data FROM telemetry ORDER BY rowid').all()
+    .map(r=>JSON.parse(r.data)).filter(x=>x?.delivery_trace_id);
+  const key=rows[0].delivery_trace_id;
+  assert.match(key,/^[\da-f-]{36}$/);
+  assert.equal(new Set(rows.map(x=>x.delivery_trace_id)).size,3);
+  assert.equal(rows.filter(x=>x.code==='NOTIFICATION_FAILED').length,3);
+  assert.equal(rows.find(x=>x.reply_wait_ms===8000).delivery_trace_id,key);
+  assert.equal(rows.find(x=>x.result==='success').delivery_trace_id,key);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+});
+
+test('过期的飞书确认请求返回可恢复代码，HTTP 409 诊断不包含实际流程编号',async t=>{
+  const {FeishuBinding}=await import('../server/feishu-binding.mjs');
+  const {store,start}=setup(t);
+  start('offline');
+  const binding=new FeishuBinding({store});
+  const server=createApp({store,binding}).listen(0,'127.0.0.1');
+  t.after(()=>{server.close();binding.close();});
+  await new Promise(resolve=>server.once('listening',resolve));
+  const flowId='12121212-1234-4aaa-8aaa-111111111111';
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/feishu-binding/complete',{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({flowId})
+  });
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).code,'FEISHU_FLOW_STALE');
+  const row=JSON.parse(store.db.prepare("SELECT body FROM diagnostic_log ORDER BY seq DESC LIMIT 1").get().body);
+  assert.deepEqual([row.code,row.operation,row.conflict_reason],['FEISHU_CONFLICT','binding_complete','flow_missing']);
+  assert.ok(!JSON.stringify(row).includes(flowId));
+});
+
+test('保存核对分类、匹配数和恢复结果均按白名单上报', t=>{
+  const {store,start}=setup(t);
+  const q=start();
+  q.retry('private-doc','cloud.save.retry',Error('private'),1,{
+    role:'company',saveStep:'create_check',lookup:{result:'not_found',count:0},createResult:'timeout',retryState:'waiting'});
+  q.retry('private-doc',null,null,1,{lookup:{result:'by_id',count:1},createResult:'timeout'});
+  q.retry('private-doc2','cloud.save.stopped',Error('private'),1,{
+    lookup:{result:'private',count:'private'},createResult:'private',retryState:'stopped'});
+  const rows=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.deepEqual(rows.map(x=>[x.lookup_result,x.lookup_match_count,x.create_result,x.save_recovery_result]),[
+    ['not_found',0,'timeout','waiting'],['by_id',1,'timeout','auto_success'],[undefined,undefined,undefined,'stopped']]);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
 });

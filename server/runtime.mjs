@@ -1,5 +1,5 @@
 import { networkCheck } from './retry-policy.mjs';
-import { retryBusy } from './runtime-diagnostics.mjs';
+import { retryBusy, prepareWorkspace } from './runtime-diagnostics.mjs';
 import { DocumentNotifications } from './document-notifications.mjs';
 import { FeishuRecovery } from './feishu-recovery.mjs';
 import { ScheduledRecovery } from './scheduled-recovery.mjs';
@@ -145,7 +145,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       imActions = createWorkbenchActions(service, workbenchUrl);
       // Reconcile existing host sessions before observing events or receipts.
       startup.step='workspace';
-      await retryBusy(()=>nativeSessions.reconcileWorkspace(),startup);
+      await prepareWorkspace(nativeSessions,startup);
       if (supportsNativeIm(host)) {
         startup.step='feishu_chat';
         feishuChat = await createFeishuNativeChat(host, service, workbenchUrl);

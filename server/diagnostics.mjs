@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 import { readdirSync } from 'node:fs';
 
-import { diagnosticFields, networkFields } from './diagnostic-fields.mjs';
+import { diagnosticFields, saveFields, networkFields } from './diagnostic-fields.mjs';
 // Only constants and typed measurements cross the diagnostic boundary.
 const catalog = new Map([
   ['runtime.start_failed', ['runtime','startup','START_FAILED','插件启动失败','P0']],
@@ -117,7 +117,12 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const fields = diagnosticFields(details,error);
     if (fields.model_code==='QUOTA_EXCEEDED') { code='QUOTA_EXCEEDED'; message='模型额度不足'; }
     if (name === 'wechat.receive') Object.assign(fields,networkFields(error,details));
+    if (name==='cloud.save.retry' || name==='cloud.save.stopped') {
+      Object.assign(fields,saveFields(details));
+      fields.save_recovery_result=details.retryState==='exhausted' ? 'exhausted' : details.retryState==='stopped' ? 'stopped' : 'waiting';
+    }
     if (name === 'wechat.notification.failed') {
+      if (details.deliveryKey) fields.delivery_trace_id=deliveryTrace(details.deliveryKey);
       if (['digest','topic_daily','company_daily','company_weekly'].includes(details.reportKind)) fields.report_kind = details.reportKind;
       for (const key of ['ret','errcode']) {
         if (Number.isInteger(details[key]) && Math.abs(details[key]) < 1e10) fields['wechat_'+key] = details[key];
@@ -153,7 +158,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
-      fields.operation,fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
+      fields.operation,fields.conflict_reason,fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
+      fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
@@ -170,7 +176,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const until = repeat ? group.until_ms : now()+300000;
     if (repeat || severity==='P3') {
       // Save jobs have independent traces, even for the same document role.
-      const groupKey = area==='archive' || name==='task.failed' || name==='wechat.receive' ? fingerprint+':'+ctx.id : fingerprint;
+      const groupKey = fields.delivery_trace_id ? fingerprint+':'+fields.delivery_trace_id : area==='archive' || name==='task.failed' || name==='wechat.receive' ? fingerprint+':'+ctx.id : fingerprint;
       emit('error_summary',data,{ aggregate:version+':'+groupKey+':'+until, due:until });
     } else {
       emit('error_summary',data);
@@ -179,6 +185,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
           ...(stack.length ? {stacktrace:{type:'raw',frames:stack.slice().reverse()}} : {}) }] });
     }
     return { fingerprint, trace_id:ctx.id, module:areaName, code, stage, ...fields };
+  }
+  // A separate anonymous join key preserves the existing counting IDs across upgrades.
+  function deliveryTrace(id) {
+    const key='wechat-delivery:'+hash(id);
+    const trace=state(key)?.id ?? randomUUID();
+    save(key,{id:trace});
+    return trace;
   }
   function recover(previous,retries,firstFailure) {
     if (!previous) return;
@@ -208,6 +221,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
     emit('retry_status',{...env,channel,metric_id:row.metric_id,sequence:row.sequence,
+      ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id)} : {}),
       report_kind:reportKind(t ?? {}),module:taskModule(t ?? {}),retry_state:status,retry_count:count,
       first_result:first,was_offline:row.offline,was_unknown:row.unknown,was_exhausted:row.exhausted,
       manual,was_retried:row.retried,auto_recovered:delivered && !manual && count>0 && !row.exhausted,
@@ -277,7 +291,18 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function retry(key,name,error,attempt,details={}) {
     key='retry:'+hash(key);
     const last=state(key);
-    if (!error) { recover(last?.prior,attempt,last?.firstFailure); forget(key); return; }
+    if (!error) {
+      if (last?.prior) {
+        const recovered={...last.prior};
+        if (recovered.module==='archive') {
+          Object.assign(recovered,saveFields(details));
+          recovered.save_recovery_result=details.manualSave ? 'manual_success' : 'auto_success';
+        }
+        recover(recovered,attempt,last.firstFailure);
+      }
+      forget(key);
+      return;
+    }
     const ctx=last?.ctx ?? begin();
     const firstFailure = last?.firstFailure ?? details.firstFailureAt ?? now();
     if (!last && details.retryState!=='stopped' && details.retryState!=='exhausted') emit('retry_started',{...env, trace_id:ctx.id, module:'archive'});
@@ -366,6 +391,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const retry_count=old ? old.retry_count+1 : 0;
     const trace=t?.id && state('task:'+hash(t.id))?.ctx?.id;
     emit('service_result',{...env,metric:'push',channel,metric_id,retry_count,task_trace_id:trace,
+      ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id)} : {}),
       report_kind:reportKind(t ?? {}),module:t ? taskModule(t) : undefined,
       result:success?'success':'failed'});
     save(key,{metric_id,retry_count});
