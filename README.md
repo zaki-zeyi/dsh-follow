@@ -46,9 +46,9 @@
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
-## 最新版本 · v0.13.181
+## 最新版本 · v0.13.182
 
-- 模型鉴权失败或模型不存在时暂停自动调研并给出操作提示。补充微信连接、AI 交付和启动诊断。[完整发布说明](docs/release-0.13.181.md)
+- 飞书保存可按原文档编号核对，过期授权码可手动刷新。启动时重试暂未就绪的工作区，微信补发增加匿名追踪。[完整发布说明](docs/release-0.13.182.md)
 
 ## 项目 PRD 链接
 
@@ -58,6 +58,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.181
+
+- 模型鉴权失败或模型不存在时暂停自动调研并给出操作提示。补充微信连接、AI 交付和启动诊断。[完整发布说明](docs/release-0.13.181.md)
 
 ### v0.13.180
 
@@ -314,4 +318,3 @@
 完整发布记录见 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases)。
 
 </details>
-

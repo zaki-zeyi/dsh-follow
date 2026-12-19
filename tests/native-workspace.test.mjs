@@ -199,3 +199,40 @@ test('failure after the host allocates a session is not retried even if the work
   assert.equal(registrationPaths.length, 1);
  } finally { await f.finish(); }
 });
+
+test('工作空间注册就绪后原地恢复，权限错误不重试，启动事件只保留分类',async t=>{
+  const {prepareWorkspace,startupFields}=await import('../server/runtime-diagnostics.mjs');
+  const f=setup();
+  t.after(()=>f.finish());
+  const registry=f.host.workspaceRegistry;
+  let calls=0;
+  const create=registry.create.bind(registry);
+  registry.create=async(...args)=>{
+    if (++calls===1) throw Object.assign(Error('private-path'),{code:'workspace/not-ready'});
+    return create(...args);
+  };
+  const startup={step:'workspace',retries:0};
+  await prepareWorkspace(f.sessions,startup);
+  const fields=startupFields(startup);
+  assert.deepEqual([calls,registry.list().length,f.host.created],[2,1,0]);
+  assert.deepEqual([fields.workspace_step,fields.workspace_error_kind,fields.workspace_retries,fields.workspace_recovered],
+    ['register','not_ready',1,true]);
+  assert.doesNotMatch(JSON.stringify(fields),/private-path/);
+  f.sessions.cachedWorkspace=null;
+  registry.create=async()=>{calls++;throw Object.assign(Error('private-path'),{code:'EACCES'});};
+  const failure={step:'workspace',retries:0};
+  await assert.rejects(prepareWorkspace(f.sessions,failure),{code:'EACCES'});
+  assert.equal(calls,3);
+  assert.equal(startupFields(failure).workspace_error_kind,'permission');
+});
+
+test('宿主工作区始终不可用时最多重试两次',async()=>{
+  const {prepareWorkspace}=await import('../server/runtime-diagnostics.mjs');
+  const startup={step:'workspace',retries:0};
+  let calls=0;
+  await assert.rejects(prepareWorkspace({async reconcileWorkspace(probe){
+    calls++;probe.step='registry';throw Object.assign(Error(),{code:'workspace/not-ready'});
+  }},startup));
+  assert.equal(calls,3);
+  assert.equal(startup.workspaceRetries,2);
+});

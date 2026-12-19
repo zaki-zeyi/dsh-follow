@@ -717,6 +717,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   if (existsSync(dist)) { app.use(express.static(dist)); app.get('*', (_req, res) => res.sendFile(resolve(dist, 'index.html'))); }
   app.use((err, _req, res, _next) => {
     const status = err instanceof z.ZodError ? 400 : err.status ?? 500;
+    if (status===409) res.locals.conflictReason=err.code==='FEISHU_TASKS_BUSY' ? 'tasks_busy' : err.conflictReason ?? 'unknown';
     if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
       ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_)/.test(err.code)) ? { code: err.code } : {}),
