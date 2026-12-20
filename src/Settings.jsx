@@ -3,6 +3,7 @@ import qqGroup from '../docs/qq-group.jpg';
 import wechatSupport from '../docs/wechat-support.jpg';
 import { ShieldCheck } from 'lucide-react';
 import { PlatformLogs } from './RuntimeLogs.jsx';
+import { FeishuDiagnostics } from './FeishuDiagnostics.jsx';
 
 function VersionSettings({ feedbackRef }) {
   const [version, setVersion] = useState(null);
@@ -39,15 +40,15 @@ export function Settings({ restricted, requireFeishu, initialIntent, focusFeedba
     feedbackRef.current.scrollIntoView({ block:'start' });
   }, [focusFeedback]);
   const [tab, setTab] = useState(!focusFeedback && initialIntent === 'settings-logs' ? 'logs' : 'version');
-  const choose = value => value === 'logs' && restricted ? requireFeishu('settings-logs') : setTab(value);
   const tabs = [['version', '版本信息'], ['logs', '平台日志']];
   return <section className="industry-content settings-page">
     <div className="industry-library-tabs" role="tablist" aria-label="工作台设置" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 'version' : event.key === 'End' ? 'logs' : tab === 'version' ? 'logs' : 'version';
-      choose(next); event.currentTarget.querySelector('#settings-' + next)?.focus();
-    }}>{tabs.map(([value, label]) => <button key={value} id={'settings-' + value} role="tab" aria-selected={tab === value} aria-controls="settings-panel" tabIndex={tab === value ? 0 : -1} onClick={() => choose(value)}>{label}</button>)}</div>
-    <div id="settings-panel" role="tabpanel" aria-labelledby={'settings-' + tab}>{tab === 'version' ? <VersionSettings feedbackRef={feedbackRef}/> : <PlatformLogs embedded/>}</div>
+      setTab(next); event.currentTarget.querySelector('#settings-' + next)?.focus();
+    }}>{tabs.map(([value, label]) => <button key={value} id={'settings-' + value} role="tab" aria-selected={tab === value} aria-controls="settings-panel" tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{label}</button>)}</div>
+    <div id="settings-panel" role="tabpanel" aria-labelledby={'settings-' + tab}>{tab === 'version' ? <VersionSettings feedbackRef={feedbackRef}/> :
+      restricted ? <FeishuDiagnostics onUnlock={()=>requireFeishu('settings-logs')}/> : <PlatformLogs embedded/>}</div>
   </section>;
 }

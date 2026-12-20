@@ -757,3 +757,70 @@ test('保存核对分类、匹配数和恢复结果均按白名单上报', t=>{
     ['not_found',0,'timeout','waiting'],['by_id',1,'timeout','auto_success'],[undefined,undefined,undefined,'stopped']]);
   assert.doesNotMatch(JSON.stringify(rows),/private/);
 });
+
+test('HTTP 200 授权检查失败单独上报，未绑定访客只获得本次启动内的固定字段',async t=>{
+  const {FeishuBinding,requiredScopes}=await import('../server/feishu-binding.mjs');
+  const {store,start}=setup(t);
+  start('offline');
+  let result;
+  const binding=new FeishuBinding({store,run:async()=>{if (result instanceof Error) throw result; return result;}});
+  const server=createApp({store,binding}).listen(0,'127.0.0.1');
+  t.after(()=>{server.close();binding.close();});
+  await new Promise(resolve=>server.once('listening',resolve));
+  const base='http://127.0.0.1:'+server.address().port+'/api/';
+  const get=async path=>{
+    const r=await fetch(base+path);
+    assert.equal(r.status,200);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    return r.json();
+  };
+  const logs=()=>store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  const guest=()=>get('feishu-monitor/diagnostics');
+  assert.deepEqual(await guest(),{checks:[]});
+  result={identities:{},appId:'cli_PRIVATE'};
+  await get('feishu-binding');
+  assert.equal(logs().length,0);
+  for (const [input,code,exit,kind] of [
+    ['PRIVATE-BROKEN','INVALID_JSON',0,'invalid_json'],
+    [{ok:true,content:'PRIVATE'},'CLI_INVALID_RESPONSE',0,'invalid_schema'],
+    [Object.assign(Error('PRIVATE'),{code:7,stderr:'{"ok":false,"secret":"PRIVATE"}'}),'CLI_REJECTED',7,'rejected'],
+    [Object.assign(Error('PRIVATE'),{code:'EPERM'}),'LOCAL_STORAGE_DENIED',undefined,'no_output']
+  ]) {
+    result=input;
+    const check=await get('feishu-binding');
+    assert.equal(check.available,false);
+    assert.equal(check.code,code);
+    const row=logs().at(-1);
+    assert.deepEqual([row.operation,row.code,row.failure_reason,row.cli_exit_code,row.cli_response_kind],
+      ['binding_status','AUTH_FAILED',code,exit,kind]);
+    assert.equal(row.http_status,undefined);
+    assert.ok(row.duration_ms>=0);
+    assert.doesNotMatch(JSON.stringify([check,row,await guest()]),/PRIVATE/);
+  }
+  result={appId:'cli_PRIVATE',identities:{user:{verified:true,available:true,openId:'ou_PRIVATE',scope:requiredScopes.join(' '),userName:'PRIVATE'}}};
+  const prior=logs().at(-1);
+  for (let i=0;i<13;i++) await get('feishu-binding');
+  assert.equal(logs().length,5);
+  assert.equal(logs().at(-1).recovered,true);
+  assert.equal(logs().at(-1).trace_id,prior.trace_id);
+  const {checks}=await guest();
+  assert.equal(checks.length,12);
+  assert.deepEqual(Object.keys(checks[0]).sort(),['at','cliExitCode','code','durationMs','operation','responseKind']);
+  assert.doesNotMatch(JSON.stringify(checks),/PRIVATE/);
+  const queued=store.db.prepare("SELECT key,data FROM telemetry WHERE key LIKE 'error_%' OR key LIKE 'binding_started:%'").all();
+  assert.ok(queued.some(r=>r.key.startsWith('error_summary:') && JSON.parse(r.data).cli_exit_code===7));
+  assert.ok(queued.some(r=>r.key.startsWith('error_recovered:')));
+  assert.doesNotMatch(JSON.stringify(queued),/PRIVATE|binding_started/);
+});
+
+test('超时后确认成功只产生一个绑定终态，保留超时数和再次换码次数',t=>{
+  const {start,store}=setup(t);
+  const q=start('offline');
+  const finish=q.binding('feishu',false);
+  finish('success','confirmed',{step:'identity_confirm',exchangeTimeouts:1,timeoutRecovered:true,confirmAttempts:2});
+  finish('expired','authorization');
+  const results=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'service_result:%'").all().map(row=>JSON.parse(row.data));
+  assert.equal(results.length,1);
+  const [row]=results;
+  assert.deepEqual([row.result,row.exchange_timeouts,row.timeout_recovered,row.retry_count],['success',1,true,1]);
+});
