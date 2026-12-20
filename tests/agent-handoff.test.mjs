@@ -25,6 +25,7 @@ async function setup(t, options={}) {
   const runtime=await startRuntime({dataDir:dir,port:0,host,env:{RESEARCH_MODE:'native'},binding,
     directories:{prepare(){assert.fail('平台不得创建目录');}},queuedDocuments:documents});
   const {service}=runtime;
+  service.handoffDelay=async()=>{};
   t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
   service.setFeishuSettings({rootName:'原目录',folderUrl:'https://example.feishu.cn/drive/folder/root?private=do-not-copy'});
   service.notifications.send=async id=>{assert.equal(service.require(id).status,'ready');notices.push('feishu');};
@@ -105,8 +106,9 @@ for (const [label,options,changes,reason] of [
   assert.deepEqual(f.notices,[]);assert.equal(f.messages.length,1);
   assert.equal(f.service.store.setting(topicDocumentKey(f.current())),null);
   const check=f.service.store.terminal(f.meta.id).receiptTrace.check;
-  if (label==='空文档') assert.deepEqual(check,{step:'content',inFolder:true,nonempty:false});
-  if (label==='目录不符') assert.deepEqual(check,{step:'directory',inFolder:false});
+  if (label==='空文档') assert.deepEqual(check,{step:'content',inFolder:true,nonempty:false,folderSource:'report',directoryReads:1,directoryResult:'matched'});
+  if (label==='目录不符') assert.deepEqual(check,{step:'directory',inFolder:false,folderSource:'report',directoryReads:5,directoryWait:37000,directoryResult:'not_found'});
+  if (label==='错误主题目录') assert.deepEqual(f.calls,[]);
 });
 
 test('取消不能被成功回执覆盖',async t=>{
@@ -118,9 +120,12 @@ test('取消不能被成功回执覆盖',async t=>{
 
 test('飞书刚写入暂时查不到时仅复查，用户明确不要 HTML 时无需附件',async t=>{
   const f=await setup(t,{lag:true,requirements:'不用生成 HTML 文件'});
-  f.write();f.end();
+  f.write({reportFolderToken:undefined});f.end();
   await until(()=>!f.service.active.size);
   assert.equal(f.current().status,'ready',f.current().error);
+  const check=f.service.store.terminal(f.meta.id).receiptTrace.check;
+  assert.equal(check.folderSource,'topic');
+  assert.equal(check.directoryWait,2000);
   assert.deepEqual(f.calls,[['list','subject'],['list','subject'],['read',url]]);
   assert.equal(f.messages.length,1);
 });
@@ -166,6 +171,13 @@ for (const [code,state,hint] of [
   assert.equal(f.current().reportRetry?.state,state);
   assert.equal(f.current().reportRetry?.nextAt,undefined);
   assert.equal(f.messages.length,1);
+  await f.service.scheduledRecovery.modelChanged();
+  await until(()=>f.messages.length===2);
+  assert.equal(f.current().dailyRecovery.attempts,1);
+  f.host.emit(f.current().nativeSessionId,'turn/end',{kind:'error',error:{code}});
+  await until(()=>!f.service.active.size);
+  await f.service.scheduledRecovery.tick();
+  assert.equal(f.messages.length,2);
 });
 
 test('Agent 失败只保存分类诊断，不能用已生成标记替代交付',async t=>{
@@ -177,4 +189,44 @@ test('Agent 失败只保存分类诊断，不能用已生成标记替代交付',
   assert.equal(f.current().status,'failed');
   assert.deepEqual([trace.agentStage,trace.agentReason,trace.generated],['feishu_write','permission',true]);
   assert.deepEqual(f.notices,[]);
+});
+
+test('专题日报只用日报子目录，延迟复核期间更换身份立即停止',async()=>{
+  const {verifyHandoff}=await import('../server/agent-handoff.mjs');
+  const task={id:'t',topic:{topicId:'topic',workflowVersion:468,window:{}},terminalId:'terminal',
+    nativeSessionId:'session',feishuApp:{mode:'default'},feishuRoot:{rootName:'root',folderToken:'Root'},
+    topicLibrary:{folderToken:'Subject',dailyFolderToken:'Daily',topicsFolderToken:'Topics'}};
+  const meta={id:'terminal',taskId:'t',sessionId:'session',deliveryRequestId:'request'};
+  const receipt={requestId:'request',url,folderToken:'Root',topicRootFolderToken:'Topics',
+    topicFolderToken:'Subject',topicDailyFolderToken:'Daily'};
+  const calls=[];
+  let owner='original', lag=false;
+  const service={binding:{async requireBound(){return {openId:owner};}},store:{setting(){},list(){return [];}},
+    require:()=>task,feishuSettings:()=>task.feishuRoot,assertStorageLocation(){},
+    handoffDelay:async()=>{owner='changed';},
+    queuedSaves:{documents:{async files(_,parent){calls.push(parent);return lag ? [] : [{token:'TestAgentReport'}];},
+      async read(){return {content:'正文'};}}}};
+  const check={};
+  await verifyHandoff(service,task,meta,receipt,undefined,false,check);
+  assert.equal(check.folderSource,'daily');
+  assert.equal(receipt.reportFolderToken,'Daily');
+  await assert.rejects(verifyHandoff(service,task,meta,{...receipt,reportFolderToken:'Subject'}),/本专题对应目录/);
+  await assert.rejects(verifyHandoff(service,task,meta,{...receipt,topicDailyFolderToken:undefined}),/缺少/);
+  lag=true;
+  await assert.rejects(verifyHandoff(service,task,meta,receipt),/飞书身份/);
+  assert.deepEqual(calls,['Daily','Daily']);
+});
+
+test('模型切换不重跑已出现写入、已过期或账号不符的任务',async t=>{
+  const f=await setup(t);
+  f.host.emit(f.meta.sessionId,'turn/end',{kind:'error',error:{code:'MODEL_NOT_FOUND'}});
+  await until(()=>!f.service.active.size);
+  const original=f.current();
+  for (const patch of [{previousDelivery:{待核对文档:url}},{createdAt:'2001-01-01T00:00:00Z'},
+    {feishuApp:{...original.feishuApp,ownerOpenId:'other'}},{dailyRecovery:{attempts:3}}]) {
+    f.service.store.save({...original,...patch});
+    await f.service.scheduledRecovery.modelChanged();
+    assert.equal(f.current().status,'failed');
+  }
+  assert.equal(f.messages.length,1);
 });

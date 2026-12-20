@@ -7,10 +7,15 @@ const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFIL
   'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found').split(' '));
 
 const workspaceSteps = new Set(['registry','directory','register','rename','persist','attach','load_sessions']);
-const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','unknown']);
+const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','aborted','invalid_data','invalid_argument','unavailable','resource_limit','unknown']);
 
 function workspaceKind(error) {
   const code = error?.code ?? error?.cause?.code;
+  if (['ABORT_ERR','ERR_CANCELED'].includes(code) || error?.name==='AbortError') return 'aborted';
+  if (['EMFILE','ENFILE','ENOMEM'].includes(code)) return 'resource_limit';
+  if (['ERR_INVALID_ARG_TYPE','ERR_INVALID_ARG_VALUE'].includes(code) || error?.name==='TypeError') return 'invalid_argument';
+  if (['SyntaxError','ZodError'].includes(error?.name)) return 'invalid_data';
+  if (['ECONNRESET','ECONNREFUSED','EPIPE','ERR_IPC_CHANNEL_CLOSED'].includes(code)) return 'unavailable';
   if (['workspace/not-ready','registry/not-ready','ERR_NOT_READY'].includes(code)) return 'not_ready';
   if (code==='workspace/not-found') return 'missing';
   if (code==='workspace/unsupported') return 'unsupported';
@@ -88,5 +93,9 @@ export function exitContext(previous,env) {
   const exit_context=previous.phase==='stopped' ? 'clean' : previous.phase==='closing' ? 'during_close' :
     previous.phase==='starting' ? 'during_start' : plugin_changed ? 'plugin_changed' :
     host_changed ? 'host_changed' : same_process===false ? 'new_process' : same_process ? 'same_process' : 'unknown';
-  return {exit_context,plugin_changed,host_changed,same_process};
+  return {exit_context,plugin_changed,host_changed,same_process,
+    shutdown_requested:typeof previous.closeRequested==='boolean' ? previous.closeRequested : undefined,
+    process_exit_code:Number.isInteger(previous.exitCode) && previous.exitCode>=0 && previous.exitCode<=255 ? previous.exitCode : undefined,
+    uncaught_kind:['exception','rejection'].includes(previous.uncaught) ? previous.uncaught : undefined,
+    active_stage:['research','dispatch','publish','agent_delivery','saving'].includes(previous.activeStage) ? previous.activeStage : undefined};
 }

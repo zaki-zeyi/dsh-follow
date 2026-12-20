@@ -97,6 +97,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const wechatButton = useRef(null);
   const modelButton = useRef(null);
   const [wechatBound, setWechatBound] = useState(false);
+  const [wechatDelivery,setWechatDelivery] = useState(null);
   const [modelState, setModelState] = useState(null);
   const setup = {
     bound: binding?.bound,
@@ -417,13 +418,17 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
           aria-label={`管理飞书绑定 · ${bindingLabel}`} title={bindingLabel} aria-haspopup="dialog" onClick={() => setModal('binding')}>
           <Send size={14} aria-hidden="true"/><span className="industry-top-label">已绑定飞书</span>
         </button> : <button onClick={setup.bind}>绑定飞书</button>}
-        <WeChatBindingButton buttonRef={wechatButton} onBound={setWechatBound}/>
+        <WeChatBindingButton buttonRef={wechatButton} onBound={setWechatBound} onDelivery={setWechatDelivery}/>
         <button className="industry-top-compact" title="设置飞书根目录" onClick={() => requireFeishu('root', () => setModal('root'))}>
           <Folder size={14} aria-hidden="true"/><span className="industry-top-label">设置飞书根目录</span>
         </button>
         <button className="industry-settings-button" aria-label="设置" title="设置" onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17} aria-hidden="true"/><span className="industry-top-label">设置</span></button>
       </div>
     </header>
+    {wechatDelivery?.pending>0 && <div className="industry-demo" role="status">
+      微信有 {wechatDelivery.pending} 条报告通知待补发。
+      {wechatDelivery.waitingReply>0 ? `请在微信私聊中给机器人发一条消息，收到回复后会自动尝试补发其中 ${wechatDelivery.waitingReply} 条。` : '连接可用时会自动重试。'}
+    </div>}
     {restricted && <p className="industry-preview-note">无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
     {config.feishuRootError && <div className="industry-demo" role="alert">读取飞书根目录失败。{config.feishuRootError} <button className="secondary" onClick={() => onCheck({ previousView: { tab, query, filter } })}>重新读取目录</button><RepairButton area="feishu"/></div>}

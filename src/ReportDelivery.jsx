@@ -96,7 +96,7 @@ export function ReportDelivery({url, notification, label}) {
     <RetryDetail name="飞书" status={feishu} detail={feishuDetail}/>
     <RetryDetail name="微信" status={wechat} detail={data?.wechatDetail}/>
     {detail && !detail.paused && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
-    {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
+    {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信暂时无法推送。请在微信私聊中给机器人发一条消息，工作台会自动尝试补发。</span>}
     {!error && (data?.unavailable || wechat === 'failed' || data?.awaitingReply ||
       (feishuState === 'failed' && notification?.status !== 'failed')) &&
       <RepairButton area="delivery" message={data?.unavailable ? '推送状态读取失败' : data?.awaitingReply ? '微信推送可能已达上限' :
@@ -147,8 +147,8 @@ export function ReportRetry({task}) {
   const count = '已自动重试 '+attempts+'/3 次';
   const messages = {
     model_auth:'自动重试已暂停，请检查 DSH 模型密钥或重新登录后重试',
-    model_missing:'自动重试已暂停，请重新选择可用模型后重试',
-    quota:'模型额度不足，请补充额度或切换模型后重试',
+    model_missing:'自动重试已暂停，请切换到可用模型。当天未保存的任务会尝试恢复',
+    quota:'模型额度不足，请充值后手动重试，或切换模型恢复当天任务',
     exhausted:'自动重试 3/3 次后仍未完成，请手动重试',
     resuming:'正在恢复任务',
     running:'正在自动重试 '+attempts+'/3 次',

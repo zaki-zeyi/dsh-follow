@@ -35,11 +35,11 @@ export function modelPause(task, meta) {
   if (!(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt))) return pause;
 }
 
-export const quotaMessage = '模型额度不足，已暂停此任务的自动调研。请补充额度或切换可用模型，再点击「重试」。';
+export const quotaMessage = '模型额度不足，已暂停此任务的自动调研。请补充额度后点击「重试」，或切换模型恢复符合条件的当日任务。';
 
 export function pauseMessage(state) {
   if (state === 'model_auth') return '模型鉴权失败，已暂停自动调研。请检查 DSH 模型的 API Key 或重新登录，再点击「重试」。';
-  if (state === 'model_missing') return '当前模型不存在，已暂停自动调研。请在工作台重新选择可用模型，再点击「重试」。';
+  if (state === 'model_missing') return '当前模型不存在，已暂停自动调研。请切换到可用模型。若未自动恢复，请核对任务后点击「重试」。';
   return quotaMessage;
 }
 

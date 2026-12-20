@@ -92,7 +92,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     }}/>;
   if (state?.code === policyCode || error?.code === policyCode) return <Dialog title="绑定飞书" onClose={onClose} busy={busy}>
     <PolicyAlert/>
-    <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button></div>
+    <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>切换账号重新绑定</button></div>
   </Dialog>;
   return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
     {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
@@ -156,7 +156,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     if (lock.current) return;
     lock.current = true; setBusy(true);
     try {
-      if (!await checkBeforeChange({ allowRebind: true })) return;
+      if (!policyBlocked && !await checkBeforeChange({ allowRebind: true })) return;
       setError(null);
       setRegistrationState(null); setStep('registration');
     } catch (e) { if (live.current) setError(e); }
@@ -165,12 +165,12 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   if (step === 'registration') return <Registration trace={trace} onClose={onClose} initialState={registrationState} onSaved={application => {
     setState({ appId: application.appId }); setStep('personal');
   }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowRebind: true })}/>;
-  const restricted = binding.code === policyCode || error?.code === policyCode || binding.code === 'AUTH_EXPIRED';
+  const policyBlocked = binding.code === policyCode || error?.code === policyCode;
   if (step === 'mismatch') return <Dialog title="需要确认飞书应用" onClose={onClose}>
     {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
       <p role="alert">{binding.error || '当前应用配置与绑定记录不一致。'}<RepairButton area="feishu"/></p>}
-    {!restricted && <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>}
-    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>{restricted ? '重新绑定飞书' : '更换应用'}</button></div>
+    {!policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>}
+    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? '切换账号重新绑定' : binding.code==='AUTH_EXPIRED' ? '重新绑定飞书' : '更换应用'}</button></div>
   </Dialog>;
   return <Dialog title="完成个人文档授权" onClose={onClose}>
     <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。</p>

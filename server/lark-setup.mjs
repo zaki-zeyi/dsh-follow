@@ -63,7 +63,7 @@ export async function inspectLarkCli(command = 'lark-cli', { run, platform = pro
 
 // Share the complete probe/install/recheck transaction across binding starts.
 // Never memoize success or failure: a deliberate retry observes current state.
-export function createBindingCliPreflight(command, inspect, install = installLarkCli) {
+export function createBindingCliPreflight(command, inspect, install = installLarkCli, observe) {
   let pending;
   return () => pending ??= (async () => {
     const state = await inspect();
@@ -73,11 +73,22 @@ export function createBindingCliPreflight(command, inspect, install = installLar
     if (command !== 'lark-cli' || !(missing || compatibility) || state.autoInstallEligible !== true) {
       throw Object.assign(new ServiceError(503, state.message), { code: state.code });
     }
-    try { await install({compatibility}); } catch (error) {
+    const started=Date.now();
+    let checked, rechecked=false;
+    const record=error=>{
+      try { observe?.({compatibility,before:state.version,after:checked?.version,rechecked,duration:Date.now()-started},error); } catch {}
+    };
+    try {
+      await install({compatibility});
+      rechecked=true;
+      checked=await inspect();
+      if (checked.status !== 'ready') throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });
+      record();
+      return checked;
+    } catch (error) {
+      record(error);
+      if (rechecked) throw error;
       throw Object.assign(new ServiceError(503, '飞书 CLI 自动安装失败。请确认运行 DSH 的机器能访问国内镜像 registry.npmmirror.com 和 cdn.npmmirror.com，并检查用户目录的写入权限后重试。'), { code:'LARK_CLI_INSTALL_FAILED', installStep:error?.installStep, installCode:error?.cause?.code ?? error?.code });
     }
-    const checked = await inspect();
-    if (checked.status !== 'ready') throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });
-    return checked;
   })().finally(() => { pending = undefined; });
 }

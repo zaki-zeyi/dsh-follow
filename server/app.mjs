@@ -78,7 +78,12 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.use(express.json({ limit: '32kb' }));
   app.use(traceMiddleware(service.store));
   app.use('/api/wechat', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  app.get('/api/wechat', (_req, res) => res.json(service.wechatBinding?.status() ?? { state: 'unavailable' }));
+  app.get('/api/wechat', (_req, res) => {
+    const status=service.wechatBinding?.status() ?? { state:'unavailable' };
+    let delivery;
+    try { delivery=service.wechatNotifications?.pendingSummary?.(); } catch { /* Keep binding available. */ }
+    res.json({...status,delivery});
+  });
   function wechatMutation(method, path, schema, action) {
     app[method](path, async (req, res, next) => { try {
       if (!service.wechatBinding) throw new ServiceError(404, '当前运行模式不支持微信推送');
@@ -722,7 +727,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.use((err, _req, res, _next) => {
     const status = err instanceof z.ZodError ? 400 : err.status ?? 500;
     if (status===409) res.locals.conflictReason=err.code==='FEISHU_TASKS_BUSY' ? 'tasks_busy' : err.conflictReason ?? 'unknown';
-    if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
+    if (res.locals.feishuTrace) res.locals.feishuError=err;
+    else if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
       ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_)/.test(err.code)) ? { code: err.code } : {}),
       ...(err.recovery ? { recovery: err.recovery } : {}),

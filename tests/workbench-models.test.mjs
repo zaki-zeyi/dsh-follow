@@ -178,3 +178,16 @@ test('修复前检查工作台模型，忽略无关会话和旧选项的迟到�
   controller.modelCatalog = async () => ({groups:[],failures:[]});
   assert.equal(await models.repairBlocked(),true);
 });
+
+test('只有确认可用且路由改变的模型选择才触发恢复',async t=>{
+  const {models}=setup(t);
+  let changes=0;
+  models.onRouteChanged=()=>changes++;
+  await assert.rejects(models.save({provider:'test',model:'gone'}));
+  assert.equal(changes,0);
+  await models.save({provider:'test',model:'flash'});
+  await models.save({provider:'test',model:'flash'});
+  assert.equal(changes,1);
+  await models.save({provider:'test',model:'pro'});
+  assert.equal(changes,2);
+});

@@ -271,7 +271,7 @@ test('微信触限提示和按文档补发飞书各自独立',async({page})=>{
   });
   await page.goto('/?view=library');
   const daily=card(page,'公司追踪日报');
-  const hint='微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。';
+  const hint='微信暂时无法推送。请在微信私聊中给机器人发一条消息，工作台会自动尝试补发。';
   await expect(daily.getByText(hint,{exact:true})).toBeVisible();
   await button(daily,'补发飞书').click();
   await expect(daily).toContainText('飞书已推送');

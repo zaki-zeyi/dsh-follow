@@ -522,6 +522,8 @@ test('微信 -2 等待原绑定用户任意私聊，忽略群聊、其他用户�
   await notices.report(task);
   const status=()=>notices.statuses([publication.url])[0];
   assert.equal(status().awaitingReply,true);
+  assert.deepEqual(notices.pendingSummary(),{pending:1,waitingReply:1});
+  assert.ok(binding.replyAt>0);
   assert.equal(status().wechat,'failed');
   messages=[msg(2,{from_user_id:'other'}),msg(3,{group_id:'group'}),msg(1)];
   const before=polls;
@@ -539,6 +541,7 @@ test('微信 -2 等待原绑定用户任意私聊，忽略群聊、其他用户�
   messages=[msg(5)];
   await until(()=>status().wechat==='sent');
   assert.equal(status().awaitingReply,undefined);
+  assert.equal(notices.pendingSummary(),undefined);
   assert.deepEqual(contexts,['context-1','context-4','context-5']);
 });
 
@@ -557,6 +560,7 @@ test('微信仅补发当前绑定被 -2 拒绝的历史推送，确认收到、�
   }
   await api.recover();
   assert.equal(sends.length,0);
+  assert.deepEqual(api.pendingSummary(),{pending:2,waitingReply:2});
   binding.replyId='first';
   await Promise.all([api.recover(),open().recover()]);
   binding.replyId='second';

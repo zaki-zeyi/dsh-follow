@@ -138,8 +138,10 @@ export class WorkbenchModels {
     if (reasoningEffort !== undefined && !entry.reasoning?.efforts.some(level => level.id === reasoningEffort)) {
       throw new ServiceError(409, '此模型不支持所选推理等级，请重新选择');
     }
+    const previous = this.store.setting(setting);
     this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
     this.#blocked = false;
+    if (previous?.provider !== provider || previous?.model !== model) this.onRouteChanged?.();
     return this.status();
   }
 
