@@ -32,7 +32,6 @@
 
 - [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
 - <img width="370" height="350" alt="image" src="https://github.com/user-attachments/assets/bd5eef77-3337-4001-a0c5-bfe366019bf9" />
-
 - <img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
 
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
@@ -48,11 +47,11 @@
 <img width="900" height="250" alt="image" src="https://github.com/user-attachments/assets/49598335-dcb5-4296-9397-55228181d616" />
 <img width="950" height="340" alt="image" src="https://github.com/user-attachments/assets/d649de9b-b676-463b-9e9f-856a2f2803a8" />
 
-  
-- **[调研过程使用dsh会话，有补充要求可以续聊]**
+
+- [调研过程使用dsh会话，有补充要求可以续聊](#)
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
-- **[插件问题一键AI修复]**
+- [插件问题一键AI修复](#)
 
 <img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
 <img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
