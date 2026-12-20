@@ -46,6 +46,11 @@
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
+- [插件问题一键AI修复]
+
+<img width="960" height="570" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
+<img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
+
 ## 最新版本 · v0.13.189
 
 - 报告失败后点击「让AI修复」，会自动在原任务的 AI 会话中重试。模型异常时可检查设置或重新尝试。[完整发布说明](docs/release-0.13.189.md)
