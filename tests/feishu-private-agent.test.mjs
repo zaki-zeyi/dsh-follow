@@ -15,7 +15,7 @@ function fixture({ run, route, schemas = [], toolApi = 'presentation', prompt = 
     agents: { async create({ sessionId, meta, agentOptions, setup }) {
       const session = { id: sessionId }, emit = (type, data) => bus.emit('session/event', session, { type, data });
       assert.deepEqual(meta, { origin: 'subagent', cwd: parse(process.execPath).root });
-      assert.deepEqual(agentOptions, { ...(route ?? {provider:'fixture', model:'test-model'}), maxTokens: 2048 });
+      assert.deepEqual(agentOptions, route ?? { provider: 'fixture', model: 'test-model' });
       const ctx = {
         on(name, hook, options) {
           assert.equal(name, 'agent/pre-step'); assert.deepEqual(options, { prepend: true }); preStep = hook;

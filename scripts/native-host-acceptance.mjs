@@ -129,7 +129,8 @@ const feishuScheduleQuery = '给后摩智能设置每天九点二十五的公司
 const reportQueryOutput = JSON.stringify({ action: 'workbench', operation: 'list_reports', args: { kind: 'daily' } });
 const trackingQuery = '我正在追踪哪些公司验收';
 const taskQuery = { user: '刚才的调研进度验收', assistant: /已完成/ };
-const sequenceQuery = '帮后摩智能设置公司日报时间为09:27，然后再把公司周报设为09:32';
+const sequenceQuery = '其他的呢？';
+const sequenceAnswer = '已核对日报 09:27 和周报 09:32。';
 const scheduleAction = (kind,time) => JSON.stringify({action:'workbench',operation:'set_company_schedule',
   args:{kind,time,companies:['后摩智能']}});
 const actionCases = new Map([
@@ -276,7 +277,7 @@ const model = createServer(async (req, res) => {
   const probeWeb = query === webQuery.user;
   const searchResult = lastUser.includes('im_search_test');
   if (searchResult) assert.ok(lastUser.includes('IM_SEARCH_SUCCEEDED'), 'native web_search did not return the fixture result: '+lastUser.slice(0,450));
-  const tool = probeWeb ? {name:'web_search',id:'im_search_test',args:{queries:['fixture-release-notes']}}
+  let tool = probeWeb ? {name:'web_search',id:'im_search_test',args:{queries:['fixture-release-notes']}}
     : probeRead ? {name:'read',id:'im_read_test',args:{file_path:'im-probe.txt'}} : null;
   const readResult = lastUser.includes('im_read_test');
   if (probeRead) {
@@ -284,7 +285,7 @@ const model = createServer(async (req, res) => {
     writeFileSync(resolve(dir, 'workbench/sessions/workspace/im-probe.txt'), 'WORKSPACE_READ_SUCCEEDED');
   }
   if (readResult) assert.ok(lastUser.includes('WORKSPACE_READ_SUCCEEDED'), 'native tool result missing');
-  const workbenchAction = readResult ? reportQueryOutput : actionCases.get(query);
+  const workbenchAction = probeRead ? undefined : readResult ? reportQueryOutput : actionCases.get(query);
   if (workbenchAction) {
     const history = dialogueOf(body).filter(([role]) => role === 'assistant').map(([, text]) => text).join('\n');
     assert.doesNotMatch(history, /"action":\s*"workbench"/, 'native history must never show workbench commands');
@@ -294,15 +295,31 @@ const model = createServer(async (req, res) => {
       assert.ok(JSON.stringify(body.system).includes(op));
     assert.ok(body.tools?.length);
   }
-  let nextAction;
-  if (query?.includes(sequenceQuery) && query!==sequenceQuery) {
-    const {observation} = JSON.parse(query);
-    assert.equal(observation.results[0].operation,'set_company_schedule');
-    assert.match(observation.results[0].detail,/09:27/);
-    assert.ok(!body.tools?.length);
-    nextAction = observation.results.length===1 ? scheduleAction('weekly','09:32') : '处理结束';
+  // A real host step returns the actual HTTP result to the same simulated
+  // model. The short follow-up has no keyword indicating multiple operations.
+  const observation = Array.isArray(lastUserMessage?.content)
+    && lastUserMessage.content.find(block => block.type === 'tool_result' && block.tool_use_id.startsWith('wb_'));
+  const resultText = typeof observation?.content === 'string' ? observation.content
+    : observation?.content?.map(block => block.text).join('');
+  let final;
+  if (workbenchAction || observation) {
+    assert.ok(body.tools?.some(item => item.name === 'workbench'));
+    if (workbenchAction) {
+      tool = { name: 'workbench', id: query === sequenceQuery ? 'wb_daily' : 'wb_' + modelCalls, args: JSON.parse(workbenchAction) };
+    } else if (observation.tool_use_id === 'wb_daily') {
+      assert.match(resultText, /已保存公司日报计划，每天 09:27/);
+      tool = { name: 'workbench', id: 'wb_weekly', args: JSON.parse(scheduleAction('weekly', '09:32')) };
+    } else if (observation.tool_use_id === 'wb_weekly') {
+      assert.match(resultText, /已保存公司周报计划，.*09:32/);
+      tool = { name: 'workbench', id: 'wb_check', args: { operation: 'get_schedule', args: { kind: 'weekly' } } };
+    } else if (observation.tool_use_id === 'wb_check') {
+      assert.match(resultText, /公司周报.*09:32.*后摩智能.*全网/);
+      final = sequenceAnswer;
+    } else {
+      final = resultText;
+    }
   }
-  const answer = nextAction ?? (searchResult ? webQuery.assistant : workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
+  const answer = final ?? (searchResult ? webQuery.assistant : (wechatTurn ? wechatTurn.assistant : privateAnswerText
     ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
     : '报告已按要求交付，等待用户后续要求。'));
   res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -485,9 +502,9 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     const db = new Store(resolve(dir, 'workbench/research.sqlite'));
     try { assert.equal(db.setting('wechat-native-session')?.pinnedByWorkbench, true); } finally { db.close(); }
     await sendPhone(wxReportQuery, 2);
-    assert.equal(modelCalls, wechatInputs.length + 2, 'WeChat report action continues after a native file read');
+    assert.equal(modelCalls, wechatInputs.length + 3, 'WeChat report action continues after a native file read');
     await sendPhone(webQuery, 2);
-    assert.equal(modelCalls, wechatInputs.length + 4, 'WeChat executed native web_search');
+    assert.equal(modelCalls, wechatInputs.length + 5, 'WeChat executed native web_search');
   }
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
   try {
@@ -498,7 +515,7 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     }
   } finally { db.close(); }
   if (wechatExtraContext) {
-    await sendPhone({user:sequenceQuery,assistant:/已完成 2.*[\s\S]*09:27[\s\S]*09:32/},2);
+    await sendPhone({ user: sequenceQuery, assistant: sequenceAnswer }, 2);
     const reply = await sendPhone(wxResearch, 2);
     const id = reply.match(wxResearch.assistant)[0].split('：')[1];
     const task = await (await fetch(workbenchURL + '/api/tasks/' + id)).json();
@@ -663,7 +680,7 @@ async function verifyStandardHost(launchURL, status, headers) {
       unlinkSync(privateReply);
       assert.match(await sendPrivate(trackingQuery, 'workbench_tracking'), /后摩智能.*日报 09:25/);
       unlinkSync(privateReply);
-      assert.match(await sendPrivate(sequenceQuery,'sequential_actions'),/已完成 2[\s\S]*09:27[\s\S]*09:32/);
+      assert.equal(await sendPrivate(sequenceQuery, 'sequential_actions'), sequenceAnswer);
       assert.equal((await (await fetch(status.url+'/api/briefings/schedule?kind=weekly')).json()).time,'09:32');
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
     }

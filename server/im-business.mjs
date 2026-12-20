@@ -24,9 +24,9 @@ export const businessTools = {
   list_documents: tool('查 kind=analysis 友商分析或 internal 其他资料，page、refresh 可选', {
     kind: z.enum(['analysis', 'internal']), page, refresh: z.boolean().optional(),
   }),
-  delete_document: tool('仅明确要求删除时预览。kind=company 公司资料/topic 专题及日报/analysis 友商分析/internal 其他资料/daily 公司日报/weekly 公司周报，name 完整标题；不要代替用户确认。只停更请改计划', { kind: documents, name }),
+  delete_document: tool('预览删除范围。kind=company 公司资料/topic 专题及日报/analysis 友商分析/internal 其他资料/daily 公司日报/weekly 公司周报，name 完整标题。删除由私聊本人确认后生效，停更由计划接口处理', { kind: documents, name }),
   start_analysis: { help: '启动友商分析。companies 至少两个不同公司名数组，dimensions 对比维度数组、requirements 文字可选', schema: analysis },
-  import_material: { help: '导入其他资料。source 必须是本条消息原样提供的完整网址或工作台本机绝对路径，sourceType=url 或 local，requirements 可选。未收到来源先询问', schema: material },
+  import_material: { help: '导入其他资料。source 必须是本条消息原样提供的完整网址或工作台本机绝对路径，sourceType=url 或 local，requirements 可选。本机文件上传需本人确认', schema: material },
   set_material_directory: tool('设置其他资料目录名 directoryName', { directoryName: internalDirectorySchema }),
   list_tasks: tool('查任务进度、结果链接。可选 id 为任务 UUID，或 page 页码', { id: id.optional(), page }),
   manage_task: tool('指定任务 id 和 mode=cancel 停止/research 重试调研/publish 重试发布/reconcile 核对其他资料/notify 重发通知', { id, mode: z.enum(['cancel','research','publish','reconcile','notify']) }),
@@ -37,7 +37,7 @@ export const businessTools = {
   }),
   start_digest: tool('生成专题汇总日报', {}),
   set_digest: tool('设置汇总日报其他要求 requirements 文字', { requirements: z.string().trim().max(2000) }),
-  retry_topic_daily: tool('重试失败专题日报，指定 topic 全名和 date YYYY-MM-DD，明确全部时用 all=true，仅重试北京时间当日应发送的日报', { all: z.boolean().optional(), topic: name.optional(), date: z.iso.date().optional() }),
+  retry_topic_daily: tool('重试失败专题日报，指定 topic 全名和 date YYYY-MM-DD，all=true 表示全部，仅重试北京时间当日应发送的日报', { all: z.boolean().optional(), topic: name.optional(), date: z.iso.date().optional() }),
   list_options: tool('查看可选 field=companies 公司/dimensions 维度/sources 信源，page 可选', { field, page }),
   change_option: tool('修改可选项，field=companies/dimensions/sources，mode=add/remove，name 选项名，移除选项不会删除资料', { field, mode: z.enum(['add','remove']), name }),
   set_preferences: { help: '设置公司调研默认选项，dimensions、sources 数组至少一个', schema: preferencesSchema.partial().refine(v => v.sources || v.dimensions) },
@@ -64,20 +64,22 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
   // A proof belongs to one live connection and directory. Never accept a model-supplied code.
   const pending = new Map();
   function propose(ctx, description, execute) {
-    if (!ctx.channelId || !ctx.channel || description.length > 1650) throw new ServiceError(409,'无法完整显示操作范围，请在工作台核对。');
+    if (!ctx.channelId || !ctx.channel || description.length > 1650) return '无法完整显示操作范围，请在工作台核对。';
     const code = String(randomInt(100000, 1000000));
     const item = { code, execute, scope: scope(), channelId: ctx.channelId, expires: Date.now() + 120000 };
-    ctx.confirmation = true;
     pending.set(ctx.channel, item);
     setTimeout(() => {
       if (pending.get(ctx.channel) === item) pending.delete(ctx.channel);
     }, 120000).unref();
-    return description + '\n如确认，请在两分钟内单独回复「确认 ' + code + '」。回复「取消操作」可放弃。';
+    const reply = description + '\n如确认，请在两分钟内单独回复「确认 ' + code + '」。回复「取消操作」可放弃。';
+    if (!ctx.onConfirmation) return reply;
+    ctx.onConfirmation(reply);
+    return description + ' 等待本人在私聊中确认，尚未执行。';
   }
   async function confirm(ctx) {
     const match = /^确认\s*([0-9]{6})$/.exec(ctx.input);
-    if (!match && ctx.input !== '取消操作') return;
     const item = pending.get(ctx.channel);
+    if (!match && (ctx.input !== '取消操作' || !item || item.channelId !== ctx.channelId)) return;
     pending.delete(ctx.channel);
     if (!match) return '已取消待确认操作。';
     if (!item || item.channelId !== ctx.channelId || item.scope !== scope() || item.expires <= Date.now() || item.code !== match[1])
@@ -122,9 +124,9 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
       case 'list_tracking': {
         if (args.kind === 'topic') {
           const { items } = await get('/api/topics' + refresh);
-          if (ctx.catalog) ctx.catalog.topics = items.filter(item=>!item.deletion).map(({topic})=>({topic}));
           return paginate(items.filter(i => !i.deletion).map(i => [
-            i.topic.question, i.schedule?.enabled ? '日报 ' + i.schedule.time : '日报未启用', documentLink(i.totalReport?.publication?.url),
+            i.topic.question, i.schedule?.enabled ? '日报 ' + i.schedule.time : '日报未启用',
+            (i.schedule?.research?.sources ?? i.topic.sources)?.join('、'), documentLink(i.totalReport?.publication?.url),
           ].filter(Boolean).join(' · ')), args.page);
         }
         const companies = new Map((await docs('company')).map(c => [c.title, [documentLink(c.url)]]));
@@ -133,7 +135,6 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
           if (plan.enabled) for (const company of plan.research.companies)
             companies.set(company, [...(companies.get(company) ?? []), (k === 'daily' ? '日报 ' : '周报 ') + plan.time]);
         }
-        if (ctx.catalog) ctx.catalog.companies = [...companies.keys()].slice(0,60);
         return paginate([...companies].map(([company, info]) => [company, ...info].filter(Boolean).join(' · ')), args.page);
       }
       case 'list_documents':
@@ -144,19 +145,18 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
         const path = isTopic ? '/api/topics/' + target : '/api/document-deletions/' + args.kind;
         const data = isTopic ? { scope: space } : { scope: scope(), target };
         const plan = await get(path + (isTopic ? '/deletion?' : '?') + new URLSearchParams(data));
-        if (!plan.confirmation || plan.scope !== data.scope) throw new ServiceError(409,'删除范围无法确认，请在工作台核对。');
+        if (!plan.confirmation || plan.scope !== data.scope) return '删除范围无法确认，请在工作台核对。';
         const detail = isTopic ? '将停止专题日报，删除初始总报 ' + plan.totalCount + ' 份、日报 ' + plan.dailyCount + ' 份'
           : '关联文档 ' + plan.documents.length + ' 份' + (args.kind === 'company' ? '，保留公司日报和周报计划' : '');
         return propose(ctx, '删除「' + args.name + '」？' + detail + '，涉及的云文档将移入飞书回收站。', async current => {
           const result = await askPath(current, path, { method: 'DELETE', data: { ...data, confirmation: plan.confirmation, confirmed: true } });
-          if (result.status !== 'deleted') current.outcome = '待核对';
           return result.status === 'deleted' ? '已删除「' + args.name + '」。' : '删除尚未完成，请在工作台继续核对。';
         });
       }
       case 'start_analysis':
         return taskReply(await post('/api/analysis/tasks', { dimensions: preferences(service.store).dimensions, ...args }));
       case 'import_material': {
-        if (!ctx.input?.includes(args.source)) throw new ServiceError(400,'请在本条消息中提供完整资料链接或工作台本机文件绝对路径。');
+        if (!ctx.input?.includes(args.source)) return '请在本条消息中提供完整资料链接或工作台本机文件绝对路径。';
         const upload = async current => taskReply(await askPath(current, '/api/internal-materials', { method: 'POST', data: args, key }));
         return args.sourceType === 'local' ? propose(ctx, '将读取本机文件并按工作台规则上传至飞书：' + args.source, upload) : upload(ctx);
       }
@@ -190,7 +190,10 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
       case 'get_schedule': {
         const plan = await get(args.kind === 'topic' ? '/api/topics/' + await topic(args.topic) + '/schedule' : '/api/briefings/schedule?kind=' + args.kind);
         return [args.topic || (args.kind === 'weekly' ? '公司周报' : '公司日报'), plan.enabled ? '已开启' : '未开启',
-          args.kind === 'weekly' && '周' + plan.weekday, plan.time, plan.research?.companies?.join('、'), plan.research?.requirements].filter(Boolean).join(' · ');
+          args.kind === 'weekly' && '周' + plan.weekday, plan.time, plan.research?.companies?.join('、'),
+          plan.research?.sources?.length && '信源：' + plan.research.sources.join('、'),
+          plan.research?.dimensions?.length && '维度：' + plan.research.dimensions.join('、'),
+          plan.range && JSON.stringify(plan.range), plan.research?.requirements].filter(Boolean).join(' · ');
       }
       case 'run_schedule':
         return taskReply(await (args.kind === 'topic' ? post('/api/topics/trigger/' + await topic(args.topic), { scope: space }) : post('/api/briefings/trigger/' + args.kind)));

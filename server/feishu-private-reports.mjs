@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomInt } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable, taskDocumentDeletion } from './document-deletion-state.mjs';
+import { bindWorkbenchCalls } from './im-workbench-actions.mjs';
 import { ServiceError } from './service-error.mjs';
 import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
 
@@ -113,10 +114,11 @@ async function retryStage(fn, { signal, current, retry, limit = 2 }) {
 }
 
 export class FeishuPrivateReports {
-  constructor(service, { now = Date.now, askAgent, workbench }) {
+  constructor(service, { now = Date.now, askAgent, workbench, native = false }) {
     if (typeof askAgent !== 'function') throw new TypeError('Private replies require a DSH Agent');
     this.service = service; this.now = now; this.askAgent = askAgent; this.workbench = workbench;
-    this.deferred = new Set(); this.pending = new Set(); this.stop = new AbortController();
+    this.native = native;
+    this.pending = new Set(); this.stop = new AbortController();
   }
 
   handle(event, application) {
@@ -167,44 +169,40 @@ export class FeishuPrivateReports {
     step('command');
     // Workbench confirmations bypass the model. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
-    let decision, actionReply, cause, deferred;
+    let decision, actionReply, cause, calls;
     const signal = this.stop.signal;
     try {
-      const context = { signal, lifetime:signal, defer:result=>{deferred=result;}, isCurrent: actionCurrent, input, channel: 'feishu',
+      const context = { signal, isCurrent: actionCurrent, input, channel: 'feishu',
         channelId: JSON.stringify(appFields.map(field => app[field])), messageKey: 'feishu:' + key };
       actionReply = await this.workbench?.confirm?.(context);
       if (actionReply === undefined && current()) {
-        let commandStarted = false;
-        const resolveCommand = async (command, turnSignal) => {
-          commandStarted = true;
-          if (!current()) return;
-          step("command");
-          const combined = AbortSignal.any([signal, turnSignal]);
-          actionReply = await this.workbench?.reply(command, { ...context, signal: combined });
-          if (actionReply === undefined && current() && !combined.aborted) {
-            step('parse');
-            const intent = agentDecision(command);
-            if (!intent) telemetry?.failure('feishu.parse',{},undefined,trace);
-            actionReply = !intent ? agentUnavailable : intent.action === 'reply' ? intent.text
-              : this.reportReply(intent, app, root, input, receivedAt);
-          }
-          return actionReply;
-        };
+        calls = bindWorkbenchCalls(this.workbench, context, (command, onConfirmation) => {
+          const intent = agentDecision(command);
+          if (!intent || intent.action === 'reply') return;
+          return this.reportReply(intent, app, root, input, receivedAt, onConfirmation);
+        });
         step('agent');
         const output = await retryStage(() => this.askAgent(input, beijingDate(now), {
-          signal, app, root, isCurrent: current, workbench: Boolean(this.workbench), resolveCommand,
-        }), options('agent', () => !commandStarted && current(), 1));
+          signal, app, root, isCurrent: current, workbench: Boolean(this.workbench), resolveCommand: calls.resolveCommand,
+        }), options('agent', () => !calls.started && current(), 1));
         step('command');
-        if (actionReply === undefined && current()) actionReply = await this.workbench?.reply(output, context);
-        if (actionReply === undefined) { step('parse'); decision = agentDecision(output); }
+        if (this.native) {
+          actionReply = calls.confirmation;
+          // Tool output belongs to the model. Its final text is never another operation.
+          if (output?.trim()) decision = { action: 'reply', text: output.trim() };
+        } else {
+          if (actionReply === undefined && current()) actionReply = await this.workbench?.reply(output, context);
+          if (actionReply === undefined) { step('parse'); decision = agentDecision(output); }
+        }
       }
       if (actionReply !== undefined) decision = { action: 'reply', text: actionReply };
     }
     catch (error) {
       cause = error;
+      actionReply ??= calls?.interruptedReply;
       if (actionReply !== undefined) decision = { action:'reply', text:actionReply };
     }
-    const replyCurrent = actionReply === undefined ? current : actionCurrent;
+    const replyCurrent = calls?.started || actionReply !== undefined ? actionCurrent : current;
     if (!replyCurrent()) return;
     if (!decision) {
       const stage=trace?.steps.at(-1)?.action;
@@ -215,32 +213,21 @@ export class FeishuPrivateReports {
     }
     const text = decision.action === 'reply' ? decision.text : this.reportReply(decision, app, root, input, receivedAt);
     if (!replyCurrent()) return;
-    const send = async text => {
-      if (!text || !replyCurrent()) return;
-      step('send');
-      const args = ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
-        '--text', text, '--idempotency-key', key];
-      await retryStage(async () => {
-        const result = await service.binding.json(args, app);
-        if (result?.ok !== true) {
-          step('confirm');
-          throw Object.assign(new Error('private report reply not confirmed'), { status:result?.status });
-        }
-      }, options('send', replyCurrent));
-      step('sent');
-    };
-    if (deferred) {
-      const delivery = deferred.then(send).catch(error=>{
-        if (!signal.aborted) telemetry?.failure('feishu.send',{},error,trace);
-      }).finally(()=>this.deferred.delete(delivery));
-      this.deferred.add(delivery);
-      return;
-    }
-    await send(text);
+    step('send');
+    const args = ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
+      '--text', text, '--idempotency-key', key];
+    await retryStage(async () => {
+      const result = await service.binding.json(args, app);
+      if (result?.ok !== true) {
+        step('confirm');
+        throw Object.assign(new Error('private report reply not confirmed'), { status:result?.status });
+      }
+    }, options('send', replyCurrent));
+    step('sent');
     if (trace?.steps.some(s=>s.action==='fallback')) telemetry?.fallback(trace);
   }
 
-  reportReply(action, app, root, input, receivedAt) {
+  reportReply(action, app, root, input, receivedAt, onConfirmation) {
     if (!root) return '工作台尚未确认飞书根目录。请在工作台设置目录后再试。';
     if (action.action === 'confirm_retry') return this.confirmRetry(input, app, root, receivedAt);
     const matches = this.matchingReports(action, app, root);
@@ -251,7 +238,10 @@ export class FeishuPrivateReports {
     const code = String(randomInt(100_000, 1_000_000)), issuedAt = this.now();
     this.pendingRetry = { code, app, root, taskId: task.id, terminalId: task.terminalId,
       kind: action.kind, date: action.date, issuedAt };
-    return `确认重试北京时间 ${action.date} 的公司${reportNames[action.kind]}？请在 2 分钟内单独回复确认码 ${code}。不回复不会执行。`;
+    const reply = `确认重试北京时间 ${action.date} 的公司${reportNames[action.kind]}？请在 2 分钟内单独回复确认码 ${code}。不回复不会执行。`;
+    if (!onConfirmation) return reply;
+    onConfirmation(reply);
+    return '重试申请待本人在私聊中确认，尚未执行。';
   }
 
   matchingReports({ kind, date }, app, root) {
@@ -313,5 +303,5 @@ export class FeishuPrivateReports {
     } catch { return '未提交重试，请到工作台检查原任务状态。'; }
   }
 
-  async close() { this.stop.abort(); await this.active; await Promise.allSettled(this.deferred); }
+  async close() { this.stop.abort(); await this.active; }
 }

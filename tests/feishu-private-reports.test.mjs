@@ -386,31 +386,45 @@ test('私聊已执行工作台指令后模型超时，不重放指令', async ()
     await f.handler.handle(command('执行'),app);
     assert.equal(calls,1);
     assert.equal(f.out.length,1);
-    assert.equal(f.out[0].text,"操作成功");
+    assert.match(f.out[0].text, /本轮会话中断.*\n操作成功/);
   } finally { await f.close(); }
 });
 
-test('长操作在后台执行，飞书仅回复最终结果，等待期间可查进度，切换账号后不补发',async t=>{
-  const f=setup(async text=>text);
-  t.after(()=>f.close());
-  const first=Promise.withResolvers(), second=Promise.withResolvers();
-  f.handler.workbench={
-    capture:fn=>fn,
-    reply(text,{defer}) {
-      if(text==='执行进度') return '正在执行';
-      defer(text==='第一条'?first.promise:second.promise);
-      return '内部等待消息';
-    },
-  };
-  await f.handler.handle(command('第一条'),app);
-  assert.equal(f.out.length,0);
-  await f.handler.handle(command('执行进度'),app);
-  assert.deepEqual(f.out.map(x=>x.text),['正在执行']);
-  first.resolve('最终汇总');
-  await until(()=>f.out.length===2);
-  await f.handler.handle(command('换绑前'),app);
-  f.state.app={...app,ownerOpenId:'ou_other'};
-  second.resolve('切换后禁止外发');
-  await Promise.allSettled(f.handler.deferred);
-  assert.deepEqual(f.out.map(x=>x.text),['正在执行','最终汇总']);
+test('飞书把实际结果逐次交给同一 Agent，最终文本只发送一次，不当作另一个操作', async t => {
+  const keys = [], results = [], entered = Promise.withResolvers(), complete = Promise.withResolvers();
+  const final = '{"action":"workbench","operation":"list_tasks","args":{}}';
+  const f = setup(async (text, _, { resolveCommand, signal }) => {
+    for (const id of ['a', 'b', 'b', 'c']) results.push(await resolveCommand('调用', signal, id));
+    entered.resolve();
+    return complete.promise;
+  });
+  t.after(() => f.close());
+  f.handler.native = true;
+  f.handler.workbench = { capture: fn => fn, reply(command, { messageKey }) {
+    keys.push(messageKey);
+    return '实际结果' + keys.length;
+  } };
+  const pending = f.handler.handle(command('其他的呢？'), app);
+  await entered.promise;
+  assert.deepEqual(f.out, []);
+  assert.deepEqual(results, ['实际结果1', '实际结果2', '实际结果3', '实际结果4']);
+  assert.equal(keys[1], keys[2]);
+  assert.equal(new Set(keys).size, 3);
+  complete.resolve(final);
+  await pending;
+  assert.equal(keys.length, 4);
+  assert.deepEqual(f.out.map(item => item.text), [final]);
+});
+
+test('飞书原生会话进行中换绑，不把结果发给新账号', async t => {
+  const entered = Promise.withResolvers(), complete = Promise.withResolvers();
+  const f = setup(async () => { entered.resolve(); return complete.promise; });
+  t.after(() => f.close());
+  f.handler.native = true;
+  const pending = f.handler.handle(command('继续'), app);
+  await entered.promise;
+  f.state.app = { ...app, ownerOpenId: 'ou_other' };
+  complete.resolve('原账号结果');
+  await pending;
+  assert.deepEqual(f.out, []);
 });
