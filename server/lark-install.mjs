@@ -7,10 +7,11 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { compatibilityDirectory, LARK_VERSION } from './lark-launch.mjs';
 
 // Pin the upstream release digests in source, independent of the binary mirror.
 // Never trust a checksum, version or executable URL supplied by a request.
-export const LARK_VERSION = '1.0.100';
+export { LARK_VERSION };
 const registryHost = 'registry.npmmirror.com';
 const assetHosts = new Set([registryHost, 'cdn.npmmirror.com']);
 const hashes = Object.freeze({
@@ -74,9 +75,9 @@ export async function publishVerifiedLarkArchive(cwd, bin, platform) {
   // Atomic no-replace publication; another process or user install wins.
   try { await link(binary, join(bin, name)); } catch (e) { if (e.code !== 'EEXIST') throw e; }
 }
-async function userBin(home) {
+async function userBin(home, parts) {
   const root = await realpath(home); let dir = root;
-  for (const part of ['.local', 'bin']) {
+  for (const part of parts) {
     dir = join(dir, part);
     try { await mkdir(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     dir = await realpath(dir);
@@ -86,13 +87,15 @@ async function userBin(home) {
   return dir;
 }
 const pending = new Map();
-export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
+export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch, compatibility = false } = {}) {
   const asset = larkRelease(platform, arch); if (!asset) throw Error('unsupported platform');
-  const key = join(home, '.local', 'bin', asset.binary);
+  const parts = compatibility ? compatibilityDirectory({home,platform,arch}) : ['.local','bin'];
+  if (!parts) throw Error('original CLI is no longer available');
+  const key = join(home, ...parts, asset.binary);
   if (!pending.has(key)) pending.set(key, (async () => {
     let step = 'directory';
     try {
-      const bin = await userBin(home), target = join(bin, asset.binary);
+      const bin = await userBin(home, parts), target = join(bin, asset.binary);
       try { await lstat(target); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
       const stage = await mkdtemp(join(bin, '.lark-install-'));
       try {

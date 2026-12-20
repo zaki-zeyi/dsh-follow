@@ -17,6 +17,11 @@ import { applicationSchema, cliFor, isRegisteredFeishuApplication, privateMessag
 export const requiredScopes = ['auth:user.id:read', 'contact:user.basic_profile:readonly', 'docx:document:create', 'docx:document:write_only', 'docx:document:readonly', 'docs:document:import', 'docs:document.media:upload', 'docs:document.media:download', 'drive:drive.metadata:readonly', 'space:document:retrieve', 'space:document:delete', 'drive:file:upload', 'drive:file:download', 'space:folder:create', 'offline_access'];
 export const optionalScopes = ['space:document:retrieve','space:document:delete'];
 export const requiredTenantScopes = ['im:message:send_as_bot'];
+const loginAdvice = {
+  LARK_CLI_INCOMPATIBLE:'当前飞书 CLI 不支持绑定所需的命令参数，请重新检查绑定以修复。',
+  CLI_NOT_CONFIGURED:'飞书应用尚未配置，请检查应用设置后重新绑定。',
+  PERMISSION_DENIED:'飞书拒绝访问，请确认扫码账号有当前应用的使用权限。',
+};
 function bindingFailure(error, status, fallback) {
   return isPolicyRestriction(error)
     ? Object.assign(new ServiceError(status, policyMessage), { code: policyCode })
@@ -229,11 +234,11 @@ export class FeishuBinding {
         probe.responseKind==='invalid_schema' ? 'CLI_INVALID_RESPONSE' :
         probe.responseKind==='rejected' && cause==='UNKNOWN_ERROR' ? 'CLI_REJECTED' : cause;
       const advice = {
+        ...loginAdvice,
         LARK_CLI_NOT_FOUND:'未找到飞书 CLI，请先检查飞书环境并安装或修复 CLI',
         LOCAL_KEY_UNAVAILABLE:'本机凭据存储暂不可用，请解锁系统钥匙串或检查 Windows 凭据，再重新检查绑定。',
         LOCAL_STORAGE_DENIED:'飞书 CLI 无法访问本机配置，请检查当前用户的目录读写权限后重试。',
         PROFILE_CONFLICT:'飞书应用已在其他配置中使用，请核对当前选择的账号和应用。',
-        PERMISSION_DENIED:'飞书拒绝访问，请确认扫码账号有当前应用的使用权限。',
         CLI_REJECTED:'飞书授权检查未通过。请查看连接诊断中的退出码，核对当前飞书应用和登录状态后重试。',
         CLI_NOT_FOUND:'无法找到飞书所需的命令或配置。请先检查运行环境和当前应用设置。',
         INVALID_JSON:'飞书授权检查返回的内容无法解析。请重新检查绑定，若仍失败，请查看连接诊断并检查飞书 CLI 版本。',
@@ -328,6 +333,9 @@ export class FeishuBinding {
       details.reason = classifyFeishuError(error);
       finish?.('failed','qr',details);
       this.clear();
+      if (details.step === 'login_start' && loginAdvice[details.reason]) {
+        throw Object.assign(new ServiceError(503, loginAdvice[details.reason]), {code:details.reason});
+      }
       throw bindingFailure(error,503,details.step==='qr_render'
         ? '飞书二维码生成失败，请检查本机临时目录写入权限和 Lark CLI，原绑定已保留。'
         : '无法发起飞书绑定，请检查 lark-cli 应用配置与网络后重试');

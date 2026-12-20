@@ -2,11 +2,21 @@ import { hasBindingRestriction, isPolicyRestriction, policyCode } from './feishu
 import { randomUUID } from 'node:crypto';
 import { traceContext, nativeDiagnostic } from './connection-trace.mjs';
 
+// execFile includes argv in the error message. Options such as --scope
+// and help text such as "requires network" are not server diagnostics.
+function errorText(error) {
+  return [error?.code,error?.message,error?.stdout,error?.stderr,error?.cause?.code,error?.cause?.message]
+    .filter(Boolean).map(value => String(value).replace(/^Command failed: [^\r\n]*/i,'')
+      .split(/^\s*(?:Usage|Flags|Global Flags):\s*$/im,1)[0]).join('\n');
+}
+const unsupportedFlag = /\b(?:unknown|unrecognized|unsupported) (?:flag|option|argument)[:\s]+['"]?--(?:json|verify|scope|no-wait|device-code)\b/i;
+
 // Only transport failures permit a local status check. A rejection by Feishu
 // (including revocation), a TLS trust failure, or a local-store fault does not.
 export function verificationTransportCode(error) {
   if (error instanceof SyntaxError || ['ENOENT', 'EACCES', 'EPERM', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'].includes(error?.code)) return;
-  const text = [error?.code, error?.message, error?.cause?.code, error?.cause?.message, error?.stderr, error?.stdout].filter(Boolean).join('\n');
+  const text = errorText(error);
+  if (unsupportedFlag.test(text)) return;
   if (/\bHTTP(?: status)?\s+4\d\d\b|\b(?:revoked|unauthorized|forbidden)\b|invalid[_ ](?:access[_ ])?(?:grant|token)|(?:token|auth).{0,35}expired|certificate|\bx509\b/i.test(text)) return;
   if (error?.killed || /\bETIMEDOUT\b|\btimeout\b|timed out|deadline exceeded/i.test(text)) return 'TIMEOUT';
   if (/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)\b|connection (?:reset|refused)|network is unreachable|no such host|temporary failure in name resolution/i.test(text)) return 'NETWORK_ERROR';
@@ -14,12 +24,14 @@ export function verificationTransportCode(error) {
 
 export function classifyFeishuError(error) {
   if (isPolicyRestriction(error)) return policyCode;
-  const text = [error?.code, error?.message, error?.stdout, error?.stderr, error?.cause?.message].filter(Boolean).join('\n');
+  const text = errorText(error);
+  if (unsupportedFlag.test(text) || error?.code === 'LARK_CLI_INCOMPATIBLE') return 'LARK_CLI_INCOMPATIBLE';
+  if (/\bnot_configured\b/.test(text)) return 'CLI_NOT_CONFIGURED';
   if (/unique app-id|already used by profile|already exists/i.test(text)) return 'PROFILE_CONFLICT';
   if (/0x80090016|(?:DPoP|keychain|keystore).{0,100}(?:unavailable|missing|inconsistent|invalid|failed|error)|key unavailable/i.test(text)) return 'LOCAL_KEY_UNAVAILABLE';
   if (/ENOENT|找不到.*CLI|not recognized|not found/i.test(text)) return 'CLI_NOT_FOUND';
   if (/EACCES|EPERM|access.*denied.*file|安全存储/i.test(text)) return 'LOCAL_STORAGE_DENIED';
-  if (/scope|99991672|99991679|permission|forbidden/i.test(text)) return 'PERMISSION_DENIED';
+  if (/\b(?:missing|invalid|insufficient|required)[_ -]?scopes?\b|\bscopes? (?:required|missing|denied|insufficient)\b|99991672|99991679|permission|forbidden/i.test(text)) return 'PERMISSION_DENIED';
   if (/ETIMEDOUT|timeout|timed out|killed/i.test(text) || error?.killed) return 'TIMEOUT';
   if (/ECONN|ENOTFOUND|EAI_AGAIN|fetch failed|network|TLS|certificate/i.test(text)) return 'NETWORK_ERROR';
   if (/\b50[0234]\b|service unavailable|server error/i.test(text)) return 'REMOTE_SERVICE_ERROR';
@@ -80,7 +92,7 @@ export function installFeishuMonitor(binding) {
   binding.status = async (...args) => {
     const result = await status.apply(binding, args);
     const code = result.verifyDeferred ? 'FEISHU_VERIFY_DEFERRED' : result.bound ? 'OK' :
-      result.code?.startsWith('FEISHU_CHECK_') || result.code === 'APP_MISMATCH_OR_MISSING' ? result.code :
+      result.code?.startsWith('FEISHU_CHECK_') || ['APP_MISMATCH_OR_MISSING','LARK_CLI_INCOMPATIBLE','CLI_NOT_CONFIGURED',policyCode].includes(result.code) ? result.code :
       /账号.*不一致/.test(result.error ?? '') ? 'ACCOUNT_MISMATCH' : result.missingScopes?.length ? 'SCOPE_MISSING' : result.available === false ? 'CLI_CHECK_FAILED' : 'USER_AUTH_REQUIRED';
     const signature = JSON.stringify([traceContext()?.traceId,result.appId, code]);
     if (signature !== lastBinding) {
