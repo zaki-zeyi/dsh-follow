@@ -46,6 +46,11 @@
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
+- [插件问题一键AI修复]
+
+<img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
+<img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
+
 ## 最新版本 · v0.13.190
 
 - 微信和飞书私聊由当前会话的 Agent 自主选择工作台操作，按实际结果继续或结束，完成后统一回复。[完整发布说明](docs/release-0.13.190.md)
