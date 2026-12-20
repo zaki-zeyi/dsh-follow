@@ -289,3 +289,67 @@ test('本地模式未绑定也直接打开公司调研向导，不会发起飞�
   await expect(dialog.getByRole('checkbox',{name:'全网',exact:true})).toBeVisible();
   expect(flow.writes).toEqual([]); expect(requests.setupWrites).toEqual([]);
 });
+
+test('访客可在报错弹窗和平台日志查看脱敏授权诊断，不读完整日志、不发起授权', async ({page})=>{
+  await page.setViewportSize({width:390,height:760});
+  const flow=await firstRunFixture(page);
+  flow.identity={bound:false,available:false,code:'INVALID_JSON',error:'飞书授权检查返回的内容无法解析。'};
+  let reads=0;
+  const privateRequests=[];
+  page.on('request',r=>{if (/\/api\/(runtime-logs|feishu-monitor\/(logs|check))/.test(r.url())) privateRequests.push(r.url());});
+  await page.route('**/api/feishu-monitor/diagnostics',route=>{
+    reads++;
+    return route.fulfill({json:{checks:[{operation:'binding_status',at:Date.now(),code:'INVALID_JSON',cliExitCode:0,
+      durationMs:218,responseKind:'invalid_json',profile:'PRIVATE',appId:'PRIVATE',message:'PRIVATE'}]}});
+  });
+  await page.goto('/');
+  await start(page);
+  const dialog=page.getByRole('dialog');
+  await button(dialog,'查看连接诊断').click();
+  const panel=page.getByRole('region',{name:'飞书连接诊断'});
+  await expect(panel).toContainText('INVALID_JSON');
+  await expect(panel).toContainText('退出码 0');
+  await expect(panel).not.toContainText('PRIVATE');
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await button(page,'设置').click();
+  await page.getByRole('tab',{name:'平台日志'}).click();
+  await expect(panel).toContainText('218 ms');
+  await expect(dialog).toHaveCount(0);
+  await button(panel,'刷新诊断').click();
+  await expect.poll(()=>reads).toBe(3);
+  expect(privateRequests).toEqual([]);
+  expect(flow.writes).toEqual([]);
+  await button(panel,'绑定后查看完整日志').click();
+  await expect(dialog.getByRole('alert')).toContainText('无法解析');
+});
+
+test('个人授权等待确认保留原二维码，只有再次点击才重试，成功后继续原操作',async({page})=>{
+  const flow=await firstRunFixture(page);
+  flow.identity={...personal,expiresAt:new Date(Date.now()+600000).toISOString()};
+  let confirms=0;
+  const release=Promise.withResolvers();
+  await page.route('**/api/feishu-binding/complete',async route=>{
+    expect(route.request().postDataJSON()).toEqual({flowId:personal.flowId});
+    if (++confirms===1) {
+      await release.promise;
+      return route.fulfill({status:409,json:{code:'FEISHU_CONFIRM_TIMEOUT',error:'确认超时，尚未核实本次授权。'}});
+    }
+    flow.identity=bound;
+    return route.fulfill({json:bound});
+  });
+  await page.goto('/');
+  await start(page);
+  const dialog=page.getByRole('dialog');
+  await button(dialog,'我已授权').click();
+  await expect(dialog.getByRole('status')).toContainText('正在核验');
+  await expect(button(dialog,'我已授权')).toBeDisabled();
+  release.resolve();
+  await expect(dialog.getByRole('alert')).toContainText('确认超时');
+  await expect(dialog.getByAltText('绑定飞书授权二维码')).toBeVisible();
+  expect(confirms).toBe(1);
+  await button(dialog,'再次确认授权').click();
+  await expect(composer(page)).toBeVisible();
+  expect(confirms).toBe(2);
+  expect(flow.writes).toEqual([]);
+});

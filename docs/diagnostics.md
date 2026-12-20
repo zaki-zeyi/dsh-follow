@@ -154,3 +154,10 @@ ORDER BY seq;
 - `service_result` 筛选 `metric=startup`，查看 `workspace_step`、`workspace_error_kind`、`workspace_retries`、`workspace_recovered` 和 `workspace_unbound_sessions`。最后一个字段统计未能重新关联的历史会话数。启动成功时也可能有历史会话未关联。重试仅针对工作区初始化，最多两次。
 - 飞书 HTTP 409 的 `error_summary` 筛选 `code=FEISHU_CONFLICT`。按 `operation` 和 `conflict_reason` 区分流程缺失、替换、过期、应用变化、并发占用、权限、扫码待确认、设备码兑换超时等。请求冲突次数与授权失败流程数分别统计，授权终态仍看 `service_result` 的 binding。
 - 微信按同一匿名配置与 `delivery_trace_id` 关联 `error_summary`、`retry_status` 和 `service_result`。按最大 `sequence` 读取重试状态，用 `waited_for_reply` 和 `reply_delivery_result` 判断收到回复后有无恢复。通知计数仍按原 `metric_id` 去重。关联号随机生成，跨重启保留，连续七天没有活动后可能重建。历史记录不回填。文档编号、标题、目录、账号、授权码、消息内容和原始错误均不上传。
+
+## v0.13.183 飞书授权检查
+
+- 在 PostHog 筛选 `event = error_summary`、`properties.module = feishu`、`properties.operation = binding_status`。即使查询接口返回 HTTP 200，授权状态无法读取时也会记录 `AUTH_FAILED`。按 `failure_reason`、`cli_exit_code`、`cli_response_kind` 和 `duration_ms` 排查。无数字退出码时省略退出码。未登录、正常等待扫码与本机凭据延后核验不计为检查异常。
+- `cli_response_kind` 区分 `valid`、`invalid_json`、`invalid_schema`、`rejected`、`no_output`。同一应用配置后续联网检查确认已绑定时，`error_recovered` 关联最近一次失败的 `trace_id`。同类重复错误仍按五分钟聚合。
+- 只使用 `service_result` 中 `metric = binding`、`channel = feishu` 的终态计算绑定成功率。`exchange_timeouts` 是单次授权流程中换码超时次数，`timeout_recovered` 表示通过超时后的在线核验确认成功，`retry_count` 是首次换码以外的换码次数。状态检查和再次点击不会额外增加绑定流程数。
+- 未绑定用户可在弹窗或「设置 → 平台日志」查看最近 12 条脱敏检查。记录仅留在当前进程内存中，重启后清空。排查时只需提供时间、版本、阶段、错误码、响应类别和耗时，无需原始命令输出或授权二维码。

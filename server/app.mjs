@@ -575,7 +575,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.setHeader('Cache-Control', 'no-store');
     res.json(service.feishuConnection?.() ?? null);
   });
-  app.get('/api/feishu-binding', async (_req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.status()); } catch(e) { next(e); } });
+  app.get('/api/feishu-monitor/diagnostics', (_req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    res.json({ checks:service.binding.recentChecks?.() ?? [] });
+  });
+  app.get('/api/feishu-binding', async (_req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.json(await service.binding.status(undefined,{operation:'binding_status'})); } catch(e) { next(e); } });
   app.post('/api/feishu-binding', async (req, res, next) => { try { const input = z.object({ rebind: z.boolean().optional() }).strict().parse(req.body ?? {}); if (input.rebind) requireIdleBinding(service); res.setHeader('Cache-Control', 'no-store'); const flow = await service.binding.start({ rebind: input.rebind }); res.json(flow); } catch(e) { next(e); } });
   app.post('/api/feishu-binding/complete', async (req, res, next) => { try { const { flowId } = z.object({ flowId: z.string().uuid() }).strict().parse(req.body); if (service.topicDigest?.active) requireIdleBinding(service); res.json(await service.binding.complete(flowId)); service.binding.onNotificationReady?.(); void service.scheduledRecovery?.tick(); void service.topicSchedules?.recoverMissed(); } catch(e) { next(e); } });
   app.get('/api/feishu-binding/qr/:id', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.type('png').send(service.binding.qr(req.params.id)); } catch(e) { next(e); } });

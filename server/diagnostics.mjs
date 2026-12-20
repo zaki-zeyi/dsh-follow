@@ -115,6 +115,11 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
     const stack = frames(error);
     const fields = diagnosticFields(details,error);
+    if (name==='feishu.auth.failed' && fields.operation==='binding_status') {
+      if (number(details.cliExitCode)<=255) fields.cli_exit_code=details.cliExitCode;
+      if (['valid','invalid_json','invalid_schema','no_output','rejected'].includes(details.responseKind))
+        fields.cli_response_kind=details.responseKind;
+    }
     if (fields.model_code==='QUOTA_EXCEEDED') { code='QUOTA_EXCEEDED'; message='模型额度不足'; }
     if (name === 'wechat.receive') Object.assign(fields,networkFields(error,details));
     if (name==='cloud.save.retry' || name==='cloud.save.stopped') {
@@ -158,7 +163,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
-      fields.operation,fields.conflict_reason,fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
+      fields.operation,fields.conflict_reason,
+      ...(fields.operation==='binding_status' ? [fields.cli_exit_code,fields.cli_response_kind] : []),fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
       fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
@@ -327,10 +333,26 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       emit('service_result',{...fields,metric:'binding',binding_phase,binding_outcome:outcome,binding_step,
         qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
         setup_retried:details.retried===true,
+        ...(channel==='feishu' ? { exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
+          timeout_recovered:outcome==='success' && details.timeoutRecovered===true } : {}),
         failure_reason:outcome==='success' ? undefined : diagnosticFields({},{code:details.reason}).failure_reason,
         result:outcome==='expired'?'failed':outcome==='cancelled'?'interrupted':outcome,
-        retry_count:0,elapsed_ms:number(now()-start)});
+        retry_count:Math.max(0,(number(details.confirmAttempts) ?? 1)-1),elapsed_ms:number(now()-start)});
     });
+  }
+  // GET /feishu-binding can return HTTP 200 with an unavailable identity.
+  // Keep this out of binding conversion metrics and the background probe state.
+  function bindingCheck(scope,row,failed,bound) {
+    const key='binding-check:'+hash(scope);
+    const last=state(key);
+    if (failed) {
+      const prior=failure('feishu.auth.failed',{operation:'binding_status',durationMs:row.durationMs,
+        cliExitCode:row.cliExitCode,responseKind:row.responseKind},{code:row.code});
+      save(key,{prior,firstFailure:last?.firstFailure ?? now()});
+    } else if (bound && last) {
+      recover(last.prior,1,last.firstFailure);
+      forget(key);
+    }
   }
   function authorization(scope, restored, code) {
     // The raw account scope is used only to select local state.
@@ -441,7 +463,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     failure(name,details);
   }
-  return { begin, retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+  return { begin, retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), bindingCheck:guard(bindingCheck), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };
