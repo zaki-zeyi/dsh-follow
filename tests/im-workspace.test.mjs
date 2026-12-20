@@ -14,8 +14,8 @@ test('IM snapshot follows the active space and schedule without including creden
     store: { setting: () => undefined, list: () => [task, { ...task, direction: '其他目录日报', feishuRoot: { folderToken: 'other' } }] },
     briefingSchedules: { get: () => ({ time, research: { companies: ['测试公司'], prompt: 'private-prompt' } }) } };
   const snapshot = () => workspacePrompt(service, 'http://127.0.0.1:3000');
-  assert.match(snapshot(), /通用问题.*不要默认查询工作台报告/);
-  assert.match(snapshot(), /web_search.*web_fetch/);
+  assert.match(snapshot(), /当前工作台快照/);
+  assert.doesNotMatch(snapshot(), /不要默认|优先查阅|先追问|不得另建/);
   for (const item of ['08:00', '测试公司', '本地日报', '--profile work', '--revision-id', '/api/topics']) assert.ok(snapshot().includes(item));
   assert.doesNotMatch(snapshot(), /其他目录日报|owner-hidden|secret-hidden|private-prompt/);
   time = '09:20';

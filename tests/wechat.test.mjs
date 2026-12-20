@@ -620,22 +620,23 @@ test('微信过期后仅原账号原机器人可续接，需收到新的私聊',
   }
 });
 
-test('微信后台执行不发过程消息，进度和结果按原消息上下文分别返回一次',async()=>{
-  const {WeChatChat}=await import('../server/wechat-chat.mjs');
-  const done=Promise.withResolvers(), sends=[];
-  const chat=new WeChatChat(async (text,{defer})=>{
-    if (text==='执行进度') return '已执行一项';
-    defer(done.promise);
-    return '内部等待消息';
-  },async (context,text)=>{sends.push({context,text});return true;},new AbortController().signal);
-  const receive=(id,text)=>chat.receive({message_id:id,item_list:[{type:1,text_item:{text}}]},id);
-  receive('a','连续操作');
-  receive('a','连续操作');
-  receive('b','执行进度');
+test('微信等待当前会话结束再回复，重复消息不执行，追问按原消息顺序进入会话', async () => {
+  const { WeChatChat } = await import('../server/wechat-chat.mjs');
+  const started = Promise.withResolvers(), done = Promise.withResolvers(), sends = [], asks = [];
+  const chat = new WeChatChat(async (text, options) => {
+    assert.ok(!('defer' in options));
+    asks.push(text);
+    started.resolve();
+    return text === '其他的呢？' ? done.promise : '这是新问题的答复';
+  }, async (context, text) => { sends.push({ context, text }); return true; }, new AbortController().signal);
+  const receive = (id, text) => chat.receive({ message_id: id, item_list: [{ type: 1, text_item: { text } }] }, id);
+  receive('a', '其他的呢？');
+  receive('a', '其他的呢？');
+  receive('b', '怎样了');
+  await started.promise;
+  assert.deepEqual(asks, ['其他的呢？']);
+  assert.deepEqual(sends, []);
+  done.resolve('计划全部保存');
   await chat.settle();
-  assert.deepEqual(sends,[{context:'b',text:'已执行一项'}]);
-  done.resolve('最终汇总');
-  await done.promise;
-  assert.deepEqual(sends.at(1),{context:'a',text:'最终汇总'});
-  assert.equal(sends.length,2);
+  assert.deepEqual(sends, [{ context: 'a', text: '计划全部保存' }, { context: 'b', text: '这是新问题的答复' }]);
 });

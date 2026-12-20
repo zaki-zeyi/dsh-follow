@@ -55,9 +55,9 @@
 <img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
 <img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
 
-## 最新版本 · v0.13.189
+## 最新版本 · v0.13.190
 
-- 报告失败后点击「让AI修复」，会自动在原任务的 AI 会话中重试。模型异常时可检查设置或重新尝试。[完整发布说明](docs/release-0.13.189.md)
+- 微信和飞书私聊由当前会话的 Agent 自主选择工作台操作，按实际结果继续或结束，完成后统一回复。[完整发布说明](docs/release-0.13.190.md)
 
 ## 项目 PRD 链接
 
@@ -67,6 +67,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.189
+
+- 报告失败后点击「让AI修复」，会自动在原任务的 AI 会话中重试。模型异常时可检查设置或重新尝试。[完整发布说明](docs/release-0.13.189.md)
 
 ### v0.13.187
 
