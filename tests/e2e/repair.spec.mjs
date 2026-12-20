@@ -17,6 +17,8 @@ test('让AI修复只发送当前报错，等待期间防重，保留手动重试
   const repair = error.getByRole('button',{name:'让AI修复'});
   await repair.click();
   await expect(error.getByRole('button',{name:'正在连接…'})).toBeDisabled();
+  // The iframe can render its busy state before the parent receives postMessage.
+  await expect.poll(() => page.evaluate(() => window.requests.length)).toBe(1);
   const requests = await page.evaluate(()=>window.requests);
   expect(requests).toHaveLength(1);
   expect(requests[0]).toEqual({type:'industry-research:repair',area:'topic',message:'读取主题网络超时',
@@ -29,6 +31,7 @@ test('让AI修复只发送当前报错，等待期间防重，保留手动重试
   await reply(requests[0].requestId);
   await expect(error).toContainText('暂时无法连接管家会话');
   await expect(repair).toBeEnabled();
+  expect(await page.evaluate(() => window.requests)).toEqual(requests);
   await expect(error.getByRole('button',{name:'重试同步'})).toBeEnabled();
   await expect(error).not.toContainText(/根因|方案|PostHog|埋点/);
   await page.goto('/');
