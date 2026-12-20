@@ -4,7 +4,10 @@
 **一句话设定主题，每日追踪全网动态。微信飞书操控Agent和自动推送，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
 
 **【如：追踪股票公司信息，最新AI模型发布、找工作岗位发布、行业资讯、热门游戏短剧动漫发布、最新AI技术、热词搜索趋势等。一切皆可自定义】**
-<img width="2550" height="1352" alt="image" src="https://github.com/user-attachments/assets/70c6fcc9-2b88-4879-9329-46b37d04cbd5" />
+
+| <img width="1500" alt="主题追踪工作台" src="assets/market/workbench-overview.png" /> |
+| :---: |
+
 **【关键词：AI调研行研｜每日全网关注追踪｜最新资讯｜新闻动态｜飞书微信推送｜沉淀聚合总库｜录音转录聚合总库】**
 
 ## 安装和更新
@@ -26,38 +29,48 @@
 
 ## 功能列表
 - [设定主题](#)：配置调研方向、数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。
- <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
+
+| <img width="380" alt="启动主题追踪设置" src="assets/market/topic-settings.png" /> |
+| :---: |
 
 - [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
-- <img width="370" height="350" alt="image" src="https://github.com/user-attachments/assets/bd5eef77-3337-4001-a0c5-bfe366019bf9" />
 
-- <img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
+| <img width="370" alt="飞书推送和会话" src="assets/market/feishu-chat.png" /> | <img width="300" alt="微信推送和会话" src="assets/market/wechat-chat.png" /> |
+| :---: | :---: |
 
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
 - [公司追踪与公司档案](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【公司档案】。
-<img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
+
+| <img width="650" alt="公司档案列表" src="assets/market/company-library.png" /> |
+| :---: |
 
 - [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书微信。
-<img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
+
+| <img width="380" alt="启动公司追踪设置" src="assets/market/company-briefing.png" /> |
+| :---: |
 
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【公司档案】多家公司，形成【分析报告】。
 - [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本、等文件或网络资料、内部资料】，形成逐字稿、会议纪要，并精准智能聚合到【公司信息总库】的对应区域。
-<img width="900" height="250" alt="image" src="https://github.com/user-attachments/assets/49598335-dcb5-4296-9397-55228181d616" />
-<img width="950" height="340" alt="image" src="https://github.com/user-attachments/assets/d649de9b-b676-463b-9e9f-856a2f2803a8" />
 
-  
-- **[调研过程使用dsh会话，有补充要求可以续聊]**
- <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
+| <img width="600" alt="导入资料后的公司文档" src="assets/market/material-document.png" /> |
+| :---: |
+| <img width="620" alt="公司档案中的资料引用" src="assets/market/material-citations.png" /> |
 
-- **[插件问题一键AI修复]**
+- [调研过程使用dsh会话，有补充要求可以续聊](#)
 
-<img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
-<img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
+| <img width="600" alt="调研任务的 DSH 会话" src="assets/market/research-session.png" /> |
+| :---: |
 
-## 最新版本 · v0.13.190
+- [插件问题一键AI修复](#)
 
-- 微信和飞书私聊由当前会话的 Agent 自主选择工作台操作，按实际结果继续或结束，完成后统一回复。[完整发布说明](docs/release-0.13.190.md)
+| <img width="400" alt="让 AI 修复入口" src="assets/market/repair-button.png" /> |
+| :---: |
+| <img width="1000" alt="管家 Agent 修复会话" src="assets/market/repair-session.png" /> |
+
+## 最新版本 · v0.13.191
+
+- 产品截图加上边框，插件市场同步展示全部 11 个画面。npm 介绍保留除历史版本外的完整内容。[完整发布说明](docs/release-0.13.191.md)
 
 ## 项目 PRD 链接
 
@@ -67,6 +80,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.190
+
+- 微信和飞书私聊由当前会话的 Agent 自主选择工作台操作，按实际结果继续或结束，完成后统一回复。[完整发布说明](docs/release-0.13.190.md)
 
 ### v0.13.189
 

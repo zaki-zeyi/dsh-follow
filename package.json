@@ -1,6 +1,6 @@
 {
   "name": "dsh-follow",
-  "version": "0.13.190",
+  "version": "0.13.191",
   "private": true,
   "repository": {
     "type": "git",
@@ -29,7 +29,8 @@
     "bundle:plugins": "node scripts/prepare-bundled-plugins.mjs",
     "test:installer": "node scripts/run-windows-installer-acceptance.mjs",
     "test:git-install": "node scripts/git-install-acceptance.mjs",
-    "plugin:publish-git": "node scripts/publish-git-plugin.mjs"
+    "plugin:publish-git": "node scripts/publish-git-plugin.mjs",
+    "market:sync": "node scripts/sync-market-screenshots.mjs"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "1.76.0",

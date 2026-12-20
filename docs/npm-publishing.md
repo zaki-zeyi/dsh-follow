@@ -6,6 +6,8 @@
 
 从 0.13.171 开始，npm 和 DSH 插件详情省略「历史版本」章节，保留「最新版本」及其他章节。GitHub README 和安装包中的原始快照保留完整历史。补发旧版时沿用该版本原有的 README 格式。
 
+产品截图使用仓库内的 PNG 原图，放在 `assets/market/` 下。README 中每张截图表格对应插件市场的一个展示位，最多 8 个。单张直接使用原图，多张按表格横排或竖排合并。联系二维码留在 `docs/` 下。更换截图后运行 `npm run market:sync`（需要 Playwright Chromium），连同新生成的图片和 `screenshots.json` 一起提交。插件市场在下次抓取仓库时更新。
+
 首次验收或手动补发时，从 `main` 打开 **Publish verified npm bundle**。默认 **Verify only**，生成由 Windows 和 macOS 验收的 `verified-npm-candidate` 产物，不上传 npm。可以指定不可变 Release 标签，留空使用最新正式 Release。补发请指定失败版本的精确标签，关闭 **Verify only**；也可从主发布流程的 `npm` 作业摘要打开对应的 npm 运行，重跑失败作业。请先补齐失败版本再发布更高版本：流程不会把 `latest` 回退到旧版。
 
 正式包默认使用所选 Release 的原版本并发到 `latest`。同一产物可分别用 `原版本-beta.1` 和 `原版本-beta.2` 验收 npm 更新，这些版本发到 `beta`。两个 beta 都可从 DSH「添加插件」用含精确版本的 npm 包名安装。要测试原地更新，先装 beta.1，再在详情页开启「显示预发布版本」并选 beta.2。

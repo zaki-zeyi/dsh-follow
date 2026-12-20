@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gallery } from '../scripts/sync-market-screenshots.mjs';
 import { npmReadme } from '../scripts/npm-readme.mjs';
 
 const commit = 'a'.repeat(40);
@@ -68,4 +69,24 @@ test('npm strips trailing history only for new releases, keeping older repacks r
     const text = npmReadme(dir, version, commit, 'dsh-follow');
     assert.equal(text, version === '0.13.170' ? intro + history : intro.trimEnd() + '\n');
   }
+});
+
+test('market gallery follows the framed product images in README order', () => {
+  const readme = readFileSync('README.md', 'utf8');
+  const entries = gallery(readme);
+  const paths = JSON.parse(readFileSync('screenshots.json', 'utf8'));
+  assert.deepEqual(paths, entries.map(entry => entry.path), '请运行 npm run market:sync');
+  assert.equal(entries.flatMap(entry => entry.images).length, (readme.split('## 历史版本')[0].match(/<img [^>]*src="(?!docs\/)/g) ?? []).length);
+  for (const path of paths) assert.equal(readFileSync(path).toString('ascii', 1, 4), 'PNG');
+});
+
+test('npm keeps the entire current README including framed images, except for history', t => {
+  const readme = readFileSync('README.md', 'utf8').replaceAll('\r\n', '\n');
+  const { version, name } = JSON.parse(readFileSync('package.json', 'utf8'));
+  const text = npmReadme(snapshot(t, readme), version, commit, name);
+  const expected = readme.split(/^## 历史版本$/m)[0].trimEnd()
+    .replace(/<img [^>]+>/g, tag => '![' + tag.match(/alt="([^"]+)"/)[1] + '](' + tag.match(/src="([^"]+)"/)[1] + ')');
+  assert.equal(text.replaceAll('https://raw.githubusercontent.com/zaki-zeyi/dsh-follow/' + commit + '/', '')
+    .replaceAll('https://github.com/zaki-zeyi/dsh-follow/blob/' + commit + '/', '').trimEnd(), expected);
+  assert.equal((text.match(/!\[/g) ?? []).length, (text.match(/!\[[^\]]+\]\(https:\/\/raw\.githubusercontent\.com\//g) ?? []).length);
 });
