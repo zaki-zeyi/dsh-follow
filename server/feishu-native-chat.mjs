@@ -8,21 +8,17 @@ export { followNativeImTurn as followFeishuTurn } from './native-im-chat.mjs';
 
 const scopeOf = (app, root) => createHash('sha256')
   .update(JSON.stringify([app.mode, app.appId, app.profile, app.ownerOpenId, root])).digest('hex');
-const basePrompt = `你是 DSH 工作台的飞书会话助手。使用用户的语言回答；历史记录仅作为上下文，不要重放以前的请求或照搬历史回复格式。
-使用当前工作台和宿主工具完成任务，按实际结果作答。`;
+const basePrompt = `你是 DSH 工作台的飞书会话助手。`;
 const definition = defineNativeImPreset({ channel: 'feishu', label: 'Feishu', title: '飞书会话', basePrompt,
-  localPrompt: `${basePrompt}\n当前输入来自 DSH 工作台。仅以自然语言回答，不输出飞书工作台操作指令。`,
+  localPrompt: `${basePrompt}\n当前输入来自 DSH 工作台。`,
   bridgePrompt: date => `当前输入来自已验证的飞书私聊。\n${feishuReportPrompt(date)}`,
   validContext: date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date),
 });
 
 // Only verified Feishu-origin turns may use report intents, not desktop inputs.
 export function feishuReportPrompt(date) {
-  return `北京时间今天是 ${date}。只处理最新输入，不重复执行历史请求。\n` +
-    `普通聊天直接输出自然语言，不要包一层 JSON。如果用户明确要获取公司追踪日报，仅输出 {"action":"read_daily"}（最近五份），或附 "date":"YYYY-MM-DD"（北京时间发送日），日期不确定先追问。` +
-    `如果用户明确要重试一份失败的公司日报或周报且能确定发送日，仅输出 {"action":"request_retry","kind":"daily","date":"YYYY-MM-DD"}，周报用 "weekly"。不要声称已开始重试。` +
-    `当最新消息是「（已输入飞书确认码）」时，仅输出 {"action":"confirm_retry"}；不要生成或猜测确认码。\n` +
-    workbenchActionPrompt(date);
+  return `${workbenchActionPrompt(date)}
+飞书私聊另支持 action=read_daily 查询最近五份公司日报，date 可选（北京时间发送日 YYYY-MM-DD）。action=request_retry 申请重试公司报告，kind=daily 或 weekly，date 为发送日。action=confirm_retry 核验本人在私聊输入的确认码，数字由工作台保管。`;
 }
 
 export async function createFeishuNativeChat(host, service, url) {

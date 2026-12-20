@@ -1,4 +1,4 @@
-import { visibleReplyStream } from './im-visible-reply.mjs';
+import { workbenchOperations } from './im-workbench-actions.mjs';
 import { randomUUID } from 'node:crypto';
 
 const reject = () => ({ kind: 'reject' });
@@ -7,9 +7,36 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export function defineNativeImPreset({ channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext = () => true }) {
   const prefix = `session-${channel}-`;
   return {
-    id: `dsh-follow-${channel}-chat`, label, title, basePrompt, localPrompt, bridgePrompt, validContext,
+    id: `dsh-follow-${channel}-chat`, channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext,
     makeSessionId: () => `${prefix}${randomUUID()}`,
     isSessionId: id => typeof id === 'string' && id.startsWith(prefix) && uuid.test(id.slice(prefix.length)),
+  };
+}
+
+// The native agent loop owns planning, tool dispatch and the final answer.
+// Keep the existing single-operation envelope and validate it at the API boundary.
+export function workbenchTool(channel, invoke) {
+  const feishu = channel === 'feishu';
+  const actions = feishu ? ['workbench', 'read_daily', 'request_retry', 'confirm_retry'] : ['workbench'];
+  return {
+    name: 'workbench', host: 'independent',
+    description: '资讯追踪工作台。operation 和 args 的含义见工作台接口说明。返回本次操作结果。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        action: { type: 'string', enum: actions, default: 'workbench' },
+        operation: { type: 'string', enum: workbenchOperations },
+        args: { type: 'object', additionalProperties: true },
+        ...(feishu && { kind: { type: 'string', enum: ['daily', 'weekly'] }, date: { type: 'string' } }),
+      },
+      required: feishu ? [] : ['operation', 'args'],
+    },
+    output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },
+    async execute(input, exec) {
+      const payload = { action: 'workbench', ...input };
+      if (!actions.includes(payload.action)) return '无法识别工作台操作。';
+      return await invoke(JSON.stringify(payload), exec) ?? '无法识别工作台操作。';
+    },
   };
 }
 
@@ -52,7 +79,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
   if (typeof canChat !== 'function' || !supportsNativeIm(ctx)) throw new Error(denial);
   const states = new WeakMap();
   const live = new Set();
-  let revision, enabled = false, unregister, stopCreated, stopFallback, stopStream, logWatcher;
+  let revision, enabled = false, unregister, stopCreated, stopFallback, logWatcher;
   let logExclusionActive = false;
   const hasLogService = () => ctx.get?.('sessionLogDeepSeek') !== undefined;
 
@@ -112,6 +139,21 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     const state = { marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
     const dispose = [];
+    // Registered on this agent's scope, never the global tool registry.
+    // A desktop input or a stale invocation has no live IM authority.
+    dispose.push(scope.tools.register(workbenchTool(definition.channel, async (command, exec) => {
+      const claim = state.claim;
+      const mark = claim?.mark;
+      const valid = () => enabled && exec.agent === agent && !exec.signal.aborted
+        && claim?.admitted && claim.count === 1 && claim === state.claim
+        && mark?.resolveCommand && marks.get(claim.id) === mark && mark.isCurrent();
+      if (!valid()) throw new Error(denial);
+      await assertAgent(agent, agent.id);
+      if (!valid()) throw new Error(denial);
+      const result = await mark.resolveCommand(command, exec.signal, exec.callId);
+      if (!valid()) throw new Error(denial);
+      return result;
+    })));
     dispose.push(scope.systemPrompt.section({ name: presetId, order: 0, interpolate: false,
       text: ({ agent: owner }) => {
         const claim = state.claim;
@@ -182,23 +224,6 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     // Never admit work under this preset without our prepublication setup.
     stopFallback = ctx.on('agent/pre-step', ({ agent }, next) =>
       relevant(agent) && !states.has(agent) ? Promise.resolve(reject()) : next(), { prepend: true });
-    stopStream = ctx.on('llm/stream', (request, next) => {
-      if (!isSessionId(request.sessionId)) return next();
-      const agent = ctx.agents.get(request.sessionId);
-      const state = states.get(agent);
-      if (!state) return next();
-      const claim = state.claim;
-      const message = request.messages?.find(entry => entry.id === claim?.id);
-      const resolve = async (command, signal) => {
-        const mark = claim?.mark;
-        if (!enabled || !mark || claim.count !== 1 || state.claim !== claim || state.marks.get(claim.id) !== mark
-          || message?.id !== claim.id || bridgeText(message) !== mark.text || !mark.isCurrent() || !mark.resolveCommand) return;
-        assertBound(agent, request.sessionId);
-        mark.reply ??= Promise.resolve(mark.resolveCommand(command, signal));
-        return mark.reply;
-      };
-      return visibleReplyStream(next(), resolve, request.signal);
-    }, { global: true, prepend: true });
     // Both supported Host versions serially await agent/created before any
     // queued work is released, on fresh creation and every cold resume.
     stopCreated = ctx.on('agent/created', async ({ agent }) => {
@@ -223,7 +248,6 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     enabled = true;
   } catch (error) {
     for (const agent of live) states.get(agent)?.cleanup();
-    stopStream?.();
     stopCreated?.();
     stopFallback?.();
     await Promise.allSettled([unregister?.(), logWatcher?.dispose()]);
@@ -255,7 +279,6 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
         states.get(agent)?.cleanup();
         agent.cancel({ kind: 'disposed' }, { keepInbox: true });
       }
-      stopStream?.();
       stopCreated?.();
       stopFallback?.();
       await unregister?.();

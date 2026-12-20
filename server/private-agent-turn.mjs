@@ -29,10 +29,10 @@ function isolateTools(tools, agent, denial) {
 // Legacy hosts without native IM composition use an isolated turn. Install
 // the guard before publication, reject exposed tool schemas, and never hand the
 // model the binding, credentials, report store or workbench directory.
-export async function runPrivateAgentTurn(host, text, { channel, title, prompt, history = [], route, signal, timeoutMs = 60_000 }) {
+export async function runPrivateAgentTurn(host, text, { channel, title, prompt, history = [], route, signal, timeoutMs }) {
   const toolsDisabled = `Tools are disabled for ${channel === 'feishu' ? 'Feishu' : 'WeChat'} private replies.`;
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(Object.assign(new Error("Agent timeout"), {name:"AbortError", code:"AI_TIMEOUT"})), timeoutMs);
+  const timer = timeoutMs && setTimeout(() => timeout.abort(Object.assign(new Error("Agent timeout"), {name:"AbortError", code:"AI_TIMEOUT"})), timeoutMs);
   const stop = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
   let handle;
   try {
@@ -48,7 +48,7 @@ export async function runPrivateAgentTurn(host, text, { channel, title, prompt, 
     // The host always includes a current directory in model context. Use only
     // the system volume root, not a workbench directory or a user home path.
     handle = await host.agents.create({ sessionId, meta: { origin: 'subagent', cwd: parse(process.execPath).root },
-      agentOptions: { provider, model, ...(reasoningEffort && { reasoningEffort }), maxTokens: 2048 }, signal: stop,
+      agentOptions: { provider, model, ...(reasoningEffort && { reasoningEffort }) }, signal: stop,
       setup(ctx, agent) {
         noTools = isolateTools(ctx.tools, agent, toolsDisabled);
         ctx.systemPrompt.suppressRuntimeContext();
@@ -61,7 +61,7 @@ export async function runPrivateAgentTurn(host, text, { channel, title, prompt, 
           if (!noTools()) throw new Error('Private agent isolation unavailable');
           return { ...decision, messages: [input] };
         }, { prepend: true });
-        ctx.systemPrompt.section({ name: `dsh-follow-${channel}-private`, order: 0, complete: true, interpolate: false, text: prompt + '\n当前 DSH 宿主未提供原生聊天工具。需要联网、文件或技能时请说明兼容模式限制并建议检查 DSH 版本，不能声称已调用工具。' });
+        ctx.systemPrompt.section({ name: `dsh-follow-${channel}-private`, order: 0, complete: true, interpolate: false, text: prompt + '\n兼容模式限制为当前宿主未提供原生聊天工具。' });
         configured = agent;
       },
     });

@@ -25,7 +25,7 @@
 加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
 
 ## 功能列表
-- **[设定主题]：配置数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。**
+- [设定主题](#)：配置调研方向、数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
@@ -42,13 +42,22 @@
 <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
 
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【公司档案】多家公司，形成【分析报告】。
-- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本等文件或网络资料】，形成逐字稿、会议纪要，并聚合到【全量公司信息库】。
+- [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本、等文件或网络资料、内部资料】，形成逐字稿、会议纪要，并精准智能聚合到【公司信息总库】的对应区域。
+<img width="900" height="250" alt="image" src="https://github.com/user-attachments/assets/49598335-dcb5-4296-9397-55228181d616" />
+<img width="950" height="340" alt="image" src="https://github.com/user-attachments/assets/d649de9b-b676-463b-9e9f-856a2f2803a8" />
+
+  
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
-## 最新版本 · v0.13.189
+- **[插件问题一键AI修复]**
 
-- 报告失败后点击「让AI修复」，会自动在原任务的 AI 会话中重试。模型异常时可检查设置或重新尝试。[完整发布说明](docs/release-0.13.189.md)
+<img width="500" height="280" alt="image" src="https://github.com/user-attachments/assets/f74c5786-1771-467b-8b65-f5f4ae4b7190" />
+<img width="1500" height="850" alt="image" src="https://github.com/user-attachments/assets/71e5d113-53f2-43a3-bfb6-c5165c64718c" />
+
+## 最新版本 · v0.13.190
+
+- 微信和飞书私聊由当前会话的 Agent 自主选择工作台操作，按实际结果继续或结束，完成后统一回复。[完整发布说明](docs/release-0.13.190.md)
 
 ## 项目 PRD 链接
 
@@ -58,6 +67,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.189
+
+- 报告失败后点击「让AI修复」，会自动在原任务的 AI 会话中重试。模型异常时可检查设置或重新尝试。[完整发布说明](docs/release-0.13.189.md)
 
 ### v0.13.187
 
