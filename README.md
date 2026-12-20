@@ -46,9 +46,9 @@
 - **[调研过程使用dsh会话，有补充要求可以续聊]**
  <img width="600" height="400" alt="image" src="https://github.com/user-attachments/assets/718a7122-2ac3-4190-b3a6-f74949a3b6d0" />
 
-## 最新版本 · v0.13.185
+## 最新版本 · v0.13.186
 
-- 工作台报错时可点击「让AI修复」，在 DSH 工作区置顶的「让管家Agent修复」会话中继续处理。[完整发布说明](docs/release-0.13.185.md)
+- 「让AI修复」继续沿用置顶的原生会话，新增对宿主延迟接收请求的回归检查。[完整发布说明](docs/release-0.13.186.md)
 
 ## 项目 PRD 链接
 
@@ -58,6 +58,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.185
+
+- 工作台报错时可点击「让AI修复」，在 DSH 工作区置顶的「让管家Agent修复」会话中继续处理。[完整发布说明](docs/release-0.13.185.md)
 
 ### v0.13.184
 
