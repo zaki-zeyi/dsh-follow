@@ -118,10 +118,13 @@ export class NativeSessions {
     const workspace = this.host.workspaceRegistry?.get(saved.id);
     return { ...saved, sessionIds: workspace ? [...workspace.sessionIds] : [] };
   }
-  async create(task) {
+  async create(task, repair) {
     const prior = task.terminalId ? this.store.terminal(task.terminalId) : null;
     const id = newId(), cwd = resolve(this.workRoot, task.id); mkdirSync(cwd, { recursive: true });
-    const fresh = this.queuedSaving && modelIssue(this.store, task, prior)?.fresh;
+    if (repair && (task.nativeSessionId !== repair.sessionId || prior?.sessionId !== repair.sessionId ||
+        prior.taskId !== task.id || prior.agent !== 'dsh-native'))
+      throw new ServiceError(409,'原报告会话已变更，请刷新后重试');
+    const fresh = !repair && this.queuedSaving && modelIssue(this.store, task, prior)?.fresh;
     const retained = fresh ? null : prior?.agent === 'dsh-native' ? prior.sessionId : task.nativeSessionId;
     const created = retained ? null : await this.createHostSession(sessionId => {
       // Switch an existing binding only after the replacement is fully prepared.
@@ -164,13 +167,13 @@ export class NativeSessions {
     }
     this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
   }
-  async send(id, text) {
+  async send(id, text, requestId = newId()) {
     const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null; this.turnTraces.delete(id);
     if (this.store.telemetry) observeResearch(meta,{type:'turn/start'});
     else delete meta.researchTrace;
     meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
     try {
-      const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId: newId(), mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
+      const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
       if (receipt?.accepted === false) throw new Error('Host rejected prompt');
     } catch (cause) {
       const latest = this.get(id);
@@ -284,15 +287,19 @@ export class NativeSessions {
 export class NativeResearcher {
   transport = 'dsh-native';
   constructor(sessions, { timeoutMs = RESEARCH_TIMEOUT_MS, legacy } = {}) { this.sessions = sessions; this.timeoutMs = timeoutMs; this.legacy = legacy; }
-  async run(task, { signal, terminal, session, checkpoint, beforePrompt, beforeSupplement, onPromptAccepted }) {
+  async run(task, { signal, terminal, session, checkpoint, beforePrompt, beforeSupplement, onPromptAccepted, repair }) {
     if (!task.nativeSession && this.legacy) return this.legacy.run(task, { signal, terminal, session, checkpoint });
-    const meta = await this.sessions.create(task); terminal(meta.id); session(meta.sessionId);
+    const meta = await this.sessions.create(task, repair); terminal(meta.id); session(meta.sessionId);
     const cancel = () => { try { this.sessions.cancel(meta.id); } catch {} }; signal.addEventListener('abort', cancel, { once: true });
     try {
       if (beforePrompt) await beforePrompt();
       signal.throwIfAborted();
       const retry = onPromptAccepted ? '这是对同一任务的重试。' : '';
-      await this.sessions.send(meta.id, meta.agentHandoff ? handoffPrompt(task, meta, this.sessions.store) : `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`);
+      const body = meta.agentHandoff ? handoffPrompt(task, meta, this.sessions.store) : `请读取 ${meta.promptPath}，按照该文件中的本次用户${task.internal ? '内部资料解析' : '调研'}任务执行。${retry}`;
+      const text = repair
+        ? ['请沿用本会话的已有资料，针对上次失败自动重试这份报告。核对已有交付，避免重复写入。',repair.note,body].join('\n\n')
+        : body;
+      await this.sessions.send(meta.id,text,repair?.requestId);
       onPromptAccepted?.();
       if (task.cloudOnly) return await waitCloudDelivery(this.sessions, meta, { signal, timeoutMs: this.timeoutMs, beforeSupplement });
       const start = Date.now(); let previous, invalid, report;

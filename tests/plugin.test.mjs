@@ -352,3 +352,29 @@ test('管家修复仅响应当前工作台，复用原生对话组件，返回�
   assert.equal(workbenchFrame(f.render()).props.style.display,'block');
   f.dispose();
 });
+
+test('修复原报告后进入这份报告的详情并轮询原任务，模型拦截不加载任何会话',async () => {
+  let action;
+  const f = embeddedClientFixture({repair(options) {
+    assert.equal(JSON.parse(options.body).reportTaskId,f.taskId);
+    return {ok:true,json:async () => action ? {action} :
+      {taskId:f.taskId,sessionId:'original-report',direction:'原任务',cloudOnly:true}};
+  }});
+  const id = '11111111-1111-4111-8111-111111111111';
+  const data = {type:'industry-research:repair',taskId:id,requestId:id,reportTaskId:f.taskId,area:'topic',message:'失败'};
+  for (action of ['settings','retry']) {
+    await f.send(data);
+    assert.equal(f.replies.at(-1).value.action,action);
+    assert.equal(f.retained.length,0);
+  }
+  action = undefined;
+  await f.send(data);
+  assert.equal(f.retained[0].id,'original-report');
+  const tree=f.render();
+  assert.equal(workbenchFrame(tree).props.style.display,'none');
+  assert.match(JSON.stringify(tree),/原任务/);
+  const stop = f.poll();
+  await f.tick();
+  assert.equal(f.fetches,4);
+  stop(); f.dispose();
+});

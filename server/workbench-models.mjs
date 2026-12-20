@@ -1,3 +1,5 @@
+import { modelAction } from './repair-routing.mjs';
+import { modelCategory } from './health-metrics.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -51,6 +53,7 @@ const publicSelection = value => value ? { ...modelRoute(value), name: value.nam
 
 export class WorkbenchModels {
   #turns = new WeakMap();
+  #blocked = false;
   constructor(store, host, ownsSession, enabled) {
     this.store = store;
     this.ownsSession = ownsSession;
@@ -60,7 +63,27 @@ export class WorkbenchModels {
       host.on('session/event', (session, event) => {
         if (event.type === 'turn/start' && this.ownsSession(String(session.id))) {
           // Snapshot at the actual start, including queued and native chat turns.
-          this.#turns.set(session, { turn: event.data.turn, selection: store.setting(setting) });
+          const snapshot = { turn:event.data.turn, selection:store.setting(setting) };
+          this.#turns.set(session,snapshot);
+        } else if (event.type === 'turn/end') {
+          const start = this.#turns.get(session);
+          if (!start || start.turn !== event.data.turn) return;
+          this.#turns.delete(session);
+          // A late reply from the previous selection must not block a new model.
+          if (!this.ownsSession(String(session.id)) || start.selection?.revision !== store.setting(setting)?.revision) return;
+          const reason = event.data.reason;
+          if (reason?.kind === 'completed') this.#blocked = false;
+          if (reason?.kind !== 'error') return;
+          const category = modelCategory(reason.error);
+          const action = modelAction(category);
+          if (!action) return;
+          if (action === 'settings') this.#blocked = true;
+          // Only the enumerated native error and proposed action are recorded.
+          // No prompt, model call, or click is required for this event.
+          try {
+            store.telemetry?.repair?.({area:'model',error_code:category,outcome:'model_error',
+              root_cause:category,repair_action:action === 'settings' ? 'check_model' : 'retry'});
+          } catch { /* Diagnostics are optional. */ }
         }
       }),
       host.on('agent/inbox/claimed', ({ agent, turn }) => this.applyForTurn(agent, turn)),
@@ -73,7 +96,7 @@ export class WorkbenchModels {
   }
 
   status() {
-    return { available: this.enabled, selection: publicSelection(this.store.setting(setting)) };
+    return { available: this.enabled, ...(this.#blocked && {blocked:true}), selection: publicSelection(this.store.setting(setting)) };
   }
 
   async catalog() {
@@ -89,6 +112,23 @@ export class WorkbenchModels {
     }
   }
 
+  async repairBlocked() {
+    if (!this.enabled || this.#blocked) return this.#blocked;
+    // The default model is valid without a workbench override. A partial
+    // catalog or a delayed catalog read is not evidence of a missing model.
+    let timer;
+    try {
+      const result = await Promise.race([this.catalog(), new Promise(resolve => {
+        timer = setTimeout(resolve,1500);
+      })]);
+      if (!result || result.partial) return this.#blocked;
+      const selected = this.selectedRoute();
+      return this.#blocked || !result.groups.length || Boolean(selected && !result.groups.some(group =>
+        group.id === selected.provider && group.models.some(m => m.id === selected.model)));
+    } catch { return this.#blocked; }
+    finally { clearTimeout(timer); }
+  }
+
   async save(input) {
     const selection = selectionInput.parse(input);
     const { provider, model, reasoningEffort } = selection;
@@ -99,13 +139,14 @@ export class WorkbenchModels {
       throw new ServiceError(409, '此模型不支持所选推理等级，请重新选择');
     }
     this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
+    this.#blocked = false;
     return this.status();
   }
 
   applyForTurn(agent, turn) {
     const start = this.#turns.get(agent.session);
-    if (start?.turn !== turn) return;
-    this.#turns.delete(agent.session);
+    if (!start || start.turn !== turn || start.claimed) return;
+    start.claimed = true;
     const selection = start.selection;
     if (!selection || !this.ownsSession(String(agent.session.id))) return;
     const key = `${setting}:applied:${agent.session.id}`;

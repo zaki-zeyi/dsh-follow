@@ -32,8 +32,8 @@ function legacyReceipt(task, root, app) {
     (!task.publication.folderToken || task.publication.folderToken === root.folderToken);
 }
 
-function localCard({ id, direction, status, stage, createdAt, updatedAt, internal, publication, notification, error, reportRetry, materialTitle }) {
-  return { id, direction, status, stage, createdAt, updatedAt, internal, publication, notification, error, reportRetry, materialTitle };
+function localCard({ id, direction, status, stage, createdAt, updatedAt, internal, publication, notification, error, repairAction, reportRetry, materialTitle }) {
+  return { id, direction, status, stage, createdAt, updatedAt, internal, publication, notification, error, repairAction, reportRetry, materialTitle };
 }
 
 function restoreCard(remote, task) {
