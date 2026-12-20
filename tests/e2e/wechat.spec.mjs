@@ -82,3 +82,15 @@ for (const mode of ['图片被拦截', '仅返回二维码方格']) test(`微信
     if (waiting) await page.request.post('/api/wechat/cancel', { data: { id: waiting.flow.id } });
   }
 });
+
+test('工作台提示当前微信待补发和等待回复数量，更新状态后移除',async({page})=>{
+  let delivery={pending:3,waitingReply:2};
+  await page.route('**/api/wechat',route=>route.fulfill({json:{state:'ready',userName:'测试',delivery}}));
+  await page.goto('/');
+  const hint=page.getByRole('status').filter({hasText:'微信有 3 条报告通知待补发'});
+  await expect(hint).toContainText('自动尝试补发其中 2 条');
+  delivery=undefined;
+  await page.reload();
+  await expect(page.getByRole('button',{name:'已绑定微信',exact:true})).toBeVisible();
+  await expect(hint).toHaveCount(0);
+});

@@ -1,4 +1,4 @@
-import { diagnostics } from './diagnostics.mjs';
+import { diagnostics, validRepairId } from './diagnostics.mjs';
 import { request } from 'node:https';
 import { randomUUID } from 'node:crypto';
 
@@ -162,8 +162,15 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
   if (!deferred) loaded();
   return {
     ...diag, loaded,
-    repair({area, error_code, outcome, root_cause, repair_action}) {
-      emit('workbench_repair', {...diag.env, area, error_code, outcome, root_cause, repair_action});
+    repair({area,error_code,outcome,root_cause,repair_action,repair_id,route,toolCalls,started,firstReply,elapsed,stopReason}) {
+      const duration=value=>Number.isSafeInteger(value) && value>=0 && value<=86400000 ? value : undefined;
+      emit('workbench_repair', {...diag.env, area,error_code,outcome,root_cause,repair_action,
+        repair_id:validRepairId(repair_id) ? repair_id : undefined,
+        repair_route:['assistant','report','save'].includes(route) ? route : undefined,
+        tool_calls:Number.isSafeInteger(toolCalls) && toolCalls>=0 ? Math.min(toolCalls,10000) : undefined,
+        queue_ms:duration(started), first_reply_ms:duration(firstReply), elapsed_ms:duration(elapsed),
+        stop_reason:['cancelled','canceled','aborted','superseded','error','timeout','queue_timeout','turn_timeout','plugin_shutdown']
+          .includes(stopReason) ? stopReason : undefined});
     },
     active(module,trigger='manual') { emit('active_day',diag.env); if (module) diag.feature(module,trigger); },
     close() { clearTimeout(timer); clearInterval(cleanup); controller.abort(); },

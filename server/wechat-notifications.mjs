@@ -85,8 +85,15 @@ export class WeChatNotifications {
     if (!generation || !message || this.service.closed) return;
     const { store } = this.service, key = attemptKey(generation, event, message.link);
     const source = task ?? (event.startsWith('digest:') ? {topicDigest:true} : undefined);
-    const metric = (state,attempts) => store.telemetry?.retryStatus?.('wechat',key,source,
-      {state,attempts,manual:manual && !needsReply(previous?.row)});
+    const metric = (state,attempts) => {
+      try {
+        if (!store.telemetry?.retryStatus) return;
+        const current=this.binding.generation===generation;
+        store.telemetry.retryStatus('wechat',key,source,{state,attempts,manual:manual && !needsReply(previous?.row),
+          replyAge:current && this.binding.replyAt ? this.now()-this.binding.replyAt : undefined,
+          pending:current && state==='reply' ? this.pendingSummary()?.pending : undefined});
+      } catch { /* A diagnostic read cannot change delivery. */ }
+    };
     if (this.active.has(key)) return;
     let row;
     try {
@@ -217,6 +224,24 @@ export class WeChatNotifications {
         (row ? 'unknown' : missing ? 'missing' : skipped ? 'skipped' : 'none');
       yield { ...entry, generation, route, row, status, version };
     }
+  }
+
+  pendingSummary() {
+    const owner=this.binding.generation;
+    if (!owner || !this.service.store.db.prepare(`SELECT 1 FROM settings WHERE key GLOB 'wechat-attempt:*'
+      AND (json_extract(body,'$.status') IN ('pending','retrying') OR
+        (json_extract(body,'$.status')='failed' AND json_extract(body,'$.code')='rejected'
+         AND (json_extract(body,'$.ret')=-2 OR json_extract(body,'$.errcode')=-2))) LIMIT 1`).get()) return;
+    const pending=new Set(), reply=new Set();
+    for (const {generation,row,url,event} of this.records()) {
+      if (generation!==owner || !row) continue;
+      const waiting=needsReply(row) && ['failed','retrying'].includes(row.status);
+      if (!waiting && !['pending','retrying'].includes(row.status)) continue;
+      const key=attemptKey(owner,event,canonicalDocumentUrl(url));
+      pending.add(key);
+      if (waiting || row.status==='pending' && this.waitingFor(owner)==='reply') reply.add(key);
+    }
+    if (pending.size) return {pending:pending.size,waitingReply:reply.size};
   }
 
   statuses(urls) {

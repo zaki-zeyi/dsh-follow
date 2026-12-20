@@ -40,22 +40,25 @@ async function request(signal, path = '', method = 'GET', data) {
   return response.json();
 }
 
-export function WeChatBindingButton({ buttonRef, onBound }) {
+export function WeChatBindingButton({ buttonRef, onBound, onDelivery }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   useEffect(() => {
-    if (open) return;
+    if (open) { onDelivery?.(null); return; }
     const controller = new AbortController();
     const refresh = async () => {
       try {
         const result = await request(controller.signal);
-        if (!controller.signal.aborted) setName(result.userName || '');
+        if (!controller.signal.aborted) {
+          setName(result.userName || '');
+          onDelivery?.(result.delivery);
+        }
       } catch { /* Preserve the last known binding on a temporary outage. */ }
     };
     void refresh();
     const timer = setInterval(refresh, 30000);
     return () => { clearInterval(timer); controller.abort(); };
-  }, [open]);
+  }, [open,onDelivery]);
   useEffect(() => { onBound?.(Boolean(name)); }, [name, onBound]);
   const label = name ? '已绑定微信' : '绑定微信';
   return <><button ref={buttonRef} type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + '，点击查看绑定信息' : label} onClick={() => setOpen(true)}>

@@ -171,3 +171,44 @@ ORDER BY seq;
 ### 模型异常与原任务修复
 
 工作台通过 DSH 原生轮次的失败类型判断模型状态。模型选择服务可用时，受工作台管理的会话发生模型鉴权、额度、权限、模型缺失、限流或超时错误，会直接记录 `workbench_repair` 的 `model_error` 事件。只上传固定分类，`check_model` 和 `retry` 分别表示建议检查设置和重试，不代表用户已经执行。原有报告失败事件也保留模型分类。报告原会话和管家会话均按本次修复请求匹配回复，不把后续追问算作修复结果。
+
+## 0.13.192 起的恢复与修复指标
+
+在 [PostHog Activity](https://us.posthog.com/project/816722/activity/events) 里按版本和事件过滤。以北京时间选择观测日。新版本才有下列字段，缺失值表示尚无证据。
+
+| 场景 | 事件和字段 | 判读方法 |
+| --- | --- | --- |
+| 报告目录 | `task_completed`、`service_result` 或 `error_summary` 的 `document_folder_source`、`directory_result`、`directory_reads`、`directory_wait_ms`、`directory_recovered` | `report` 使用明确回执，`topic` 和 `daily` 分别从专题和日报目录补全。目录恢复只表示找到文档，仍须核验内容。等待时间只算计划延时。 |
+| 绑定和环境 | `feishu_cli_setup` 的 `trigger`、`previous_cli_version`、`cli_version`、`rechecked` 和 `result` | 按缺失和版本不兼容分别计算安装复检成功率。仅统计触发自动安装的操作。安装成功后仍需确认账号身份。 |
+| 账号受限 | `error_summary` 的 `failure_reason=FEISHU_POLICY_RESTRICTED`，随后按 `trace_id` 关联 `error_recovered` | 五分钟内相同状态轮询去重。换绑完成后 `binding_resolution=rebound` 表示另一绑定范围可用，不能推断原账号解除限制。绑定成功率仍使用 `service_result` 的 `metric=binding`。 |
+| 微信补发 | `retry_status` 的 `channel=wechat`、`pending_count`、`reply_age_bucket`、`waited_for_reply` 和 `reply_delivery_result` | 收到回复的时间只报区间。按 `metric_id` 取最大 `sequence`，待回复后恢复率为最终成功数除以曾等待回复数。单列仍等待和人工确认，不累计各次待补发快照。 |
+| 切换模型 | `task_completed` 或生成指标的 `model_switch_retry=true` | 切换到通过目录检查的新模型后，复核当日窗口、当前账号、原任务、保存状态和剩余重试次数。只允许原失败轮次恢复一次。仅在 DSH 修改密钥或补充额度后，可手动重试。 |
+| 飞书监听 | `error_summary` 的 `listener_ready`、`listener_cause`、`listener_exit_code` 和 `listener_signal` | 区分启动失败、启动超时、权限、管道、就绪后断线。按 `trace_id` 找重连结果。 |
+| 宿主和工作区 | `workspace_error_kind`、`active_stage`、`shutdown_requested`、`process_exit_code` 和 `uncaught_kind` | 任务阶段是心跳或关闭时的活动任务抽样。强制结束进程或断电可能没有退出信号。未完成关闭不能单独证明崩溃。 |
+
+### AI 修复率
+
+每次修复生成独立随机 `repair_id`。只上传分类、计数和耗时，不上传提示词、对话文本、文件链接、账号、原任务或宿主会话编号。使用 `workbench_repair` 的 `repair_route` 区分管家问答、原报告重试和保存重试。通过 `queue_ms`、`first_reply_ms`、`tool_calls`、`stop_reason` 区分尚未开始、执行中断和超时。单独的模型错误提示没有修复编号。
+
+管家回复率以发起的管家请求为分母，分子只计收到文本且正常结束的请求。报告修复按原任务的首次终态计数。通过验收或确认无更新才算恢复，后续手动重试不会覆盖前一次失败。未返回终态的请求单列，避免把模型回复当作报告修复成功。以下查询按最近七天发起的请求统计，待确认数会随后续验收变化。
+
+```sql
+SELECT route, count() AS requests,
+       countIf(replied = 1) AS replies,
+       countIf(verified = 1) AS recovered,
+       countIf(finished = 0 AND route IN ('report','save')) AS unresolved,
+       round(100 * countIf(verified = 1) / nullIf(countIf(finished = 1), 0), 1) AS verified_pct
+FROM (
+  SELECT properties.repair_id AS attempt,
+         anyIf(properties.repair_route, properties.outcome = 'requested') AS route,
+         max(if(properties.outcome = 'completed' AND properties.first_reply_ms IS NOT NULL, 1, 0)) AS replied,
+         max(if(event = 'service_result' AND properties.metric = 'repair', 1, 0)) AS finished,
+         max(if(event = 'service_result' AND properties.metric = 'repair' AND properties.result IN ('success','no_updates'), 1, 0)) AS verified
+  FROM events
+  WHERE event IN ('workbench_repair','service_result') AND properties.repair_id IS NOT NULL
+    AND timestamp >= now() - INTERVAL 7 DAY
+  GROUP BY attempt
+  HAVING countIf(properties.outcome = 'requested') > 0
+)
+GROUP BY route
+```
