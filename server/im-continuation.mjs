@@ -119,10 +119,10 @@ export function createImContinuation({ store, scope, decide, parse, execute, con
         } else {
           repeats = 0;
           job.seen.add(fingerprintKey);
-          const child = { ...ctx, series:true, catalog:job.catalog };
+          const child = { ...ctx, series:true, catalog:job.catalog, input:confirmation ?? ctx.input };
           let result;
           try {
-            const reply = confirmation ? await confirm({...child,input:confirmation})
+            const reply = confirmation ? await confirm(child)
               : await execute(step,child,key);
             ctx.assertCurrent();
             if (child.confirmation) {

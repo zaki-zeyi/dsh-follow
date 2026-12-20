@@ -297,3 +297,16 @@ test('单个受信消息仍只接受一个原有操作，数据内嵌的写入�
   assert.match(await f.reply(action('batch',{steps:[]}),massInput),/没能确认/);
   assert.match(await f.reply(action('set_topic_daily',{all:true}),massInput),/没能确认/);
 });
+
+test('确认后的资料导入仍按回执显示已提交，不能把排队当完成',async t=>{
+  const local='/Users/test/record.mp3';
+  const f=await fixture(t,({method})=>method==='POST'?{id:topicId,status:'queued',direction:'资料'}:{items:[]},
+    {decide:mockStep(action('list_documents',{kind:'internal'}))});
+  const prompt=await f.reply(action('import_material',{sourceType:'local',source:local}),'导入 '+local+'，然后查看资料列表');
+  assert.equal(f.requests.length,0);
+  const summary=await f.confirm(prompt.match(/确认 \d{6}/)[0]);
+  assert.match(summary,/已提交 1/);
+  assert.match(summary,/提交 · 导入资料 · 任务 ID/);
+  assert.equal(f.requests[0].body.source,local);
+  assert.equal(f.requests.length,2);
+});
