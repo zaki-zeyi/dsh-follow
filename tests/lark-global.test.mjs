@@ -157,7 +157,14 @@ test('环境检测区分未安装、不可运行和可用，不触碰认证或�
     { run: async () => ({ stdout: 'lark-cli version v1.2.3' }), status: 'ready', code: 'OK' },
   ];
   for (const c of cases) {
-    const result = await inspectLarkCli('/test/cli', { run: async (command, args) => { assert.deepEqual(args, ['--version']); return c.run(); } });
+    const result = await inspectLarkCli('/test/cli', { run: async (command, args) => {
+      if (args.at(-1) === '--help') {
+        assert.equal(args[0],'auth');
+        return {stdout:'-h, --help\n--verify\n--json\n--scope\n--no-wait\n--device-code'};
+      }
+      assert.deepEqual(args, ['--version']);
+      return c.run();
+    } });
     assert.equal(result.status, c.status); assert.equal(result.code, c.code); assert.ok(!JSON.stringify(result).includes('secret diagnostic'));
     assert.match(result.install.windowsCommand, /^npx\.cmd /);
   }

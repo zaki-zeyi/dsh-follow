@@ -16,7 +16,7 @@ export function LarkCliSetup({ onReady }) {
     if (locked.current) return;
     locked.current = true; setChecking(true); setError('');
     try {
-      const response = await fetch('/api/feishu-cli', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      const response = await fetch('/api/feishu-cli', { cache: 'no-store', signal: AbortSignal.timeout(18000) });
       const value = await response.json();
       if (!response.ok) throw new Error(value.error ?? '无法检查飞书 CLI');
       if (live.current) setResult(value);
@@ -31,7 +31,7 @@ export function LarkCliSetup({ onReady }) {
     {result?.status === 'ready' && <p>命令已可运行。飞书登录、应用权限和机器人接收范围需要分别检查，安装 CLI 不等于完成授权。</p>}
     {result?.status === 'ready' && onReady && <><p>CLI 检测完成不会自动修复索引读取。点击下方按钮重试，读取成功后才会清除对应横幅。</p><button className="secondary" disabled={checking || recovering} onClick={retryRead}>{recovering ? '正在重试读取…' : '重试失败的读取'}</button>{recovery && <p role="status">{recovery}</p>}</>}
     {error && <p role="alert">{error}</p>}
-    {result && result.status !== 'ready' && <>
+    {result && result.status !== 'ready' && result.status !== 'incompatible' && <>
       <p>桌面版请在运行 DSH 的电脑安装；网页版请在服务所在机器安装。安装后点击“重新检测 CLI”，再重试原操作。</p>
       <ol><li>先安装 Node.js（包含 npm/npx）。</li><li>在系统终端运行下面的官方安装命令。</li><li>返回本页重新检测；如宿主尚未识别新安装路径，重新加载插件。</li></ol>
       <label>官方安装命令<input aria-label="官方安装命令" readOnly value={command ?? ''} onFocus={e => e.target.select()}/></label>
