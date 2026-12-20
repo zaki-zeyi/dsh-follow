@@ -3,7 +3,7 @@ import { hasBindingRestriction, isPolicyRestriction, policyCode, policyMessage }
 import { observeFlow, recordTrace } from './connection-trace.mjs';
 import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
-import { feishuVerifyTimeout, feishuLocalStatusTimeout } from './feishu-status-timeouts.mjs';
+import { feishuVerifyTimeout, feishuLocalStatusTimeout, feishuConfirmTimeout } from './feishu-status-timeouts.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
 import { runLark } from './lark-cli.mjs';
 import { inspectLarkCli, createBindingCliPreflight } from './lark-setup.mjs';
@@ -64,10 +64,12 @@ export class FeishuBinding {
     } finally { this.configuring = false; }
   }
   selectedArgs(args, application = this.applicationSnapshot()) { cliFor(application); return application?.profile ? ['--profile', application.profile, ...args] : args; }
-  async json(args, application = this.applicationSnapshot(), options) {
+  async json(args, application = this.applicationSnapshot(), options, probe) {
     const verify = args[0] === 'auth' && args[1] === 'status' && args.includes('--verify');
     const raw = await this.run(this.selectedArgs(args, application), verify ? { timeout: feishuVerifyTimeout, ...options } : options);
+    if (probe) { probe.cliExitCode = 0; probe.responseKind = 'invalid_json'; }
     const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (probe) probe.responseKind = 'valid';
     if (args[0] === 'auth' && args[1] === 'login' && isPolicyRestriction(result)) throw Object.assign(new Error(policyMessage), { code: policyCode });
     return result;
   }
@@ -78,7 +80,7 @@ export class FeishuBinding {
     const authenticated = user?.available === true && (local || user?.verified === true);
     const missingScopes = requiredScopes.filter(s => !optionalScopes.includes(s) && !scopes.has(s));
     const accountMismatch = authenticated && application.ownerOpenId && user.openId !== application.ownerOpenId;
-    if (accountMismatch) return { ...metadata, bound: false, available: true, error: '个人授权账号与扫码绑定应用的账号不一致，请使用同一账号授权，或重新扫码登录并绑定新账号的应用' };
+    if (accountMismatch) return { ...metadata, bound: false, available: true, code:'ACCOUNT_MISMATCH', error: '个人授权账号与扫码绑定应用的账号不一致，请使用同一账号授权，或重新扫码登录并绑定新账号的应用' };
     const bound = authenticated && missingScopes.length === 0;
     const canRepairPrivateChat = bound && !local && this.registration.privateChat && isRegisteredFeishuApplication(application);
     const issue = this.privateChatPermissionIssue;
@@ -125,18 +127,37 @@ export class FeishuBinding {
     const block = this.#blocked.get(this.#scope(app));
     return Boolean(block && Date.now() < block.until);
   }
-  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false } = {}) {
+  // A small in-memory projection for users who cannot open private workspace logs.
+  #recentChecks = [];
+  recentChecks() { return this.#recentChecks.slice(); }
+  #recordCheck(operation, probe, code, started) {
+    const at = Date.now();
+    const row = { at, operation, code, durationMs: Math.max(0, at-started), responseKind:probe.responseKind };
+    if (Number.isInteger(probe.cliExitCode) && probe.cliExitCode>=0 && probe.cliExitCode<=255) row.cliExitCode=probe.cliExitCode;
+    this.#recentChecks.unshift(row);
+    this.#recentChecks.length = Math.min(12, this.#recentChecks.length);
+    return row;
+  }
+  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation } = {}) {
     // Only share concurrent background probes. Interactive checks and QR
     // confirmation always bypass the pause and can immediately lift it.
     const key = this.#scope(application);
     if (background && this.backgroundPaused(application)) return this.#blocked.get(key).state;
     const pending = this.#checks.get(key);
     if (background && pending?.background) return pending.promise;
-    const promise = this.#verify(application,background ? false : allowDeferred);
+    const started = Date.now(), probe = { responseKind:'no_output' };
+    const promise = this.#verify(application,background ? false : allowDeferred,probe);
     const check = { promise, background };
     this.#checks.set(key,check);
     try {
       const state = await promise;
+      if (!background && ['binding_status','binding_start','binding_complete'].includes(operation)) {
+        const code = state.code ?? (state.verifyDeferred ? 'FEISHU_VERIFY_DEFERRED' : state.bound ? 'OK' :
+          state.authenticated ? 'SCOPE_MISSING' : 'USER_AUTH_REQUIRED');
+        const row = this.#recordCheck(operation, probe, code, started);
+        if (operation==='binding_status' && this.#checks.get(key)===check && !state.verifyDeferred)
+          this.store?.telemetry?.bindingCheck?.(key,row,state.available===false,state.bound);
+      }
       if (this.#checks.get(key) === check) {
         const previous = this.#blocked.get(key);
         if (state.bound && !state.verifyDeferred) {
@@ -152,15 +173,23 @@ export class FeishuBinding {
       if (this.#checks.get(key) === check) this.#checks.delete(key);
     }
   }
-  async #verify(application, allowDeferred) {
+  async #verify(application, allowDeferred, probe) {
     try {
-      const result = await this.json(['auth', 'status', '--json', '--verify'], application);
+      const result = await this.json(['auth', 'status', '--json', '--verify'], application, undefined, probe);
       if (hasBindingRestriction(result)) {
+        probe.responseKind='rejected';
         return { bound: false, available: false, code: policyCode, error: policyMessage };
       }
-      if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0) || !result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) throw new Error('invalid auth status');
+      if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0)) {
+        probe.responseKind='rejected';
+        throw new Error('auth status rejected', { cause: result.error });
+      }
+      if (!result?.identities || typeof result.identities !== 'object' || Array.isArray(result.identities)) {
+        probe.responseKind='invalid_schema';
+        throw new Error('invalid auth status');
+      }
       if (application.appId && result.appId !== application.appId) {
-        if (!result.appId) throw new Error('invalid application identity');
+        if (!result.appId) { probe.responseKind='invalid_schema'; throw new Error('invalid application identity'); }
         return { bound: false, available: true, code: 'APP_MISMATCH_OR_MISSING', appId: application.appId, error: 'Lark CLI 返回的应用与所选应用不一致，请重新配置，未使用默认应用代替' };
       }
       const user = result.identities.user;
@@ -174,6 +203,14 @@ export class FeishuBinding {
       }
       return this.bindingState(result, application);
     } catch (error) {
+      if (probe.cliExitCode===undefined) {
+        probe.cliExitCode=error.code;
+        const output = error.stderr?.trim?.() || error.stdout;
+        if (output) {
+          try { JSON.parse(output); probe.responseKind='rejected'; }
+          catch { probe.responseKind='invalid_json'; }
+        }
+      }
       if (isPolicyRestriction(error)) return { bound: false, available: false, code: policyCode, error: policyMessage };
       // A pristine official CLI exits 3 with this structured config error. It
       // needs application registration, not CLI repair or a profile fallback.
@@ -186,15 +223,26 @@ export class FeishuBinding {
       }
       const transientCode = verificationTransportCode(error);
       if (transientCode) return this.unavailableVerification(application, transientCode, allowDeferred);
-      const code = error.code === 'ENOENT' ? 'LARK_CLI_NOT_FOUND' : classifyFeishuError(error);
+      const cause = classifyFeishuError(error);
+      const code = error.code === 'ENOENT' ? 'LARK_CLI_NOT_FOUND' :
+        probe.cliExitCode===0 && probe.responseKind==='invalid_json' ? 'INVALID_JSON' :
+        probe.responseKind==='invalid_schema' ? 'CLI_INVALID_RESPONSE' :
+        probe.responseKind==='rejected' && cause==='UNKNOWN_ERROR' ? 'CLI_REJECTED' : cause;
       const advice = {
         LARK_CLI_NOT_FOUND:'未找到飞书 CLI，请先检查飞书环境并安装或修复 CLI',
         LOCAL_KEY_UNAVAILABLE:'本机凭据存储暂不可用，请解锁系统钥匙串或检查 Windows 凭据，再重新检查绑定。',
         LOCAL_STORAGE_DENIED:'飞书 CLI 无法访问本机配置，请检查当前用户的目录读写权限后重试。',
         PROFILE_CONFLICT:'飞书应用已在其他配置中使用，请核对当前选择的账号和应用。',
         PERMISSION_DENIED:'飞书拒绝访问，请确认扫码账号有当前应用的使用权限。',
+        CLI_REJECTED:'飞书授权检查未通过。请查看连接诊断中的退出码，核对当前飞书应用和登录状态后重试。',
+        CLI_NOT_FOUND:'无法找到飞书所需的命令或配置。请先检查运行环境和当前应用设置。',
+        INVALID_JSON:'飞书授权检查返回的内容无法解析。请重新检查绑定，若仍失败，请查看连接诊断并检查飞书 CLI 版本。',
+        CLI_INVALID_RESPONSE:'飞书授权检查缺少有效的身份信息。请检查飞书 CLI 版本，再重新检查绑定。',
+        REMOTE_SERVICE_ERROR:'飞书服务暂时异常，请稍后重新检查绑定。',
+        AUTH_EXPIRED:'飞书授权已过期，请重新扫码授权。',
+        CANCELLED:'授权检查已取消，请重新检查绑定。',
       };
-      return { bound: false, available: false, code, error: advice[code] ?? '无法检查飞书授权，请查看连接日志后重试；不要将此错误直接当作未安装 CLI' };
+      return { bound: false, available: false, code, error: advice[code] ?? '无法检查飞书授权。请重新检查绑定，若仍失败，请查看连接诊断并反馈错误码。' };
     }
   }
   async requireBound(application = this.applicationSnapshot(), options) {
@@ -236,12 +284,12 @@ export class FeishuBinding {
       if (this.ensureCLI) await this.ensureCLI();
       application = this.applicationSnapshot();
       details.step='identity_check';
-      state = await this.status(application);
+      state = await this.status(application,{operation:'binding_start'});
       // Retry only a fast transport failure. Never retry policy, credential or identity problems.
       if (!state.available && ['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)
           && Date.now()-started < 4000) {
         details.retried=true;
-        state=await this.status(application,{allowDeferred:false});
+        state=await this.status(application,{allowDeferred:false,operation:'binding_start'});
       }
     } catch (error) {
       this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:error.code});
@@ -266,6 +314,7 @@ export class FeishuBinding {
       const directory = mkdtempSync(resolve(tmpdir(), 'research-feishu-binding-')), qrPath = resolve(directory, 'qrcode.png');
       this.flow = { id: randomUUID(), deviceCode: data.device_code, url, rebind, application, appId: state.appId ?? application.appId, appName: state.appName, expires: Date.now() + Math.min(expiresIn, 1800) * 1000, directory, qrPath };
       this.flow.details = details;
+      this.flow.previouslyBound = state.bound;
       this.flow.finish = (outcome,phase)=>finish?.(outcome,phase,details);
       observeFlow(this.store,this.flow);
       const flow = this.flow;
@@ -290,45 +339,101 @@ export class FeishuBinding {
     let bytes; try { bytes = this.flow.qrBytes ?? readFileSync(this.flow.qrPath); } catch { throw new ServiceError(404, '二维码尚不可用，请重试'); }
     if (bytes.length > 1024 * 1024 || !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new ServiceError(404, '二维码格式无效'); return bytes;
   }
+  #assertCurrent(flow, state) {
+    if (this.flow !== flow) throw conflict('flow_replaced','授权流程已变化，请使用最新的个人授权二维码');
+    if (state?.code==='APP_MISMATCH_OR_MISSING' || (state?.bound && flow.appId && state.appId!==flow.appId)) {
+      flow.details.reason='APP_MISMATCH_OR_MISSING';
+      throw conflict('app_mismatch','授权应用已发生变化，请重新扫码，未完成绑定');
+    }
+  }
+  async #checkAfterTimeout(flow) {
+    // A timed-out exchange might already have written the token. A previous
+    // session, a different profile or offline credentials cannot prove this.
+    const state=await this.status(flow.application,{allowDeferred:false,operation:'binding_complete'});
+    this.#assertCurrent(flow,state);
+    if (this.#scope(flow.application)!==this.#scope(this.applicationSnapshot())) {
+      flow.details.reason='APP_MISMATCH_OR_MISSING';
+      throw conflict('app_mismatch','当前应用已切换，无法自动确认之前的授权，请重新扫码');
+    }
+    if (state.bound && !flow.previouslyBound && flow.appId && state.appId===flow.appId && state.openId) {
+      flow.details.timeoutRecovered=true;
+      return state;
+    }
+    if (state.available===false || state.code==='ACCOUNT_MISMATCH') {
+      flow.details.reason=state.code ?? 'ACCOUNT_MISMATCH';
+      const failure=new ServiceError(428,state.error);
+      failure.code=state.code===policyCode ? policyCode : 'FEISHU_CONFIRM_RECHECK';
+      throw failure;
+    }
+  }
+  async #exchange(flow) {
+    const details=flow.details;
+    details.step='login_confirm';
+    // Only a new explicit confirmation can retry the exchange. Check for a
+    // late result first so we do not replay an already consumed device code.
+    if (flow.uncertain) {
+      const recovered=await this.#checkAfterTimeout(flow);
+      if (recovered) return recovered;
+    }
+    const remaining=flow.expires-Date.now();
+    if (remaining<=0) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
+    const started=Date.now(), probe={responseKind:'no_output'};
+    details.confirmAttempts=(details.confirmAttempts ?? 0)+1;
+    try {
+      const value=await this.json(['auth','login','--device-code',flow.deviceCode,'--json'],flow.application,
+        {timeout:Math.min(remaining,feishuConfirmTimeout)},probe);
+      if (value?.ok===false || value?.success===false || (typeof value?.code==='number' && value.code!==0)) {
+        probe.responseKind='rejected';
+        throw Object.assign(new Error('authorization rejected'),{stdout:JSON.stringify(value)});
+      }
+      flow.verifying=true;
+    } catch (error) {
+      const pending=/\bauthorization_pending\b/i.test([error.code,error.message,error.stderr,error.stdout].join(' '));
+      const reason=pending && !isPolicyRestriction(error) ? 'AUTHORIZATION_PENDING' : classifyFeishuError(error);
+      details.reason=reason;
+      probe.cliExitCode ??= error.code;
+      this.#recordCheck('login_confirm',probe,reason,started);
+      if (reason==='TIMEOUT') {
+        flow.uncertain=true;
+        details.exchangeTimeouts=(details.exchangeTimeouts ?? 0)+1;
+        const recovered=await this.#checkAfterTimeout(flow);
+        if (recovered) return recovered;
+      }
+      if (reason===policyCode) {
+        const failure=bindingFailure(error,409,policyMessage);
+        failure.conflictReason='policy_restricted';
+        throw failure;
+      }
+      if (flow.expires<=Date.now() || reason==='AUTH_EXPIRED') throw conflict('expired','授权已过期，请重新获取个人授权二维码');
+      if (reason==='PERMISSION_DENIED') throw conflict('exchange_denied','当前账号没有应用权限，请检查飞书应用可用范围或更换应用');
+      if (reason==='TIMEOUT' || pending) {
+        const failure=conflict(reason==='TIMEOUT'?'exchange_timeout':'exchange_pending',
+          reason==='TIMEOUT' ? '确认超时，尚未核实本次授权。请在飞书完成授权后再次确认，无需重新扫码。' :
+          '正在等待飞书授权。请在手机上完成授权后再次确认。');
+        failure.code=reason==='TIMEOUT' ? 'FEISHU_CONFIRM_TIMEOUT' : 'FEISHU_CONFIRM_PENDING';
+        throw failure;
+      }
+      throw conflict('exchange_failed','尚未完成授权，请先用有应用权限的飞书账号扫码授权，再点击“我已授权”');
+    }
+  }
   async complete(id) {
     if (!this.flow) throw conflict('flow_missing','授权已过期，请重新检查绑定状态或获取新二维码');
     if (this.flow.id !== id) throw conflict('flow_replaced','此二维码已过期，请使用最新的个人授权二维码');
-    if (this.flow.expires <= Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     if (this.completing) return this.completing;
+    if (this.flow.expires <= Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     const flow = this.flow;
     this.completing = (async () => {
+      this.#assertCurrent(flow);
       // A successful device-code exchange is single-use. Retry online proof separately.
-      if (!flow.verifying) {
-        flow.details.step='login_confirm';
-        try { await this.json(['auth', 'login', '--device-code', flow.deviceCode, '--json'], flow.application); }
-        catch (error) {
-          flow.details.reason=classifyFeishuError(error);
-          const reason = flow.details.reason;
-          const denied = reason==='PERMISSION_DENIED';
-          const expired = flow.expires<=Date.now() || reason==='AUTH_EXPIRED';
-          const pending = /\bauthorization_pending\b/i.test([error.code,error.message,error.stderr,error.stdout].join(' '));
-          const failure=bindingFailure(error,409, expired ? '授权已过期，请重新获取个人授权二维码' :
-            denied ? '当前账号没有应用权限，请检查飞书应用可用范围或更换应用' :
-            reason==='TIMEOUT' ? '确认超时，请检查网络和飞书授权状态后再确认' :
-            '尚未完成授权，请先用有应用权限的飞书账号扫码授权，再点击“我已授权”');
-          if (expired && failure.code!==policyCode) throw conflict('expired',failure.message);
-          failure.conflictReason = failure.code===policyCode ? 'policy_restricted' : denied ? 'exchange_denied' :
-            reason==='TIMEOUT' ? 'exchange_timeout' : pending ? 'exchange_pending' : 'exchange_failed';
-          throw failure;
-        }
-        flow.verifying = true;
-      }
+      const recovered = flow.verifying ? null : await this.#exchange(flow);
       flow.details.step='identity_confirm';
       // Confirming a newly authorized identity still requires online proof.
-      const state = await this.requireBound(flow.application, { allowDeferred: false }).catch(error=>{
+      const state = recovered ?? await this.requireBound(flow.application, { allowDeferred:false, operation:'binding_complete' }).catch(error=>{
         flow.details.reason=error.diagnosticCause ?? error.code ?? 'FEISHU_USER_CHECK_FAILED';
         throw error;
       });
       delete flow.details.reason;
-      if (flow.appId && state.appId !== flow.appId) {
-        flow.details.reason='APP_MISMATCH_OR_MISSING';
-        throw conflict('app_mismatch','授权应用已发生变化，请重新扫码，未完成绑定');
-      }
+      this.#assertCurrent(flow,state);
       recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id});
       this.clear('success');
       return state;

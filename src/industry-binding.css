@@ -8,6 +8,13 @@
 .binding-dialog .binding-qr { padding: 16px 12px; border-radius: 10px; background: #f7f9f6; text-align: center; }
 .binding-dialog .binding-qr img { order: -1; background: #fff; border-radius: 8px; }
 .binding-dialog .modal-footer { flex-wrap: wrap; gap: 8px; }
+.feishu-diagnostics-toggle { margin-top: 10px; }
+.feishu-diagnostics { margin: 14px 0; padding: 14px; border: 1px solid #d9e3db; border-radius: 10px; background: #f8faf7; color: var(--tracking-ink); font-size: 14px; overflow-wrap: anywhere; }
+.feishu-diagnostics header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.feishu-diagnostics p { font-size: 13px; color: var(--tracking-muted); }
+.feishu-diagnostics ol { padding: 0; list-style: none; max-height: 32vh; overflow: auto; }
+.feishu-diagnostics li { padding: 10px 0; border-top: 1px solid #d9e3db; font-size: 13px; line-height: 1.7; }
+.feishu-diagnostics code { font-weight: 600; white-space: normal; }
 .binding-task-error > p { margin: 0; }
 .binding-task-error ul { list-style: none; padding: 0; margin: 12px 0 0; max-height: 35vh; overflow: auto; }
 .binding-task-error li { padding: 12px 0; border-top: 1px solid #eadbd2; }

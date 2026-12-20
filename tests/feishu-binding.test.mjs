@@ -360,3 +360,96 @@ test('策略限制不发起授权、不重复尝试、不降级',async()=>{
     assert.equal(calls,1);
   }finally{binding.close();}
 });
+
+function confirmationFixture(t,{initial=false,exchange=()=>{throw timeout();},verify=()=>({...localStatus,identities:{user:{...localStatus.identities.user,verified:true}}})}={}) {
+  const exchanges=[],results=[],probes=[];
+  let application=selected;
+  const store={setting:()=>application,telemetry:{binding:()=> (...args)=>results.push(args)}};
+  const binding=new FeishuBinding({store,run:async(args,options)=>{
+    assert.deepEqual(args.slice(0,2),['--profile',selected.profile]);
+    if (args.includes('status')) {
+      probes.push(args);
+      if (!exchanges.length) return {appId:selected.appId,identities:{user:{...localStatus.identities.user,verified:initial,available:initial}}};
+      return verify(probes.length-1);
+    }
+    if (args.includes('qrcode')) {writeFileSync(resolve(options.cwd,args.at(-1)),png);return '';}
+    if (args.includes('--device-code')) {exchanges.push(options.timeout);return exchange(exchanges.length);}
+    return {device_code:'SECRET_DEVICE',verification_url:'https://accounts.feishu.cn/device?code=SECRET_QR',expires_in:600};
+  }});
+  t.after(()=>binding.close());
+  return {binding,exchanges,results,probes,change:app=>{application=app;}};
+}
+
+test('确认允许慢响应；CLI 超时立即核实原应用和个人身份，多个确认只换码一次',async t=>{
+  for (const slow of [true,false]) {
+    const {binding,exchanges,results,probes}=confirmationFixture(t,slow?{exchange:()=>({ok:true})}:{});
+    const {flowId}=await binding.start();
+    const [a,b]=await Promise.all([binding.complete(flowId),binding.complete(flowId)]);
+    assert.equal(a.bound,true);
+    assert.deepEqual(a,b);
+    assert.deepEqual(exchanges,[45_000]);
+    assert.equal(probes.length,2);
+    assert.ok(probes.every(args=>args.includes('--verify')));
+    assert.equal(results.length,1);
+    assert.equal(results[0][0],'success');
+    assert.equal(Boolean(results[0][2].timeoutRecovered),!slow);
+    assert.equal(binding.flow,null);
+    assert.doesNotMatch(JSON.stringify([results,binding.recentChecks()]),/SECRET|fixture|ou_|cli_/);
+  }
+});
+
+test('超时后保留原二维码，手动再确认先读迟到结果，有效期限制等待时间',async t=>{
+  const {binding,exchanges,results}=confirmationFixture(t,{verify:n=>({
+    appId:selected.appId,identities:{user:{...localStatus.identities.user,verified:n>1}}})});
+  const {flowId}=await binding.start();
+  binding.flow.expires=Date.now()+7000;
+  await assert.rejects(binding.complete(flowId),{status:409,code:'FEISHU_CONFIRM_TIMEOUT',conflictReason:'exchange_timeout'});
+  assert.equal(binding.flow.id,flowId);
+  assert.equal(results.length,0);
+  assert.equal((await binding.complete(flowId)).bound,true);
+  assert.equal(exchanges.length,1);
+  assert.ok(exchanges[0]>0 && exchanges[0]<=7000);
+  assert.equal(results[0][2].timeoutRecovered,true);
+});
+
+test('超时二次核验不能用旧账号、其他应用、错误身份、缺权或本地凭据报成功',async t=>{
+  const user={...localStatus.identities.user,verified:true};
+  for (const item of [
+    {initial:true},
+    {verify:()=>({appId:'cli_other',identities:{user}})},
+    {verify:()=>({appId:selected.appId,identities:{user:{...user,openId:'ou_other'}}})},
+    {verify:()=>({appId:selected.appId,identities:{user:{...user,scope:''}}})},
+    {verify:()=>{throw timeout();}},
+    {verify:()=>({code:21001})},
+    {changed:true}
+  ]) {
+    const {binding,exchanges,probes,results,change}=confirmationFixture(t,item);
+    const {flowId}=await binding.start({rebind:true});
+    if (item.changed) change({...selected,profile:'other'});
+    await assert.rejects(binding.complete(flowId),e=>[409,428].includes(e.status));
+    assert.equal(exchanges.length,1);
+    assert.equal(probes.length,2);
+    assert.ok(probes.every(args=>args.includes('--verify')));
+    assert.equal(results.length,0);
+    assert.equal(binding.flow.id,flowId);
+  }
+});
+
+test('等待手机确认仅按用户操作重试，明确拒绝不启动超时补查',async t=>{
+  for (const reason of ['authorization_pending','permission denied','code: 21001']) {
+    const {binding,exchanges,probes}=confirmationFixture(t,{exchange:n=>{
+      if (n===1) throw new Error(reason);
+      return {ok:true};
+    }});
+    const {flowId}=await binding.start();
+    await assert.rejects(binding.complete(flowId),e=>e.status===409 && e.conflictReason===({
+      authorization_pending:'exchange_pending','permission denied':'exchange_denied','code: 21001':'policy_restricted'
+    })[reason]);
+    assert.equal(exchanges.length,1);
+    assert.equal(probes.length,1);
+    if (reason==='authorization_pending') {
+      assert.equal((await binding.complete(flowId)).bound,true);
+      assert.equal(exchanges.length,2);
+    }
+  }
+});
