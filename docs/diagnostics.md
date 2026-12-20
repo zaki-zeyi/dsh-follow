@@ -161,3 +161,9 @@ ORDER BY seq;
 - `cli_response_kind` 区分 `valid`、`invalid_json`、`invalid_schema`、`rejected`、`no_output`。同一应用配置后续联网检查确认已绑定时，`error_recovered` 关联最近一次失败的 `trace_id`。同类重复错误仍按五分钟聚合。
 - 只使用 `service_result` 中 `metric = binding`、`channel = feishu` 的终态计算绑定成功率。`exchange_timeouts` 是单次授权流程中换码超时次数，`timeout_recovered` 表示通过超时后的在线核验确认成功，`retry_count` 是首次换码以外的换码次数。状态检查和再次点击不会额外增加绑定流程数。
 - 未绑定用户可在弹窗或「设置 → 平台日志」查看最近 12 条脱敏检查。记录仅留在当前进程内存中，重启后清空。排查时只需提供时间、版本、阶段、错误码、响应类别和耗时，无需原始命令输出或授权二维码。
+
+## v0.13.185 起的管家修复统计
+
+在 PostHog 筛选 `workbench_repair`，按 `area` 和 `error_code` 汇总。用户主动点击并进入原生提交阶段时记录 `requested`。按请求标识和原生轮次在本地匹配回复，只有单独完成的对应轮次才从回复归类 `root_cause` 和 `repair_action`。这两个字段是关键词分类，无法识别时为 `unknown`。排查时可按出现频率筛选需要跟进的类别。
+
+`completed` 表示会话正常回复，实际修复效果仍需验证。合并输入记作 `mixed`，中断记作 `interrupted`，提交未确认记作 `rejected`，等待超过 30 分钟记作 `timeout`。插件退出会停止监听。关闭采集后仍可使用修复会话。事件沿用现有环境字段和离线队列，不含原始报错、会话和请求 ID、用户输入、模型回复或工具参数。

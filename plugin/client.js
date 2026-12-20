@@ -141,26 +141,34 @@ const client = {
             if (reference.current?.taskId === message.taskId && reference.current?.requestId === message.requestId || pending.current?.taskId === message.taskId && pending.current?.requestId === message.requestId) { revision.current++; discardPending(); release(); setConversation(null); }
             return;
           }
-          if (message?.type !== 'industry-research:embed-session' || !/^[a-f0-9-]{36}$/.test(message.taskId ?? '') || typeof message.requestId !== 'string' || message.requestId.length > 100) return;
+          const repair = message?.type === 'industry-research:repair';
+          if (repair && message.taskId !== message.requestId) return;
+          if ((!repair && message?.type !== 'industry-research:embed-session') || !/^[a-f0-9-]{36}$/.test(message.taskId ?? '') || typeof message.requestId !== 'string' || message.requestId.length > 100) return;
           const turn = ++revision.current; discardPending(); const lease = { taskId: message.taskId, requestId: message.requestId, value: null, released: false }; pending.current = lease;
           const reply = value => event.source.postMessage({ type: 'industry-research:session-result', requestId: message.requestId, ...value }, status.url);
-          let acquired;
+          let acquired, submitted = false;
           try {
-            const response = await fetch(`/industry-research/session?taskId=${encodeURIComponent(message.taskId)}`), binding = await response.json();
-            if (!response.ok || binding.taskId !== message.taskId || !binding.sessionId) throw new Error(binding.error ?? '会话绑定无效');
+            const response = repair ? await fetch('/industry-research/repair', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Repair': '1' },
+              body: JSON.stringify({requestId:message.requestId,area:message.area,message:message.message}),
+            }) : await fetch(`/industry-research/session?taskId=${encodeURIComponent(message.taskId)}`);
+            const binding = await response.json();
+            if (!response.ok || (repair ? !binding.repair : binding.taskId !== message.taskId) || !binding.sessionId) throw new Error(binding.error ?? '会话绑定无效');
             if (disposed || turn !== revision.current) return;
+            submitted = repair;
             // Embedded sessions need to opt in to transcript delivery on DSH 0.3.
             acquired = hostContext.sessions.retain(binding.sessionId, { source: 'industry-research', facets: { conversation: true } }); lease.value = acquired; await acquired.ready;
             if (disposed || turn !== revision.current) { disposeLease(lease); return; }
             release(); pending.current = null; reference.current = lease;
-            lastTask = message.taskId; setConversation({ ...binding, reference: acquired }); reply({ ok: true });
-          } catch (error) { disposeLease(lease); if (!disposed && turn === revision.current) { pending.current = null; reply({ ok: false, error: error.message }); } }
+            if (!repair) lastTask = message.taskId;
+            setConversation({ ...binding, taskId:message.taskId, reference: acquired }); reply({ ok: true });
+          } catch (error) { disposeLease(lease); if (!disposed && turn === revision.current) { pending.current = null; reply({ ok: false, error: submitted ? '请求已提交，请从 DSH 工作区打开「让管家Agent修复」。' : error.message }); } }
         };
         window.addEventListener('message', receive);
         return () => { disposed = true; for (const finish of [...filePickers.values()]) finish({cancelled:true}); revision.current++; discardPending(); release(); window.removeEventListener('message', receive); };
       }, [status.state, status.url]);
       React.useEffect(() => {
-        if (!conversation) return;
+        if (!conversation || conversation.repair) return;
         let disposed = false, sequence = 0, applied = 0;
         const timer = setInterval(async () => {
           const request = ++sequence;
@@ -178,15 +186,15 @@ const client = {
         !conversation && renderSlot?.(updateSlot, { frame, frameOrigin: status.url }),
         h('iframe', { key: status.version, title: productName, ref: frame, src: frameSource.current, style: { width: '100%', height: '100%', minHeight: 400, border: 0, display: conversation ? 'none' : 'block', flex: 1 }, allow: 'clipboard-write' }),
         conversation && h('section', { className: 'rw-workspace', 'aria-label': `${productName}原生对话`, style: { height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto' } },
-          h('header', { className: 'rw-topbar' }, h('div', { className: 'rw-breadcrumb' }, '工作空间', h('span', null, '/'), h('strong', null, productName), h('span', null, '/'), h('span', null, '调研详情')), h('span', { className: 'rw-host-label' }, 'DSH 原生会话')),
+          h('header', { className: 'rw-topbar' }, h('div', { className: 'rw-breadcrumb' }, '工作空间', h('span', null, '/'), h('strong', null, productName), h('span', null, '/'), h('span', null, conversation.repair ? '工作台修复' : '调研详情')), h('span', { className: 'rw-host-label' }, 'DSH 原生会话')),
           h('div', { className: 'rw-detail', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } },
             h('header', null,
-              h('button', { className: 'rw-back', onClick: () => showWorkbench('') }, h('span', { 'aria-hidden': true }, '←'), '返回'),
-              h('div', { className: 'rw-heading-row' }, h('div', { className: 'rw-title' }, h('h1', null, conversation.direction ?? '调研详情'), h('small', { className: 'rw-badge', role: 'status' }, stateLabel)),
+              h('button', { className: 'rw-back', onClick: () => { if (!conversation.repair) return showWorkbench(''); release(); setConversation(null); } }, h('span', { 'aria-hidden': true }, '←'), '返回'),
+              conversation.repair ? h('h1', null, conversation.direction) : h('div', { className: 'rw-heading-row' }, h('div', { className: 'rw-title' }, h('h1', null, conversation.direction ?? '调研详情'), h('small', { className: 'rw-badge', role: 'status' }, stateLabel)),
                 conversation.cloudOnly ? (conversation.publicationUrl ? h('a', { className: 'rw-secondary', href: conversation.publicationUrl, target: '_blank', rel: 'noreferrer' }, '打开飞书报告') : h('button', { className: 'rw-secondary', onClick: () => showWorkbench('') }, `返回${productName}`)) : h('button', { className: 'rw-secondary', onClick: () => showWorkbench(conversation.taskId, !['awaiting_authorization', 'published', 'publishing'].includes(conversation.publicationStatus)), disabled: !conversation.reportReady }, conversation.publicationStatus === 'awaiting_authorization' ? '查看授权二维码' : conversation.publicationStatus === 'published' ? '查看飞书报告' : conversation.publicationStatus === 'publishing' ? '查看保存进度' : '上传飞书')),
-              h('div', { className: 'rw-meta' }, h('span', null, created), h('span', null, conversation.sources === 'web' ? '全网' : conversation.sources ?? ''), h('span', null, `${conversation.runCount ?? 1} 次执行`)),
+              !conversation.repair && h('div', { className: 'rw-meta' }, h('span', null, created), h('span', null, conversation.sources === 'web' ? '全网' : conversation.sources ?? ''), h('span', null, `${conversation.runCount ?? 1} 次执行`)),
               conversation.modelError && h('p', { className: 'rw-model-error', role: 'alert' }, conversation.modelError)),
-            !conversation.cloudOnly && h('nav', { className: 'rw-tabs', 'aria-label': '调研详情视图' }, button('调研报告', () => showWorkbench(conversation.taskId)), button('AI对话', () => {}, true)),
+            !conversation.repair && !conversation.cloudOnly && h('nav', { className: 'rw-tabs', 'aria-label': '调研详情视图' }, button('调研报告', () => showWorkbench(conversation.taskId)), button('AI对话', () => {}, true)),
             h('div', { className: 'rw-chat-card' }, h(SessionProvider, { session: conversation.reference }, renderSlot('industry-research.session', {}))))),
         h('link', { rel: 'stylesheet', href: '/industry-research/theme.css' })
       );

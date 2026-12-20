@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useState } from 'react';
 import './report-delivery.css';
 
@@ -96,7 +97,11 @@ export function ReportDelivery({url, notification, label}) {
     <RetryDetail name="微信" status={wechat} detail={data?.wechatDetail}/>
     {detail && !detail.paused && <FeishuFailure detail={detail} showReason={!notification?.error}/>}
     {data?.awaitingReply && <span className="wechat-reply-hint" role="status">微信推送可能已达上限（微信规则：机器人连续发送10条后，需用户回复任意消息后，机器人才可以继续发送）。</span>}
-    {error && <span role="alert">{error}</span>}
+    {!error && (data?.unavailable || wechat === 'failed' || data?.awaitingReply ||
+      (feishuState === 'failed' && notification?.status !== 'failed')) &&
+      <RepairButton area="delivery" message={data?.unavailable ? '推送状态读取失败' : data?.awaitingReply ? '微信推送可能已达上限' :
+        wechat === 'failed' ? data?.wechatDetail?.reason || '微信推送失败' : detail?.reason || detail?.error || '飞书推送失败'}/>}
+    {error && <span role="alert">{error}<RepairButton area="delivery"/></span>}
   </div>;
 }
 
@@ -154,5 +159,9 @@ export function ReportRetry({task}) {
     Math.max(Date.now(),nextAt ?? 0) >= retry.expiresAt;
   const text = expired ? '已超出当日自动重试时段，请手动重试' : pausedText[state] ? pausedText[state]+' · '+count+'，等待期间不消耗次数' : messages[state];
   if (!text) return null;
-  return <div className="report-retry" role="status" data-state={state}>报告{text}</div>;
+  const blocked = expired || ['model_auth','model_missing','quota','exhausted'].includes(state);
+  return <div className="report-retry" role="status" data-state={state}>报告{text}
+    {blocked && !task.error && !task.retryable && !['failed','interrupted'].includes(task.status) &&
+      <RepairButton area="workbench" message={'报告'+text}/>}
+  </div>;
 }

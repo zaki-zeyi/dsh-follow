@@ -1,3 +1,5 @@
+import { createRepairAgent } from '../server/repair-agent.mjs';
+import { ServiceError } from '../server/service-error.mjs';
 import { canContinue, isNativeRetry } from '../server/native-progress.mjs';
 import { modelIssue } from '../server/native-model-failure.mjs';
 import { resolve } from 'node:path';
@@ -34,11 +36,12 @@ export function sessionProgress(task, meta) {
 }
 
 export function apply(ctx, config = {}) {
-  let stopped = false, runtime;
+  let stopped = false, runtime, repair;
   let status = { state: 'starting', version };
   const ready = connectRuntime(config, ctx).then(async result => {
     if (stopped) return result.close();
     runtime = result;
+    if (runtime.service?.nativeSessions) repair = createRepairAgent(ctx, runtime.service, version);
     status = { state: 'ready', url: result.url, owned: result.owned, version };
   }).catch(error => {
     status = { state: 'error', message: error.message, version };
@@ -82,6 +85,26 @@ export function apply(ctx, config = {}) {
       res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources }));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   });
-  ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await runtime?.close(); });
+  if (config.mode !== 'demo') registerAuthenticatedRoute('/industry-research/repair', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    try {
+      if (req.method !== 'POST' || req.headers['x-workbench-repair'] !== '1' ||
+        req.headers['content-type'] !== 'application/json') throw new ServiceError(400,'修复请求无效');
+      if (!repair || stopped) throw new ServiceError(503,'请等待 DSH 工作台启动完成后重试。');
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 8192) throw new ServiceError(413,'错误信息过长');
+        chunks.push(chunk);
+      }
+      const binding = await repair.ask(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.end(JSON.stringify(binding));
+    } catch (error) {
+      res.statusCode = error instanceof ServiceError ? error.status : 400;
+      res.end(JSON.stringify({error:error instanceof ServiceError ? error.message : '无法发起修复，请检查 DSH 原生会话和工作区。'}));
+    }
+  });
+  ctx.effect(() => async () => { stopped = true; await ready.catch(() => {}); await repair?.close(); await runtime?.close(); });
   return ready;
 }

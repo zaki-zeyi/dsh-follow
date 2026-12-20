@@ -162,6 +162,9 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
   if (!deferred) loaded();
   return {
     ...diag, loaded,
+    repair({area, error_code, outcome, root_cause, repair_action}) {
+      emit('workbench_repair', {...diag.env, area, error_code, outcome, root_cause, repair_action});
+    },
     active(module,trigger='manual') { emit('active_day',diag.env); if (module) diag.feature(module,trigger); },
     close() { clearTimeout(timer); clearInterval(cleanup); controller.abort(); },
   };
