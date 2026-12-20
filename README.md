@@ -31,8 +31,8 @@
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
-- <img width="370" height="350" alt="image" src="https://github.com/user-attachments/assets/bd5eef77-3337-4001-a0c5-bfe366019bf9" />
-- <img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
+<img width="370" height="350" alt="image" src="https://github.com/user-attachments/assets/bd5eef77-3337-4001-a0c5-bfe366019bf9" />
+<img width="300" height="370" alt="image" src="https://github.com/user-attachments/assets/c89e3254-a584-4fed-a4a3-af04fdebd973" />
 
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
