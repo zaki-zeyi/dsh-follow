@@ -1,4 +1,4 @@
-import { RepairButton } from './RepairButton.jsx';
+import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { GettingStarted } from './GettingStarted.jsx';
@@ -222,7 +222,7 @@ const digestStates = {
   idle: ['未生成', '本期尚无汇总任务。', 'idle'],
 };
 
-function DigestStatus({label, date, status, retryable, startIssue, deliveryIssue}) {
+function DigestStatus({task, label, date, status, retryable, startIssue, deliveryIssue}) {
   const [text, detail, tone] = digestStates[status] ?? [status, '', 'idle'];
   const note = [status === 'start_failed' ? startIssue : deliveryIssue ?? detail,
     tone === 'failed' && retryable && '可通过上方“日报一键重试”提交。'].filter(Boolean).join(' ');
@@ -230,7 +230,7 @@ function DigestStatus({label, date, status, retryable, startIssue, deliveryIssue
     <span>{label}{date && <> · <time dateTime={date}>{date}</time></>}</span>
     <strong className={'topic-digest-badge '+tone}>{text}</strong>
     {note && <span>{note}</span>}
-    {tone === 'failed' && <RepairButton area="topic" message={note || text}/>}
+    {tone === 'failed' && <RepairButton area="topic" task={['failed','interrupted'].includes(status) ? task : null} message={note || text}/>}
   </p>;
 }
 
@@ -382,9 +382,9 @@ function TopicDigestCard({restricted, requireFeishu, initialIntent, loaded, load
     <ReportRetry task={currentGeneration}/>
     <ReportDelivery url={digest?.url}/>
     {(digestDate || generation) && <div className="topic-digest-state" role="status">
-      {(digestDate || currentGeneration) && <DigestStatus label="本期任务" date={digestDate ?? currentGeneration?.date} status={currentStatus}
+      {(digestDate || currentGeneration) && <DigestStatus task={currentGeneration} label="本期任务" date={digestDate ?? currentGeneration?.date} status={currentStatus}
         retryable={digestRetryable} startIssue={currentGeneration?.startIssue} deliveryIssue={currentGeneration?.deliveryIssue}/>}
-      {historicalGeneration && <DigestStatus label="最近任务" date={historicalGeneration.date} status={historicalGeneration.status}
+      {historicalGeneration && <DigestStatus task={historicalGeneration} label="最近任务" date={historicalGeneration.date} status={historicalGeneration.status}
         retryable={digestRetryable} startIssue={historicalGeneration.startIssue} deliveryIssue={historicalGeneration.deliveryIssue}/>}
     </div>}
     {saved && <p className="topic-digest-feedback" role="status">汇总设置已保存。</p>}
@@ -483,7 +483,9 @@ function TopicCard({task, deliveryDate, onOpen, onSelect, onDaily, onDelete}) {
     </button>
     {task.deletion&&<span className="topic-deletion-note">删除未完成，请继续核对</span>}
     {(task.deletion || task.dailyDispatchFailures?.length > 0 || task.autoDaily?.status === 'unconfirmed' ||
-       ['failed','interrupted'].includes(task.status)) && <RepairButton area="topic" message={
+       ['failed','interrupted'].includes(task.status)) && <RepairButton area="topic"
+      task={task.deletion || task.dailyDispatchFailures?.length || task.autoDaily?.status === 'unconfirmed' ? null : task}
+      message={
       task.deletion ? '删除主题未完成' : task.dailyDispatchFailures?.[0]?.error || task.error ||
       (task.autoDaily?.status === 'unconfirmed' ? '主题日报未确认启用' : '主题调研未完成')}/>}
     <footer className="topic-card-footer">
@@ -520,7 +522,7 @@ function DailyDispatchFailure({failure,pending,onRetry}) {
   </article>;
 }
 function TopicReportCard({task:t,title,daily,onOpen,onRetry,onFixNotification,onUpdated}){
- return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{!t.error && ['failed','interrupted'].includes(t.status) && <RepairButton area="topic" message={daily?'主题日报未完成':'主题初始总报未完成'}/>}{t.error&&<p role="alert">{t.error}<RepairButton area="topic"/></p>}{t.publication?.noUpdates&&<p>本日无更新</p>}<ReportRetry task={t}/><ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/><RepairButton area="delivery"/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>重试</button>}</footer></article>;
+ return <article className="industry-company topic-report-card" id={'task-card-'+t.id+(daily?'-daily':'')} tabIndex={-1}><div className="company-top"><span className="company-monogram">{daily?'日':'总'}</span><span className={'task-status '+t.status}>{taskStatus(t)}</span></div><h3>{title}</h3>{t.publication?.url&&<a className="company-title" href={t.publication.url} target="_blank" rel="noreferrer">{daily?'打开主题日报':'打开初始总报'} ↗</a>}{!t.error && ['failed','interrupted'].includes(t.status) && <RepairButton area="topic" task={t} hasRetry message={daily?'主题日报未完成':'主题初始总报未完成'}/>}{t.error&&<p role="alert">{t.error}<RepairButton area="topic" task={t} hasRetry/></p>}{t.publication?.noUpdates&&<p>本日无更新</p>}<ReportRetry task={t}/><ReportDelivery url={t.publication?.url} notification={t.notification}/>{t.notification?.status==='failed'&&<div role="alert">{t.notification.error}<NotificationRetry task={t} base="topics" onRepair={onFixNotification} onUpdated={onUpdated}/><RepairButton area="delivery"/></div>}<footer><button disabled={t.remoteOnly||!t.nativeSessionId} onClick={()=>onOpen(t)}>AI 会话详情 ↗</button>{['failed','interrupted'].includes(t.status)&&<button onClick={()=>onRetry(t)}>{retryLabel(t)}</button>}</footer></article>;
 }
 const startStages = {
   queued:'等待上一项提交完成…', checking:'正在核对本地专题…', authorizing:'正在核验飞书账号…',

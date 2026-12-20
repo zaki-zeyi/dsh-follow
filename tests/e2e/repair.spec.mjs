@@ -39,3 +39,37 @@ test('让AI修复只发送当前报错，等待期间防重，保留手动重试
   await expect(page.getByRole('alert').filter({hasText:'读取主题网络超时'})).toBeVisible();
   await expect(page.getByRole('button',{name:'让AI修复'})).toHaveCount(0);
 });
+
+test('失败报告按模型状态分流，模型设置和限流重试不会调用管家', async ({page}) => {
+  const ids = [1,2,3].map(n => '11111111-1111-4111-8111-11111111111'+n);
+  const tasks = ids.map((taskId,i) => ({taskId,title:['模型异常','模型限流','报告异常'][i],
+    status:'failed',error:['模型额度不足','本轮未完成','飞书保存失败'][i],repairAction:['settings','retry',undefined][i],
+    companies:['甲','乙'],dimensions:[],createdAt:new Date().toISOString()}));
+  await page.route('**/api/analysis/reports*',route=>route.fulfill({json:{reports:[],tasks,syncedAt:new Date().toISOString()}}));
+  await page.route('**/api/tasks/'+ids[1]+'/retry',route=>route.fulfill({status:409,json:{error:'正在核对'}}));
+  await page.route('**/repair-shell',route=>route.fulfill({contentType:'text/html',body:
+    '<iframe src="/?embed=dsh&view=analysis" width="1250" height="850"></iframe>'}));
+  await page.goto('/repair-shell');
+  await page.evaluate(() => {
+    window.requests = [];
+    window.addEventListener('message',e => {
+      if (e.data?.type === 'industry-research:repair') window.requests.push(e.data);
+    });
+  });
+  const frame=page.frameLocator('iframe');
+  const card = name => frame.locator('.analysis-report').filter({hasText:name});
+  await expect(card('模型异常').getByRole('button',{name:'让AI修复'})).toHaveCount(0);
+  await card('模型异常').getByRole('button',{name:'检查模型设置'}).click();
+  const dialog = frame.getByRole('dialog',{name:'选择模型'});
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button',{name:'取消'}).click();
+  await expect(card('模型限流').getByRole('button',{name:'让AI修复'})).toHaveCount(0);
+  const retry = page.waitForRequest('**/api/tasks/'+ids[1]+'/retry');
+  await card('模型限流').getByRole('button',{name:'重新尝试',exact:true}).click();
+  expect((await retry).postDataJSON()).toEqual({stage:'research'});
+  await expect(frame.getByText('正在核对',{exact:false}).first()).toBeVisible();
+  await card('报告异常').getByRole('button',{name:'让AI修复'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.requests)).toEqual([
+    expect.objectContaining({area:'company',reportTaskId:ids[2],message:'飞书保存失败'}),
+  ]);
+});

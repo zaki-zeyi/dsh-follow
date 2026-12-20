@@ -1,4 +1,4 @@
-import { RepairButton } from './RepairButton.jsx';
+import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
@@ -127,8 +127,8 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         </div>
         <h2 title={title}>{title}</h2>
         <ReportRetry task={task}/>
-        {!task.error && ['failed','interrupted'].includes(task.status) && <RepairButton area="material" message="资料处理未完成"/>}
-        {task.error && <div className="industry-error" role="alert">{task.error}<RepairButton area="material"/></div>}
+        {!task.error && ['failed','interrupted'].includes(task.status) && <RepairButton area="material" task={task} hasRetry message="资料处理未完成"/>}
+        {task.error && <div className="industry-error" role="alert">{task.error}<RepairButton area="material" task={task} hasRetry/></div>}
         <p className="card-caption">目录：{task.internal.directoryName ?? "内部解析资料（历史）"}</p>
         {(task.publication?.url || task.publication?.minutesUrl || task.publication?.sourceMaterialUrl) && <div className="material-actions">
           {task.publication?.url && <a className="material-action material-action-primary" href={task.publication.url} target="_blank" rel="noreferrer">逐字稿<ArrowUpRight size={15}/></a>}
@@ -142,7 +142,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         <footer className="document-card-footer">
           <button disabled={noSession} title={noSession ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task.sessionTaskId ? { ...task, id: task.sessionTaskId, nativeSession: true } : task)}>AI 会话详情 ↗</button>
           {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling) || retrying?.has(task.id)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}
-          {['failed', 'interrupted'].includes(task.status) && <button type="button" disabled={retrying?.has(task.id) || reconciling===task.id} onClick={() => onRetry(task)}>{retrying?.has(task.id) ? '提交中…' : '重试'}</button>}
+          {['failed', 'interrupted'].includes(task.status) && <button type="button" disabled={retrying?.has(task.id) || reconciling===task.id} onClick={() => onRetry(task)}>{retrying?.has(task.id) ? '提交中…' : retryLabel(task)}</button>}
           <button type="button" className="document-delete" aria-label={'删除其他资料：'+title} title="删除其他资料" onClick={()=>setDeleting(task)}><Trash2 size={15}/></button>
         </footer>
       </article>;

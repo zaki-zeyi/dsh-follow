@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { createContext, useContext, useRef, useState } from 'react';
+import { recoveryAction } from '../server/repair-routing.mjs';
 import { Wrench } from 'lucide-react';
 import { hostOrigin } from './host-origin.mjs';
 import './repair.css';
@@ -12,33 +13,46 @@ function alertText(button) {
   return alert.textContent.trim();
 }
 
-function openRepair(origin, area, message) {
+function openRepair(origin, area, message, reportTaskId) {
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
-    function done(error) {
+    function done(error,action) {
       clearTimeout(timeout);
       window.removeEventListener('message', receive);
       if (error) reject(new Error(error));
-      else resolve();
+      else resolve(action);
     }
     function receive(event) {
       const result = event.data;
       if (event.source !== window.parent || event.origin !== origin ||
         result?.type !== 'industry-research:session-result' || result.requestId !== requestId) return;
-      done(result.ok ? null : result.error || '无法打开管家会话，请稍后重试。');
+      done(result.ok ? null : result.error || '无法打开修复会话，请稍后重试。',result.action);
     }
-    const timeout = setTimeout(() => done('连接超时，请在 DSH 工作区核对管家会话。'), 30000);
+    const timeout = setTimeout(() => done('连接超时，请在 DSH 工作区核对原生会话。'), 30000);
     window.addEventListener('message', receive);
     window.parent.postMessage({ type:'industry-research:repair', taskId:requestId, requestId,
-      area, message:message.slice(0,1200) }, origin);
+      area, ...(reportTaskId && {reportTaskId}), message:message.slice(0,1200) }, origin);
   });
 }
 
-export function RepairButton({area, message}) {
+export const RepairActions = createContext(null);
+
+export function retryLabel(task, fallback = '重试') {
+  return recoveryAction(task) === 'retry' ? '重新尝试' : fallback;
+}
+
+export function RepairButton({area, message, task, hasRetry = false}) {
+  const actions = useContext(RepairActions);
+  const id = task?.taskId ?? task?.id;
+  const reportTaskId = !task?.remoteOnly && /^[a-f0-9-]{36}$/.test(id ?? '') ? id : undefined;
+  const action = actions?.blocked ? 'settings' : recoveryAction(task, task?.error || message);
+
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const lock = useRef(false);
   const query = new URLSearchParams(location.search);
   if (query.get('embed') !== 'dsh' || window.parent === window) return null;
+  // Report cards already offer manual retry. Reuse that control and its lock.
+  if (action === 'retry' && hasRetry) return null;
   async function send(event) {
     event.stopPropagation();
     if (lock.current) return;
@@ -47,13 +61,22 @@ export function RepairButton({area, message}) {
     const text = (typeof message === "string" && message) || alertText(event.currentTarget) || '工作台操作失败';
     lock.current = true;
     setBusy(true); setError('');
-    try { await openRepair(origin,area,text); }
+    try {
+      const next = action || await openRepair(origin,area,text,reportTaskId);
+      if (next === 'settings') {
+        if (!actions?.openModel()) setError('请在 DSH 的模型设置中检查可用模型、密钥和额度。');
+      } else if (next === 'retry') {
+        if (reportTaskId && actions) await actions.retry({id:reportTaskId});
+        else setError('请返回原任务重新尝试。');
+      }
+    }
     catch (cause) { setError(cause.message); }
     finally { lock.current = false; setBusy(false); }
   }
   return <span data-repair="">
     <button type="button" disabled={busy} aria-busy={busy} onClick={send}>
-      <Wrench size={13} aria-hidden="true"/>{busy ? '正在连接…' : '让AI修复'}
+      {!action && <Wrench size={13} aria-hidden="true"/>}
+      {busy ? '正在连接…' : action === 'settings' ? '检查模型设置' : action === 'retry' ? '重新尝试' : '让AI修复'}
     </button>
     {error && <span role="status">{error}</span>}
   </span>;
