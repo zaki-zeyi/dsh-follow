@@ -1,3 +1,4 @@
+import { createRepairAgent } from '../server/repair-agent.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -174,4 +175,42 @@ test('PRD1742 报告归档后重启可补交自动上传，历史手动任务不
     const historical = f.store.get(task.id); delete historical.autoUpload; historical.publication = { target: 'feishu', owner: 'agent', status: 'not_requested' }; f.store.save(historical);
     const previous = f.host.calls.length; f.service.recover(); await new Promise(r => setTimeout(r, 30)); assert.equal(f.host.calls.length, previous);
   } finally { await f.close(); }
+});
+
+
+test('点击报告修复只重试一次，沿用原生会话并写回当前任务执行记录', async () => {
+  const f = await setup();
+  const agent = createRepairAgent(f.host,f.service,'1.0.0');
+  try {
+    f.host.sessionPersistence = {stat:async id => ({header:{id,cwd:f.host.sessionCwds.get(id),agentPreset:'standard'}})};
+    const prompt = f.host.sessionController.prompt;
+    f.host.sessionController.prompt = async ({sessionId}) => {
+      f.host.emit(sessionId,'turn/start');
+      f.host.emit(sessionId,'turn/end',{kind:'error',error:{code:'INVALID_REQUEST'}});
+      return {accepted:true};
+    };
+    const {id} = f.service.create({direction:'修复原会话回归'});
+    await until(() => f.store.get(id).status === 'failed' && !f.service.active.size);
+    const task = f.store.get(id);
+    task.industry = {companies:['示例公司'],dimensions:['技术路线']};
+    f.store.save(task);
+    f.host.sessionController.prompt = prompt;
+    const input = {requestId:crypto.randomUUID(),area:'company',reportTaskId:id,message:'报告生成失败'};
+    const [first,second] = await Promise.all([agent.ask(input),agent.ask(input)]);
+    assert.deepEqual(first,second);
+    assert.equal(first.sessionId,task.nativeSessionId);
+    await until(() => f.store.get(id).status === 'ready' && !f.service.active.size);
+    const result = f.store.get(id);
+    assert.deepEqual(result.runs.map(run=>run.status),['failed','completed']);
+    assert.notEqual(result.terminalId,task.terminalId);
+    assert.equal(result.nativeSessionId,task.nativeSessionId);
+    assert.equal(f.host.created,1);
+    const sent = f.host.calls.filter(call=>call.kind==='prompt');
+    // This legacy fixture performs upload in a separate turn after generation.
+    assert.equal(sent.length,2);
+    assert.match(sent[1].content[0].text,/只上传已有报告，不重新调研/);
+    assert.equal(sent[1].sessionId,task.nativeSessionId);
+    assert.equal(sent[0].requestId,input.requestId);
+    assert.match(sent[0].content[0].text,/自动重试这份报告/);
+  } finally { await agent.close(); await f.close(); }
 });

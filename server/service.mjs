@@ -171,18 +171,18 @@ export class ResearchService {
     metadata.onCreated?.(id);
     return this.require(id);
   }
-  enqueue(id, stage) { if (this.closed) return; if(this.active.has(id)||this.queue.some(j=>j.id===id))return; this.queue.push({ id, stage }); queueMicrotask(() => this.drain()); }
+  enqueue(id, stage, repair) { if (this.closed) return; if(this.active.has(id)||this.queue.some(j=>j.id===id))return; this.queue.push({ id, stage, ...(repair && {repair}) }); queueMicrotask(() => this.drain()); }
   drain() {
     if(this.closed)return;
     while(this.queue.length){
-      const {id,stage}=this.queue.shift();if(this.active.has(id))continue;
+      const {id,stage,repair}=this.queue.shift();if(this.active.has(id))continue;
       const controller=new AbortController();this.active.set(id,{controller,promise:null});
-      const promise=this.execute(id,stage,controller.signal).finally(()=>{this.cloudWrites.release(id);this.active.delete(id);this.drain();});
+      const promise=this.execute(id,stage,controller.signal,repair).finally(()=>{this.cloudWrites.release(id);this.active.delete(id);this.drain();});
       this.active.get(id).promise=promise;
     }
   }
 
-  async execute(id, stage, signal) {
+  async execute(id, stage, signal, repair) {
     const t = this.require(id);
     try {
       if (stage === 'research') {
@@ -224,7 +224,7 @@ export class ResearchService {
           this.topicDigest.assertNativeIdle(priorTerminalId);
         }
         const report = await this.researcher.run(t, {
-          signal,
+          signal, repair,
           beforeSupplement: t.topicDigest ? async () => {
             if (!await this.topicDigest.checkTaskOwner(t)) throw new ServiceError(428, '请恢复本次汇总绑定的飞书账号后重试');
             this.topicDigest.assertTask(t);
@@ -325,6 +325,7 @@ export class ResearchService {
       }
       this.event(id, 'system', t.publication.owner === 'agent' ? (t.publication.status === 'published' ? '终端 Agent 已回传飞书文档链接。' : '报告已生成并保留副本，可点击“上传飞书”交给终端 Agent 保存。') : t.publication.target === 'local' ? '报告已保存到本地文档。' : t.publication.target === 'feishu' ? '报告已成功保存到飞书。' : '报告已保存到本地演示文档。真实模式会返回飞书链接。');
     } catch (e) {
+      repair?.reject();
       if (t.cloudOnly && this.require(id).queuedSave) return;
       const cancelled = e.code === 'USER_CANCELLED';
       const pauseReason = !signal.aborted && !cancelled && t.terminalId && modelPause(t,this.store.terminal(t.terminalId));
@@ -351,7 +352,7 @@ export class ResearchService {
     if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
-  retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false } = {}) {
+  retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false, repair } = {}) {
     const t = this.require(id);
     if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.nativeSession && t.terminalId && isNativeRetry(t, this.store.terminal(t.terminalId)))
@@ -396,7 +397,7 @@ export class ResearchService {
       delete t.resumeReason;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
-    this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '重试当前任务，保留历史会话和执行记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage); return this.require(id);
+    this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '重试当前任务，保留历史会话和执行记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage, repair); return this.require(id);
   }
   publishToFeishu(id, automatic = false) {
     const t = this.require(id);

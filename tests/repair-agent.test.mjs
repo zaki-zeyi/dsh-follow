@@ -35,12 +35,14 @@ function setup(t, env = {}) {
       async prompt(input) { prompts.push(input); return {accepted:true}; },
     },
   };
-  const start = () => createRepairAgent(host,{store,nativeSessions},'1.2.3');
+  const retries = [];
+  const service = {store,nativeSessions,retry(id,stage,{repair}) { retries.push({id,stage,repair}); }};
+  const start = () => createRepairAgent(host,service,'1.2.3');
   const agent = start();
   const rows = () => store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'workbench_repair:%' ORDER BY rowid")
     .all().map(row => JSON.parse(row.data));
   t.after(async () => { await agent.close(); store.telemetry?.close(); store.close(); });
-  return {host,space,start,agent,rows,prompts,titles,events,store};
+  return {host,space,start,agent,rows,prompts,titles,events,store,service,retries};
 }
 const request = () => ({area:'topic', requestId:randomUUID(),
   message:'网络超时 https://private.invalid/link Authorization: Bearer abc123 /Users/private/data user@private.invalid'});
@@ -130,14 +132,21 @@ test('主题总报、日报、汇总、公司与分析、简报、资料使用�
   for (const [area,fields] of [['topic',{topic:{}}],['topic',{topic:{window:{}}}],['topic',{topicDigest:{}}],
     ['company',{industry:{}}],['company',{analysis:{}}],['briefing',{briefing:{kind:'weekly'}}],['material',{internal:{}}]]) {
     const {task} = failedReport(f,fields);
-    const result = await f.agent.ask({...request(),area,reportTaskId:task.id});
+    const data = {...request(),area,reportTaskId:task.id};
+    const result = await f.agent.ask(data);
     assert.deepEqual(result,{sessionId:task.nativeSessionId,taskId:task.id});
-    assert.equal(f.prompts.at(-1).sessionId,task.nativeSessionId);
-    assert.match(f.prompts.at(-1).content[0].text,/沿用本会话.*原任务交付失败/s);
+    const retry = f.retries.at(-1);
+    assert.equal(retry.id,task.id);
+    assert.equal(retry.stage,'research');
+    assert.equal(retry.repair.sessionId,task.nativeSessionId);
+    assert.equal(retry.repair.requestId,data.requestId);
+    assert.match(retry.repair.note,/原任务交付失败/);
   }
   assert.deepEqual(f.titles,[]);
   assert.deepEqual(f.host.workspaceRegistry.pinnedSessionIds,[]);
   assert.equal(f.rows().length,7);
+  assert.equal(f.retries.length,7);
+  assert.deepEqual(f.prompts,[]);
 });
 
 test('已归档、被移除、跨工作区或无法恢复的任务不向旧会话发送消息，系统错误也走管家',async t => {
@@ -168,6 +177,7 @@ test('模型故障优先于会话回退，忽略上轮记录，飞书或微信�
     assert.deepEqual(await ask(),{action});
   }
   assert.deepEqual(f.prompts,[]);
+  assert.deepEqual(f.retries,[]);
   assert.deepEqual(f.titles,[]);
   f.store.saveTerminal({...meta,modelCategory:'RATE_LIMIT',turnSequence:1});
   assert.equal(cardTask(f.store,{...task,runs:[{failedTurnSequence:2}]}).repairAction,undefined);
@@ -177,11 +187,13 @@ test('模型故障优先于会话回退，忽略上轮记录，飞书或微信�
 test('原会话已开始执行或提交结果未知时避免重复发送至管家',async t => {
   const f = setup(t), {task} = failedReport(f);
   const ask = () => f.agent.ask({...request(),reportTaskId:task.id});
-  f.host.sessionController.prompt = async () => {throw Error('lost acknowledgement');};
+  f.service.retry = () => {throw Error('提交结果未知，请核对');};
   await assert.rejects(ask(),/核对/);
   f.store.save({...task,feishuApp:{ownerOpenId:'previous'}});
   await assert.rejects(ask(),/账号已变化/);
   f.store.save({...task,status:'running'});
   await assert.rejects(ask(),/正在执行/);
+  f.store.save({...task,status:'ready'});
+  await assert.rejects(ask(),/状态已变化/);
   assert.deepEqual(f.titles,[]);
 });
