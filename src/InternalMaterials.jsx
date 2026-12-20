@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
@@ -112,7 +113,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
       <label className="industry-search"><input aria-label="搜索其他资料" placeholder="搜索其他资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>刷新</button>
     </div>
-    {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button></div>}
+    {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button><RepairButton area="material"/></div>}
     {pending && <div className="industry-empty"><LoaderCircle className="spin"/>正在读取其他资料…</div>}
     {visible.length > 0 && <div className="industry-cards">{visible.map(task => {
       const title = sourceDisplay(task);
@@ -126,7 +127,8 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         </div>
         <h2 title={title}>{title}</h2>
         <ReportRetry task={task}/>
-        {task.error && <div className="industry-error" role="alert">{task.error}</div>}
+        {!task.error && ['failed','interrupted'].includes(task.status) && <RepairButton area="material" message="资料处理未完成"/>}
+        {task.error && <div className="industry-error" role="alert">{task.error}<RepairButton area="material"/></div>}
         <p className="card-caption">目录：{task.internal.directoryName ?? "内部解析资料（历史）"}</p>
         {(task.publication?.url || task.publication?.minutesUrl || task.publication?.sourceMaterialUrl) && <div className="material-actions">
           {task.publication?.url && <a className="material-action material-action-primary" href={task.publication.url} target="_blank" rel="noreferrer">逐字稿<ArrowUpRight size={15}/></a>}
@@ -136,7 +138,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         <ReportDelivery url={task.publication?.url} label="逐字稿" notification={task.notification}/>
         <ReportDelivery url={task.publication?.minutesUrl} label="纪要"/>
         {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
-        {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}
+        {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div><RepairButton area="delivery"/></div>}
         <footer className="document-card-footer">
           <button disabled={noSession} title={noSession ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task.sessionTaskId ? { ...task, id: task.sessionTaskId, nativeSession: true } : task)}>AI 会话详情 ↗</button>
           {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling) || retrying?.has(task.id)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}

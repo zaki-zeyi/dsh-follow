@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { BindingDialog, OnDemandBinding, canRebind } from './ReleaseFeishuBinding.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
@@ -192,7 +193,7 @@ export function FeishuStartupGate({ workspace }) {
     })}</div>
     {dialog?.phase === 'binding' ? <OnDemandBinding key={dialog.id} binding={dialog.binding} registration={dialog.registration} onClose={cancel} onRetry={preflight} onBound={identity => confirmed(dialog.id, identity)}/> : dialog &&
       <BindingDialog key={dialog.phase} title={dialog.phase === 'error' ? '无法确认飞书绑定' : '正在检查飞书绑定'} onClose={cancel}>
-        {dialog.phase === 'error' ? <><p role="alert">{dialog.error}</p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button><DiagnosticsToggle/></> : <p role="status">{dialog.phase === 'installing'
+        {dialog.phase === 'error' ? <><p role="alert">{dialog.error}<RepairButton area="feishu"/></p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button><DiagnosticsToggle/></> : <p role="status">{dialog.phase === 'installing'
           ? dialog.version ? '飞书 CLI '+dialog.version+' 不兼容，正在安装工作台专用版本。原有安装将保留，完成后自动重新检查绑定。' : '正在准备飞书 CLI，完成后将重新检查当前账号…'
           : '正在确认当前飞书账号…'}</p>}
       </BindingDialog>}

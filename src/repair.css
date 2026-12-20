@@ -1,0 +1,10 @@
+[data-repair] { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; margin-inline-start:6px; }
+[data-repair] > button[type=button] {
+  display:inline-flex; align-items:center; gap:4px; white-space:nowrap;
+  padding:3px 8px; min-height:26px; border:1px solid var(--tracking-edge,#cddcff);
+  border-radius:6px; background:var(--tracking-soft,#edf3ff); color:var(--tracking-link,#315baa);
+  font-family:inherit; font-weight:500; font-size:12px; line-height:1.5; cursor:pointer;
+}
+[data-repair] > button[type=button]:hover { background:var(--tracking-selected,#e4edfd); }
+[data-repair] > button[type=button]:disabled { opacity:.65; cursor:wait; }
+[data-repair] > [role=status] { font-size:12px; color:#a1352d; }

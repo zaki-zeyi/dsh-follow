@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useState } from 'react';
 import { FeishuMonitor } from './FeishuMonitor.jsx';
 
@@ -59,7 +60,7 @@ export function RuntimeLogs({ embedded = false }) {
   }
   useEffect(()=>{void load();},[]);
   return <section className={embedded ? 'platform-runtime-logs' : 'industry-content'}><div className="industry-heading"><div>{!embedded && <h1>平台日志</h1>}<p>查看应用切换、授权和通知的运行记录。保留最近 1000 条，不记录密钥或令牌。</p></div><button className="secondary" disabled={busy} onClick={()=>load()}>刷新日志</button></div>
-    {error&&<div className="industry-error" role="alert">{error}</div>}
+    {error&&<div className="industry-error" role="alert">{error}<RepairButton area="workbench"/></div>}
     <div className="runtime-log-list">{items.map(row=><article className="runtime-log-row" key={row.seq}><div><time>{new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date(row.at))}</time><span>{row.level==='error'?'错误':row.level==='warn'?'提醒':'信息'}</span><strong>{labels[row.event] || row.event}</strong></div><pre>{JSON.stringify(row.details,null,2)}</pre></article>)}</div>
     {!busy&&!items.length&&<p>暂无运行日志。后续操作会记录在这里。</p>}
     {items.length>0&&<button className="secondary" disabled={busy} onClick={()=>load(true)}>加载更早日志</button>}

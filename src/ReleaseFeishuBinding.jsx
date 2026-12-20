@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import { FeishuConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { policyCode, policyTitle, policyAdvice, policyMessage } from '../server/feishu-policy.mjs';
@@ -11,7 +12,7 @@ export function canRebind(code) {
 }
 
 function PolicyAlert() {
-  return <div className="form-error binding-policy-error" role="alert"><strong>{policyTitle}</strong>{policyAdvice}</div>;
+  return <div className="form-error binding-policy-error" role="alert"><strong>{policyTitle}</strong>{policyAdvice}<RepairButton area="feishu"/></div>;
 }
 
 function useExpiredAuthorization(state, error) {
@@ -167,7 +168,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   const restricted = binding.code === policyCode || error?.code === policyCode || binding.code === 'AUTH_EXPIRED';
   if (step === 'mismatch') return <Dialog title="需要确认飞书应用" onClose={onClose}>
     {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
-      <p role="alert">{binding.error || '当前应用配置与绑定记录不一致。'}</p>}
+      <p role="alert">{binding.error || '当前应用配置与绑定记录不一致。'}<RepairButton area="feishu"/></p>}
     {!restricted && <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>}
     <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>{restricted ? '重新绑定飞书' : '更换应用'}</button></div>
   </Dialog>;
@@ -190,7 +191,7 @@ function QrImage({ phase, state, trace, alt }) {
   const [failed, setFailed] = useState(null), [attempt, setAttempt] = useState(0);
   const url = `/api/feishu-${phase}/qr/${state.flowId}${attempt ? '?retry=' + attempt : ''}`;
   return <><img src={url} alt={alt} onError={() => { setFailed(url); connectionEvent(trace, 'qr_error', phase, { status: 'failed' }); }}/>
-    {failed === url && <div role="alert">二维码未能加载。<button className="secondary" onClick={() => setAttempt(n => n + 1)}>重试加载二维码</button></div>}</>;
+    {failed === url && <div role="alert">二维码未能加载。<button className="secondary" onClick={() => setAttempt(n => n + 1)}>重试加载二维码</button><RepairButton area="feishu"/></div>}</>;
 }
 
 function Registration({ action, onClose, onSaved, trace, repairBot = false, repairPrivateReports = false, onLocateTask, onOpenTask, initialState, onRetry, beforeRefresh }) {
@@ -264,7 +265,7 @@ function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
       {onLocateTask && <button className="secondary" onClick={()=>onLocateTask(item)}>定位卡片</button>}
       {item.canOpenSession && onOpenTask && <button className="secondary" onClick={()=>onOpenTask(item)}>打开会话</button>}
     </div></li>)}</ul>}
-  </div>;
+  <RepairButton area="feishu" message={typeof error==="string" ? error : error.message}/></div>;
 }
 
 function Dialog({ title, children, onClose, busy, closeLabel = '关闭飞书绑定', Icon = Library }) {

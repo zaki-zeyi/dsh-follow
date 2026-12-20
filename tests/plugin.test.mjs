@@ -216,7 +216,7 @@ test('无端口配置安装后自动启动，不依赖开发项目目录或固�
 
 const workbenchFrame = tree => tree.children.find(child => child?.type === 'iframe');
 
-function embeddedClientFixture({ wait, binding = {} } = {}) {
+function embeddedClientFixture({ wait, binding = {}, repair } = {}) {
   let tick;
   let loaded, receive, position = 0, fetches = 0; const hooks = [], effects = [], replies = [], retained = [], released = [];
   const taskId = 'b3490d6c-98ac-4774-9dcb-95ed0cc9e523', frameWindow = { postMessage(value, origin) { replies.push({ value, origin }); } };
@@ -227,7 +227,10 @@ function embeddedClientFixture({ wait, binding = {} } = {}) {
     useEffect(fn) { effects.push(fn); },
   };
   const window = { location: { origin: 'http://127.0.0.1:3090', protocol: 'http:' }, __ModuleLoader__: { load(value) { loaded = value; } }, addEventListener(name, fn) { if (name === 'message') receive = fn; }, removeEventListener() {} };
-  runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window, Intl, setInterval(fn) { tick = fn; }, clearInterval() {}, fetch: async path => { fetches++; assert.ok(path.startsWith('/industry-research/session?taskId=')); return { ok: true, json: async () => ({ taskId, sessionId: 'host-native-session', direction: '测试方向', reportReady: true, ...binding }) }; }, AbortController });
+  runInNewContext(readFileSync(new URL('../plugin/client.js', import.meta.url), 'utf8'), { window, Intl, setInterval(fn) { tick = fn; }, clearInterval() {}, fetch: async (path,options) => {
+    fetches++;
+    if (path === '/industry-research/repair') return repair(options);
+    assert.ok(path.startsWith('/industry-research/session?taskId=')); return { ok: true, json: async () => ({ taskId, sessionId: 'host-native-session', direction: '测试方向', reportReady: true, ...binding }) }; }, AbortController });
   const rows = [], client = loaded.factory(() => React);
   client.apply({ sessions: { retain(id, options) { retained.push({ id, source: options.source, conversation: options.facets?.conversation }); return { sessionId: id, ready: wait ?? Promise.resolve(), release() { released.push(id); } }; } }, slots: { inject(_name, fn) { fn(); }, register(options, component) { rows.push({ options, component }); } } });
   const panel = rows.find(x => x.options.name === 'main').component;
@@ -315,4 +318,37 @@ test('宿主拒绝可选模型服务访问时仍可加载工作台',async()=>{
   const models=new WorkbenchModels({},host,()=>false,true);
   assert.equal(models.enabled,false);
   models.close();
+});
+
+test('管家修复仅响应当前工作台，复用原生对话组件，返回时释放引用并保留原页面', async () => {
+  const f = embeddedClientFixture({repair(options) {
+    assert.equal(options.method,'POST');
+    assert.equal(options.headers['X-Workbench-Repair'],'1');
+    assert.deepEqual(JSON.parse(options.body),{requestId:f.taskId,area:'topic',message:'网络超时'});
+    return {ok:true,json:async () => ({sessionId:'helper',repair:true,direction:'让管家Agent修复'})};
+  }});
+  const data = {type:'industry-research:repair',taskId:f.taskId,requestId:f.taskId,area:'topic',message:'网络超时'};
+  await f.send(data,'https://example.invalid');
+  await f.send(data,undefined,{});
+  await f.send({...data,requestId:'different'});
+  assert.equal(f.fetches,0);
+  await f.send(data);
+  assert.equal(f.replies[0].value.ok,true);
+  assert.deepEqual(f.retained,[{id:'helper',source:'industry-research',conversation:true}]);
+  const tree = f.render();
+  assert.equal(workbenchFrame(tree).props.style.display,'none');
+  assert.equal(f.poll(),undefined);
+  const nodes = [];
+  function visit(node) {
+    if (!node || typeof node !== 'object') return;
+    nodes.push(node);
+    for (const child of node.children ?? []) visit(child);
+  }
+  visit(tree);
+  assert.ok(nodes.some(n => n.type==='h1' && n.children.includes('让管家Agent修复')));
+  assert.ok(!nodes.some(n => n.type==='nav'));
+  nodes.find(n => n.props.className==='rw-back').props.onClick();
+  assert.deepEqual(f.released,['helper']);
+  assert.equal(workbenchFrame(f.render()).props.style.display,'block');
+  f.dispose();
 });
