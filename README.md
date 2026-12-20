@@ -37,7 +37,7 @@
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
 - [公司追踪与公司档案](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【公司档案】。
-<img width="1350" height="1000" alt="image" src="https://github.com/user-attachments/assets/8bbe816b-9e8c-44df-b31b-2513f9155450" />
+<img width="650" height="500" alt="image" src="https://github.com/user-attachments/assets/8bbe816b-9e8c-44df-b31b-2513f9155450" />
 
 
 - [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书微信。
@@ -45,8 +45,8 @@
 
 - [友商分析](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：【指定维度】比较【公司档案】多家公司，形成【分析报告】。
 - [其他资料导入](docs/workbench-features.md#其他资料fr-04)：解析【本地录音、文本、等文件或网络资料、内部资料】，形成逐字稿、会议纪要，并精准智能聚合到【公司信息总库】的对应区域。
-<img width="900" height="250" alt="image" src="https://github.com/user-attachments/assets/49598335-dcb5-4296-9397-55228181d616" />
-<img width="950" height="340" alt="image" src="https://github.com/user-attachments/assets/d649de9b-b676-463b-9e9f-856a2f2803a8" />
+<img width="600" height="180" alt="image" src="https://github.com/user-attachments/assets/49598335-dcb5-4296-9397-55228181d616" />
+<img width="620" height="220" alt="image" src="https://github.com/user-attachments/assets/d649de9b-b676-463b-9e9f-856a2f2803a8" />
 
 
 - [调研过程使用dsh会话，有补充要求可以续聊](#)
