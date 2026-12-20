@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 
@@ -38,7 +39,7 @@ export function SharedCompanyCards({ enabled }) {
       <label className="industry-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索公司名称" placeholder="搜索公司名称" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button type="button" className="industry-icon" aria-label="刷新共享公司档案" disabled={!result} onClick={() => { setResult(null); setRevision(value => value + 1); }}><RefreshCw size={16} aria-hidden="true"/></button>
     </div></div>
-    {!enabled ? null : !result ? <p role="status">正在读取共享公司档案…</p> : result.failed ? <p role="alert" className="industry-error">无法读取共享公司档案，请刷新重试。</p> : !matches.length ? <p role="status">{term ? '没有匹配的公司' : '暂无共享公司档案'}</p> :
+    {!enabled ? null : !result ? <p role="status">正在读取共享公司档案…</p> : result.failed ? <p role="alert" className="industry-error">无法读取共享公司档案，请刷新重试。<RepairButton area="company"/></p> : !matches.length ? <p role="status">{term ? '没有匹配的公司' : '暂无共享公司档案'}</p> :
       <div className="industry-cards">{matches.map(({ name, url }) => <article className="industry-company shared-company-card" key={url}>
         <a className="company-title" href={url} target="_blank" rel="noopener noreferrer" aria-label={`打开${name}的公司文档（新窗口）`}>{name}<ArrowUpRight size={18} aria-hidden="true"/></a>
       </article>)}</div>}

@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import { policyCode, policyTitle, policyAdvice } from '../server/feishu-policy.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Download, RefreshCw, X } from 'lucide-react';
@@ -86,7 +87,7 @@ export function FeishuMonitor({ onClose, embedded = false }) {
     <LarkCliSetup/>
     <div className="feishu-monitor-actions"><button className="primary" disabled={checking} onClick={check}><Activity size={16}/>{checking ? '检测中…' : '立即检测连接'}</button><button className="secondary" disabled={loading} onClick={() => load()}><RefreshCw size={16}/>刷新日志</button><button className="secondary" disabled={!items.length && !result} onClick={exportLogs}><Download size={16}/>导出当前记录</button></div>
     <p className="feishu-monitor-note">检测会验证当前应用、个人授权及机器人身份，不发送测试消息，不自动重新绑定。消息发送权限和接收范围以实际发送日志为准。</p>
-    {error && <div className="industry-error" role="alert">监测服务异常：{error}</div>}
+    {error && <div className="industry-error" role="alert">监测服务异常：{error}<RepairButton area="feishu"/></div>}
     {result && <section className="feishu-monitor-result" aria-label="连接检测结果"><strong>{result.status === 'ok' ? '连接检查通过' : '发现连接异常'}</strong><small>{time(result.checkedAt)} · {result.durationMs} ms{result.appId && ` · ${result.appId}`}</small><div>{result.checks.map(c => <article key={c.phase} data-status={c.status}><span>{phases[c.phase] ?? c.phase}</span><strong>{codes[c.code]?.[0] ?? c.code}</strong>{codes[c.code]?.[1] && <p>{codes[c.code][1]}</p>}</article>)}</div>{result.missingScopes?.length > 0 && <p>缺少权限：{result.missingScopes.join('、')}</p>}</section>}
     <div className="feishu-monitor-filters"><label>日志级别 <select aria-label="日志级别" value={level} onChange={e => setLevel(e.target.value)}><option value="">全部</option><option value="error">错误</option><option value="warn">提醒</option><option value="info">信息</option></select></label><label><input type="checkbox" checked={watching} onChange={e => setWatching(e.target.checked)}/>每 5 秒刷新日志</label></div>
     <form className="feishu-trace-filter" onSubmit={e=>{e.preventDefault();const id=traceQuery.trim();if(id&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)){setError('请输入完整的链路编号');return;}setTraceFilter(id);}}><input aria-label="链路编号" placeholder="输入 traceId，查看同一次操作" value={traceQuery} onChange={e=>setTraceQuery(e.target.value)} maxLength={36}/><button className="secondary" type="submit">筛选链路</button>{traceFilter&&<button type="button" className="secondary" onClick={()=>{setTraceQuery('');setTraceFilter('');}}>清除筛选</button>}</form>

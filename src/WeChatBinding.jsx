@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import { ChatConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -73,7 +74,7 @@ function WeChatQr({ flow }) {
   const size = Math.sqrt(bits?.length);
   if (typeof bits !== 'string' || !Number.isInteger(size) || size < 21 || size > 177 ||
       size % 4 !== 1 || /[^01]/.test(bits)) {
-    return <div role="alert">二维码未能加载，请取消扫码后重新获取。</div>;
+    return <div role="alert">二维码未能加载，请取消扫码后重新获取。<RepairButton area="wechat"/></div>;
   }
   // Draw the same ticket without another image request. Leave four quiet modules on each edge.
   const side = size + 8;
@@ -140,7 +141,8 @@ function WeChatDialog({ onClose, setName }) {
   return <BindingDialog title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
     <p role="status">{busy ? '正在处理微信绑定…' : failures[flow?.reason] ?? phases[flow?.state] ?? labels[state] ?? (readFailed ? '微信绑定状态未知。' : '正在读取微信绑定状态…')}</p>
-    {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}</p>}
+    {!error && !readFailed && flow?.state === 'failed' && <RepairButton area="wechat" message={failures[flow.reason] || phases.failed}/>}
+    {(error || readFailed) && <p className="form-error" role="alert">{error || '暂时无法读取微信绑定状态，正在重试。'}<RepairButton area="wechat"/></p>}
     {snapshot?.userName && !active(flow) && <p>已绑定微信：{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>当前绑定微信为{snapshot.userName}，新账号确认前仍保留原绑定。</p>}
     {flow?.state === 'waiting' && <div className="binding-qr"><WeChatQr key={flow.id} flow={flow}/></div>}

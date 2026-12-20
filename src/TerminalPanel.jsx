@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -62,7 +63,7 @@ export function TerminalPanel({ task, onRefresh }) {
   async function stop() { try { const res = await fetch(`/api/tasks/${task.id}/terminal/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); const d = await res.json(); if (!res.ok) throw new Error(d.error); } catch(e) { setError(e.message); } }
   return <section className={`native-terminal ${expanded ? 'terminal-expanded' : ''}`} aria-label={`${name} 原生终端`}>
     <div className="terminal-toolbar"><div><span className="terminal-lights"><i/><i/><i/></span><Command size={15}/><strong>{name} 终端</strong><span className="terminal-state" role="status">{status === 'running' ? ({ researching: '调研中', finishing: '本轮收尾中', working: '处理新要求', waiting_input: '等待新要求' })[activity] ?? '终端已连接' : ({ created: '等待启动', running: '运行中', exited: '已退出', interrupted: '已中断', failed: '启动失败', connecting: '连接中', reconnecting: '重连中' })[status]}</span></div><div>{['exited', 'interrupted', 'failed'].includes(status) ? <button onClick={reopen}><RefreshCw size={14}/>重新连接会话</button> : <button onClick={stop} disabled={!task.terminalId}><Square size={12}/>结束终端</button>}<button aria-label={expanded ? '退出全屏' : '全屏终端'} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}</button></div></div>
-    {error && <div className="terminal-error" role="alert">{error}</div>}
+    {error && <div className="terminal-error" role="alert">{error}<RepairButton area="workbench"/></div>}
     {permissions && <div className="terminal-permissions" aria-label="Codex 会话权限">{permissions.sandbox === 'danger-full-access' ? '完整访问 · 当前用户的文件系统和网络' : permissions.sandbox === 'workspace-write' ? '工作区访问 · 旧会话' : '只读访问'}{permissions.approval === 'on-request' && ' · 操作按需确认'}</div>}
     {!task.terminalId && <div className="terminal-wait">正在创建终端会话…</div>}
     <div className="terminal-host" ref={host}/>

@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import React, { useRef, useState } from 'react';
 
 export function StorageLocation({ config, topicId, category, onSaved = () => window.location.reload() }) {
@@ -32,7 +33,7 @@ export function StorageLocation({ config, topicId, category, onSaved = () => win
         <p>切换后将读取新目录，后续更新写入新目录。原文件不会移动或删除。</p>
         <label>飞书文件夹链接<input type="url" required value={value} disabled={busy} autoFocus
           placeholder="https://…feishu.cn/drive/folder/…" onChange={e => setValue(e.target.value)}/></label>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{error}<RepairButton area="storage"/></p>}
         <footer>
           {current && <button type="button" className="location-edit" disabled={busy} onClick={() => save(null)}>恢复默认位置</button>}
           <button type="button" className="secondary" disabled={busy} onClick={() => dialog.current.close()}>取消</button>

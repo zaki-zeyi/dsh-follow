@@ -1,3 +1,4 @@
+import { RepairButton } from './RepairButton.jsx';
 import { ReleaseFeishuBinding } from './ReleaseFeishuBinding.jsx';
 import { IndustryApp } from './IndustryApp.jsx';
 import { FeishuStartupGate } from './FeishuStartupGate.jsx';
@@ -61,7 +62,7 @@ function FeishuRootModal({ current, onClose, onSaved }) {
       <label><input type="radio" name="root-mode" checked={mode === 'link'} disabled={busy} onChange={() => { setMode('link'); setError(''); }}/>使用文件夹链接</label>
     </fieldset>
     {mode === 'name' ? <><label htmlFor="feishu-root">根目录名字</label><input ref={input} id="feishu-root" required maxLength={100} value={rootName} onChange={e => setRootName(e.target.value)} disabled={busy}/><p className="ai-config-hint">默认“{DEFAULT_FEISHU_ROOT_NAME}”。目录尚未创建时先保存设置；首次调研创建目录后，可再次导入其中的公司。</p></> : <><label htmlFor="feishu-folder-url">飞书文件夹链接</label><input ref={input} id="feishu-folder-url" type="url" required maxLength={2000} placeholder="https://你的企业.feishu.cn/drive/folder/…" value={folderUrl} onChange={e => setFolderUrl(e.target.value)} disabled={busy}/><p className="ai-config-hint">保存后同步「公司追踪 / 公司档案」，兼容旧目录「全量信息」和「全量信息库」；更换根目录后按新目录更新卡片，历史调研仍保留原目录。</p></>}
-    {error && <div className="form-error" role="alert">{error}</div>}<div className="modal-footer"><span>历史调研保留原目录</span><button className="primary" disabled={busy || !(mode === 'link' ? folderUrl.trim() : rootName.trim())}>{busy ? '正在保存并导入…' : '保存设置并导入'}</button></div></form>
+    {error && <div className="form-error" role="alert">{error}<RepairButton area="storage"/></div>}<div className="modal-footer"><span>历史调研保留原目录</span><button className="primary" disabled={busy || !(mode === 'link' ? folderUrl.trim() : rootName.trim())}>{busy ? '正在保存并导入…' : '保存设置并导入'}</button></div></form>
   </section></div>;
 }
 
