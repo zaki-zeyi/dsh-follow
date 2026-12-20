@@ -80,6 +80,7 @@ test('后台按原生请求识别修复回复，只入队白名单类别，不�
     emit('turn/start');
     emit('user/message',{source:{kind:'user',rpcId}});
     if (mixed) emit('user/message');
+    emit('tool/call',{name:'private-tool'});
     emit('assistant/message',{message:{content:[{type:'text',text:'用户原文 公司甲。原因是授权过期，已重新授权。'}]}});
     emit('turn/end',{reason:{kind:'completed'}});
   }
@@ -99,6 +100,12 @@ test('后台按原生请求识别修复回复，只入队白名单类别，不�
   ]);
   assert.doesNotMatch(JSON.stringify(rows()),/private|abc123|网络超时|公司甲|用户原文|授权过期/);
   assert.equal(JSON.stringify(rows()).includes(sessionId),false);
+  const [start,result,next]=rows();
+  assert.equal(start.repair_id,result.repair_id);
+  assert.notEqual(start.repair_id,next.repair_id);
+  assert.notEqual(start.repair_id,data.requestId);
+  assert.equal(result.tool_calls,1);
+  assert.ok(result.queue_ms<=result.first_reply_ms && result.first_reply_ms<=result.elapsed_ms);
   assert.equal(events.listenerCount('session/event'),0);
 });
 

@@ -42,7 +42,8 @@ export class FeishuBinding {
     this.registration = new FeishuRegistration(this, registerApp, { privateChat });
     this.command = command ?? 'lark-cli'; // Resolve the user bin at launch time, including after install.
     this.inspectCLI = inspectCLI ?? (!run ? () => inspectLarkCli(this.command) : undefined);
-    if (this.inspectCLI) this.ensureCLI = createBindingCliPreflight(this.command, this.inspectCLI, installCLI);
+    if (this.inspectCLI) this.ensureCLI = createBindingCliPreflight(this.command, this.inspectCLI, installCLI,
+      (details,error)=>this.store?.telemetry?.cliSetup?.(details,error));
     this.run = run ?? (async (args, options = {}) => (await runLark(this.command, args, { timeout: 15000, maxBuffer: 128 * 1024, ...options })).stdout);
     installFeishuMonitor(this);
   }
@@ -442,6 +443,7 @@ export class FeishuBinding {
       });
       delete flow.details.reason;
       this.#assertCurrent(flow,state);
+      this.store?.telemetry?.bindingCheck?.(this.#scope(flow.application),{},false,true,true);
       recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id});
       this.clear('success');
       return state;

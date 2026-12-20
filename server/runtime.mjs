@@ -43,7 +43,7 @@ import { AgentPublisher } from './agent-delivery.mjs';
 import { createServer } from 'node:http';
 import { realpathSync, mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { recordTrace, recordRuntimeStart, recordRuntimePhase, recordRuntimeStop } from './connection-trace.mjs';
+import { observeProcessExit, recordTrace, recordRuntimeStart, recordRuntimePhase, recordRuntimeStop } from './connection-trace.mjs';
 import { fileURLToPath } from 'node:url';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -84,7 +84,11 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   }
   const server = createServer();
   let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat, wechatChat;
-  let imActions, heartbeat;
+  let imActions, heartbeat, removeExitObservers;
+  function beginShutdown() {
+    clearInterval(heartbeat);
+    recordRuntimePhase(store,'closing',service);
+  }
   const stopPrivateChats = async () => {
     await Promise.allSettled([privateReports?.close(), privateReportEvents?.close(), service?.wechatBinding?.close()]);
     await Promise.allSettled([feishuChat?.close(), wechatChat?.close()]);
@@ -100,6 +104,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       store.telemetry?.previousSession(store.setting('monitor-runtime-state'));
     } catch { /* Optional diagnostics. */ }
     recordRuntimeStart(store);
+    if (store.telemetry) removeExitObservers=observeProcessExit(store);
     startup.step='listen';
     await new Promise((done, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', done); });
     startup.step='settings';
@@ -190,6 +195,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     }
     if (nativeSessions) service.offline = networkCheck();
     if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
+    if (workbenchModels) workbenchModels.onRouteChanged = () => {
+      try { void service.scheduledRecovery?.modelChanged(); }
+      catch { store.runtimeLog('schedule.recovery.deferred', {}, 'warn'); }
+    };
     service.feishuRecovery = new FeishuRecovery(service);
     startup.step='recovery';
     service.recover();
@@ -216,8 +225,8 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       privateReportEvents = new FeishuPrivateReportEvents(service.binding,
         (event, app) => privateReports.handle(event, app), {
           record: details => store.runtimeLog('feishu.chat.connection', details),
-          onStatus: (status,operation) => {
-            store.runtimeLog('feishu.private_reports.listener', { status,operation }, status === 'connection_failed' ? 'warn' : 'info');
+          onStatus: (status,operation,diagnostic) => {
+            store.runtimeLog('feishu.private_reports.listener', { status,operation,...diagnostic }, status === 'connection_failed' ? 'warn' : 'info');
             if (status === 'ready') service.binding.onNotificationReady?.();
           },
         });
@@ -235,6 +244,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   } catch (error) {
     store?.telemetry?.startup(startup,error);
     clearInterval(heartbeat);
+    removeExitObservers?.();
     if (store) recordRuntimeStop(store,'startup_failed');
     recordTrace(store,'runtime.start_failed',{status:'failed'},'error');
     // Release the lock even if an incomplete host service fails to dispose.
@@ -248,10 +258,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     throw error;
   }
   let closing;
-  return { server, service, dataDir, url: `http://127.0.0.1:${server.address().port}`, close() {
+  return { server, service, dataDir, beginShutdown, url: `http://127.0.0.1:${server.address().port}`, close() {
     return closing ??= (async () => {
-      clearInterval(heartbeat);
-      recordRuntimePhase(store,'closing',service);
-      terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); recordRuntimeStop(store); store.close(); release(); })();
+      beginShutdown();
+      terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); removeExitObservers?.(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

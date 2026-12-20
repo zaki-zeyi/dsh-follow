@@ -34,7 +34,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function setup(t, { exitOnEof = true, spawnChild, onEvent, probe, record } = {}) {
+function setup(t, { exitOnEof = true, spawnChild, onEvent, probe, record, onStatus } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const children = [], launches = [], selections = [], received = [];
   const state = { selected: { ...pinned } };
@@ -50,7 +50,7 @@ function setup(t, { exitOnEof = true, spawnChild, onEvent, probe, record } = {})
     },
   };
   const listener = new FeishuPrivateReportEvents(binding, onEvent ?? ((event, app) => received.push({ event, app })), {
-    intervalMs, probe, record,
+    intervalMs, probe, record, onStatus,
     spawnChild: (...args) => {
       launches.push(args);
       const child = spawnChild ? spawnChild() : new FakeChild(exitOnEof);
@@ -311,4 +311,21 @@ test('飞书空闲不重启，连续两次订阅丢失才重建监听', async t 
   children[0].exit(); tick();
   assert.equal(children.length, 2);
   assert.equal(listener.connection().state, 'reconnecting');
+});
+
+test('启动前退出只记录一次退出信息，重连就绪后记录断线阶段',t=>{
+  const rows=[];
+  const {listener,children,tick}=setup(t,{onStatus:(status,operation,details)=>rows.push({status,operation,...details})});
+  listener.start();
+  children[0].emit('exit',17,null);
+  children[0].emit('close',17,null);
+  assert.equal(rows.filter(r=>r.status==='connection_failed').length,1);
+  assert.equal(rows.at(-1).exitCode,17);
+  assert.equal(rows.at(-1).ready,false);
+  tick();
+  children[1].ready();
+  children[1].emit('exit',null,'SIGTERM');
+  assert.equal(rows.at(-1).ready,true);
+  assert.equal(rows.at(-1).signal,'SIGTERM');
+  assert.equal(rows.at(-1).operation,'listener_disconnected');
 });

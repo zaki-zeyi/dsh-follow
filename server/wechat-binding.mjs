@@ -73,6 +73,7 @@ export class WeChatBinding {
       if (!string(data.id, 36) || !string(data.owner, 512) || !string(data.token, 8192)) throw new Error('Invalid WeChat account');
       this.#account = { id: data.id, botId:string(data.botId,512), userName: displayName(data), owner: data.owner, token: data.token, base: weChatBase(data.base),
         replyId: string(data.replyId, 36), cursor: string(data.cursor, 65_536), context: string(data.context, 8192),
+        replyAt: Number.isSafeInteger(data.replyAt) ? data.replyAt : undefined,
         recent: Array.isArray(data.recent) ? data.recent.slice(-256).filter(id => typeof id==='string' && /^[a-f0-9]{64}$/.test(id)) : [] };
       if (data.expired === true) this.#state = 'expired';
       else this.#startListener();
@@ -82,6 +83,7 @@ export class WeChatBinding {
   }
 
   get replyId() { return this.#account?.replyId; }
+  get replyAt() { return this.#account?.replyAt; }
   get generation() { return this.#account?.id; }
 
   status() {
@@ -304,6 +306,7 @@ export class WeChatBinding {
         if (privateMessages.length || cursor !== account.cursor) {
           // Persist cursor and the bounded replay window together, before dispatch.
           const progress = { context, cursor, replyId:privateMessages.length ? randomUUID() : account.replyId, recent:[...recent].slice(-256) };
+          if (privateMessages.length) progress.replyAt=Date.now();
           this.#save({ ...account, ...progress });
           Object.assign(account, progress);
         }

@@ -96,7 +96,7 @@ export class ScheduledRecovery {
   }
   track(t) {
     if (failedReport(t) || (scheduledReport(t) && t.resumeReason) || needsNotice(t)) this.pending.add(t.id);
-    else this.pending.delete(t.id);
+    else { this.pending.delete(t.id); this.modelResumes.delete(t.id); }
     if (failedReport(t) && this.attempts(t) < retryLimit) {
       const attempts = this.attempts(t);
       const last = this.deadlines.get(t.id);
@@ -150,7 +150,22 @@ export class ScheduledRecovery {
     const previous = t.topicDigest ? this.digestDay(t)?.modelRetries : 0;
     return Math.max(t.dailyRecovery?.attempts ?? 0, previous ?? 0);
   }
-  matches(t, app) {
+  // Each explicit model switch can unlock only failures already present at
+  // that moment. Keep the turn/run snapshot local and consume it before retry.
+  modelResumes = new Map();
+  modelChanged() {
+    this.modelResumes.clear();
+    for (const id of this.pending) {
+      const t = this.service.store.get(id);
+      if (!t || !failedReport(t) || !this.inRetryWindow(t) || this.attempts(t)>=retryLimit) continue;
+      const meta = t.terminalId && this.service.store.terminal(t.terminalId);
+      const reason = modelPause(t,meta);
+      if (reason && t.reportRetry?.state===reason && this.matches(t,this.service.binding.applicationSnapshot(),true))
+        this.modelResumes.set(id,{terminal:t.terminalId,turn:meta.turnSequence,run:t.runs.at(-1)?.id,reason});
+    }
+    if (this.modelResumes.size) return this.tick();
+  }
+  matches(t, app, modelChange=false) {
     const s = this.service;
     if (!app || !t.feishuApp || s.closed || s.binding.completing || s.binding.configuring) return false;
     if (['mode','profile','appId','ownerOpenId'].some(k => t.feishuApp[k] !== app[k])) return false;
@@ -158,7 +173,7 @@ export class ScheduledRecovery {
     if (t.feishuRoot?.folderToken !== root.folderToken ||
         (!root.folderToken && (t.feishuRoot?.folderUrl ?? t.feishuRoot?.rootName) !== (root.folderUrl ?? root.rootName))) return false;
     if (needsNotice(t)) return true;
-    if (t.terminalId && modelPause(t,s.store.terminal(t.terminalId))) return false;
+    if (t.terminalId && modelPause(t,s.store.terminal(t.terminalId)) && !modelChange) return false;
     if (!this.inRetryWindow(t)) return false;
     if (s.gapChecks?.has(t.id) || s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
     if (t.topicDigest) {
@@ -166,8 +181,10 @@ export class ScheduledRecovery {
       if (day?.taskId !== t.id || day.url || day.intent || day.creating || day.sent || day.retryRequested) return false;
     }
     if (failedReport(t)) {
-      if (this.deadlines.get(t.id)?.at > this.now()) return false;
+      if (!modelChange && this.deadlines.get(t.id)?.at > this.now()) return false;
       const meta = t.terminalId && s.store.terminal(t.terminalId);
+      if (modelChange && (!meta || meta.delivery || t.publication.status!=='pending' ||
+          s.store.setting('save-stage:'+meta?.deliveryRequestId) || this.attempts(t)>=retryLimit)) return false;
       if (meta?.activity === 'working' || meta?.lastTurnReason === 'aborted') return false;
       // Never restart research while a submission, saved report or newer native turn exists.
       if (!t.queuedSave) {
@@ -286,12 +303,15 @@ export class ScheduledRecovery {
       if (s.closed) return;
       try {
         const t = s.store.get(id);
-        if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); this.deadlines.delete(id); continue; }
+        if (!t || (!needsNotice(t) && !this.inRetryWindow(t))) { this.pending.delete(id); this.modelResumes.delete(id); this.deadlines.delete(id); continue; }
         this.track(t);
-        if (this.deadlines.get(id)?.at > this.now()) continue;
+        const resume = this.modelResumes.get(id);
+        if (resume && (t.terminalId!==resume.terminal || t.runs.at(-1)?.id!==resume.run ||
+            t.reportRetry?.state!==resume.reason || !failedReport(t))) { this.modelResumes.delete(id); continue; }
+        if (!resume && this.deadlines.get(id)?.at > this.now()) continue;
         if (offline) { this.pause(t,'network'); continue; }
         const app = s.binding.applicationSnapshot();
-        if (!this.matches(t, app)) continue;
+        if (!this.matches(t, app, Boolean(resume))) continue;
         if (failedReport(t) && this.attempts(t) >= retryLimit) {
           if (!t.dailyRecovery?.key) {
             t.dailyRecovery = {...t.dailyRecovery, attempts:this.attempts(t), key:randomUUID()};
@@ -305,18 +325,25 @@ export class ScheduledRecovery {
         const identity = await s.binding.requireBound(app, { allowDeferred:false,background:true });
         const latest = s.require(id);
         const owner = latest.notificationRecipient ?? latest.feishuApp?.ownerOpenId;
-        if (!this.matches(latest, s.binding.applicationSnapshot())) continue;
+        if (resume) {
+          const meta=s.store.terminal(resume.terminal);
+          if (this.modelResumes.get(id)!==resume || !failedReport(latest) || latest.runs.at(-1)?.id!==resume.run ||
+              meta?.turnSequence!==resume.turn || modelPause(latest,meta)!==resume.reason ||
+              latest.reportRetry?.state!==resume.reason) continue;
+        }
+        if (!this.matches(latest, s.binding.applicationSnapshot(), Boolean(resume))) continue;
         if (!owner || identity.verifyDeferred || owner !== identity.openId || (app.appId && identity.appId !== app.appId)) {
           this.pause(latest,identity.verifyDeferred ? 'network' : 'authorization');
           continue;
         }
         s.assertStorageLocation(latest);
+        if (resume) this.modelResumes.delete(id);
         if (needsNotice(latest)) await s.notifications.send(id);
         else if (failedReport(latest) || latest.reportRetry?.resumeRetry) {
           const attempts = this.attempts(latest);
           if (attempts >= retryLimit) await this.notifyExhausted(latest);
           else s.retry(id, 'research', { dailyRecovery: {
-            attempts: attempts + 1,
+            attempts: attempts + 1, ...(resume && { modelChanged:true }),
             key: latest.dailyRecovery?.key ?? randomUUID(),
           } });
         } else s.retry(id, 'research', {resume:true});

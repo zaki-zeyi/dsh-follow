@@ -824,3 +824,90 @@ test('超时后确认成功只产生一个绑定终态，保留超时数和再�
   const [row]=results;
   assert.deepEqual([row.result,row.exchange_timeouts,row.timeout_recovered,row.retry_count],['success',1,true,1]);
 });
+
+test('受限重复探测与请求去重，明确完成换绑后闭合一次，安装复检只上报版本和结果', t=>{
+  const {store,start,advance}=setup(t), q=start();
+  const row={code:'FEISHU_POLICY_RESTRICTED',cliExitCode:1,responseKind:'rejected'};
+  q.bindingCheck('private-A',row,true,false);
+  advance(1000);
+  q.bindingCheck('private-A',row,true,false);
+  q.runtime('feishu.http.finished',{status:'failed',httpStatus:503,operation:'binding_start',failureReason:row.code});
+  q.bindingCheck('private-B',{},false,true);
+  q.bindingCheck('private-B',{},false,true,true);
+  q.bindingCheck('private-B',{},false,true,true);
+  q.cliSetup({before:'private-version',after:'1.2.3',rechecked:true,duration:23,compatibility:true});
+  const rows=store.db.prepare("SELECT key,data FROM telemetry WHERE key LIKE 'error_%' OR key LIKE 'feishu_cli_setup:%' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  assert.equal(rows.length,3);
+  assert.equal(rows[0].failure_reason,row.code);
+  assert.equal(rows[0].trace_id,rows[1].trace_id);
+  assert.equal(rows[1].binding_resolution,'rebound');
+  assert.equal(rows[1].retry_count,3);
+  assert.equal(rows[1].recovery_ms,1000);
+  assert.equal(rows[2].cli_version,'1.2.3');
+  assert.equal(rows[2].result,'success');
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+});
+
+test('报告修复按本次真实任务终态统计，后续人工重试不会改写失败', t=>{
+  const {store,start}=setup(t), q=start();
+  const pending={...task,topic:{},status:'queued',stage:'queued',publication:{status:'pending'}};
+  const id='11111111-1111-4111-8111-111111111111';
+  q.task(pending);
+  q.linkRepair(task.id,id);
+  q.task({...pending,status:'running',stage:'research'});
+  q.task({...pending,status:'failed'});
+  q.task(pending);
+  q.task(task);
+  const results=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'service_result:%'").all()
+    .map(r=>JSON.parse(r.data)).filter(r=>r.metric==='repair');
+  assert.deepEqual(results.map(r=>[r.repair_id,r.result]),[[id,'failed']]);
+  assert.doesNotMatch(JSON.stringify(results),/private/);
+});
+
+test('飞书监听退出和宿主停止只接受明确的信号和阶段', t=>{
+  const {store,start}=setup(t), q=start();
+  q.runtime('feishu.private_reports.listener',{status:'connection_failed',operation:'listener_startup',listenerCause:'exit',exitCode:8,ready:false,signal:'private'});
+  q.runtime('feishu.private_reports.listener',{status:'ready'});
+  q.previousSession({status:'running',phase:'closing',closeRequested:true,exitCode:1,uncaught:'private',activeStage:'research'});
+  const rows=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.equal(rows[0].listener_exit_code,8);
+  assert.equal(rows[0].listener_cause,'exit');
+  assert.equal(rows[1].trace_id,rows[0].trace_id);
+  assert.equal(rows[2].shutdown_requested,true);
+  assert.equal(rows[2].process_exit_code,1);
+  assert.equal(rows[2].active_stage,'research');
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+});
+
+test('同一次飞书绑定 503 只有一条分类错误且不影响通用接口错误', async t=>{
+  const {store,start}=setup(t);
+  start();
+  const service={store,binding:{async start(){
+    throw Object.assign(new Error('PRIVATE'),{status:503,code:'FEISHU_POLICY_RESTRICTED'});
+  }}};
+  const server=createApp(service).listen(0,'127.0.0.1');
+  t.after(()=>server.close());
+  await new Promise(resolve=>server.once('listening',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  const response=await fetch(base+'/api/feishu-binding',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  assert.equal(response.status,503);
+  const rows=()=>store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.deepEqual(rows().map(r=>[r.code,r.operation,r.failure_reason]),[['AUTH_FAILED','binding_start','FEISHU_POLICY_RESTRICTED']]);
+  assert.doesNotMatch(JSON.stringify(rows()),/PRIVATE/);
+  service.wechatBinding={status(){throw Error('PRIVATE');}};
+  assert.equal((await fetch(base+'/api/wechat')).status,500);
+  assert.equal(rows().at(-1).code,'REQUEST_FAILED');
+});
+
+test('CLI 安装前检查与授权失败分开，报告目录延迟只留白名单数值', t=>{
+  const {store,start}=setup(t),q=start();
+  q.bindingCheck('private',{code:'LARK_CLI_NOT_FOUND'},true,false);
+  const pending={...task,id:'private-task',nativeSession:true,terminalId:'a',nativeSessionId:'b',topic:{window:{}}};
+  q.task(pending,undefined,false,{taskId:pending.id,id:'a',sessionId:'b',receiptTrace:{verified:true,
+    check:{folderSource:'daily',directoryWait:7000,directoryReads:3,directoryResult:'matched',url:'private'}}});
+  const data=store.db.prepare('SELECT data FROM telemetry WHERE key LIKE \'error_summary:%\' OR key LIKE \'service_result:%\' ORDER BY rowid').all().map(r=>JSON.parse(r.data));
+  assert.equal(data[0].code,'CLI_REQUIRED');
+  assert.deepEqual([data[1].directory_reads,data[1].directory_wait_ms,data[1].directory_recovered,data[1].document_folder_source],
+    [3,7000,true,'daily']);
+  assert.doesNotMatch(JSON.stringify(data),/private/);
+});

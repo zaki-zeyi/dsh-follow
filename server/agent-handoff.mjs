@@ -124,7 +124,34 @@ export function checkScope(service, task, meta, receipt) {
   }
 }
 
-// Verification has no create, overwrite or retry side effects.
+function reportParent(service,task,receipt,check) {
+  check.folderSource = receipt.reportFolderToken ? 'report' : 'other';
+  if (task.topic?.workflowVersion !== 468) {
+    return receipt.reportFolderToken ?? receipt.analysisFolderToken ?? receipt.libraryFolderToken ?? receipt.folderToken;
+  }
+  const known = topicFolderRecord(service.store, task);
+  const daily = Boolean(task.topic.window);
+  const target = daily ? receipt.topicDailyFolderToken : receipt.topicFolderToken;
+  if (!receipt.reportFolderToken) check.folderSource = daily ? 'daily' : 'topic';
+  if (!target || !receipt.topicFolderToken || !receipt.topicRootFolderToken) {
+    check.directoryResult='missing';
+    throw new Error('专题交付缺少专题目录或日报目录');
+  }
+  const path=[receipt.folderToken,receipt.topicRootFolderToken,receipt.topicFolderToken];
+  if (daily) path.push(target);
+  if (new Set(path).size !== path.length ||
+      (receipt.reportFolderToken && receipt.reportFolderToken !== target) ||
+      (known.topicsFolderToken && known.topicsFolderToken !== receipt.topicRootFolderToken) ||
+      (known.folderToken && known.folderToken !== receipt.topicFolderToken) ||
+      (daily && known.dailyFolderToken && known.dailyFolderToken !== target)) {
+    check.directoryResult='mismatch';
+    throw new Error('报告必须保存到本专题对应目录');
+  }
+  receipt.reportFolderToken = target;
+  return target;
+}
+
+// Verification has no create, overwrite or delivery side effects.
 export async function verifyHandoff(service, task, meta, receipt, signal, recheck = false, check = {}) {
   check.step='scope';
   checkScope(service,task,meta,receipt);
@@ -133,7 +160,8 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
   if (task.industry && (!receipt.libraryFolderToken || (recheck && !receipt.manifestUrl) ||
     !receipt.companies?.some(c=>c.url===receipt.url))) throw new Error('缺少公司档案、索引或目录信息');
   if (task.topicDigest && !receipt.reportFolderToken) throw new Error('缺少汇总目录');
-  urls.set(receipt.url, receipt.reportFolderToken ?? receipt.analysisFolderToken ?? receipt.libraryFolderToken ?? receipt.folderToken);
+  check.step='directory';
+  urls.set(receipt.url,reportParent(service,task,receipt,check));
   for (const c of receipt.companies ?? []) {
     if (c.url === receipt.url && !task.industry) throw new Error('不能将公司档案当作其他报告交付');
     urls.set(c.url, receipt.libraryFolderToken);
@@ -145,15 +173,22 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
   if (receipt.analysisManifestUrl) urls.set(receipt.analysisManifestUrl,receipt.analysisFolderToken);
   if (documents) {
     check.step='identity';
-    const owner = await service.binding.requireBound(task.feishuApp,{allowDeferred:false});
-    if (owner.verifyDeferred || (task.notificationRecipient && task.notificationRecipient !== owner.openId) ||
-        (task.feishuApp?.ownerOpenId && task.feishuApp.ownerOpenId !== owner.openId) ||
-        (task.feishuApp?.appId && task.feishuApp.appId !== owner.appId)) throw new Error('飞书身份与任务不一致');
+    async function verifyOwner() {
+      const owner = await service.binding.requireBound(task.feishuApp,{allowDeferred:false});
+      if (owner.verifyDeferred || (task.notificationRecipient && task.notificationRecipient !== owner.openId) ||
+          (task.feishuApp?.ownerOpenId && task.feishuApp.ownerOpenId !== owner.openId) ||
+          (task.feishuApp?.appId && task.feishuApp.appId !== owner.appId)) throw new ServiceError(409,'飞书身份与任务不一致');
+      return owner.openId;
+    }
+    const originalOwner = await verifyOwner();
     const folders = new Map();
+    const denied=error=>[401,403,428].includes(error.status) ||
+      ['AUTH_EXPIRED','PERMISSION_DENIED','FEISHU_POLICY_RESTRICTED'].includes(error.diagnosticCause);
     async function readBack(operation) {
       try { return await operation(); }
       catch (error) {
-        if (error.status === 428 || error.status === 403 || error.status === 401) throw error;
+        if (denied(error) || error.status===409 ||
+            error.diagnosticCause === 'TRUNCATED' || check.directoryResult === 'not_found' || signal?.aborted) throw error;
         await delay(1200,undefined,{signal});
         checkScope(service,task,meta,receipt);
         return operation();
@@ -163,15 +198,37 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
       signal?.throwIfAborted();
       if (!parent) throw new Error('回执缺少文档所在目录');
       const primary=url===receipt.url;
+      const waits = primary && documentToken(url) ? [2000,5000,10000,20000] : [];
       const content = await readBack(async () => {
         check.step=primary ? 'directory' : 'secondary';
-        if (!folders.has(parent)) folders.set(parent,await documents.files(task.feishuApp,parent));
-        if (!folders.get(parent).some(f=> (f.shortcut_info?.target_token ?? f.token ?? documentToken(f.url)) === documentToken(url))) {
-          if (primary) check.inFolder=false;
+        for (;;) {
+          if (!folders.has(parent)) {
+            if (primary) check.directoryReads=(check.directoryReads??0)+1;
+            try { folders.set(parent,await documents.files(task.feishuApp,parent)); }
+            catch (error) {
+              if (primary) check.directoryResult=error.diagnosticCause==='TRUNCATED' ? 'truncated' :
+                denied(error) ? 'denied' : 'query_failed';
+              throw error;
+            }
+          }
+          if (folders.get(parent).some(f=> (f.shortcut_info?.target_token ?? f.token ?? documentToken(f.url)) === documentToken(url))) break;
           folders.delete(parent);
-          throw new Error('在回执所列目录中未找到交付文档，请核对飞书链接');
+          if (primary) { check.inFolder=false; check.directoryResult='not_found'; }
+          const wait=waits.shift();
+          if (!wait) throw new Error('在回执所列目录中未找到交付文档，请核对飞书链接');
+          await (service.handoffDelay ?? delay)(wait,undefined,{signal});
+          check.directoryWait=(check.directoryWait??0)+wait;
+          signal?.throwIfAborted();
+          checkScope(service,task,meta,receipt);
+          check.step='identity';
+          if (await verifyOwner() !== originalOwner) throw new ServiceError(409,'飞书身份与任务不一致');
+          signal?.throwIfAborted();
+          checkScope(service,task,meta,receipt);
+          check.step='directory';
         }
-        if (primary) { check.inFolder=true; check.step='read'; }
+        if (primary) { check.inFolder=true; check.directoryResult='matched'; check.step='read'; }
+        signal?.throwIfAborted();
+        checkScope(service,task,meta,receipt);
         const doc = await documents.read(task.feishuApp,url,'markdown');
         if (primary) { check.step='content'; check.nonempty=Boolean(doc.content.trim()); }
         if (!doc.content.trim()) throw new Error('交付的飞书文档为空');

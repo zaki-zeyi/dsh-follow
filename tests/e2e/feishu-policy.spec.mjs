@@ -22,7 +22,7 @@ test('窄窗应用登记和个人扫码时隐藏账号限制提示，确认受�
   await expect(dialog.getByRole('alert')).toHaveText(policy.error);
   await expect(note).toBeVisible();
   await expect(dialog.getByRole('alert')).toBeInViewport({ratio:1});
-  await expect(dialog.getByRole('button',{name:'重新绑定飞书'})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'切换账号重新绑定'})).toBeVisible();
   await expect(dialog.getByText('飞书 CLI 环境')).toHaveCount(0);
 });
 
@@ -32,8 +32,11 @@ test('受限账号可以主动重新绑定', async ({page}) => {
   await page.goto('/');
   await click(page,'绑定飞书');
   await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(policy.error);
-  await click(page,'重新绑定飞书');
+  let checks=0;
+  page.on('request',r=>{if (r.method()==='GET' && r.url().endsWith('/api/feishu-binding')) checks++;});
+  await click(page,'切换账号重新绑定');
   await expect(page.getByAltText('飞书账号登录与应用绑定二维码')).toBeVisible();
+  expect(checks).toBe(0);
   await expect(page.getByText(/豆包个人账号/)).toHaveCount(0);
 });
 

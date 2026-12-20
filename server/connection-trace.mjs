@@ -47,12 +47,34 @@ export function recordRuntimeStart(store) {
     recordRuntimePhase(store,'starting');
   } catch {}
 }
+// Observers only. Never handle signals, swallow exceptions or delay host exit.
+export function observeProcessExit(store) {
+  const note=fields=>{
+    try {
+      const previous=store.setting('monitor-runtime-state');
+      if (previous?.instanceId===instanceId && previous.status==='running')
+        store.saveSetting('monitor-runtime-state',{...previous,...fields});
+    } catch {}
+  };
+  const onExit=code=>note({exitCode:code});
+  const onError=(_error,origin)=>note({uncaught:origin==='unhandledRejection' ? 'rejection' : 'exception'});
+  process.on('exit',onExit);
+  process.on('uncaughtExceptionMonitor',onError);
+  return ()=>{
+    process.off('exit',onExit);
+    process.off('uncaughtExceptionMonitor',onError);
+  };
+}
 export function recordRuntimePhase(store,phase,service) {
   try {
     const previous=phase==='starting' ? null : store.setting('monitor-runtime-state');
     const lastAt=Date.now();
     const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
+    const active=service?.active?.keys?.().next().value;
+    const stage=active && store.get(active)?.stage;
     const metrics=store.telemetry ? {
+      activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
+      closeRequested:phase==='closing' || previous?.closeRequested===true,
       startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
       pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
       dshVersion:store.telemetry.env?.dsh_version,active:service?.active?.size,queued:service?.queue?.length,
@@ -74,6 +96,7 @@ export function traceMiddleware(store) {
     if (!/^\/api\/feishu-(binding|registration)(\/|$)/.test(req.path)) return next();
     const context = traceFor(req.headers['x-feishu-trace-id'], req.headers['x-feishu-attempt'], req.headers['x-feishu-action']);
     withTrace(context, () => {
+      (res.locals ??= {}).feishuTrace = true;
       const started = Date.now(), mutation = !['GET','HEAD'].includes(req.method);
       res.setHeader('X-Feishu-Trace-Id', context.traceId);
       const log = (event, details, level) => { try { withTrace(context, () => store.runtimeLog(event, details, level)); } catch {} };
@@ -84,7 +107,12 @@ export function traceMiddleware(store) {
       let finished = false;
       res.once('finish', () => {
         finished = true; clearTimeout(timer);
-        if (mutation || res.statusCode >= 400) log('feishu.http.finished', { operation:bindingOperations.get(req.method+' '+req.route?.path), conflictReason:res.locals?.conflictReason, phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode, durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
+        const error=res.locals.feishuError;
+        if (mutation || res.statusCode >= 400) log('feishu.http.finished', {
+          operation:bindingOperations.get(req.method+' '+req.route?.path), conflictReason:res.locals?.conflictReason,
+          failureReason:error?.diagnosticCause ?? error?.code,installStep:error?.installStep,installCode:error?.installCode,
+          phase:'http_request', status:res.statusCode>=400?'failed':'completed', httpStatus:res.statusCode,
+          durationMs:Date.now()-started },res.statusCode>=400?'warn':'info');
       });
       res.once('close', () => { clearTimeout(timer); if (!finished && mutation) log('feishu.http.disconnected',{phase:'http_request',status:'pending_confirmation',durationMs:Date.now()-started},'warn'); });
       next();

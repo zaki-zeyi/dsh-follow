@@ -84,7 +84,7 @@ export class FeishuPrivateReportEvents {
       run.unknown = result.unknown;
       if (result.missing) {
         if (++run.misses >= 2) {
-          this.#failed(run.application, 'listener_missing');
+          this.#failed(run.application, 'listener_missing',run,'probe_missing');
           this.#stop(run);
         }
         return;
@@ -102,11 +102,14 @@ export class FeishuPrivateReportEvents {
     } finally { run.checking = false; }
   }
 
-  #failed(application,operation) {
+  #failed(application,operation,run,cause,exitCode,signal) {
     this.#health.down(operation, Date.now(), operation === 'listener_permission' ? 'authorization' : 'reconnecting');
     this.#failedApp = application;
     this.#skip = Math.min(8, 2 ** Math.min(this.#failures++,3)) - 1;
-    this.#status('connection_failed',operation);
+    this.#status('connection_failed',operation,{
+      listenerCause:run?.permissionDenied ? 'permission' : cause,exitCode,signal,
+      ready:run?.ready===true,durationMs:run && Date.now()-run.startedAt,
+    });
   }
 
   constructor(binding, onEvent, { spawnChild = spawn, intervalMs = 15000, onStatus, record, probe = binding.json ? probeFeishu : null } = {}) {
@@ -119,11 +122,11 @@ export class FeishuPrivateReportEvents {
     this.#onStatus = onStatus;
   }
 
-  #status(status,operation) {
+  #status(status,operation,diagnostic) {
     if (this.#closed || status === this.#lastStatus) return;
     this.#lastStatus = status;
     this.#binding.privateChatDisconnected = status==='connection_failed' ? this.#failedApp : undefined;
-    this.#onStatus?.(status,operation);
+    this.#onStatus?.(status,operation,diagnostic);
   }
 
   start() {
@@ -194,17 +197,18 @@ export class FeishuPrivateReportEvents {
         shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' },
       });
-    } catch { this.#failed(application,'listener_spawn'); return; }
+    } catch { this.#failed(application,'listener_spawn',null,'spawn'); return; }
     const run = { child, application, startedAt: Date.now(), controller: new AbortController(), misses: 0, ready: false, stopping: false };
     run.done = new Promise(resolve => { run.resolve = resolve; });
     this.#current = run;
 
-    const finish = () => {
+    const finish = (code,signal) => {
       if (this.#current !== run) return;
       run.controller.abort();
       this.#current = undefined;
       if (!run.stopping) this.#failed(application,run.permissionDenied?'listener_permission':
-        run.ready?'listener_disconnected':run.spawnFailed?'listener_spawn':'listener_startup');
+        run.ready?'listener_disconnected':run.spawnFailed?'listener_spawn':'listener_startup',
+        run,run.spawnFailed ? 'spawn' : 'exit',code,signal);
       clearTimeout(run.killTimer);
       clearTimeout(run.startupTimer);
       run.detachStdout();
@@ -217,22 +221,22 @@ export class FeishuPrivateReportEvents {
     };
     run.startupTimer = setTimeout(() => {
       if (run.ready || !this.#isCurrent(run)) return;
-      this.#failed(application,run.permissionDenied?'listener_permission':'listener_startup');
+      this.#failed(application,run.permissionDenied?'listener_permission':'listener_startup',run,'timeout');
       this.#stop(run);
     }, 60_000);
     run.startupTimer.unref?.();
     child.once('exit', finish);
     child.once('close', finish); // Also emitted for asynchronous spawn failures.
-    const streamFailed = () => {
+    const streamFailed = (cause='process_error') => {
       if (run.stopping || this.#current !== run) return;
-      this.#failed(application,run.ready?'listener_disconnected':'listener_startup');
+      this.#failed(application,run.ready?'listener_disconnected':'listener_startup',run,cause);
       this.#stop(run);
     };
     child.on('error', () => {
       if (child.pid == null && !run.stopping) { run.spawnFailed=true; finish(); }
       else streamFailed();
     });
-    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on('error', streamFailed);
+    for (const pipe of ['stdin','stdout','stderr']) child[pipe].on('error', () => streamFailed(pipe));
 
     run.detachStdout = consumeLines(child.stdout, 64 * 1024, () => run.ready && !run.stopping, line => {
       let event;

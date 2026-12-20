@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { taskArea, taskModelAction, recoveryAction } from './repair-routing.mjs';
 import { isNativeRetry } from './native-progress.mjs';
 import { z } from 'zod';
@@ -30,7 +31,7 @@ function prompt(area, message, version) {
     '请排查并修复资讯追踪平台的本次错误。模块：'+areas[area]+'，插件版本：'+version+'，系统：'+process.platform+'。',
     errorNote(message),
     '请先只读核对相关状态，定位原因。在现有权限内进行必要、可逆的修复并验证。不要泄露凭证，不要自行安装或修改插件、删除数据、切换账号或发送消息。需要额外授权或不可逆操作时先询问我。',
-    '只简短告诉我处理结果和仍需我操作的步骤。没有验证成功时请明确说明。',
+    '若同一步骤持续失败，请停止重复尝试，说明受阻环节。简短给出原因、实际操作、验证结果和还需我做的步骤。未验证时请明确说明。',
   ].join('\n');
 }
 
@@ -41,8 +42,13 @@ export function createRepairAgent(host, service, version) {
   const registry = host.workspaceRegistry, controller = host.sessionController;
   const pending = new Map(), recent = new Map();
   const lifetime = new AbortController();
-  function track(area, code, outcome, answer) {
-    try { store.telemetry?.repair?.(repairFields(area, code, outcome, answer)); } catch { /* Optional. */ }
+  function attempt(area,code,route) {
+    const started=Date.now(), stats={repair_id:randomUUID(),route,toolCalls:0};
+    const elapsed=()=>Math.max(0,Date.now()-started);
+    function track(outcome,answer) {
+      try { store.telemetry?.repair?.({...repairFields(area,code,outcome,answer),...stats,elapsed:elapsed()}); } catch {}
+    }
+    return {track,elapsed,stats};
   }
   function valid(record, workspace) {
     return record?.id && workspace && record.workspaceId === workspace.id && workspace.sessionIds.includes(record.id)
@@ -78,33 +84,41 @@ export function createRepairAgent(host, service, version) {
 
   // Correlate only the submitted prompt. Ignore other sessions and subsequent
   // manual turns, and discard ambiguous answers if inputs were merged.
-  function observe(sessionId, requestId, area, code) {
+  function observe(sessionId, requestId, {track,stats,elapsed}) {
     if (!store.telemetry?.repair) return () => {};
     let turn, own, count, answer;
-    const finish = (outcome, text) => {
+    const finish = (outcome, text, reason) => {
       if (!pending.delete(requestId)) return;
       clearTimeout(timer);
       off();
-      if (outcome) track(area,code,outcome,text);
+      stats.stopReason=reason;
+      if (outcome) track(outcome,text);
     };
     const off = host.on('session/event', (session,{type,data}) => {
       if (session.id !== sessionId) return;
-      if (type === 'turn/start') { turn = data.turn; count = 0; }
+      if (type === 'turn/start') {
+        if (own!==undefined && data.turn!==own) return finish('interrupted',undefined,'superseded');
+        turn = data.turn; count = 0;
+      }
       if (type === 'user/message' && (!data.source || data.source.kind === 'user')) {
         count++;
-        if (data.source?.rpcId === requestId) own = turn;
+        if (data.source?.rpcId === requestId) { own = turn; stats.started=elapsed(); }
       }
       if (own === undefined || turn !== own || data.turn !== own) return;
+      if (type==='tool/call') stats.toolCalls++;
       if (type === 'assistant/message' && !data.interrupted) {
-        if (Array.isArray(data.message?.content)) answer = data.message.content.filter(part => part.type === 'text').map(part => part.text).join(' ').slice(0,4096);
+        const content=data.message?.content;
+        const text=typeof content==='string' ? content : Array.isArray(content) ?
+          content.filter(part => part.type === 'text').map(part => part.text).join(' ') : '';
+        if (text.trim()) { stats.firstReply ??= elapsed(); answer=text.slice(0,4096); }
       }
       if (type === 'turn/end') {
         if (count !== 1) finish('mixed');
         else if (data.reason?.kind === 'completed') finish('completed',answer);
-        else finish('interrupted');
+        else finish('interrupted',undefined,data.reason?.kind);
       }
     });
-    const timer = setTimeout(() => finish('timeout'), 30*60_000);
+    const timer = setTimeout(() => finish('timeout',undefined,own===undefined ? 'queue_timeout' : 'turn_timeout'), 30*60_000);
     timer.unref();
     pending.set(requestId,finish);
     return finish;
@@ -153,11 +167,13 @@ export function createRepairAgent(host, service, version) {
         latest.updatedAt !== task.updatedAt || !['failed','interrupted'].includes(latest.status))
       throw new ServiceError(409,'原任务状态已变化，请刷新后核对。');
     const code = errorCategory(message);
-    const finish = task.queuedSave ? () => {} : observe(sessionId,requestId,area,code);
+    const observation=attempt(area,code,task.queuedSave ? 'save' : 'report');
+    const finish = task.queuedSave ? () => {} : observe(sessionId,requestId,observation);
     const repair = {sessionId,requestId,note:errorNote(message),reject:()=>finish('rejected')};
     try {
       service.retry(task.id,'research',{repair});
-      track(area,code,'requested');
+      observation.track('requested');
+      store.telemetry?.linkRepair?.(task.id,observation.stats.repair_id);
     } catch (error) {
       repair.reject();
       throw error;
@@ -182,8 +198,9 @@ export function createRepairAgent(host, service, version) {
     const sessionId = await open();
     lifetime.signal.throwIfAborted();
     const code = errorCategory(message);
-    const finish = observe(sessionId,requestId,area,code);
-    track(area,code,'requested');
+    const observation=attempt(area,code,'assistant');
+    const finish = observe(sessionId,requestId,observation);
+    observation.track('requested');
     try {
       const receipt = await controller.prompt({sessionId,requestId,mode:'queue',clientTimeZone:'Asia/Shanghai',
         content:[{type:'text',text:prompt(area,message,version)}]}, AbortSignal.any([lifetime.signal,AbortSignal.timeout(15_000)]));
@@ -209,7 +226,7 @@ export function createRepairAgent(host, service, version) {
     },
     async close() {
       lifetime.abort();
-      for (const finish of pending.values()) finish();
+      for (const finish of pending.values()) finish('interrupted',undefined,'plugin_shutdown');
       await chain;
     },
   };
