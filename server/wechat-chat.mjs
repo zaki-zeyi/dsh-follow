@@ -43,15 +43,26 @@ export class WeChatChat {
     this.#pending++;
     this.#tail = this.#tail.then(async () => {
       if (this.signal.aborted) return;
-      let answer;
+      let answer, deferred;
       try {
-        answer = (await this.ask(text, { history: [...this.#history], signal: this.signal, messageId: key })).trim();
+        answer = (await this.ask(text, { history: [...this.#history], signal: this.signal, messageId: key, defer: result => { deferred = result; } })).trim();
       } catch { /* Don't send model or runtime diagnostics to the phone. */ }
       if (this.signal.aborted) return;
-      // Keep text within the iLink limit and don't split a UTF-16 surrogate pair.
-      const reply = answer?.slice(0, 1800).replace(/[\uD800-\uDBFF]$/, '') || 'Agent 暂时没有回复，请稍后再试。';
-      if (await this.reply(context, reply) && answer) this.#history = [...this.#history.slice(-2), { user: text, reply }];
+      // A long operation releases the inbound queue. Only its terminal answer
+      // or an owner confirmation goes to the original message context.
+      if (deferred) {
+        void deferred.then(result => result && !this.signal.aborted && this.#deliver(context,text,result)).catch(()=>{});
+        return;
+      }
+      await this.#deliver(context,text,answer);
     }).catch(() => {}).finally(() => { this.#pending--; });
+  }
+
+  async #deliver(context,text,answer) {
+    const reply = answer?.slice(0, 1800).replace(/[\uD800-\uDBFF]$/, '') || 'Agent 暂时没有回复，请稍后再试。';
+    if (await this.reply(context, reply) && answer && !/确认\s*\d{6}/.test(text + '\n' + reply)) {
+      this.#history = [...this.#history.slice(-2), { user: text, reply }];
+    }
   }
 
   settle() { return this.#tail; }
