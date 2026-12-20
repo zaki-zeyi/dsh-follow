@@ -353,3 +353,52 @@ test('个人授权等待确认保留原二维码，只有再次点击才重试�
   expect(confirms).toBe(2);
   expect(flow.writes).toEqual([]);
 });
+
+test('旧 CLI 仅在主动绑定后安装兼容版，重查身份后才允许扫码',async({page})=>{
+  const flow=await firstRunFixture(page);
+  const unsupported='LARK_CLI_INCOMPATIBLE';
+  flow.identity={bound:false,available:false,code:unsupported,error:'当前飞书 CLI 不兼容'};
+  const release=Promise.withResolvers(), actions=[];
+  const identity=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/feishu-binding');
+  await page.route('**/api/feishu-cli',async route=>{
+    if (route.request().method()==='GET') return route.fulfill({json:{status:'incompatible',code:unsupported,version:'1.0.45',autoInstallEligible:true}});
+    actions.push(route.request().postDataJSON());
+    await release.promise;
+    flow.identity={bound:false,available:true,error:'尚未配置飞书应用，请开始扫码绑定'};
+    return route.fulfill({json:{status:'ready',version:'1.0.100'}});
+  });
+  await page.goto('/'); await identity;
+  expect(actions).toEqual([]);
+  await button(page,'绑定飞书').click();
+  const dialog=page.getByRole('dialog');
+  try {
+    await expect(dialog.getByRole('status')).toContainText('1.0.45 不兼容');
+    await expect(dialog.getByText(/豆包个人账号/)).toHaveCount(0);
+    expect(flow.writes).toEqual([]);
+  } finally {release.resolve();}
+  await expect(qr(page)).toBeVisible();
+  expect(actions).toEqual([{}]);
+  expect(flow.writes).toEqual([['registration',{refresh:false}]]);
+  await expect(dialog.getByText(/豆包个人账号/)).toHaveCount(0);
+});
+
+test('兼容版自动安装失败保留可重试入口，网络异常和 CLI 问题均不提示账号受限',async({page})=>{
+  const flow=await firstRunFixture(page);
+  flow.identity={bound:false,available:false,code:'LARK_CLI_INCOMPATIBLE',error:'当前飞书 CLI 不兼容'};
+  let attempts=0;
+  await page.route('**/api/feishu-cli',route=>{
+    if (route.request().method()==='GET') return route.fulfill({json:{platform:'win32',install:{},status:'incompatible',version:'1.0.45',autoInstallEligible:true}});
+    attempts++;
+    return route.fulfill({status:503,json:{error:'飞书 CLI 自动安装失败'}});
+  });
+  await page.goto('/');await start(page);
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('飞书 CLI 自动安装失败');
+  await expect(dialog.getByText(/豆包个人账号/)).toHaveCount(0);
+  flow.identity={bound:false,available:false,code:'FEISHU_CHECK_NETWORK_ERROR',error:'网络连接失败'};
+  await button(dialog,'重新检查绑定').click();
+  await expect(dialog.getByRole('alert')).toHaveText('网络连接失败');
+  await expect(dialog.getByText(/豆包个人账号/)).toHaveCount(0);
+  expect(attempts).toBe(1);
+  expect(flow.writes).toEqual([]);
+});

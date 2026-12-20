@@ -11,17 +11,48 @@ export const CLI_INSTALL = Object.freeze({
   unixCommand: `npx --yes @larksuite/cli@${LARK_VERSION} install`,
 });
 
+// Check the actual interface instead of imposing a version floor. In
+// particular, older clients may print JSON but reject the explicit flag.
+const requiredFlags = {
+  status: ['json','verify'],
+  login: ['json','scope','no-wait','device-code'],
+};
+
+async function bindingCompatibility(command, run) {
+  for (const [subcommand, required] of Object.entries(requiredFlags)) {
+    const {stdout,stderr} = await runLark(command, ['auth',subcommand,'--help'], {timeout:5000,maxBuffer:65536}, run);
+    const help = [stdout,stderr].filter(Boolean).join('\n');
+    const flags = new Set(Array.from(help.matchAll(/^[ \t]*(?:-\w,\s*)?--([a-z][a-z0-9-]*)\b/gm), m => m[1]));
+    // Truncated or unrelated output must not trigger a download.
+    if (!flags.has('help') || !required.some(flag => flags.has(flag))) return 'unavailable';
+    if (!required.every(flag => flags.has(flag))) return 'incompatible';
+  }
+  return 'ready';
+}
+
 // Read-only probe. Never infer package absence from CLI stderr or an auth failure.
 export async function inspectLarkCli(command = 'lark-cli', { run, platform = process.platform, arch = process.arch, absent = defaultLarkAbsent } = {}) {
   const common = { platform, install: CLI_INSTALL, autoInstallEligible: false };
+  let checkingFlags = false;
   try {
     const response = await runLark(command, ['--version'], { timeout: 5000, maxBuffer: 16384 }, run);
     const version = /\b(?:v)?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)/.exec(response.stdout ?? '')?.[1];
     if (!version) return { ...common, status: 'unavailable', code: 'CLI_INVALID_RESPONSE', message: 'CLI 已启动，但版本响应无法识别，请检查指定的命令或修复安装' };
+    checkingFlags = true;
+    const status = await bindingCompatibility(command,run);
+    if (status === 'incompatible') {
+      const autoInstallEligible = command === 'lark-cli' && Boolean(larkRelease(platform, arch));
+      const advice = autoInstallEligible ? '开始绑定时将自动安装工作台专用兼容版本，保留原有安装。'
+        : '请更新指定的飞书 CLI 后重新检查。';
+      return { ...common, status, version, code:'LARK_CLI_INCOMPATIBLE', autoInstallEligible,
+        message:'飞书 CLI '+version+' 缺少绑定所需的命令参数。'+advice };
+    }
+    if (status !== 'ready') return { ...common, status, version, code:'CLI_INVALID_RESPONSE',
+      message:'无法确认飞书 CLI 的授权命令是否可用，请检查安装后重试。' };
     return { ...common, status: 'ready', code: 'OK', version, message: '飞书 CLI 可用；账号授权状态请在飞书绑定或连接检测中查看' };
   } catch (error) {
     const isDefault = command === 'lark-cli';
-    const missing = error.code === 'ENOENT' && (!isDefault || absent({ platform }));
+    const missing = !checkingFlags && error.code === 'ENOENT' && (!isDefault || absent({ platform }));
     const autoInstallEligible = Boolean(missing && isDefault && larkRelease(platform, arch));
     const classified = classifyFeishuError(error);
     const code = missing ? 'LARK_CLI_NOT_FOUND' : classified === 'CLI_NOT_FOUND' ? 'CLI_LAUNCH_FAILED' : classified;
@@ -37,10 +68,12 @@ export function createBindingCliPreflight(command, inspect, install = installLar
   return () => pending ??= (async () => {
     const state = await inspect();
     if (state.status === 'ready') return state;
-    if (command !== 'lark-cli' || state.status !== 'missing' || state.code !== 'LARK_CLI_NOT_FOUND' || state.autoInstallEligible !== true) {
+    const missing = state.status === 'missing' && state.code === 'LARK_CLI_NOT_FOUND';
+    const compatibility = state.status === 'incompatible' && state.code === 'LARK_CLI_INCOMPATIBLE';
+    if (command !== 'lark-cli' || !(missing || compatibility) || state.autoInstallEligible !== true) {
       throw Object.assign(new ServiceError(503, state.message), { code: state.code });
     }
-    try { await install(); } catch (error) {
+    try { await install({compatibility}); } catch (error) {
       throw Object.assign(new ServiceError(503, '飞书 CLI 自动安装失败。请确认运行 DSH 的机器能访问国内镜像 registry.npmmirror.com 和 cdn.npmmirror.com，并检查用户目录的写入权限后重试。'), { code:'LARK_CLI_INSTALL_FAILED', installStep:error?.installStep, installCode:error?.cause?.code ?? error?.code });
     }
     const checked = await inspect();

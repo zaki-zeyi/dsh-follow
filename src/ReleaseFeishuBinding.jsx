@@ -103,7 +103,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
     {(error || state?.available === false) && <DiagnosticsToggle/>}
-    {state?.code === 'LARK_CLI_NOT_FOUND' && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
+    {['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(state?.code) && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
     <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => authorize(true)}/>}</>}</div>
   </Dialog>;
 }
@@ -259,7 +259,7 @@ function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   const reasons={queued:'排队中',researching:'调研中',waiting_save:'等待保存',uploading:'上传中',upload_pending:'上传待确认',finishing:'正在收尾'};
   const blockers=(onLocateTask || onOpenTask) && error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
   return <div className="form-error binding-task-error" role="alert"><p>{typeof error==='string'?error:error.message}</p>
-    {cliHelp && (error?.code === 'LARK_CLI_NOT_FOUND' || /(?:Lark|lark|飞书)\s*CLI/.test(error?.message ?? error ?? '')) && <LarkCliSetup/>}
+    {cliHelp && (['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(error?.code) || /(?:Lark|lark|飞书)\s*CLI/.test(error?.message ?? error ?? '')) && <LarkCliSetup/>}
     {blockers.length>0 && <ul aria-label="阻塞绑定的任务">{blockers.map(item=><li key={item.id}><div><strong>{item.title}</strong><span>{reasons[item.reason]??'执行中'}</span></div><div className="binding-task-actions">
       {onLocateTask && <button className="secondary" onClick={()=>onLocateTask(item)}>定位卡片</button>}
       {item.canOpenSession && onOpenTask && <button className="secondary" onClick={()=>onOpenTask(item)}>打开会话</button>}
@@ -267,7 +267,7 @@ function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   </div>;
 }
 
-function Dialog({ title, children, onClose, busy, feishu = true, closeLabel = '关闭飞书绑定', Icon = Library }) {
+function Dialog({ title, children, onClose, busy, closeLabel = '关闭飞书绑定', Icon = Library }) {
   const container = useRef(null), first = useRef(null);
   useEffect(() => { const previous = document.activeElement; first.current?.focus(); return () => previous?.focus(); }, []);
   useEffect(() => {
@@ -284,10 +284,6 @@ function Dialog({ title, children, onClose, busy, feishu = true, closeLabel = '�
     return () => document.removeEventListener('keydown', keyDown);
   }, [onClose, busy]);
   return <div className="modal-backdrop"><section ref={container} className="modal binding-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><Icon size={24}/><button ref={first} className="icon-button" aria-label={closeLabel} disabled={busy} onClick={onClose}><X size={20}/></button></div><h2>{title}</h2>
-    {feishu && <aside className="feishu-account-hint" role="note" aria-label="飞书账号使用提示">
-      <strong><span aria-hidden="true">⚠️</span> 飞书账号使用提示：</strong>
-      <p>豆包个人账号可能受飞书平台限制，导致无法自动读写飞书文档。请使用飞书企业或飞书个人账号扫码。</p>
-    </aside>}
     {children}</section></div>;
 }
 

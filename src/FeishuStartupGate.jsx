@@ -137,16 +137,20 @@ export function FeishuStartupGate({ workspace }) {
       if (!current(id)) return;
       if (binding.bound) { await finish(id, binding, config); return; }
       pending.current.proceed = null; setAccess(guest); setDialog({phase:'checking'});
-      if (binding.code === 'LARK_CLI_NOT_FOUND') {
+      if (['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(binding.code)) {
         cliHelp = true;
         const cli = await request('feishu-cli');
         if (!current(id)) return;
         if (cli.autoInstallEligible === true) {
-          setDialog({phase:'installing'});
+          setDialog({phase:'installing',version:cli.status === 'incompatible' ? cli.version : undefined});
           await request('feishu-cli', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', signal:AbortSignal.timeout(180000)});
         }
         if (!current(id)) return;
-        if (cli.autoInstallEligible === true || cli.status === 'ready') binding = await readIdentity();
+        if (cli.autoInstallEligible === true || cli.status === 'ready') {
+          setDialog({phase:'checking'});
+          binding = await readIdentity();
+          cliHelp = ['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(binding.code);
+        }
         if (!current(id)) return;
         if (binding.bound) { await finish(id, binding); return; }
       }
@@ -188,7 +192,9 @@ export function FeishuStartupGate({ workspace }) {
     })}</div>
     {dialog?.phase === 'binding' ? <OnDemandBinding key={dialog.id} binding={dialog.binding} registration={dialog.registration} onClose={cancel} onRetry={preflight} onBound={identity => confirmed(dialog.id, identity)}/> : dialog &&
       <BindingDialog key={dialog.phase} title={dialog.phase === 'error' ? '无法确认飞书绑定' : '正在检查飞书绑定'} onClose={cancel}>
-        {dialog.phase === 'error' ? <><p role="alert">{dialog.error}</p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button><DiagnosticsToggle/></> : <p role="status">{dialog.phase === 'installing' ? '正在准备飞书 CLI，完成后将重新检查当前账号…' : '正在确认当前飞书账号…'}</p>}
+        {dialog.phase === 'error' ? <><p role="alert">{dialog.error}</p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button><DiagnosticsToggle/></> : <p role="status">{dialog.phase === 'installing'
+          ? dialog.version ? '飞书 CLI '+dialog.version+' 不兼容，正在安装工作台专用版本。原有安装将保留，完成后自动重新检查绑定。' : '正在准备飞书 CLI，完成后将重新检查当前账号…'
+          : '正在确认当前飞书账号…'}</p>}
       </BindingDialog>}
   </>;
 }
