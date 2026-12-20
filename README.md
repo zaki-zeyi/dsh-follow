@@ -4,7 +4,9 @@
 **一句话设定主题，每日追踪全网动态。微信飞书操控Agent和自动推送，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
 
 **【如：追踪股票公司信息，最新AI模型发布、找工作岗位发布、行业资讯、热门游戏短剧动漫发布、最新AI技术、热词搜索趋势等。一切皆可自定义】**
-<img width="2550" height="1352" alt="image" src="https://github.com/user-attachments/assets/70c6fcc9-2b88-4879-9329-46b37d04cbd5" />
+
+<img width="1500" height="932" alt="image" src="https://github.com/user-attachments/assets/7d591738-7e73-4d1a-9e0b-a40f814f644e" />
+
 **【关键词：AI调研行研｜每日全网关注追踪｜最新资讯｜新闻动态｜飞书微信推送｜沉淀聚合总库｜录音转录聚合总库】**
 
 ## 安装和更新
