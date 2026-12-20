@@ -389,3 +389,28 @@ test('私聊已执行工作台指令后模型超时，不重放指令', async ()
     assert.equal(f.out[0].text,"操作成功");
   } finally { await f.close(); }
 });
+
+test('长操作在后台执行，飞书仅回复最终结果，等待期间可查进度，切换账号后不补发',async t=>{
+  const f=setup(async text=>text);
+  t.after(()=>f.close());
+  const first=Promise.withResolvers(), second=Promise.withResolvers();
+  f.handler.workbench={
+    capture:fn=>fn,
+    reply(text,{defer}) {
+      if(text==='执行进度') return '正在执行';
+      defer(text==='第一条'?first.promise:second.promise);
+      return '内部等待消息';
+    },
+  };
+  await f.handler.handle(command('第一条'),app);
+  assert.equal(f.out.length,0);
+  await f.handler.handle(command('执行进度'),app);
+  assert.deepEqual(f.out.map(x=>x.text),['正在执行']);
+  first.resolve('最终汇总');
+  await until(()=>f.out.length===2);
+  await f.handler.handle(command('换绑前'),app);
+  f.state.app={...app,ownerOpenId:'ou_other'};
+  second.resolve('切换后禁止外发');
+  await Promise.allSettled(f.handler.deferred);
+  assert.deepEqual(f.out.map(x=>x.text),['正在执行','最终汇总']);
+});
