@@ -25,7 +25,7 @@
 加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。
 
 ## 功能列表
-- **[设定主题]：配置调研方向、数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。**
+- [设定主题]（#）：配置调研方向、数据源、调研维度、自定义要求（如信息整理格式），配置即 Prompt，沉淀好prompt！！。
  <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/0ded57e3-8ba4-45c0-89ec-65c33fb857c5" />
 
 - [飞书微信连接、资讯推送、飞书微信操控平台](docs/feishu-auth-recovery.md)：绑定飞书微信，机器人日报推送，飞书微信操控工作台。
