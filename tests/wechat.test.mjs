@@ -619,3 +619,23 @@ test('微信过期后仅原账号原机器人可续接，需收到新的私聊',
     assert.equal(binding.generation===original,next===confirmed);
   }
 });
+
+test('微信后台执行不发过程消息，进度和结果按原消息上下文分别返回一次',async()=>{
+  const {WeChatChat}=await import('../server/wechat-chat.mjs');
+  const done=Promise.withResolvers(), sends=[];
+  const chat=new WeChatChat(async (text,{defer})=>{
+    if (text==='执行进度') return '已执行一项';
+    defer(done.promise);
+    return '内部等待消息';
+  },async (context,text)=>{sends.push({context,text});return true;},new AbortController().signal);
+  const receive=(id,text)=>chat.receive({message_id:id,item_list:[{type:1,text_item:{text}}]},id);
+  receive('a','连续操作');
+  receive('a','连续操作');
+  receive('b','执行进度');
+  await chat.settle();
+  assert.deepEqual(sends,[{context:'b',text:'已执行一项'}]);
+  done.resolve('最终汇总');
+  await done.promise;
+  assert.deepEqual(sends.at(1),{context:'a',text:'最终汇总'});
+  assert.equal(sends.length,2);
+});

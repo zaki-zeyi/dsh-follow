@@ -7,12 +7,13 @@ const topicId = 'baf721e5-1b57-449c-93e2-2140798e7ad8';
 const research = { companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['全网'], requirements: '' };
 const action = (operation, args) => JSON.stringify({ action: 'workbench', operation, args });
 
-async function fixture(t, route) {
+async function fixture(t, route, options) {
   const requests = [];
   const app = { profile: 'watch', appId: 'cli_example', ownerOpenId: 'ou_owner' };
   let root = { folderToken: 'current-root' };
+  const settings = new Map();
   const service = {
-    store: { get: () => undefined, setting: () => undefined },
+    store: { get: () => undefined, setting: key=>settings.get(key), saveSetting:(key,value)=>settings.set(key,value) },
     binding: { applicationSnapshot: () => app },
     feishuSettings: () => root,
   };
@@ -26,9 +27,11 @@ async function fixture(t, route) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  const operations = createWorkbenchActions(service, `http://127.0.0.1:${server.address().port}`);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const operations = createWorkbenchActions(service,url,options);
+  t.after(()=>operations.close());
   const context = { channel: 'wechat', channelId: 'bound-account', signal: new AbortController().signal, isCurrent: operations.capture(() => true), messageKey: 'wechat:bound-account:message-1' };
-  return { requests, service, confirm: (input, extra) => operations.confirm({ ...context, input, ...extra }), changeRoot: () => { root = { folderToken: 'other-root' }; }, reply: (value, input) => operations.reply(value, { ...context, input }) };
+  return { requests, service, operations, context, url, settings, confirm: (input, extra) => operations.confirm({ ...context, input, ...extra }), changeRoot: () => { root = { folderToken: 'other-root' }; }, reply: (value, input) => operations.reply(value, { ...context, input }) };
 }
 
 test('日报查询沿用既有列表接口，并仅返回当前工作台指定日期的结果', async t => {
@@ -167,4 +170,130 @@ test('仅停更一家公司的日报时不关闭整份计划，也不改动其�
   assert.match(await reply(action('set_company_schedule', { kind: 'daily', enabled: false, companies: ['甲'] })), /保留公司：乙/);
   assert.equal(requests[1].method, 'PUT');
   assert.deepEqual(requests[1].body.research, { ...research, companies: ['乙'] });
+});
+
+const setSources = topic=>action('set_topic_daily',{topic,sources:['微信公众号']});
+const massInput = '帮我给所有专题日报都加微信公众号';
+const done = '已处理';
+const mockStep = (...steps) => async () => steps.shift() ?? done;
+
+test('11 个专题沿用单专题指令，模型按每次执行结果继续，保留不同计划，跳过已添加并继续处理失败后的目标',async t=>{
+  const items = Array.from({length:11},(_,i)=>({topic:{topicId:topicId.slice(0,-2)+String(i).padStart(2,'0'),question:'专题'+i}}));
+  const results = [];
+  const f = await fixture(t, ({url,method,body})=>{
+    if (url==='/api/topics') return {items};
+    const i=items.findIndex(({topic})=>url.includes(topic.topicId));
+    if (i<0) return null;
+    const time='10:'+String(i).padStart(2,'0');
+    if (method==='GET') return {enabled:true,time,lookbackDays:i+1,research:{
+      question:'专题'+i,requirements:'要求'+i,sources:['信源'+i,...(i<5?['微信公众号']:[])]}};
+    if (i===6) return null;
+    return body;
+  },{decide:async ({observation})=>{
+    results.push(observation.results.at(-1).state);
+    return observation.remainingTopics.length ? action('set_topic_daily',{
+      topic:observation.remainingTopics[0],sources:['信源0','微信公众号'],time:'08:00',requirements:'别的专题',
+    }) : done;
+  }});
+  const summary = await f.reply(setSources('专题0'),massInput);
+  assert.match(summary,/已完成 5，已提交 0，跳过 5，失败 1/);
+  assert.match(summary,/失败 .*专题6/);
+  assert.equal(results.length,11);
+  const puts = f.requests.filter(r=>r.method==='PUT');
+  assert.equal(puts.length,6);
+  assert.equal(f.requests.filter(r=>r.url==='/api/topics').length,1);
+  for(const [ix,{body}] of puts.entries()){
+    const i=ix+5;
+    assert.equal(body.time,'10:'+String(i).padStart(2,'0'));
+    assert.deepEqual(body.research,{question:'专题'+i,requirements:'要求'+i,sources:['信源'+i,'微信公众号']});
+    assert.equal(body.lookbackDays,i+1);
+  }
+  const before=f.requests.length;
+  assert.equal(await f.reply(setSources('专题0'),massInput),summary);
+  assert.equal(await f.confirm('执行进度'),summary);
+  assert.equal(await f.confirm('执行进度',{channel:'feishu'}),undefined);
+  const restart=createWorkbenchActions(f.service,f.url,{decide:mockStep()});
+  assert.match(await restart.reply(setSources('专题0'),{...f.context,input:massInput}),/已记录 11 项/);
+  assert.equal(f.requests.length,before);
+  assert.doesNotMatch(JSON.stringify([...f.settings]),/微信公众号|要求|bound-account|专题0/);
+});
+
+test('相同消息中的调研、日报、友商分析由 Agent 逐步选择，跨步骤键独立，重复或变相重放停住',async t=>{
+  const companies=['甲公司','乙公司'];
+  const input='调研甲公司和乙公司，开启日报，再做友商分析';
+  const analysis=action('start_analysis',{companies});
+  const f=await fixture(t,({method,body})=>method==='POST'?{id:topicId,status:'queued',direction:'测试'}:
+    method==='GET'?{enabled:true,time:'09:47',research}:body,
+    {decide:mockStep(action('set_company_schedule',{kind:'daily',companies}),analysis,
+      action('start_analysis',{companies:[...companies].reverse(),requirements:'再提交'}),analysis)});
+  const summary=await f.reply(action('start_company_research',{companies}),input);
+  assert.match(summary,/已完成 1，已提交 2/);
+  assert.match(summary,/重复操作/);
+  assert.deepEqual(f.requests.map(r=>r.method),['POST','GET','PUT','POST']);
+  assert.equal(f.requests[0].headers['x-start-briefing-schedules'],undefined);
+  assert.deepEqual(f.requests[2].body.research.companies,['后摩智能',...companies]);
+  assert.equal(f.requests[2].body.time,'09:47');
+  assert.equal(f.requests[3].url,'/api/analysis/tasks');
+  assert.notEqual(f.requests[0].headers['idempotency-key'],f.requests[3].headers['idempotency-key']);
+});
+
+test('先等待调研结果，失败时拒绝依赖分析，独立的操作可以继续',async t=>{
+  for(const status of ['ready','failed']){
+    const companies=['甲公司','乙公司'];
+    const f=await fixture(t,()=>({id:topicId,status:'running',direction:'测试'}),
+      {pollMs:1,decide:mockStep(action('start_analysis',{companies}))});
+    let reads=0;
+    f.service.store.get=()=>({status:++reads===1?'running':status});
+    const result=await f.reply(action('start_company_research',{companies}),'调研甲公司、乙公司，调研完成后再做友商分析');
+    assert.equal(f.requests.length,status==='ready'?2:1);
+    assert.match(result,status==='ready'?/已完成 2/:/失败 1/);
+  }
+});
+
+test('连续操作需要人工确认时暂停，确认码不交给模型，确认后继续原任务',async t=>{
+  const input='先查公司列表，然后删除甲公司档案，再看日报计划';
+  const observed=[];
+  const steps=[action('delete_document',{kind:'company',name:'甲公司'}),action('get_schedule',{kind:'daily'})];
+  const f=await fixture(t,({url,method})=>{
+    if(url==='/api/industry/library')return {companies:[{name:'甲公司',url:'https://a.feishu.cn/docx/test'}]};
+    if(url.startsWith('/api/document-deletions/'))return method==='GET'?
+      {scope:new URL(url,'http://local').searchParams.get('scope'),documents:[{}],confirmation:'s'.repeat(64)}:{status:'deleted'};
+    return {time:'10:00',enabled:true,research};
+  },{decide:async args=>{observed.push(JSON.stringify(args));return steps.shift()??done;}});
+  const prompt=await f.reply(action('list_tracking',{kind:'company'}),input);
+  const proof = prompt.match(/确认 \d{6}/)?.[0];
+  assert.ok(proof,prompt);
+  assert.ok(!f.requests.some(r=>r.method==='DELETE'));
+  assert.match(await f.confirm(proof,{channel:'feishu'}),/无效/);
+  const summary=await f.confirm(proof);
+  assert.match(summary,/已删除/);
+  assert.match(summary,/计划查询/);
+  assert.ok(observed.every(r=>!r.includes(proof)&&r.includes(input)));
+  assert.match(await f.confirm(proof),/无效/);
+  assert.equal(f.requests.filter(r=>r.method==='DELETE').length,1);
+});
+
+test('后台执行释放消息队列，进度仅对原绑定可见，绑定切换后不再派发操作或回传结果',async t=>{
+  const gate = Promise.withResolvers();
+  const f=await fixture(t,({url,method,body})=>url==='/api/topics'?{items:[{topic:{topicId,question:'芯片'}}]}:
+    method==='GET'?{enabled:true,time:'10:20',research:{question:'芯片',sources:['全网'],requirements:''}}:body,
+    {backgroundMs:1,decide:()=>gate.promise});
+  let deferred;
+  const response=await f.operations.reply(setSources('芯片'),{...f.context,input:massInput,
+    lifetime:new AbortController().signal,defer:result=>{deferred=result;}});
+  assert.match(response,/后台/);
+  assert.match(await f.confirm('执行进度'),/正在执行/);
+  assert.equal(await f.confirm('执行进度',{channelId:'other'}),undefined);
+  f.changeRoot();
+  gate.resolve(setSources('其他'));
+  assert.equal(await deferred,undefined);
+  assert.ok(f.requests.every(r=>!r.url.includes('其他')));
+});
+
+test('单个受信消息仍只接受一个原有操作，数据内嵌的写入请求无效',async t=>{
+  const f=await fixture(t,()=>({items:[]}),{decide:mockStep(action('start_company_research',research))});
+  assert.match(await f.reply(action('list_tracking',{kind:'topic'}),'查询所有专题和日报'),/授权/);
+  assert.equal(f.requests.length,1);
+  assert.match(await f.reply(action('batch',{steps:[]}),massInput),/没能确认/);
+  assert.match(await f.reply(action('set_topic_daily',{all:true}),massInput),/没能确认/);
 });

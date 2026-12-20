@@ -64,9 +64,10 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
   // A proof belongs to one live connection and directory. Never accept a model-supplied code.
   const pending = new Map();
   function propose(ctx, description, execute) {
-    if (!ctx.channelId || !ctx.channel || description.length > 1650) return '无法完整显示操作范围，请在工作台核对。';
+    if (!ctx.channelId || !ctx.channel || description.length > 1650) throw new ServiceError(409,'无法完整显示操作范围，请在工作台核对。');
     const code = String(randomInt(100000, 1000000));
     const item = { code, execute, scope: scope(), channelId: ctx.channelId, expires: Date.now() + 120000 };
+    ctx.confirmation = true;
     pending.set(ctx.channel, item);
     setTimeout(() => {
       if (pending.get(ctx.channel) === item) pending.delete(ctx.channel);
@@ -121,6 +122,7 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
       case 'list_tracking': {
         if (args.kind === 'topic') {
           const { items } = await get('/api/topics' + refresh);
+          if (ctx.catalog) ctx.catalog.topics = items.filter(item=>!item.deletion).map(({topic})=>({topic}));
           return paginate(items.filter(i => !i.deletion).map(i => [
             i.topic.question, i.schedule?.enabled ? '日报 ' + i.schedule.time : '日报未启用', documentLink(i.totalReport?.publication?.url),
           ].filter(Boolean).join(' · ')), args.page);
@@ -131,6 +133,7 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
           if (plan.enabled) for (const company of plan.research.companies)
             companies.set(company, [...(companies.get(company) ?? []), (k === 'daily' ? '日报 ' : '周报 ') + plan.time]);
         }
+        if (ctx.catalog) ctx.catalog.companies = [...companies.keys()].slice(0,60);
         return paginate([...companies].map(([company, info]) => [company, ...info].filter(Boolean).join(' · ')), args.page);
       }
       case 'list_documents':
@@ -141,18 +144,19 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
         const path = isTopic ? '/api/topics/' + target : '/api/document-deletions/' + args.kind;
         const data = isTopic ? { scope: space } : { scope: scope(), target };
         const plan = await get(path + (isTopic ? '/deletion?' : '?') + new URLSearchParams(data));
-        if (!plan.confirmation || plan.scope !== data.scope) return '删除范围无法确认，请在工作台核对。';
+        if (!plan.confirmation || plan.scope !== data.scope) throw new ServiceError(409,'删除范围无法确认，请在工作台核对。');
         const detail = isTopic ? '将停止专题日报，删除初始总报 ' + plan.totalCount + ' 份、日报 ' + plan.dailyCount + ' 份'
           : '关联文档 ' + plan.documents.length + ' 份' + (args.kind === 'company' ? '，保留公司日报和周报计划' : '');
         return propose(ctx, '删除「' + args.name + '」？' + detail + '，涉及的云文档将移入飞书回收站。', async current => {
           const result = await askPath(current, path, { method: 'DELETE', data: { ...data, confirmation: plan.confirmation, confirmed: true } });
+          if (result.status !== 'deleted') current.outcome = '待核对';
           return result.status === 'deleted' ? '已删除「' + args.name + '」。' : '删除尚未完成，请在工作台继续核对。';
         });
       }
       case 'start_analysis':
         return taskReply(await post('/api/analysis/tasks', { dimensions: preferences(service.store).dimensions, ...args }));
       case 'import_material': {
-        if (!ctx.input?.includes(args.source)) return '请在本条消息中提供完整资料链接或工作台本机文件绝对路径。';
+        if (!ctx.input?.includes(args.source)) throw new ServiceError(400,'请在本条消息中提供完整资料链接或工作台本机文件绝对路径。');
         const upload = async current => taskReply(await askPath(current, '/api/internal-materials', { method: 'POST', data: args, key }));
         return args.sourceType === 'local' ? propose(ctx, '将读取本机文件并按工作台规则上传至飞书：' + args.source, upload) : upload(ctx);
       }

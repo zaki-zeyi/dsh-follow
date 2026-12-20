@@ -129,7 +129,11 @@ const feishuScheduleQuery = '给后摩智能设置每天九点二十五的公司
 const reportQueryOutput = JSON.stringify({ action: 'workbench', operation: 'list_reports', args: { kind: 'daily' } });
 const trackingQuery = '我正在追踪哪些公司验收';
 const taskQuery = { user: '刚才的调研进度验收', assistant: /已完成/ };
+const sequenceQuery = '帮后摩智能设置公司日报时间为09:27，然后再把公司周报设为09:32';
+const scheduleAction = (kind,time) => JSON.stringify({action:'workbench',operation:'set_company_schedule',
+  args:{kind,time,companies:['后摩智能']}});
 const actionCases = new Map([
+  [sequenceQuery,scheduleAction('daily','09:27')],
   [trackingQuery, JSON.stringify({ action: 'workbench', operation: 'list_tracking', args: { kind: 'company' } })],
   [taskQuery.user, JSON.stringify({ action: 'workbench', operation: 'list_tasks', args: {} })],
   [wxReportQuery.user, reportQueryOutput],
@@ -290,9 +294,17 @@ const model = createServer(async (req, res) => {
       assert.ok(JSON.stringify(body.system).includes(op));
     assert.ok(body.tools?.length);
   }
-  const answer = searchResult ? webQuery.assistant : workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
+  let nextAction;
+  if (query?.includes(sequenceQuery) && query!==sequenceQuery) {
+    const {observation} = JSON.parse(query);
+    assert.equal(observation.results[0].operation,'set_company_schedule');
+    assert.match(observation.results[0].detail,/09:27/);
+    assert.ok(!body.tools?.length);
+    nextAction = observation.results.length===1 ? scheduleAction('weekly','09:32') : '处理结束';
+  }
+  const answer = nextAction ?? (searchResult ? webQuery.assistant : workbenchAction ?? (wechatTurn ? wechatTurn.assistant : privateAnswerText
     ? (legacyWorkspaceBefore ? JSON.stringify({ action: 'reply', text: privateAnswerText }) : privateAnswerText)
-    : '报告已按要求交付，等待用户后续要求。');
+    : '报告已按要求交付，等待用户后续要求。'));
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const [event, data] of [
     ['message_start', { type: 'message_start', message: { id: 'native_test', type: 'message', role: 'assistant', model: body.model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } }],
@@ -486,6 +498,7 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     }
   } finally { db.close(); }
   if (wechatExtraContext) {
+    await sendPhone({user:sequenceQuery,assistant:/已完成 2.*[\s\S]*09:27[\s\S]*09:32/},2);
     const reply = await sendPhone(wxResearch, 2);
     const id = reply.match(wxResearch.assistant)[0].split('：')[1];
     const task = await (await fetch(workbenchURL + '/api/tasks/' + id)).json();
@@ -649,6 +662,9 @@ async function verifyStandardHost(launchURL, status, headers) {
       assert.ok(schedule.enabled);
       unlinkSync(privateReply);
       assert.match(await sendPrivate(trackingQuery, 'workbench_tracking'), /后摩智能.*日报 09:25/);
+      unlinkSync(privateReply);
+      assert.match(await sendPrivate(sequenceQuery,'sequential_actions'),/已完成 2[\s\S]*09:27[\s\S]*09:32/);
+      assert.equal((await (await fetch(status.url+'/api/briefings/schedule?kind=weekly')).json()).time,'09:32');
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
     }
     for (const input of privateInputs) {

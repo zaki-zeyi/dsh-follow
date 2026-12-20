@@ -116,7 +116,7 @@ export class FeishuPrivateReports {
   constructor(service, { now = Date.now, askAgent, workbench }) {
     if (typeof askAgent !== 'function') throw new TypeError('Private replies require a DSH Agent');
     this.service = service; this.now = now; this.askAgent = askAgent; this.workbench = workbench;
-    this.pending = new Set(); this.stop = new AbortController();
+    this.deferred = new Set(); this.pending = new Set(); this.stop = new AbortController();
   }
 
   handle(event, application) {
@@ -167,10 +167,10 @@ export class FeishuPrivateReports {
     step('command');
     // Workbench confirmations bypass the model. A model decision never grants
     // permission to start a retry; that requires proof from a later owner message.
-    let decision, actionReply, cause;
+    let decision, actionReply, cause, deferred;
     const signal = this.stop.signal;
     try {
-      const context = { signal, isCurrent: actionCurrent, input, channel: 'feishu',
+      const context = { signal, lifetime:signal, defer:result=>{deferred=result;}, isCurrent: actionCurrent, input, channel: 'feishu',
         channelId: JSON.stringify(appFields.map(field => app[field])), messageKey: 'feishu:' + key };
       actionReply = await this.workbench?.confirm?.(context);
       if (actionReply === undefined && current()) {
@@ -215,17 +215,28 @@ export class FeishuPrivateReports {
     }
     const text = decision.action === 'reply' ? decision.text : this.reportReply(decision, app, root, input, receivedAt);
     if (!replyCurrent()) return;
-    step('send');
-    const args = ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
-      '--text', text, '--idempotency-key', key];
-    await retryStage(async () => {
-      const result = await service.binding.json(args, app);
-      if (result?.ok !== true) {
-        step('confirm');
-        throw Object.assign(new Error('private report reply not confirmed'), { status:result?.status });
-      }
-    }, options('send', replyCurrent));
-    step('sent');
+    const send = async text => {
+      if (!text || !replyCurrent()) return;
+      step('send');
+      const args = ['im', '+messages-send', '--as', 'bot', '--user-id', app.ownerOpenId,
+        '--text', text, '--idempotency-key', key];
+      await retryStage(async () => {
+        const result = await service.binding.json(args, app);
+        if (result?.ok !== true) {
+          step('confirm');
+          throw Object.assign(new Error('private report reply not confirmed'), { status:result?.status });
+        }
+      }, options('send', replyCurrent));
+      step('sent');
+    };
+    if (deferred) {
+      const delivery = deferred.then(send).catch(error=>{
+        if (!signal.aborted) telemetry?.failure('feishu.send',{},error,trace);
+      }).finally(()=>this.deferred.delete(delivery));
+      this.deferred.add(delivery);
+      return;
+    }
+    await send(text);
     if (trace?.steps.some(s=>s.action==='fallback')) telemetry?.fallback(trace);
   }
 
@@ -302,5 +313,5 @@ export class FeishuPrivateReports {
     } catch { return '未提交重试，请到工作台检查原任务状态。'; }
   }
 
-  async close() { this.stop.abort(); await this.active; }
+  async close() { this.stop.abort(); await this.active; await Promise.allSettled(this.deferred); }
 }
