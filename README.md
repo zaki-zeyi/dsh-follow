@@ -37,7 +37,8 @@
 - [主题追踪](docs/workbench-features.md#专题追踪与日报汇总)：首次调研生成【初始总报】，后续【主题日报】独立保存，推送飞书和微信。
 - [主题日报汇总](docs/workbench-features.md#专题追踪与日报汇总)：汇总所有关注的主题日报形成【日报汇总】，推送飞书微信。
 - [公司追踪与公司档案](docs/workbench-features.md#公司追踪飞书绑定与友商分析)：指定公司开启【指定维度、信源】的调研，形成【公司档案】。
-<img width="550" height="400" alt="image" src="https://github.com/user-attachments/assets/9d767d73-7f4e-4cb4-90c8-e7ad94adfa79" />
+<img width="1350" height="1000" alt="image" src="https://github.com/user-attachments/assets/8bbe816b-9e8c-44df-b31b-2513f9155450" />
+
 
 - [公司追踪日报和周报](docs/workbench-features.md#日报与周报fr-02)：每日追踪【指定公司】信息，增量聚合到【全量公司信息库】，推送飞书微信。
 <img width="380" height="360" alt="image" src="https://github.com/user-attachments/assets/f1b58156-da7e-493a-9445-4711f141c7c1" />
