@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../server/store.mjs';
 import { startTelemetry } from '../server/telemetry.mjs';
+import { cardTask } from '../server/native-progress.mjs';
 import { createRepairAgent } from '../server/repair-agent.mjs';
 
 function setup(t, env = {}) {
@@ -34,12 +35,14 @@ function setup(t, env = {}) {
       async prompt(input) { prompts.push(input); return {accepted:true}; },
     },
   };
-  const start = () => createRepairAgent(host,{store,nativeSessions},'1.2.3');
+  const retries = [];
+  const service = {store,nativeSessions,retry(id,stage,{repair}) { retries.push({id,stage,repair}); }};
+  const start = () => createRepairAgent(host,service,'1.2.3');
   const agent = start();
   const rows = () => store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'workbench_repair:%' ORDER BY rowid")
     .all().map(row => JSON.parse(row.data));
   t.after(async () => { await agent.close(); store.telemetry?.close(); store.close(); });
-  return {host,space,start,agent,rows,prompts,titles,events};
+  return {host,space,start,agent,rows,prompts,titles,events,store,service,retries};
 }
 const request = () => ({area:'topic', requestId:randomUUID(),
   message:'网络超时 https://private.invalid/link Authorization: Bearer abc123 /Users/private/data user@private.invalid'});
@@ -111,4 +114,86 @@ test('拒绝越界输入与异常归属，宿主拒收时不暴露异常详情�
   host.sessionPersistence.stat = async id => ({header:{id,cwd:'/elsewhere',agentPreset:'standard'}});
   await assert.rejects(agent.ask(request()),/归属已变化/);
   assert.equal(prompts.length,1);
+});
+
+function failedReport(f, fields = {topic:{}}) {
+  const task = {...fields,id:randomUUID(),nativeSession:true,nativeSessionId:randomUUID(),
+    terminalId:randomUUID(),status:'failed',error:'原任务交付失败',runs:[],createdAt:new Date().toISOString()};
+  const meta = {id:task.terminalId,taskId:task.id,sessionId:task.nativeSessionId,workspaceId:f.space.id,
+    agent:'dsh-native',activity:'waiting_input',lastTurnReason:'error'};
+  f.space.sessionIds.push(meta.sessionId);
+  f.store.saveTerminal(meta);
+  f.store.save(task);
+  return {task,meta};
+}
+
+test('主题总报、日报、汇总、公司与分析、简报、资料使用各自的原生会话，不创建或改名',async t => {
+  const f = setup(t);
+  for (const [area,fields] of [['topic',{topic:{}}],['topic',{topic:{window:{}}}],['topic',{topicDigest:{}}],
+    ['company',{industry:{}}],['company',{analysis:{}}],['briefing',{briefing:{kind:'weekly'}}],['material',{internal:{}}]]) {
+    const {task} = failedReport(f,fields);
+    const data = {...request(),area,reportTaskId:task.id};
+    const result = await f.agent.ask(data);
+    assert.deepEqual(result,{sessionId:task.nativeSessionId,taskId:task.id});
+    const retry = f.retries.at(-1);
+    assert.equal(retry.id,task.id);
+    assert.equal(retry.stage,'research');
+    assert.equal(retry.repair.sessionId,task.nativeSessionId);
+    assert.equal(retry.repair.requestId,data.requestId);
+    assert.match(retry.repair.note,/原任务交付失败/);
+  }
+  assert.deepEqual(f.titles,[]);
+  assert.deepEqual(f.host.workspaceRegistry.pinnedSessionIds,[]);
+  assert.equal(f.rows().length,7);
+  assert.equal(f.retries.length,7);
+  assert.deepEqual(f.prompts,[]);
+});
+
+test('已归档、被移除、跨工作区或无法恢复的任务不向旧会话发送消息，系统错误也走管家',async t => {
+  const f = setup(t), {task,meta} = failedReport(f);
+  const ask = extra => f.agent.ask({...request(),reportTaskId:task.id,...extra});
+  const helper = await ask({area:'feishu'});
+  assert.equal(helper.repair,true);
+  assert.deepEqual(await ask({reportTaskId:randomUUID()}),helper);
+  f.host.workspaceRegistry.archivedSessionIds.push(meta.sessionId);
+  assert.deepEqual(await ask(),helper);
+  f.host.workspaceRegistry.archivedSessionIds.length=0;
+  f.store.saveTerminal({...meta,workspaceId:'other'});
+  assert.deepEqual(await ask(),helper);
+  f.store.saveTerminal(meta);
+  f.host.sessionController.resolveAgent = async () => ({});
+  assert.deepEqual(await ask(),helper);
+  assert.ok(f.prompts.every(p=>p.sessionId===helper.sessionId));
+});
+
+test('模型故障优先于会话回退，忽略上轮记录，飞书或微信限流不当成模型限流',async t => {
+  const f = setup(t), {task,meta} = failedReport(f);
+  const ask = () => f.agent.ask({...request(),reportTaskId:task.id});
+  f.host.workspaceRegistry.archivedSessionIds.push(meta.sessionId);
+  for (const modelCategory of ['AUTHENTICATION_ERROR','MODEL_NOT_FOUND','QUOTA_EXCEEDED','PERMISSION_DENIED','AI_TIMEOUT','RATE_LIMIT']) {
+    f.store.saveTerminal({...meta,modelCategory});
+    const action = ['AI_TIMEOUT','RATE_LIMIT'].includes(modelCategory) ? 'retry' : 'settings';
+    assert.equal(cardTask(f.store,task).repairAction,action);
+    assert.deepEqual(await ask(),{action});
+  }
+  assert.deepEqual(f.prompts,[]);
+  assert.deepEqual(f.retries,[]);
+  assert.deepEqual(f.titles,[]);
+  f.store.saveTerminal({...meta,modelCategory:'RATE_LIMIT',turnSequence:1});
+  assert.equal(cardTask(f.store,{...task,runs:[{failedTurnSequence:2}]}).repairAction,undefined);
+  assert.equal((await f.agent.ask({...request(),area:'delivery',message:'飞书推送限流 429'})).repair,true);
+});
+
+test('原会话已开始执行或提交结果未知时避免重复发送至管家',async t => {
+  const f = setup(t), {task} = failedReport(f);
+  const ask = () => f.agent.ask({...request(),reportTaskId:task.id});
+  f.service.retry = () => {throw Error('提交结果未知，请核对');};
+  await assert.rejects(ask(),/核对/);
+  f.store.save({...task,feishuApp:{ownerOpenId:'previous'}});
+  await assert.rejects(ask(),/账号已变化/);
+  f.store.save({...task,status:'running'});
+  await assert.rejects(ask(),/正在执行/);
+  f.store.save({...task,status:'ready'});
+  await assert.rejects(ask(),/状态已变化/);
+  assert.deepEqual(f.titles,[]);
 });

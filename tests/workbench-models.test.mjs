@@ -32,7 +32,7 @@ function setup(t, enabled = true, settingsController = false) {
   const agent = id => ({ session: { id }, model: { select: value => writes.push([id, value]) } });
   const start = (owner, turn) => bus.emit('session/event', owner.session, { type: 'turn/start', data: { turn } });
   const claim = (owner, turn) => bus.emit('agent/inbox/claimed', { agent: owner, turn });
-  return { models, host, controller, logs, writes, agent, start, claim };
+  return { models, host, controller, logs, writes, agent, start, claim, store, bus };
 }
 
 const flash = { provider: 'test', model: 'flash' }, pro = { provider: 'test', model: 'pro' };
@@ -150,4 +150,31 @@ test('PRD10620 解绑后不再把本轮的工作台模型写入原会话，兼�
   start(session, 2);
   claim(session, 2);
   assert.deepEqual(writes, [[session.session.id, pro]]);
+});
+
+test('修复前检查工作台模型，忽略无关会话和旧选项的迟到失败，支持更换模型恢复', async t => {
+  const {models,controller,agent,start,store,bus} = setup(t);
+  const owner=agent('owned'), other=agent('ordinary'), reported=[];
+  store.telemetry = {repair:fields=>reported.push(fields)};
+  const fail = (who,turn,status=401) => bus.emit('session/event',who.session,{
+    type:'turn/end',data:{turn,reason:{kind:'error',error:{status,message:'secret provider data'}}},
+  });
+  await models.save(flash);
+  start(other,1); fail(other,1);
+  assert.equal(await models.repairBlocked(),false);
+  start(owner,1);
+  await models.save(pro);
+  fail(owner,1);
+  assert.equal(await models.repairBlocked(),false);
+  start(owner,2); fail(owner,2);
+  assert.equal(await models.repairBlocked(),true);
+  await models.save(flash);
+  start(owner,3); fail(owner,3,429);
+  assert.equal(await models.repairBlocked(),false);
+  assert.deepEqual(reported.map(r=>[r.error_code,r.repair_action]),[
+    ['AUTHENTICATION_ERROR','check_model'],['RATE_LIMIT','retry'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(reported),/secret|provider data/);
+  controller.modelCatalog = async () => ({groups:[],failures:[]});
+  assert.equal(await models.repairBlocked(),true);
 });

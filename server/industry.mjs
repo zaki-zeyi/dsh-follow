@@ -425,7 +425,7 @@ export function retryableCompanyCards(tasks, root, app, store) {
       if (!['failed','interrupted'].includes(t.status) || t.publication?.status === 'published') continue;
       const previous = t.industryLibrary?.companies?.find(c => c.name === name);
       if (documentDeletionState(store,root,app,previous?.url)) continue;
-      rows.push({name,taskId:t.id,status:t.status,stage:t.stage,reportRetry:t.reportRetry,dimensions:t.industry.dimensions ?? [],
+      rows.push({name,taskId:t.id,status:t.status,stage:t.stage,...(t.repairAction && {repairAction:t.repairAction}),reportRetry:t.reportRetry,dimensions:t.industry.dimensions ?? [],
         createdAt:t.createdAt,updatedAt:t.updatedAt,batchSize:t.industry.companies.length});
     }
   }

@@ -1,4 +1,3 @@
-import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import './workbench-model-picker.css';
@@ -49,7 +48,7 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
       const result = await readModel('?catalog=true', { signal: controller.signal });
       if (controller.signal.aborted) return;
       const groups = result.groups ?? [];
-      setState(result);
+      setState(!groups.length && !result.partial ? {...result,blocked:true} : result);
       setGroups(groups);
       setPartial(result.partial);
       const current = result.selection;
@@ -103,13 +102,13 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
           }} disabled={saving}>
             <option value="" disabled>请选择模型</option>
             {groups.map(group => <optgroup key={group.id} label={group.name}>{group.models.map(model => <option key={model.id} value={routeKey(group.id, model.id)}>{model.name}</option>)}</optgroup>)}
-          </select></label> : !error && <p>没有可用模型，请先在 DSH 的模型设置中配置。<RepairButton area="model" message="没有可用模型"/></p>}
+          </select></label> : !error && <p>没有可用模型，请先在 DSH 的模型设置中配置。</p>}
           {efforts.length > 0 && <label>推理等级<select value={effort} onChange={event => setEffort(event.target.value)} disabled={saving}>
             <option value="">模型默认</option>
             {efforts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select></label>}
         </>}
-        {error && <p role="alert">{error}<RepairButton area="model"/></p>}
+        {error && <p role="alert">{error}</p>}
         <div className="workbench-model-actions">
           {(partial || error || !groups.length) && !loading && <button type="button" onClick={loadChoices} disabled={saving}>重新加载</button>}
           <button type="button" onClick={() => dialog.current.close()} disabled={saving}>取消</button>

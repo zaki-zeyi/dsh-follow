@@ -1,3 +1,4 @@
+import { taskModelAction } from './repair-routing.mjs';
 import { RESEARCH_TIMEOUT_MS } from './product.mjs';
 
 export function canContinue(task) {
@@ -24,7 +25,8 @@ export function isNativeRetry(task, meta, now = Date.now()) {
 export function cardTask(store, task) {
   if (!canContinue(task) || !task.terminalId || task.queuedSave) return task;
   const meta = store.terminal?.(task.terminalId);
-  return meta && task.nativeSessionId === meta.sessionId && isNativeRetry(task, meta)
-    ? { ...task, status:'running', stage:'research', error:null, updatedAt:meta.lastTurnStartedAt }
-    : task;
+  if (meta && task.nativeSessionId === meta.sessionId && isNativeRetry(task, meta))
+    return { ...task, status:'running', stage:'research', error:null, updatedAt:meta.lastTurnStartedAt };
+  const repairAction = taskModelAction(task,meta);
+  return repairAction ? {...task,repairAction} : task;
 }

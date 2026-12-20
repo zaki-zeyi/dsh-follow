@@ -70,19 +70,22 @@ export function apply(ctx, config = {}) {
     res.setHeader('Content-Type', 'text/css; charset=utf-8');
     res.end(readFileSync(new URL('./workbench-theme.css', import.meta.url), 'utf8'));
   });
+  function sessionBinding(id) {
+    const task = runtime?.service?.require(id);
+    if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
+    const store = runtime.service.store;
+    const meta = canContinue(task) && task.terminalId ? store.terminal(task.terminalId) : null;
+    const progress = sessionProgress(task, meta);
+    const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
+    const modelError = issue && task.error === issue.message ? issue.message : undefined;
+    return { taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources };
+  }
   registerAuthenticatedRoute('/industry-research/session', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       const id = new URL(req.url, 'http://localhost').searchParams.get('taskId');
       if (!/^[a-f0-9-]{36}$/.test(id ?? '')) throw new Error('任务标识无效');
-      const task = runtime?.service?.require(id);
-      if (!task?.nativeSession || !task.nativeSessionId) throw new Error('该任务没有宿主原生会话');
-      const store = runtime.service.store;
-      const meta = canContinue(task) && task.terminalId ? store.terminal(task.terminalId) : null;
-      const progress = sessionProgress(task, meta);
-      const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
-      const modelError = issue && task.error === issue.message ? issue.message : undefined;
-      res.end(JSON.stringify({ taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources }));
+      res.end(JSON.stringify(sessionBinding(id)));
     } catch { res.statusCode = 409; res.end(JSON.stringify({ error: `无法打开任务的宿主原生会话，请在${PRODUCT_NAME}检查状态` })); }
   });
   if (config.mode !== 'demo') registerAuthenticatedRoute('/industry-research/repair', async (req, res) => {
@@ -99,7 +102,11 @@ export function apply(ctx, config = {}) {
         chunks.push(chunk);
       }
       const binding = await repair.ask(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      res.end(JSON.stringify(binding));
+      if (binding.taskId) {
+        const detail = sessionBinding(binding.taskId);
+        if (detail.sessionId !== binding.sessionId) throw new ServiceError(409,'任务会话已变化，请核对原会话。');
+        res.end(JSON.stringify(detail));
+      } else res.end(JSON.stringify(binding));
     } catch (error) {
       res.statusCode = error instanceof ServiceError ? error.status : 400;
       res.end(JSON.stringify({error:error instanceof ServiceError ? error.message : '无法发起修复，请检查 DSH 原生会话和工作区。'}));

@@ -485,7 +485,7 @@ export class TopicDigest {
     if (!task && !day.url && !day.intent && day.startIssue && !day.retryRequested) {
       return {date,status:'start_failed',startIssue:day.startIssue};
     }
-    const details = task ? {taskId:task.id,prompt:task.prompt,...(!day.retryRequested && task.reportRetry && {reportRetry:task.reportRetry})} : {};
+    const details = task ? {taskId:task.id,prompt:task.prompt,...(!day.retryRequested && task.repairAction && {repairAction:task.repairAction}),...(!day.retryRequested && task.reportRetry && {reportRetry:task.reportRetry})} : {};
     if (day.sent) return {date, ...details, status:'sent'};
     const ready = day.url || day.intent || this.readyTasks(scope, date, this.roster(scope, date, day));
     let status;

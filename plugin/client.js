@@ -150,19 +150,26 @@ const client = {
           try {
             const response = repair ? await fetch('/industry-research/repair', {
               method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Repair': '1' },
-              body: JSON.stringify({requestId:message.requestId,area:message.area,message:message.message}),
+              body: JSON.stringify({requestId:message.requestId,area:message.area,message:message.message,reportTaskId:message.reportTaskId}),
             }) : await fetch(`/industry-research/session?taskId=${encodeURIComponent(message.taskId)}`);
             const binding = await response.json();
-            if (!response.ok || (repair ? !binding.repair : binding.taskId !== message.taskId) || !binding.sessionId) throw new Error(binding.error ?? '会话绑定无效');
             if (disposed || turn !== revision.current) return;
-            submitted = repair;
+            if (response.ok && repair && ['settings','retry'].includes(binding.action)) {
+              pending.current = null;
+              reply({ok:true,action:binding.action});
+              return;
+            }
+            const expected = repair ? message.reportTaskId : message.taskId;
+            const original = expected && binding.taskId === expected;
+            if (!response.ok || !(original || (repair && binding.repair)) || !binding.sessionId) throw new Error(binding.error ?? '会话绑定无效');
+            submitted = repair && (original ? 'report' : 'helper');
             // Embedded sessions need to opt in to transcript delivery on DSH 0.3.
             acquired = hostContext.sessions.retain(binding.sessionId, { source: 'industry-research', facets: { conversation: true } }); lease.value = acquired; await acquired.ready;
             if (disposed || turn !== revision.current) { disposeLease(lease); return; }
             release(); pending.current = null; reference.current = lease;
-            if (!repair) lastTask = message.taskId;
-            setConversation({ ...binding, taskId:message.taskId, reference: acquired }); reply({ ok: true });
-          } catch (error) { disposeLease(lease); if (!disposed && turn === revision.current) { pending.current = null; reply({ ok: false, error: submitted ? '请求已提交，请从 DSH 工作区打开「让管家Agent修复」。' : error.message }); } }
+            if (!binding.repair) lastTask = binding.taskId;
+            setConversation({ ...binding, taskId:binding.taskId ?? message.taskId, reference: acquired }); reply({ ok: true });
+          } catch (error) { disposeLease(lease); if (!disposed && turn === revision.current) { pending.current = null; reply({ ok: false, error: submitted === 'report' ? '请求已提交，请打开原任务的 AI 会话详情。' : submitted ? '请求已提交，请从 DSH 工作区打开「让管家Agent修复」。' : error.message }); } }
         };
         window.addEventListener('message', receive);
         return () => { disposed = true; for (const finish of [...filePickers.values()]) finish({cancelled:true}); revision.current++; discardPending(); release(); window.removeEventListener('message', receive); };
