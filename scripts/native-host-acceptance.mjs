@@ -225,6 +225,7 @@ if(args.includes('consume')){
   console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
 }
 `); chmodSync(fakeLark, 0o700);
+let overflowHistory = false, rejectedLongRequests = 0, retiredChat, replacementChat;
 const model = createServer(async (req, res) => {
   let text = ''; for await (const part of req) text += part;
   if (!req.url.includes('/messages')) { res.writeHead(404).end(); return; }
@@ -239,6 +240,13 @@ const model = createServer(async (req, res) => {
     return;
   }
   modelCalls++;
+  if (overflowHistory && body.messages?.length > 1) {
+    rejectedLongRequests++;
+    res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+      type: 'error', error: { type: 'invalid_request_error', message: 'context_length_exceeded: maximum context length is 200000 tokens' },
+    }));
+    return;
+  }
   const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\','\\'); if (body.tools?.length && input.includes('针对这份报告补充解释')) followUpObserved = true;
   const handoff = hostHandoff(body.messages ?? [],dir);
   if (handoff && body.tools?.length && !input.includes('针对这份报告补充解释')) {
@@ -354,11 +362,12 @@ const wechatEnv = wechatBrowser ? {
   DSH_NATIVE_WECHAT_FIXTURE: wechatFixture,
   NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${new URL('../tests/fixtures/native-wechat-ilink-preload.mjs', import.meta.url).href}`].filter(Boolean).join(' '),
 } : {};
-const child = spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], {
+const startHost = () => spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], {
   ...(injectRequiredContext ? { cwd: dir } : {}),
   env: { ...process.env, ...wechatEnv, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
+let child = startHost();
 let log = ''; child.stdout.on('data', x => { log = (log + x).slice(-12000); }); child.stderr.on('data', x => { log = (log + x).slice(-12000); });
 const hostURL = `http://127.0.0.1:${port}`;
 async function until(fn, timeout = 40000) { const start = Date.now(); while (Date.now() - start < timeout) { const value = await fn(); if (value) return value; if (child.exitCode !== null) throw new Error(`DSH exited ${child.exitCode}`); await new Promise(r => setTimeout(r, 200)); } throw new Error('真实宿主验收等待超时'); }
@@ -385,18 +394,6 @@ const dialogueOf = input => input.messages.filter(({ role }) => role === 'user' 
 const dialogue = (...turns) => turns.flatMap(({ user, assistant }, index) => [
   ['user', user], ...(index === turns.length - 1 ? [] : [['assistant', assistant]]),
 ]);
-async function resetPrivateSession(url, channel) {
-  const endpoint = url + '/api/im-sessions/' + channel;
-  const status = async () => (await fetch(endpoint)).json();
-  await until(async () => (await status()).state === 'ready');
-  const { revision } = await status();
-  const response = await fetch(endpoint + '/reset', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision, confirmed: true }),
-  });
-  assert.equal(response.status, 200, await response.text());
-  assert.equal((await status()).state, 'empty');
-}
 
 async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   const config = async () => (await (await fetch(`${workbenchURL}/api/config`)).json()).nativeWorkspace;
@@ -548,13 +545,19 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     assert.deepEqual(sends(), expectedSends);
     assert.ok((await sendPhone(taskQuery, 2)).includes(id));
     console.log('PASS: WeChat started a real workbench research task and received its task ID');
-    await resetPrivateSession(workbenchURL, 'wechat');
+    overflowHistory = true;
     const prior = await wechatIds();
     await sendPhone(phoneFirst, 2);
     const fresh = await wechatIds();
-    assert.ok(prior.every(id => fresh.includes(id)) && fresh.length === prior.length + 1);
+    overflowHistory = false;
+    assert.ok(rejectedLongRequests > 0);
+    assert.ok(!fresh.includes(reboundId) && fresh.length === prior.length);
+    assert.ok(prior.filter(id => id !== reboundId).every(id => fresh.includes(id)));
+    retiredChat = reboundId;
+    replacementChat = fresh.find(id => !prior.includes(id));
+    assert.ok(replacementChat);
     assert.deepEqual(dialogueOf(wechatInputs.at(-1)), dialogue(phoneFirst));
-    console.log('PASS: same WeChat binding opened an empty conversation and kept the old session');
+    console.log('PASS: WeChat recovered from overflow, removed the old chat and answered once');
   }
   const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
   assert.equal(hostVersion.status, 0);
@@ -578,6 +581,30 @@ try {
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
   if (wechatBrowser) await verifyWeChatWorkspace(launchURL, status.url);
   else await verifyStandardHost(launchURL, status, headers);
+  if (retiredChat && injectRequiredContext) {
+    // Restart the isolated synthetic host to release any still-live writer.
+    await browser?.close();
+    browser = page = undefined;
+    const stopped = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('DSH did not stop before the cleanup check')), 15000);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    child.kill('SIGTERM');
+    await stopped;
+    overflowHistory = false;
+    log = '';
+    child = startHost();
+    child.stdout.on('data', x => { log = (log + x).slice(-12000); });
+    child.stderr.on('data', x => { log = (log + x).slice(-12000); });
+    const restarted = await until(() => dshLaunchUrl(log));
+    const cookie = await dshBrowserCookie(restarted);
+    await until(async () => (await (await fetch(hostURL + '/industry-research/status', { headers: { cookie } })).json()).state === 'ready');
+    const files = readdirSync(resolve(dir, 'sessions'), { recursive: true }).map(file => file.replaceAll('\\', '/'));
+    const hasLog = id => files.some(file => file.includes('/' + id + '/session.') && file.includes('.jsonl'));
+    assert.ok(hasLog(replacementChat), 'the new conversation must be durable');
+    assert.ok(!hasLog(retiredChat), 'old private chat still has a persisted history');
+    console.log('PASS: retired private log removed after DSH releases it, replacement retained');
+  }
 } catch (error) {
   if (page) {
     console.error((await page.locator('body').innerText()).slice(0, 2500));
@@ -704,10 +731,16 @@ async function verifyStandardHost(launchURL, status, headers) {
       assert.equal(await sendPrivate(sequenceQuery, 'sequential_actions'), sequenceAnswer);
       assert.equal((await (await fetch(status.url+'/api/briefings/schedule?kind=weekly')).json()).time,'09:32');
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
-      await resetPrivateSession(status.url, 'feishu');
+      overflowHistory = true;
       unlinkSync(privateReply);
       assert.equal(await sendPrivate(privateQuestion, 'fresh_chat'), privateAnswer);
+      overflowHistory = false;
+      assert.ok(rejectedLongRequests > 0);
       assert.ok(privateSession() && privateSession() !== id);
+      const after = (await (await fetch(status.url + '/api/config')).json()).nativeWorkspace.sessionIds;
+      assert.ok(!after.includes(id) && after.includes(privateSession()));
+      retiredChat = id;
+      replacementChat = privateSession();
       assert.deepEqual(dialogueOf(privateInputs.at(-1)), dialogue({ user: privateQuestion }));
       console.log('PASS: same Feishu binding started a new conversation without replaying old tools');
     }
