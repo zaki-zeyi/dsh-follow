@@ -77,6 +77,21 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   app.use(express.json({ limit: '32kb' }));
   app.use(traceMiddleware(service.store));
+  const imChannel = z.enum(['wechat', 'feishu']);
+  app.get('/api/im-sessions/:channel', (req, res) => {
+    const channel = imChannel.parse(req.params.channel);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(service.imSessions?.[channel]?.status() ?? { state: 'unavailable' });
+  });
+  app.post('/api/im-sessions/:channel/reset', (req, res) => {
+    if (!req.is('application/json')) throw new ServiceError(415, '请使用 JSON 提交会话操作');
+    const channel = imChannel.parse(req.params.channel);
+    const { revision } = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirmed: z.literal(true) }).strict().parse(req.body);
+    if (!service.imSessions?.[channel]) throw new ServiceError(404, '当前宿主不支持新建私聊会话');
+    const result = service.imSessions[channel].reset(revision);
+    service.imSessions.clearConfirmation(channel);
+    res.json(result);
+  });
   app.use('/api/wechat', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   app.get('/api/wechat', (_req, res) => {
     const status=service.wechatBinding?.status() ?? { state:'unavailable' };

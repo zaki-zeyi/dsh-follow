@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { createImSessionRecovery, overflowCode, summaryBalanceError } from './im-session-recovery.mjs';
 import { registerNativeImPreset } from './native-im-preset.mjs';
 
-export async function createNativeImChat(host, { nativeSessions, store, setting, activeScope, definition }) {
+export async function createNativeImChat(host, { nativeSessions, store, setting, activeScope, definition, pending }) {
   const { id: presetId, title, label, isSessionId, makeSessionId } = definition;
   // A saved channel session can resume directly from the desktop before the
   // first incoming message. Recheck ownership after every account change.
@@ -12,6 +13,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       && workspace?.id === record.workspaceId && workspace.sessionIds.includes(id);
   };
   const preset = await registerNativeImPreset(host, definition, ownsSession);
+  const recovery = createImSessionRecovery({ host, store, setting, ownsSession, isSessionId, pending });
 
   function validateHeader(header, id, cwd) {
     if (header?.id !== id || header.cwd !== cwd || header.origin || header.parentSession || header.isSeeded
@@ -80,7 +82,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
   }
 
   return {
-    ownsSession, pinCurrent,
+    ownsSession, pinCurrent, recovery,
     async ask(text, { scope, isCurrent, signal, context, resolveCommand }) {
       const stillCurrent = () => !signal.aborted && scope === activeScope() && isCurrent();
       const agent = await open(scope, stillCurrent, signal);
@@ -92,7 +94,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
         return answer;
       } finally { revoke(); }
     },
-    close: () => preset.dispose(),
+    close() { recovery.close(); return preset.dispose(); },
   };
 }
 
@@ -100,7 +102,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
 // Do not send an adjacent desktop turn, mixed input or an interrupted response.
 export async function followNativeImTurn(host, agent, input, signal) {
   signal.throwIfAborted();
-  let turn, ownTurn, admitted = false, userCount, answer, off, offClaim, abort;
+  let turn, ownTurn, admitted = false, summaryBalance = false, userCount, answer, off, offClaim, abort;
   try {
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason);
@@ -116,11 +118,14 @@ export async function followNativeImTurn(host, agent, input, signal) {
           if (ownTurn !== undefined && turn === ownTurn && data.id === input.id) admitted = true;
         }
         if (ownTurn === undefined || turn !== ownTurn || data.turn !== ownTurn) return;
+        if (type === 'compaction/end') summaryBalance = summaryBalanceError(data);
         if (type === 'assistant/message' && admitted && !data.interrupted) {
           answer = data.message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
         } else if (type === 'turn/end') {
           if (data.reason.kind === 'completed' && admitted && answer && userCount === 1) resolve(answer);
-          else reject(new Error('Native IM turn did not finish in isolation'));
+          else if (admitted && userCount === 1 && data.reason.error?.code === overflowCode) {
+            reject(Object.assign(new Error('Native IM context overflow'), { code: overflowCode, summaryBalance }));
+          } else reject(new Error('Native IM turn did not finish in isolation'));
         }
       });
       signal.addEventListener('abort', abort, { once: true });

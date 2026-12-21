@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomInt } from 'node:crypto';
 import { agentDeliverySchema } from './agent-delivery.mjs';
 import { assertDocumentAvailable, taskDocumentDeletion } from './document-deletion-state.mjs';
+import { contextNotice } from './im-session-recovery.mjs';
 import { bindWorkbenchCalls } from './im-workbench-actions.mjs';
 import { ServiceError } from './service-error.mjs';
 import { isRegisteredFeishuApplication, privateMessageEvent } from './feishu-application.mjs';
@@ -199,7 +200,7 @@ export class FeishuPrivateReports {
     }
     catch (error) {
       cause = error;
-      actionReply ??= calls?.interruptedReply;
+      actionReply ??= [contextNotice('feishu', error), calls?.interruptedReply].filter(Boolean).join('\n') || undefined;
       if (actionReply !== undefined) decision = { action:'reply', text:actionReply };
     }
     const replyCurrent = calls?.started || actionReply !== undefined ? actionCurrent : current;

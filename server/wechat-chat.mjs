@@ -55,5 +55,6 @@ export class WeChatChat {
     }).catch(() => {}).finally(() => { this.#pending--; });
   }
 
+  get busy() { return this.#pending > 0; }
   settle() { return this.#tail; }
 }
