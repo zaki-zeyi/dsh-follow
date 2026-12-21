@@ -295,29 +295,31 @@ test('侧栏鲸尾每三秒摆动一次，减少动态效果时保留静态 Logo
   await page.goto('/');
   const brand = page.locator('.industry-brand');
   await expect(brand).toBeVisible();
-  // The first visible frame can precede the creation of the pseudo-element animation.
-  await expect.poll(() => brand.evaluate(node =>
-    node.getAnimations({ subtree: true }).some(a => a.effect.pseudoElement === '::after')
-  )).toBe(true);
-  const motion = await brand.evaluate(async node => {
-    const tail = node.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement === '::after');
+  const whale = brand.locator('.industry-whale path');
+  await expect(whale).toBeVisible();
+  await expect(whale).toHaveCSS('animation-name', 'whale-tail');
+  const motion = await whale.evaluate(async path => {
+    const [tail] = path.getAnimations();
     await tail.ready;
     const { duration, iterations } = tail.effect.getTiming();
     tail.pause();
     const sample = time => {
       tail.currentTime = time;
-      return getComputedStyle(node, '::after').transform;
+      return { stem: path.getPointAtLength(100).x, tip: path.getBBox().y };
     };
     return {
       duration, repeats: iterations === Infinity,
-      rest: sample(0), left: sample(2430), right: sample(2700), next: sample(3000),
-      base: getComputedStyle(node.querySelector('img')).transform,
+      rest: sample(0), down: sample(1890), up: sample(2370), next: sample(3000),
     };
   });
-  expect(motion).toMatchObject({ duration: 3000, repeats: true, base: 'none' });
-  expect(motion.next).toBe(motion.rest);
-  expect(new Set([motion.rest, motion.left, motion.right]).size).toBe(3);
+  expect(motion).toMatchObject({ duration: 3000, repeats: true });
+  expect(motion.next).toEqual(motion.rest);
+  expect(motion.down.stem).toBeGreaterThan(motion.up.stem);
+  expect(motion.up.tip).toBeLessThan(motion.rest.tip);
+  expect(motion.down.tip).toBeGreaterThan(motion.rest.tip);
+  await expect(brand.locator('img')).toHaveCSS('transform', 'none');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(brand.locator('img')).toBeVisible();
+  await expect(brand.locator('.industry-whale')).toBeHidden();
   await expect.poll(() => brand.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
 });
