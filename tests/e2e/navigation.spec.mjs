@@ -71,22 +71,24 @@ test('工作台完整侧栏使用单行短标题和两行导航留白', async ({
 
   for (const [width, sidebarWidth] of [[1440, 200], [1024, 185]]) {
     await page.setViewportSize({ width, height: 844 });
-    const layout = await sidebar.evaluate(node => {
-      const brand = node.querySelector('.industry-brand');
-      const title = document.createRange();
-      title.selectNode(brand.lastChild);
-      const star = node.querySelector('.industry-star-link');
-      const caption = node.querySelector('.side-caption');
-      return {
-        width: node.getBoundingClientRect().width,
-        titleLines: title.getClientRects().length,
-        titleFits: title.getBoundingClientRect().right <= brand.getBoundingClientRect().right,
-        gap: caption.getBoundingClientRect().top - star.getBoundingClientRect().bottom,
-        lineHeight: parseFloat(getComputedStyle(caption).lineHeight),
-      };
-    });
-    expect(layout).toMatchObject({ width: sidebarWidth, titleLines: 1, titleFits: true });
-    expect(layout.gap).toBe(layout.lineHeight * 2);
+    await expect(async () => {
+      const layout = await sidebar.evaluate(node => {
+        const brand = node.querySelector('.industry-brand');
+        const title = document.createRange();
+        title.selectNode(brand.lastChild);
+        const star = node.querySelector('.industry-star-link');
+        const caption = node.querySelector('.side-caption');
+        return {
+          width: node.getBoundingClientRect().width,
+          titleLines: title.getClientRects().length,
+          titleFits: title.getBoundingClientRect().right <= brand.getBoundingClientRect().right,
+          gap: caption.getBoundingClientRect().top - star.getBoundingClientRect().bottom,
+          lineHeight: parseFloat(getComputedStyle(caption).lineHeight),
+        };
+      });
+      expect(layout).toMatchObject({ width: sidebarWidth, titleLines: 1, titleFits: true });
+      expect(layout.gap).toBe(layout.lineHeight * 2);
+    }).toPass({ timeout: 5000 });
   }
 });
 
