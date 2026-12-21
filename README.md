@@ -64,7 +64,7 @@
 
 - [插件问题一键AI修复](#)
 
-| <img width="200" alt="让 AI 修复入口" src="assets/market/repair-button.png" /> |
+| <img width="300" alt="让 AI 修复入口" src="assets/market/repair-button.png" /> |
 | :---: |
 | <img width="1000" alt="管家 Agent 修复会话" src="assets/market/repair-session.png" /> |
 
