@@ -155,12 +155,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       await prepareWorkspace(nativeSessions,startup);
       if (supportsNativeIm(host)) {
         startup.step='feishu_chat';
-        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl, () => {
-          imActions.clearConfirmation('feishu');
-          if (privateReports) privateReports.pendingRetry = undefined;
-        });
+        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl);
         startup.step='wechat_chat';
-        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl, () => imActions.clearConfirmation('wechat'));
+        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl);
       }
       startup.step='model_catalog';
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
