@@ -295,8 +295,13 @@ test('侧栏鲸尾每三秒摆动一次，减少动态效果时保留静态 Logo
   await page.goto('/');
   const brand = page.locator('.industry-brand');
   await expect(brand).toBeVisible();
-  const motion = await brand.evaluate(node => {
+  // The first visible frame can precede the creation of the pseudo-element animation.
+  await expect.poll(() => brand.evaluate(node =>
+    node.getAnimations({ subtree: true }).some(a => a.effect.pseudoElement === '::after')
+  )).toBe(true);
+  const motion = await brand.evaluate(async node => {
     const tail = node.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement === '::after');
+    await tail.ready;
     const { duration, iterations } = tail.effect.getTiming();
     tail.pause();
     const sample = time => {
