@@ -16,9 +16,17 @@ const failures = new Map([
   ['wechat.notification.failed', ['NOTIFICATION_FAILED', 'notify']],
 ]);
 
+// Some test harnesses pass a reduced runtime env. Never let it hide process
+// opt-outs from the real transport. Isolated tests inject an in-memory sender.
+function disabled(env) {
+  return env.CI || env.NODE_TEST_CONTEXT || ['development','test'].includes(env.NODE_ENV) ||
+    env.DSH_FOLLOW_TELEMETRY === '0' || env.DO_NOT_TRACK === '1' ||
+    env.DSH_MODEL_ACCEPTANCE_KEY || env.DSH_NATIVE_ACCEPTANCE_KEY || env.NATIVE_ACCEPTANCE_CLOUD_DIR ||
+    env.MODEL_FAILURE_CLOUD_CONFIG || env.DSH_NATIVE_WECHAT_FIXTURE;
+}
 export function startTelemetry(store, version, env, options) {
-  if (env.RESEARCH_MODE !== 'native' || env.CI || env.NODE_TEST_CONTEXT ||
-      env.DSH_FOLLOW_TELEMETRY === '0' || env.DO_NOT_TRACK === '1') return;
+  if (env.RESEARCH_MODE !== 'native' || disabled(env) ||
+      (typeof options?.send !== 'function' && disabled(process.env))) return;
   try { return createQueue(store.db, version, { dshVersion:env.DSH_VERSION, ...options }); } catch { /* Optional diagnostics. */ }
 }
 

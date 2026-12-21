@@ -365,7 +365,7 @@ const wechatEnv = wechatBrowser ? {
 } : {};
 const startHost = () => spawn(hostCommand, [...hostArgs, '--profile', 'native-test', '--patch', resolve(dir, 'test-patch.json'), '--no-open', '--port', String(port)], {
   ...(injectRequiredContext ? { cwd: dir } : {}),
-  env: { ...process.env, ...wechatEnv, DSH_HOME: dir, LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
+  env: { ...process.env, ...wechatEnv, DSH_HOME: dir, DSH_FOLLOW_TELEMETRY: '0', LARK_CLI_COMMAND: fakeLark, NATIVE_ACCEPTANCE_CLOUD_DIR: cloudDir, DSH_NATIVE_ACCEPTANCE_KEY: 'sk-' + 'a'.repeat(32) },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let child = startHost();
@@ -594,6 +594,11 @@ try {
   if (injectRequiredContext) assert.ok(await until(() => existsSync(requiredContextReady), 10_000).catch(() => false), 'required-context fixture plugin did not start');
   const config = await (await fetch(`${status.url}/api/config`)).json();
   assert.equal(config.nativeSessionAvailable, true);
+  const telemetryDb = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
+  try {
+    assert.equal(telemetryDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telemetry'").get(),
+      undefined, '验收宿主不得创建生产埋点队列');
+  } finally { telemetryDb.close(); }
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
   if (wechatBrowser) await verifyWeChatWorkspace(launchURL, status.url);
   else await verifyStandardHost(launchURL, status, headers);

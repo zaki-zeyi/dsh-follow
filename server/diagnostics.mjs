@@ -79,7 +79,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   const state = key => JSON.parse(db.prepare('SELECT body FROM diagnostic_state WHERE key=?').get(key)?.body ?? 'null');
   const save = (key,data) => db.prepare('INSERT OR REPLACE INTO diagnostic_state VALUES(?,?,?)').run(key,now(),JSON.stringify(data));
   const forget = key => db.prepare('DELETE FROM diagnostic_state WHERE key=?').run(key);
-  const env = { plugin_version:safeVersion(version), dsh_version:safeVersion(dshVersion),
+  const env = { deployment_environment:'production', plugin_version:safeVersion(version), dsh_version:safeVersion(dshVersion),
     node_version:process.versions.node, os:process.platform, arch:process.arch, os_version:release().match(/^\d+(?:\.\d+){0,3}/)?.[0] };
   const guard = fn => (...args) => { try { return fn(...args); } catch { /* Diagnostics must never break an operation. */ } };
   const limit = 50 * 1024 * 1024;
@@ -162,6 +162,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     }
     if (details.task && (name==='task.failed' || name==='publication.failed')) {
       Object.assign(fields,timing(details.task,now()),researchFields(details.terminal),receiptFields(details.terminal));
+      Object.assign(fields,taskFailureFields(details.task,details.terminal,error));
       if (details.interrupt_reason) fields.interrupt_reason=interruptReason(details.interrupt_reason);
     }
     const parent = details.taskId && area === 'archive' ? state('task:'+hash(details.taskId))?.ctx?.id : undefined;
@@ -173,9 +174,9 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
       fields.operation,fields.conflict_reason,
       ...(fields.listener_cause ? [fields.listener_cause,fields.listener_exit_code,fields.listener_signal] : []),
-      ...(fields.directory_result ? [fields.directory_result] : []),
+      ...(fields.directory_result ? [fields.directory_result,fields.directory_reason] : []),
       ...(fields.operation==='binding_status' ? [fields.cli_exit_code,fields.cli_response_kind] : []),fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
-      fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.last_phase,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
+      fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.exit_evidence,fields.last_phase,fields.task_failure_stage,fields.model_http_status,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
@@ -250,6 +251,30 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       recovery_ms:delivered && last ? number(at-start) : undefined});
     save(key,row);
   }
+  // task_completed, generation and error_summary share the same diagnosis,
+  // including failed turns which never produced a delivery receipt.
+  function taskFailureFields(task,turn,error) {
+    const receipt=receiptFields(turn);
+    const model=turn?.lastTurnReason==='error';
+    const fixed=diagnosticFields({turnEnd:turn?.lastTurnReason,modelCategory:turn?.modelCategory,
+      modelCode:turn?.lastTurnErrorCode},error);
+    const reason=fixed.failure_reason ?? (model ? fixed.model_code :
+      error?.status===428 ? 'USER_AUTH_REQUIRED' :
+      receipt.directory_result==='mismatch' ? 'DIRECTORY_MISMATCH' :
+      receipt.agent_failure_reason && receipt.agent_failure_reason!=='unknown' ? receipt.agent_failure_reason :
+      receipt.receipt_last_error ?? receipt.receipt_error ??
+      (error?.name==='TimeoutError' ? 'TIMEOUT' : error?.name==='ZodError' ? 'INVALID_RESPONSE' :
+        error?.status===409 ? 'CONFLICT' : task.publication?.status==='failed' ? 'ARCHIVE_FAILED' : 'UNKNOWN_ERROR'));
+    const status=turn?.modelHttpStatus;
+    return {
+      failure_reason:reason,turn_end:fixed.turn_end,
+      task_failure_stage:actions.has(task.stage) ? task.stage : 'unknown',
+      ai_failure_stage:model ? 'model' : receipt.ai_failure_stage ?? (error?.status===428 ? 'authorization' : undefined),
+      model_http_status:model && Number.isInteger(status) && status>=400 && status<=599 ? status : undefined,
+      model_phase:model && turn.researchTrace ? (turn.researchTrace.tool ? 'after_tool' :
+        turn.researchTrace.output ? 'after_output' : 'before_output') : undefined,
+    };
+  }
   function task(t,error,previouslyCompleted=false,terminal,interruption) {
     const key='task:'+hash(t.id);
     const old=state(key);
@@ -285,7 +310,11 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       if (ctx.restart) metrics.restart_affected=true;
       if (t.dailyRecovery?.modelChanged && t.reportRetry) metrics.model_switch_retry=true;
       if (modelTurn?.lastTurnReason==='error')
-        metrics.model_code=categoryOf({code:modelTurn.modelCategory});
+        metrics.model_code=categoryOf({code:modelTurn.modelCategory ?? modelTurn.lastTurnErrorCode});
+      if (result==='failed') {
+        Object.assign(metrics,taskFailureFields(t,modelTurn,error));
+        if (t.reportRetry?.state==='stopped') metrics.retry_state='stopped';
+      }
       if (paused) metrics.retry_state='paused_'+paused;
       if (result==='success' && t.publication.partial) metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
       if (validRepairId(ctx.repairId)) {
@@ -492,13 +521,25 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     log(data);
     emit('report_submission',data);
   }
+  let listenerWait;
   function runtime(name,details) {
     if (['feishu.notification.sent','feishu.notification.failed'].includes(name) && details.taskId) {
       const row=db.prepare('SELECT body FROM tasks WHERE id=?').get(details.taskId);
       push('feishu',name.endsWith('.sent'),details.taskId,row && JSON.parse(row.body));
     }
     if(name==='feishu.private_reports.listener') {
+      if (details.status==='waiting_authorization') {
+        const reason=['authorization','policy','mismatch','network','cli','deferred','check_failed'].includes(details.authorization)
+          ? details.authorization : 'check_failed';
+        listenerWait ??= begin();
+        emit('feishu_listener',{...env,trace_id:listenerWait.id,result:'waiting',listener_auth:reason});
+        return;
+      }
       if (details.status==='connection_failed') return channel('feishu.receive',details);
+      if (listenerWait && details.status==='ready') {
+        emit('feishu_listener',{...env,trace_id:listenerWait.id,result:'recovered',recovery_ms:number(now()-listenerWait.start)});
+      }
+      listenerWait=undefined;
       return channel(details.status==='ready'?'feishu.restored':'feishu.reset');
     }
     if(name==='runtime.start_failed') return;
@@ -563,8 +604,6 @@ function handoffFields(turn,trace,success) {
   const stage=['generation','feishu_write','receipt','unknown'].includes(trace.agentStage) ? trace.agentStage : undefined;
   const mismatch=[trace.error,trace.last].includes('request_mismatch');
   return {
-    model_http_status:turn.lastTurnReason==='error' && Number.isInteger(turn.modelHttpStatus) &&
-      turn.modelHttpStatus>=400 && turn.modelHttpStatus<=599 ? turn.modelHttpStatus : undefined,
     ai_output_started:turn.researchTrace ? turn.researchTrace.output===true : undefined,
     ai_failure_stage:success ? undefined : turn.lastTurnReason==='error' ? 'model' :
       trace.last==='verification_failed' ? 'verification' : stage ?? (trace.completed ? 'receipt' : 'unknown'),
@@ -579,6 +618,7 @@ function handoffFields(turn,trace,success) {
       ['scope','identity','directory','read','content','secondary'].includes(check.step) ? check.step : undefined,
     document_exists:check.inFolder===true ? true : undefined,
     document_folder_source:['report','topic','daily','other'].includes(check.folderSource) ? check.folderSource : undefined,
+    directory_reason:['root','configured','duplicate_level','report_parent','topic_root','topic','daily'].includes(check.directoryReason) ? check.directoryReason : undefined,
     directory_result:['matched','not_found','denied','truncated','query_failed','mismatch','missing'].includes(check.directoryResult) ? check.directoryResult : undefined,
     directory_reads:Number.isInteger(check.directoryReads) && check.directoryReads>0 && check.directoryReads<=10 ? check.directoryReads : undefined,
     directory_wait_ms:Number.isInteger(check.directoryWait) && check.directoryWait>0 && check.directoryWait<=37000 ? check.directoryWait : undefined,

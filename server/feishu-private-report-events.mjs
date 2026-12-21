@@ -57,6 +57,8 @@ export class FeishuPrivateReportEvents {
   #onStatus;
   #lastStatus;
   #failedApp;
+  #checking;
+  #waitingReason;
   #failures = 0;
   #skip = 0;
 
@@ -123,9 +125,10 @@ export class FeishuPrivateReportEvents {
   }
 
   #status(status,operation,diagnostic) {
-    if (this.#closed || status === this.#lastStatus) return;
+    if (this.#closed || (status === this.#lastStatus && this.#waitingReason===diagnostic?.authorization)) return;
+    this.#waitingReason=diagnostic?.authorization;
     this.#lastStatus = status;
-    this.#binding.privateChatDisconnected = status==='connection_failed' ? this.#failedApp : undefined;
+    this.#binding.privateChatDisconnected = ['connection_failed','waiting_authorization'].includes(status) ? this.#failedApp : undefined;
     this.#onStatus?.(status,operation,diagnostic);
   }
 
@@ -176,21 +179,48 @@ export class FeishuPrivateReportEvents {
       this.#failures = this.#skip = 0;
       this.#status('waiting_binding');
     }
+    if (this.#checking && !sameBinding(this.#checking,selected)) this.#checking=undefined;
     if (run) {
       if (!sameBinding(run.application, selected)) this.#stop(run);
       else void this.#check(run);
     } else if (selected) {
       if (this.#skip) this.#skip--;
-      else this.#launch(Object.freeze(selected));
+      else if (!this.#checking) {
+        if (this.#binding.listenerAuthorization) void this.#authorize(Object.freeze(selected));
+        else this.#launch(Object.freeze(selected));
+      }
     } else this.#status('waiting_binding');
     this.#schedule();
   }
 
-  #launch(application) {
+  async #authorize(application) {
+    this.#checking=application;
+    let authorization;
+    try { authorization=await this.#binding.listenerAuthorization(application); }
+    catch { authorization='check_failed'; }
+    if (this.#checking!==application) return;
+    this.#checking=undefined;
+    if (this.#closed || this.#current || !sameBinding(application,this.#selected())) return;
+    if (authorization==='verified') return this.#launch(application);
+    this.#selectOwner(application);
+    this.#failedApp=application;
+    const blocked=['authorization','policy','mismatch'].includes(authorization);
+    this.#health.down(authorization,Date.now(),blocked ? 'authorization' : 'reconnecting');
+    this.#status('waiting_authorization','listener_verify',{authorization});
+    // Definitive denials are cached by FeishuBinding. Re-check transient
+    // failures with backoff, without starting a doomed consume process.
+    if (!blocked) this.#skip=Math.min(8,2**Math.min(this.#failures++,3))-1;
+  }
+
+  #selectOwner(application) {
     if (!sameBinding(this.#owner, application)) {
       this.#owner = application;
       this.#health = new ChatHealth(this.#record);
     }
+  }
+
+  #launch(application) {
+    this.#selectOwner(application);
     let child;
     try {
       const args = this.#binding.selectedArgs(['event', 'consume', eventKey, '--as', 'bot'], application);
@@ -263,6 +293,7 @@ export class FeishuPrivateReportEvents {
         clearTimeout(run.startupTimer);
         this.#failedApp = undefined;
         this.#failures = this.#skip = 0;
+        if (this.#waitingReason) this.#health.up();
         this.#status('ready');
         void this.#check(run);
       }

@@ -1,16 +1,24 @@
+import { uptime } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const steps = new Set(('lock listen database settings host_session service workspace feishu_chat wechat_chat ' +
   'model_catalog wechat_binding pin_sessions recovery schedules routes listener ready').split(' '));
 const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFILE EIO EEXIST ECONNRESET ECONNREFUSED ' +
   'ETIMEDOUT ERR_SQLITE_ERROR ERR_MODULE_NOT_FOUND MODULE_NOT_FOUND ERR_INVALID_ARG_TYPE ERR_REQUIRE_ESM ' +
-  'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found').split(' '));
+  'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found workspace/not-ready registry/not-ready workspace/unsupported ERR_NOT_READY EPIPE ERR_IPC_CHANNEL_CLOSED ENFILE ENOMEM').split(' '));
 
 const workspaceSteps = new Set(['registry','directory','register','rename','persist','attach','load_sessions']);
-const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','aborted','invalid_data','invalid_argument','unavailable','resource_limit','unknown']);
+const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','aborted','invalid_data','invalid_argument','unavailable','resource_limit','inconsistent','unknown']);
 
 function workspaceKind(error) {
   const code = error?.code ?? error?.cause?.code;
+  // DSH can reject create() with a plain Error before the registry starts.
+  // Match fixed host signatures locally; paths and session IDs stay local.
+  const message=typeof error?.message==='string' ? error.message : '';
+  if (message==='workspace registry is not started yet') return 'not_ready';
+  if (message.startsWith('workspace domain is inconsistent:') ||
+      message.startsWith('workspace registry order references missing workspace')) return 'inconsistent';
+  if (message.startsWith('cannot create a workspace at ') && message.endsWith('path is not a directory')) return 'path';
   if (['ABORT_ERR','ERR_CANCELED'].includes(code) || error?.name==='AbortError') return 'aborted';
   if (['EMFILE','ENFILE','ENOMEM'].includes(code)) return 'resource_limit';
   if (['ERR_INVALID_ARG_TYPE','ERR_INVALID_ARG_VALUE'].includes(code) || error?.name==='TypeError') return 'invalid_argument';
@@ -29,8 +37,9 @@ function workspaceKind(error) {
 
 // Registration reuses the canonical workspace path. A retry never creates a host session.
 export async function prepareWorkspace(sessions,startup) {
-  const probe={};
+  const started=Date.now();
   for (let attempt=0;;attempt++) {
+    const probe={};
     try {
       const workspace = await sessions.reconcileWorkspace(probe);
       if (attempt) startup.workspaceRecovered=true;
@@ -44,19 +53,34 @@ export async function prepareWorkspace(sessions,startup) {
       const kind=workspaceKind(error);
       startup.workspaceStep=probe.step;
       startup.workspaceError=kind;
+      startup.workspaceHostStatus=error?.status ?? error?.cause?.status;
+      startup.workspaceHostCode=error?.code ?? error?.cause?.code;
       const transient = kind==='busy' ||
         (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout'].includes(kind));
       if (!transient || attempt>=2) throw error;
       startup.retries++;
       startup.workspaceRetries=attempt+1;
       await wait(attempt ? 600 : 150);
+    } finally {
+      startup.workspaceMs=Date.now()-started;
+      if (probe.registerResult) {
+        startup.registerResult=probe.registerResult;
+        startup.registerMs=probe.registerMs;
+      }
     }
   }
 }
 
 export function startupFields(details,error) {
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
+  const duration=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   return {
+    workspace_elapsed_ms:duration(details.workspaceMs),
+    workspace_register_ms:duration(details.registerMs),
+    workspace_register_result:['registered','missing_id','empty','rejected'].includes(details.registerResult) ? details.registerResult : undefined,
+    workspace_host_status:Number.isInteger(details.workspaceHostStatus) && details.workspaceHostStatus>=400 &&
+      details.workspaceHostStatus<=599 ? details.workspaceHostStatus : undefined,
+    workspace_host_code:codes.has(details.workspaceHostCode) ? details.workspaceHostCode : undefined,
     workspace_step:workspaceSteps.has(details.workspaceStep) ? details.workspaceStep : undefined,
     workspace_error_kind:workspaceKinds.has(details.workspaceError) ? details.workspaceError : undefined,
     workspace_retries:[1,2].includes(details.workspaceRetries) ? details.workspaceRetries : undefined,
@@ -93,7 +117,18 @@ export function exitContext(previous,env) {
   const exit_context=previous.phase==='stopped' ? 'clean' : previous.phase==='closing' ? 'during_close' :
     previous.phase==='starting' ? 'during_start' : plugin_changed ? 'plugin_changed' :
     host_changed ? 'host_changed' : same_process===false ? 'new_process' : same_process ? 'same_process' : 'unknown';
-  return {exit_context,plugin_changed,host_changed,same_process,
+  // Falling system uptime is evidence of a reboot *between observations*.
+  // A missing stop alone cannot distinguish power loss, a kill or a crash.
+  const system_uptime_reset=Number.isSafeInteger(previous.systemUptime) && previous.systemUptime>=0
+    ? uptime()+2 < previous.systemUptime : undefined;
+  const exit_evidence=previous.phase==='stopped' ? 'clean' :
+    ['exception','rejection'].includes(previous.uncaught) ? 'uncaught' :
+    previous.exitCode===0 ? 'exit_zero' :
+    Number.isInteger(previous.exitCode) && previous.exitCode>0 && previous.exitCode<=255 ? 'exit_nonzero' :
+    previous.closeRequested===true ? 'close_requested' :
+    system_uptime_reset ? 'uptime_reset' : same_process===true ? 'same_process' :
+    same_process===false ? 'process_changed' : 'unconfirmed';
+  return {exit_context,exit_evidence,system_uptime_reset,plugin_changed,host_changed,same_process,
     shutdown_requested:typeof previous.closeRequested==='boolean' ? previous.closeRequested : undefined,
     process_exit_code:Number.isInteger(previous.exitCode) && previous.exitCode>=0 && previous.exitCode<=255 ? previous.exitCode : undefined,
     uncaught_kind:['exception','rejection'].includes(previous.uncaught) ? previous.uncaught : undefined,
