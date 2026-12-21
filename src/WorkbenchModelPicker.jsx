@@ -92,7 +92,7 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
     <dialog ref={dialog} className="workbench-model-dialog" aria-labelledby="workbench-model-title" onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => pendingLoad.current?.abort()}>
       <form onSubmit={save}>
         <h2 id="workbench-model-title">选择模型</h2>
-        <p>工作台的调研、飞书和微信会话均使用所选模型和推理等级。新会话立即生效，已有会话从下一轮生效，不打断正在运行的任务。</p>
+        <p>工作台会话及其上下文压缩均使用所选模型和推理等级。进行中的轮次沿用启动时的设置。</p>
         <p>切换模型后，今天因模型配置或额度问题暂停、且尚未保存的报告会自动重试一次。</p>
         {current && <p>当前工作台模型：<strong>{current.name}</strong></p>}
         {loading ? <p role="status">正在读取 DSH 模型列表…</p> : <>
