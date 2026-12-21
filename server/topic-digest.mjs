@@ -1,3 +1,4 @@
+import { dailyRoster, dailyState } from './topic-daily-state.mjs';
 import { cardTask } from './native-progress.mjs';
 import { createHash } from 'node:crypto';
 import { deliverFeishu } from './feishu-delivery.mjs';
@@ -10,7 +11,7 @@ import { reportCitationLabel } from './report-format.mjs';
 import { digestPromptForRequirements } from './topic-digest-prompt.mjs';
 export { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { z } from 'zod';
-import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicDeletionState, topicScheduleDate, topicScheduleRequestKey, topicScope } from './topics.mjs';
+import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicScheduleDate, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
 const delay = 15_000;
@@ -146,16 +147,7 @@ export class TopicDigest {
   }
 
   roster(scope, date, day) {
-    if (day.expected) return day.expected;
-    // Include later slots, and retain any already triggered task (even a
-    // failure). An untriggered schedule can still be added or stopped.
-    const expected = Object.values(this.service.topicSchedules.all()).filter(plan => {
-      if (plan.scope !== scope) return false;
-      if (this.store.request(topicScheduleRequestKey(scope, plan.topicId, date))) return true;
-      const slot = Date.parse(`${date}T${plan.time}:00+08:00`);
-      return plan.enabled && (!plan.activatedAt || Date.parse(plan.activatedAt) <= slot);
-    }).map(plan => plan.topicId);
-    return [...new Set([...(day.triggered ?? []), ...expected])].sort();
+    return dailyRoster(this.service, scope, date, day, this.now());
   }
 
   latest(scope = this.context().scope) {
@@ -480,7 +472,7 @@ export class TopicDigest {
   manualStatus(scope) {
     const date = this.date(), day = this.days(scope)[date];
     if (this.starting.has(scope + ':' + date) && !day?.taskId && !day?.url) return {date,status:'preparing'};
-    if (!day) return null;
+    if (!day || (!day.taskId && !day.url && !day.intent && !this.roster(scope,date,day).length)) return null;
     const task = day.taskId && cardTask(this.store, this.store.get(day.taskId));
     if (!task && !day.url && !day.intent && day.startIssue && !day.retryRequested) {
       return {date,status:'start_failed',startIssue:day.startIssue};
@@ -504,17 +496,12 @@ export class TopicDigest {
   }
 
   readyTasks(scope, date, expected) {
+    const plans = this.service.topicSchedules.all();
     const tasks = [];
     for (const id of expected) {
-      const request = this.store.request(topicScheduleRequestKey(scope, id, date));
-      const task = request && this.store.get(request.task_id);
-      const scheduledFor = Date.parse(task?.scheduled?.scheduledFor);
-      if (task?.scheduled?.kind !== 'topic' || task.topic?.topicId !== id || !task.topic.window ||
-        !Number.isFinite(scheduledFor) || topicScheduleDate(new Date(scheduledFor)) !== date ||
-        !task.feishuRoot || topicScope(task.feishuRoot, task.feishuApp) !== scope || task.status !== 'ready' ||
-        task.publication?.status !== 'published' || !documentToken(task.publication.url) ||
-        topicDeletionState(this.store, task.feishuRoot, task.feishuApp, id, task.topicLibrary?.folderToken, task.publication.url)) return null;
-      tasks.push(task);
+      const { source } = dailyState(this.service, scope, id, date, plans[scope + ':' + id]);
+      if (!source) return null;
+      tasks.push(source);
     }
     return tasks.length ? tasks : null;
   }

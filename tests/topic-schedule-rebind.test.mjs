@@ -31,13 +31,13 @@ function fixture() {
       applicationSnapshot: () => selected,
       async requireBound(application, options) {
         assert.equal(application, selected);
-        assert.deepEqual(options, { allowDeferred: false });
+        assert.equal(options.allowDeferred,false);
         return { appId: selected.appId, openId: selected.ownerOpenId };
       },
     },
     require: taskId => submitted.find(task => task.id === taskId),
     async createAuthorized(input, key, metadata) {
-      const task = { id: id(99), ...input, ...metadata };
+      const task = { id: id(99 + submitted.length), ...input, ...metadata };
       requests.set(key, { task_id: task.id });
       submitted.push(task);
       return task;
@@ -94,7 +94,7 @@ function fixture() {
   };
 }
 
-test('同一应用和账号重新绑定后复用定时任务，保留新设置并拒绝旧时段补跑', async t => {
+test('同一应用和账号重新绑定后复用定时任务，保留新设置、补齐当天日报并拒绝过期回调', async t => {
   t.mock.timers.enable({ apis: ['Date'], now });
   const { add, removed, schedules, store, submitted } = fixture();
   const recoverable = add(1), manual = add(2, { currentEnabled: true }), disabled = add(3, { currentEnabled: false });
@@ -123,7 +123,9 @@ test('同一应用和账号重新绑定后复用定时任务，保留新设置�
   await assert.rejects(schedules.trigger(recoverable.oldTopicId, { scope: oldScope }), /早于日报计划恢复时间/);
   await assert.rejects(schedules.trigger(recoverable.newTopicId, { scope, scheduledFor: '2026-12-13T02:00:00Z' }), /早于日报计划恢复时间/);
   await assert.rejects(schedules.trigger(disabled.oldTopicId, { scope: oldScope }), /账号或目录已切换/);
-  assert.deepEqual(submitted, []);
+  await schedules.catchUpMissed(now);
+  assert.deepEqual(submitted.map(task => task.topic.topicId).sort(), [recoverable.newTopicId, manual.newTopicId]);
+  assert.ok(submitted.every(task => task.scheduled.scheduledFor.startsWith('2026-12-13T02:0')));
 
   t.mock.timers.setTime(Date.parse('2026-12-14T02:04:00Z'));
   const task = await schedules.trigger(recoverable.oldTopicId, { scope: oldScope });
@@ -131,7 +133,7 @@ test('同一应用和账号重新绑定后复用定时任务，保留新设置�
   assert.equal(task.scheduled.scheduledFor, '2026-12-14T02:00:00.000Z');
   assert.equal(await schedules.trigger(recoverable.newTopicId, { scope }), task);
   await schedules.reconcileBindings();
-  assert.equal(submitted.length, 1);
+  assert.equal(submitted.length, 3);
   assert.equal(removed.length, 2);
 });
 

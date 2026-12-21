@@ -195,7 +195,10 @@ export class ScheduledRecovery {
     } else if (!scheduledReport(t) || !t.resumeReason || !['interrupted','failed'].includes(t.status) ||
         t.queuedSave || t.publication.status === 'published') return false;
     const plan = t.topic ? s.topicSchedules.get(t.topic.topicId) : s.briefingSchedules.get(t.briefing.kind);
-    return plan?.enabled && (!plan.activatedAt || Date.parse(plan.activatedAt) <= Date.parse(t.scheduled.scheduledFor));
+    if (!plan?.enabled) return false;
+    const activated = Date.parse(plan.activatedAt);
+    return !plan.activatedAt || activated <= Date.parse(t.scheduled.scheduledFor) ||
+      Boolean(t.topic && activated <= Date.parse(t.createdAt) && isDailyForDate(t,beijingDate(new Date(activated))));
   }
   async inspectDeliveries() {
     const s = this.service;
