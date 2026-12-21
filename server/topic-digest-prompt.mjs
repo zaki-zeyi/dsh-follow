@@ -1,7 +1,7 @@
 import { prdReportRequirements } from './prd-prompt-blocks.mjs';
 
 // Keep the PRD default verbatim when there are no additional requirements.
-export const defaultDigestPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。
+export const defaultDigestPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】。
 ${prdReportRequirements}
 「报告格式：
 【总摘要（一级标题）】：一两句话总结所有主题。

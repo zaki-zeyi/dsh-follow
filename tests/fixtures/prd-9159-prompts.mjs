@@ -8,7 +8,8 @@ export const libraryMergeBlock = `【公司档案合并规则】
 禁止把本次调研摘要整体追加到公司文档。
 条目附带来源链接。`;
 
-export const digestDefaultPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】，并发送到飞书消息。
+// Digest opening sentence is from the updated PRD, revision 11252.
+export const digestDefaultPrompt = `聚合所有日报的摘要生成汇总日报，发布飞书文档到【存储位置】。
 ${reportRequirements}
 「报告格式：
 【总摘要（一级标题）】：一两句话总结所有主题。
