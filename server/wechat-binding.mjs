@@ -56,6 +56,7 @@ export class WeChatBinding {
   #state = 'unbound';
   #flow;
   #listener;
+  #chat;
   #closed = false;
   #jobs = new Set();
   #lastDelivery;
@@ -84,6 +85,7 @@ export class WeChatBinding {
 
   get replyId() { return this.#account?.replyId; }
   get replyAt() { return this.#account?.replyAt; }
+  get chatBusy() { return this.#chat?.busy ?? false; }
   get generation() { return this.#account?.id; }
 
   status() {
@@ -249,7 +251,7 @@ export class WeChatBinding {
     this.#state = account.context ? 'offline' : 'waiting_message';
     const ask = this.askAgent && ((text, options) => this.askAgent(text, { ...options, generation: account.id,
       isCurrent: () => this.#account === account && !signal.aborted }));
-    const chat = new WeChatChat(ask, (context, text) => this.#send(account, context, text, signal, false), signal);
+    const chat = this.#chat = new WeChatChat(ask, (context, text) => this.#send(account, context, text, signal, false), signal);
     this.#track(this.#listen(account, signal, chat).finally(async () => {
       controller.abort();
       await chat.settle();

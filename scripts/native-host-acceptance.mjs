@@ -95,7 +95,8 @@ function assertNativeContext(input) {
   assert.equal(input.model, first ? 'deepseek-v4-pro' : 'deepseek-flash');
   assert.equal(input.output_config?.effort, first ? 'max' : 'high');
   const serialized = JSON.stringify(input);
-  assert.match(serialized, /当前工作台快照/);
+  assert.match(serialized, /工作台查询接口/);
+  assert.doesNotMatch(serialized, /当前工作台快照/);
   assert.match(serialized, /docs \+update/);
   for (const { name, text } of requiredContextSources) {
     assert.ok(serialized.includes(text) || (name === 'subagent:identity' && serialized.includes('You are the root agent.')), `native request missing the ${name} fixture marker`);
@@ -384,6 +385,19 @@ const dialogueOf = input => input.messages.filter(({ role }) => role === 'user' 
 const dialogue = (...turns) => turns.flatMap(({ user, assistant }, index) => [
   ['user', user], ...(index === turns.length - 1 ? [] : [['assistant', assistant]]),
 ]);
+async function resetPrivateSession(url, channel) {
+  const endpoint = url + '/api/im-sessions/' + channel;
+  const status = async () => (await fetch(endpoint)).json();
+  await until(async () => (await status()).state === 'ready');
+  const { revision } = await status();
+  const response = await fetch(endpoint + '/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision, confirmed: true }),
+  });
+  assert.equal(response.status, 200, await response.text());
+  assert.equal((await status()).state, 'empty');
+}
+
 async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   const config = async () => (await (await fetch(`${workbenchURL}/api/config`)).json()).nativeWorkspace;
   const binding = async (method = 'GET', path = '') => {
@@ -534,6 +548,13 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     assert.deepEqual(sends(), expectedSends);
     assert.ok((await sendPhone(taskQuery, 2)).includes(id));
     console.log('PASS: WeChat started a real workbench research task and received its task ID');
+    await resetPrivateSession(workbenchURL, 'wechat');
+    const prior = await wechatIds();
+    await sendPhone(phoneFirst, 2);
+    const fresh = await wechatIds();
+    assert.ok(prior.every(id => fresh.includes(id)) && fresh.length === prior.length + 1);
+    assert.deepEqual(dialogueOf(wechatInputs.at(-1)), dialogue(phoneFirst));
+    console.log('PASS: same WeChat binding opened an empty conversation and kept the old session');
   }
   const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
   assert.equal(hostVersion.status, 0);
@@ -683,6 +704,12 @@ async function verifyStandardHost(launchURL, status, headers) {
       assert.equal(await sendPrivate(sequenceQuery, 'sequential_actions'), sequenceAnswer);
       assert.equal((await (await fetch(status.url+'/api/briefings/schedule?kind=weekly')).json()).time,'09:32');
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
+      await resetPrivateSession(status.url, 'feishu');
+      unlinkSync(privateReply);
+      assert.equal(await sendPrivate(privateQuestion, 'fresh_chat'), privateAnswer);
+      assert.ok(privateSession() && privateSession() !== id);
+      assert.deepEqual(dialogueOf(privateInputs.at(-1)), dialogue({ user: privateQuestion }));
+      console.log('PASS: same Feishu binding started a new conversation without replaying old tools');
     }
     for (const input of privateInputs) {
       assert.equal(Boolean(input.tools?.length), !legacyWorkspaceBefore);

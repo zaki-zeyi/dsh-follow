@@ -8,18 +8,20 @@ const root = { rootName: '当前目录', folderToken: 'current' };
 const task = { id: 'work', feishuApp: app, feishuRoot: root, direction: '本地日报', status: 'ready',
   publication: { status: 'published', url: 'https://example.feishu.cn/docx/Previous' } };
 
-test('IM snapshot follows the active space and schedule without including credentials or raw prompts', () => {
+test('微信和飞书只提供查询说明，计划变更及大量历史不会再触发整份快照注入', () => {
   let time = '08:00';
   const service = { binding: { applicationSnapshot: () => app }, feishuSettings: () => root,
-    store: { setting: () => undefined, list: () => [task, { ...task, direction: '其他目录日报', feishuRoot: { folderToken: 'other' } }] },
+    store: { setting: () => undefined, list: () => assert.fail('不应扫描任务历史') },
     briefingSchedules: { get: () => ({ time, research: { companies: ['测试公司'], prompt: 'private-prompt' } }) } };
-  const snapshot = () => workspacePrompt(service, 'http://127.0.0.1:3000');
-  assert.match(snapshot(), /当前工作台快照/);
-  assert.doesNotMatch(snapshot(), /不要默认|优先查阅|先追问|不得另建/);
-  for (const item of ['08:00', '测试公司', '本地日报', '--profile work', '--revision-id', '/api/topics']) assert.ok(snapshot().includes(item));
-  assert.doesNotMatch(snapshot(), /其他目录日报|owner-hidden|secret-hidden|private-prompt/);
+  const prompt = () => workspacePrompt(service, 'http://127.0.0.1:3000');
+  const before = prompt();
+  for (const item of ['list_tracking', 'get_schedule', 'list_tasks', 'list_reports', '--profile work', '--revision-id', '/api/topics']) {
+    assert.ok(before.includes(item));
+  }
+  assert.doesNotMatch(before, /快照|08:00|测试公司|owner-hidden|secret-hidden|private-prompt/);
+  assert.ok(before.length < 700);
   time = '09:20';
-  assert.match(snapshot(), /09:20/);
+  assert.equal(prompt(), before);
 });
 
 test('a new daily receipt does not reannounce its existing total or archived company', () => {
