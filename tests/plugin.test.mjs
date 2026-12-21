@@ -320,14 +320,14 @@ test('宿主拒绝可选模型服务访问时仍可加载工作台',async()=>{
   models.close();
 });
 
-test('管家修复仅响应当前工作台，复用原生对话组件，返回时释放引用并保留原页面', async () => {
+test('AI 修复仅响应当前工作台，复用原生对话组件，返回时释放引用并保留原页面', async () => {
   const f = embeddedClientFixture({repair(options) {
     assert.equal(options.method,'POST');
     assert.equal(options.headers['X-Workbench-Repair'],'1');
-    assert.deepEqual(JSON.parse(options.body),{requestId:f.taskId,area:'topic',message:'网络超时'});
-    return {ok:true,json:async () => ({sessionId:'helper',repair:true,direction:'让管家Agent修复'})};
+    assert.deepEqual(JSON.parse(options.body),{requestId:f.taskId,area:'workbench',message:'网络超时'});
+    return {ok:true,json:async () => ({sessionId:'helper',repair:true,direction:'让AI修复问题'})};
   }});
-  const data = {type:'industry-research:repair',taskId:f.taskId,requestId:f.taskId,area:'topic',message:'网络超时'};
+  const data = {type:'industry-research:repair',taskId:f.taskId,requestId:f.taskId,area:'workbench',message:'网络超时'};
   await f.send(data,'https://example.invalid');
   await f.send(data,undefined,{});
   await f.send({...data,requestId:'different'});
@@ -345,9 +345,12 @@ test('管家修复仅响应当前工作台，复用原生对话组件，返回�
     for (const child of node.children ?? []) visit(child);
   }
   visit(tree);
-  assert.ok(nodes.some(n => n.type==='h1' && n.children.includes('让管家Agent修复')));
+  assert.ok(nodes.some(n => n.type==='h1' && n.children.includes('让AI修复问题')));
   assert.ok(!nodes.some(n => n.type==='nav'));
-  nodes.find(n => n.props.className==='rw-back').props.onClick();
+  const back = nodes.find(n => n.props.className==='rw-back');
+  assert.deepEqual(nodes.filter(n=>n.props.className==='rw-back'),[back]);
+  assert.equal(nodes.find(n=>n.props.className==='rw-topbar').children[0],back);
+  back.props.onClick();
   assert.deepEqual(f.released,['helper']);
   assert.equal(workbenchFrame(f.render()).props.style.display,'block');
   f.dispose();

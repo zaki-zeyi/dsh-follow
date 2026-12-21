@@ -113,7 +113,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
       <label className="industry-search"><input aria-label="搜索其他资料" placeholder="搜索其他资料" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>刷新</button>
     </div>
-    {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button><RepairButton area="material"/></div>}
+    {banner && <div className="industry-error" role="alert"><AlertCircle size={17}/>{banner}<button onClick={refresh}>重试同步</button><RepairButton area="workbench"/></div>}
     {pending && <div className="industry-empty"><LoaderCircle className="spin"/>正在读取其他资料…</div>}
     {visible.length > 0 && <div className="industry-cards">{visible.map(task => {
       const title = sourceDisplay(task);
@@ -138,7 +138,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
         <ReportDelivery url={task.publication?.url} label="逐字稿" notification={task.notification}/>
         <ReportDelivery url={task.publication?.minutesUrl} label="纪要"/>
         {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
-        {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div><RepairButton area="delivery"/></div>}
+        {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15}/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="internal-materials" onRepair={onFixNotification} onUpdated={value => internalMaterialsStore.replaceItem(key, value.id, value)}/></div></div>}
         <footer className="document-card-footer">
           <button disabled={noSession} title={noSession ? '此资料没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task.sessionTaskId ? { ...task, id: task.sessionTaskId, nativeSession: true } : task)}>AI 会话详情 ↗</button>
           {task.status==='failed'&&task.error==='内部资料尚未完成信息库增量同步'&&<button disabled={Boolean(reconciling) || retrying?.has(task.id)} onClick={()=>reconcile(task)}>{reconciling===task.id?'核对中…':'核对已完成结果'}</button>}

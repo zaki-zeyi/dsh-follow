@@ -1,3 +1,17 @@
+// Only explicit system/binding/storage errors may enter the pinned conversation.
+// Never turn an absent report or an unrecognised area into a general repair.
+const helperAreas = new Set(['feishu','wechat','storage','workbench']);
+const reportAreas = new Set(['topic','company','material','briefing']);
+
+export function repairTarget(area, reportTaskId) {
+  if (reportTaskId === undefined) return helperAreas.has(area) ? 'assistant' : undefined;
+  if (reportAreas.has(area) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(reportTaskId)) return 'report';
+}
+
+export function repairableReport(task) {
+  return Boolean(task && !task.remoteOnly && ['failed','interrupted'].includes(task.status));
+}
+
 // Shared by card projections, the UI and the final check before a native prompt.
 // Never interpret a provider-independent HTTP 401/429 or a tool timeout as a model error.
 const blocked = new Set(['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','MODEL_NOT_FOUND','PERMISSION_DENIED']);
