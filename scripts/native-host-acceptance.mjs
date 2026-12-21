@@ -225,7 +225,7 @@ if(args.includes('consume')){
   console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
 }
 `); chmodSync(fakeLark, 0o700);
-let overflowHistory = false, rejectedLongRequests = 0, retiredChat, replacementChat;
+let overflowHistory = false, rejectedSummaries = 0, preservedChat;
 const model = createServer(async (req, res) => {
   let text = ''; for await (const part of req) text += part;
   if (!req.url.includes('/messages')) { res.writeHead(404).end(); return; }
@@ -241,7 +241,7 @@ const model = createServer(async (req, res) => {
   }
   modelCalls++;
   if (overflowHistory && body.messages?.length > 1) {
-    rejectedLongRequests++;
+    if (req.headers['x-deepseek-harness-compact'] === '1') rejectedSummaries++;
     res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
       type: 'error', error: { type: 'invalid_request_error', message: 'context_length_exceeded: maximum context length is 200000 tokens' },
     }));
@@ -547,17 +547,14 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     console.log('PASS: WeChat started a real workbench research task and received its task ID');
     overflowHistory = true;
     const prior = await wechatIds();
-    await sendPhone(phoneFirst, 2);
+    await sendPhone({ user: phoneFirst.user, assistant: /^微信会话压缩失败，已保留原会话。/ }, 2);
     const fresh = await wechatIds();
     overflowHistory = false;
-    assert.ok(rejectedLongRequests > 0);
-    assert.ok(!fresh.includes(reboundId) && fresh.length === prior.length);
-    assert.ok(prior.filter(id => id !== reboundId).every(id => fresh.includes(id)));
-    retiredChat = reboundId;
-    replacementChat = fresh.find(id => !prior.includes(id));
-    assert.ok(replacementChat);
-    assert.deepEqual(dialogueOf(wechatInputs.at(-1)), dialogue(phoneFirst));
-    console.log('PASS: WeChat recovered from overflow, removed the old chat and answered once');
+    assert.ok(rejectedSummaries > 0);
+    assert.deepEqual(fresh, prior);
+    assert.ok(fresh.includes(reboundId));
+    preservedChat = { setting: 'wechat-native-session', id: reboundId };
+    console.log('PASS: WeChat reported failed compaction and kept the original chat');
   }
   const hostVersion = spawnSync(hostCommand, [...hostArgs, '--version'], { encoding: 'utf8' });
   assert.equal(hostVersion.status, 0);
@@ -581,12 +578,12 @@ try {
   assert.equal(config.feishuRoot.rootName, '信息追踪平台');
   if (wechatBrowser) await verifyWeChatWorkspace(launchURL, status.url);
   else await verifyStandardHost(launchURL, status, headers);
-  if (retiredChat && injectRequiredContext) {
-    // Restart the isolated synthetic host to release any still-live writer.
+  if (preservedChat && injectRequiredContext) {
+    // A failed compaction must preserve the binding and history across a host restart.
     await browser?.close();
     browser = page = undefined;
     const stopped = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('DSH did not stop before the cleanup check')), 15000);
+      const timer = setTimeout(() => reject(new Error('DSH did not stop before the history check')), 15000);
       child.once('exit', () => { clearTimeout(timer); resolve(); });
     });
     child.kill('SIGTERM');
@@ -600,10 +597,11 @@ try {
     const cookie = await dshBrowserCookie(restarted);
     await until(async () => (await (await fetch(hostURL + '/industry-research/status', { headers: { cookie } })).json()).state === 'ready');
     const files = readdirSync(resolve(dir, 'sessions'), { recursive: true }).map(file => file.replaceAll('\\', '/'));
-    const hasLog = id => files.some(file => file.includes('/' + id + '/session.') && file.includes('.jsonl'));
-    assert.ok(hasLog(replacementChat), 'the new conversation must be durable');
-    assert.ok(!hasLog(retiredChat), 'old private chat still has a persisted history');
-    console.log('PASS: retired private log removed after DSH releases it, replacement retained');
+    assert.ok(files.some(file => file.includes('/' + preservedChat.id + '/session.') && file.includes('.jsonl')),
+      'the original conversation must retain its persisted history');
+    const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+    try { assert.equal(db.setting(preservedChat.setting)?.id, preservedChat.id); } finally { db.close(); }
+    console.log('PASS: the original private chat binding and history survived a host restart');
   }
 } catch (error) {
   if (page) {
@@ -732,17 +730,16 @@ async function verifyStandardHost(launchURL, status, headers) {
       assert.equal((await (await fetch(status.url+'/api/briefings/schedule?kind=weekly')).json()).time,'09:32');
       console.log('PASS: Feishu updated a real workbench daily schedule and received the saved time');
       overflowHistory = true;
+      const prior = (await (await fetch(status.url + '/api/config')).json()).nativeWorkspace.sessionIds;
       unlinkSync(privateReply);
-      assert.equal(await sendPrivate(privateQuestion, 'fresh_chat'), privateAnswer);
+      assert.match(await sendPrivate(privateQuestion, 'failed_compaction'), /^飞书会话压缩失败，已保留原会话。/);
       overflowHistory = false;
-      assert.ok(rejectedLongRequests > 0);
-      assert.ok(privateSession() && privateSession() !== id);
+      assert.ok(rejectedSummaries > 0);
+      assert.equal(privateSession(), id);
       const after = (await (await fetch(status.url + '/api/config')).json()).nativeWorkspace.sessionIds;
-      assert.ok(!after.includes(id) && after.includes(privateSession()));
-      retiredChat = id;
-      replacementChat = privateSession();
-      assert.deepEqual(dialogueOf(privateInputs.at(-1)), dialogue({ user: privateQuestion }));
-      console.log('PASS: same Feishu binding started a new conversation without replaying old tools');
+      assert.deepEqual(after, prior);
+      preservedChat = { setting: 'feishu-native-session', id };
+      console.log('PASS: Feishu reported failed compaction and kept the original chat');
     }
     for (const input of privateInputs) {
       assert.equal(Boolean(input.tools?.length), !legacyWorkspaceBefore);

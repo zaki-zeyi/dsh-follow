@@ -18,7 +18,7 @@ import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs'
 assert.ok(process.env.DSH_CLI_PATH, 'Set DSH_CLI_PATH to the installed @deepseek-ai/dsh lib/bin.js');
 const cli = resolve(process.env.DSH_CLI_PATH);
 const cliVersion = JSON.parse(readFileSync(resolve(dirname(cli), '../package.json'), 'utf8')).version;
-assert.ok(['0.2.2-rc.5', '0.3.0-rc.1'].includes(cliVersion), `Unsupported acceptance host ${cliVersion}`);
+assert.ok(['0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.4'].includes(cliVersion), `Unsupported acceptance host ${cliVersion}`);
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name);
 const provider = 'deepseek-official';
@@ -35,6 +35,9 @@ const firstReleased = Promise.withResolvers();
 const firstToolId = 'tool_' + randomUUID();
 const workbenchCalls = new Map();
 const supplements = [], activeContinuations = [], unrelatedCalls = [];
+const compactionCalls = [], overflowCalls = [];
+const overflowPrompt = 'WORKBENCH_COMPACTION_OVERFLOW_' + randomUUID();
+let overflowSession;
 let child, childClosed, childError, handlerError, log = '', hostURL, hostCookie, workbenchURL;
 
 function sse(res, model, tool) {
@@ -63,6 +66,18 @@ const model = createServer(async (req, res) => {
     // Observe the real provider payload and DSH's session header, not the SSE reply.
     const call = { model: body.model, effort: body.output_config?.effort, sessionId: req.headers['x-deepseek-harness-session-id'] };
     const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\', '\\');
+    if (req.headers['x-deepseek-harness-compact'] === '1') {
+      compactionCalls.push(call);
+      return sse(res, body.model);
+    }
+    if (overflowCalls.length === 0 && input.includes(overflowPrompt)) {
+      overflowSession = call.sessionId;
+      overflowCalls.push(call);
+      return res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+        type: 'error', error: { type: 'invalid_request_error', message: 'context_length_exceeded: maximum context length is 200000 tokens' },
+      }));
+    }
+    if (overflowSession && call.sessionId === overflowSession) overflowCalls.push(call);
     const handoff = hostHandoff(body.messages ?? [],dir);
     const promptPath = handoff?.deliveryPath;
     if (body.tools?.length && input.includes(unrelatedPrompt)) unrelatedCalls.push(call);
@@ -76,7 +91,7 @@ const model = createServer(async (req, res) => {
           // to prove the next provider call of the active turn keeps its original model and effort.
           await firstReleased.promise;
           assert.equal(res.destroyed, false, 'changing the setting must not abort the active model call');
-          const tool = cliVersion === '0.3.0-rc.1'
+          const tool = cliVersion.startsWith('0.3.')
             ? { name: 'read', input: { file_path: resolve(profile,'package.json'), limit: 1 } }
             : { name: 'working_directory', input: {} };
           assert.ok(body.tools.some(item => item.name === tool.name), `DSH ${cliVersion} must expose ${tool.name}`);
@@ -149,9 +164,9 @@ if (args.includes('+create')) {
 `);
   chmodSync(fakeLark, 0o700);
   writeFileSync(probe, `import { randomUUID } from 'node:crypto';
-export const inject = ['webServer', 'sessionController'];
+export const inject = ['webServer', 'sessionController', 'commands'];
 export function apply(ctx, { cwd, token, marker }) {
-  const turns = new Map(), requestHeaders = new Map();
+  const turns = new Map(), requestHeaders = new Map(), summaries = new Map(), errors = new Map();
   ctx.on('session/event', (session, event) => {
     if (event.type === 'request/header') {
       const { config, adapterDefaults } = event.data.header;
@@ -160,6 +175,11 @@ export function apply(ctx, { cwd, token, marker }) {
     } else if (event.type === 'turn/end') {
       const rows = turns.get(session.id) ?? [];
       rows.push(event.data.reason.kind); turns.set(session.id, rows);
+      if (event.data.reason.kind === 'error') errors.set(session.id, event.data.reason.error);
+    } else if (event.type === 'compaction/summary') {
+      const rows = summaries.get(session.id) ?? [];
+      rows.push({ provider: event.data.provider, model: event.data.model });
+      summaries.set(session.id, rows);
     }
   });
   ctx.effect(() => ctx.webServer.register({ kind:'exact',path:${JSON.stringify(probePath)}, auth:'required', async handler(req,res) {
@@ -167,13 +187,29 @@ export function apply(ctx, { cwd, token, marker }) {
     res.setHeader('content-type','application/json');
     try {
       const controller = ctx.sessionController;
+      const params = new URL(req.url, 'http://127.0.0.1').searchParams;
+      const id = params.get('sessionId');
       if (req.method === 'GET') {
-        const id = new URL(req.url, 'http://127.0.0.1').searchParams.get('sessionId');
         const models = ctx.get('modelController');
         const { default: selection } = await (models ? models.catalog() : controller.modelCatalog());
-        return res.end(JSON.stringify({ selection, turns: turns.get(id) ?? [], requestHeader: requestHeaders.get(id) }));
+        return res.end(JSON.stringify({ selection, turns: turns.get(id) ?? [], requestHeader: requestHeaders.get(id),
+          summaries: summaries.get(id) ?? [], error: errors.get(id) }));
       }
       if (req.method !== 'POST') return res.writeHead(405).end();
+      const signal = AbortSignal.timeout(30000);
+      if (params.get('compact') === '1') {
+        const { agent } = await controller.resolveAgent(id);
+        const execution = await ctx.commands.execute(agent, '/compact', [], signal);
+        return res.end(JSON.stringify(execution?.result ?? {}));
+      }
+      if (id) {
+        let prompt = '';
+        for await (const chunk of req) prompt += chunk;
+        const result = await controller.prompt({
+          sessionId: id, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: JSON.parse(prompt) }],
+        }, signal);
+        return res.end(JSON.stringify(result));
+      }
       const { sessionId } = await controller.create({ cwd, agentPreset:'standard' });
       const { accepted } = await controller.prompt({ sessionId, requestId:randomUUID(), mode:'queue',content:[{type:'text',text:marker}] }, new AbortController().signal);
       res.end(JSON.stringify({sessionId,accepted}));
@@ -204,8 +240,9 @@ async function json(url, { method = 'GET', body, headers = {}, status = 200 } = 
   return JSON.parse(text);
 }
 const api = (path, options) => json(workbenchURL + path, options);
-const hostProbe = (id, method = 'GET') => json(hostURL + probePath + (id ? '?sessionId=' + encodeURIComponent(id) : ''),
-  { method, headers: {cookie: hostCookie, 'x-acceptance-token': token} });
+const hostProbe = (id, method = 'GET', { body, compact } = {}) => json(hostURL + probePath +
+  (id ? '?' + new URLSearchParams({ sessionId: id, ...(compact ? { compact: '1' } : {}) }) : ''),
+  { method, body, headers: {cookie: hostCookie, 'x-acceptance-token': token} });
 const assertGlobal = ({ selection }) => assert.deepEqual(selection, { provider, model: defaultModel, reasoningEffort: globalEffort });
 const requestHeader = (model, reasoningEffort, defaulted = false) => ({ provider, model, reasoningEffort, defaulted });
 const providerCall = (model, effort, sessionId) => ({ model, effort, sessionId });
@@ -218,7 +255,9 @@ try {
     { id: 'agent-default-model', config: { provider, model: defaultModel, reasoningEffort: globalEffort } },
     { id: 'llm-deepseek-account', disabled: true },
     { id: 'llm-deepseek', config: { baseURL: `http://127.0.0.1:${model.address().port}`, apiKeyEnv: 'DSH_MODEL_ACCEPTANCE_KEY',
-      reasoningEffort: providerEffort, models: [defaultModel, firstModel, nextModel].map(id => ({id, name:id})),
+      reasoningEffort: providerEffort, maxTokens: 2048, models: [defaultModel, firstModel, nextModel].map(id => ({
+        id, name: id, contextWindow: id === defaultModel ? 110_000 : 1_048_576,
+      })),
       retryPolicy: { mode: 'normal', maxRetries: 0 } } },
     { insert: [{ id: 'workbench-model-acceptance', name: probe, config: { token, cwd: resolve(dir, 'unrelated'), marker: unrelatedPrompt } }] },
   ]));
@@ -360,6 +399,47 @@ try {
   assertGlobal(unrelated);
   assertSelection(await api('/api/workbench-model'), nextModel);
   console.log(`PASS DSH ${cliVersion}: Existing topic report restored; ${firstModel}/${firstEffort} stayed fixed through the active tool turn; ${nextModel}/default (${providerEffort}) retried and published in the same session; unrelated DSH default stayed ${defaultModel}/${globalEffort}`);
+
+  const sessionId = active.nativeSessionId;
+  const promptAndWait = async (id, text) => {
+    const previous = (await hostProbe(id)).turns.length;
+    assert.equal((await hostProbe(id, 'POST', { body: text })).accepted, true);
+    const state = await until('the native prompt finishes', async () => {
+      const current = await hostProbe(id);
+      return current.turns.length > previous && current;
+    });
+    assert.equal(state.turns.at(-1), 'completed', state.error?.message);
+    return state;
+  };
+  // Two balanced turns let the host reduce pressure while keeping its recent tail.
+  await promptAndWait(sessionId, '压力验收中的较早一段历史，不涉及真实报告。'.repeat(3900));
+  await promptAndWait(sessionId, '压力验收中的较新一段历史，不涉及真实报告。'.repeat(3900));
+  await choose(defaultModel, firstEffort);
+  const pressure = await promptAndWait(sessionId, 'Trigger pressure compaction before the newly selected model answers.');
+  assert.deepEqual(compactionCalls, [providerCall(defaultModel, firstEffort, sessionId)]);
+  assert.deepEqual(pressure.summaries, [{ provider, model: defaultModel }]);
+
+  await promptAndWait(sessionId, 'Existing history to recover after overflow. '.repeat(400));
+  await choose(firstModel, firstEffort);
+  const overflow = await promptAndWait(sessionId, overflowPrompt);
+  overflowSession = undefined;
+  assert.deepEqual(overflowCalls, Array(2).fill(providerCall(firstModel, firstEffort, sessionId)));
+  assert.deepEqual(compactionCalls.at(-1), providerCall(firstModel, firstEffort, sessionId));
+  assert.deepEqual(overflow.summaries.at(-1), { provider, model: firstModel });
+
+  await promptAndWait(sessionId, 'Existing history for explicit compaction. '.repeat(400));
+  await choose(nextModel);
+  const manual = await hostProbe(sessionId, 'POST', { compact: true });
+  assert.match(manual.text, /^Compacted /);
+  assert.deepEqual(compactionCalls.at(-1), providerCall(nextModel, providerEffort, sessionId));
+  assert.deepEqual((await hostProbe(sessionId)).summaries.at(-1), { provider, model: nextModel });
+
+  await promptAndWait(other.sessionId, 'Existing unrelated conversation '.repeat(100));
+  const ordinary = await hostProbe(other.sessionId, 'POST', { compact: true });
+  assert.match(ordinary.text, /^Compacted /);
+  assert.deepEqual(compactionCalls.at(-1), providerCall(defaultModel, providerEffort, other.sessionId));
+  assertGlobal(await hostProbe());
+  console.log(`PASS DSH ${cliVersion}: pressure, overflow recovery and /compact use the workbench model; ordinary /compact keeps its native route`);
 } catch (error) {
   console.error(log.slice(-6000).replace(/([?&]token=)[^\s&]+/g, '$1[REDACTED]'));
   throw handlerError ?? error;

@@ -5,6 +5,7 @@ import { WorkbenchModels, supportsWorkbenchModels } from '../server/workbench-mo
 
 function setup(t, enabled = true, settingsController = false) {
   const bus = new EventEmitter(), settings = new Map(), writes = [], logs = [];
+  const agents = new Map();
   const store = {
     setting: key => settings.get(key) ?? null,
     saveSetting: (key, value) => settings.set(key, value),
@@ -21,7 +22,7 @@ function setup(t, enabled = true, settingsController = false) {
     },
     selectModel() { assert.fail('must not update DSH defaults'); },
   };
-  const host = { sessionController: controller, on: (event, handler) => { bus.on(event, handler); return () => bus.off(event, handler); } };
+  const host = { agents, sessionController: controller, on: (event, handler) => { bus.on(event, handler); return () => bus.off(event, handler); } };
   if (settingsController) {
     const { modelCatalog: catalog } = controller;
     delete controller.modelCatalog;
@@ -29,13 +30,43 @@ function setup(t, enabled = true, settingsController = false) {
   }
   const models = new WorkbenchModels(store, host, id => id !== 'ordinary', enabled);
   t.after(() => models.close());
-  const agent = id => ({ session: { id }, model: { select: value => writes.push([id, value]) } });
+  const agent = id => {
+    const owner = { session: { id }, model: { select: value => writes.push([id, value]) } };
+    agents.set(id, owner);
+    return owner;
+  };
   const start = (owner, turn) => bus.emit('session/event', owner.session, { type: 'turn/start', data: { turn } });
   const claim = (owner, turn) => bus.emit('agent/inbox/claimed', { agent: owner, turn });
   return { models, host, controller, logs, writes, agent, start, claim, store, bus };
 }
 
 const flash = { provider: 'test', model: 'flash' }, pro = { provider: 'test', model: 'pro' };
+
+test('压缩请求使用工作台选模，进行中的轮次沿用快照，普通宿主请求保留原选模', t => {
+  const { agent, start, store, bus } = setup(t);
+  const owner = agent('owned');
+  const previous = { provider: 'old-provider', model: 'old-model', reasoningEffort: 'low' };
+  const choice = { provider: 'new-provider', model: 'pro', reasoningEffort: 'max' };
+  const stream = (sessionId = 'owned', purpose = 'compaction') => {
+    const options = { ...previous, sessionId, purpose, messages: [] };
+    let seen;
+    bus.emit('llm/stream', options, () => { seen = { ...options }; });
+    return seen;
+  };
+  const projected = (route, sessionId = 'owned', purpose = 'compaction') => ({ ...route, sessionId, purpose, messages: [] });
+  start(owner, 1);
+  store.saveSetting('workbench-model', choice);
+  assert.deepEqual(stream(), projected(previous));
+  bus.emit('session/event', owner.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+  assert.deepEqual(stream(), projected(choice));
+  start(owner, 2);
+  store.saveSetting('workbench-model', flash);
+  assert.deepEqual(stream(), projected(choice));
+  assert.deepEqual(stream('ordinary'), projected(previous, 'ordinary'));
+  assert.deepEqual(stream('owned', 'session-title'), projected(previous, 'owned', 'session-title'));
+  bus.emit('session/event', owner.session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+  assert.deepEqual(stream(), projected(flash));
+});
 
 test('DSH 0.3 reads the settings model catalog and applies only the workbench session selection', async t => {
   const { models, host, agent, start, claim, writes } = setup(t, true, true);
