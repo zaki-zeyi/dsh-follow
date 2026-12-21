@@ -65,6 +65,7 @@ function reportCard(task, kind, date) {
 }
 
 function taskReply(task) {
+  if (task.remoteOnly && task.publication?.url) return [task.direction,'已复用飞书中的日报',task.publication.url].join('\n');
   const tracking = [
     task.autoBriefings?.daily === 'enabled' && '已启用公司日报',
     task.autoBriefings?.weekly === 'enabled' && '已启用公司周报',

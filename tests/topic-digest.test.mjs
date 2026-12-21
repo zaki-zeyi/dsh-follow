@@ -8,7 +8,7 @@ import { REPORT_FORMAT } from '../server/report-format.mjs';
 import { Store } from '../server/store.mjs';
 import { TopicDigest, defaultDigestPrompt } from '../server/topic-digest.mjs';
 import { TopicSchedules } from '../server/topic-schedules.mjs';
-import { topicScope, topicScheduleRequestKey } from '../server/topics.mjs';
+import { topicScope, topicScheduleRequestKey, topicDeletionKey, topicFolderKey } from '../server/topics.mjs';
 import { ServiceError } from '../server/service-error.mjs';
 import { digestDefaultPrompt } from './fixtures/prd-9159-prompts.mjs';
 
@@ -580,7 +580,7 @@ test('uncertain create and message recover across workers without another docume
   assert.match(f.control.notices[1].at(-1), /^[a-f0-9-]{36}$/);
 });
 
-test('late schedule edits are reflected before publication, without dropping failed tasks', async t => {
+test('late schedule edits are reflected before publication, excluding unfinished stopped plans', async t => {
   const f = fixture(t);
   f.record(await f.trigger(0), 'First', '## 摘要\n第一份。');
   const plans = f.service.topicSchedules.all(), lateKey = f.scope + ':' + IDs[1];
@@ -599,12 +599,12 @@ test('late schedule edits are reflected before publication, without dropping fai
   f.store.saveSetting('topic-schedules', plans);
   f.control.now += 16_000;
   await f.service.topicDigest.tick();
-  assert.equal(f.control.creates.length, 0);
+  assert.equal(f.control.creates.length, 1);
   const request = f.store.request('topic:' + f.scope + ':' + IDs[1] + ':' + DATE);
   f.record(f.store.get(request.task_id), 'Second', '## 摘要\n第二份。');
   await f.service.topicDigest.tick();
   assert.equal(f.control.creates.length, 1);
-  assert.match(f.control.creates[0].content, /第二份/);
+  assert.doesNotMatch(f.control.creates[0].content, /第二份/);
 });
 
 test('a same-title document with matching abstracts and reserialized source links is reused', async t => {
@@ -834,9 +834,9 @@ test('PRD10545 巡检跳过已保存、取消和停用的日报，原账号补�
   await inspect({...failed, publication:{status:'failed',url:reportUrl('AlreadySaved')}});
   const plans=store.setting('topic-schedules'), key=service.topicSchedules.scope()+':'+last.topic.topicId;
   store.saveSetting('topic-schedules',{...plans,[key]:{...plans[key],enabled:false}});
+  control.user='ou_someone_else';
   await inspect(failed);
   store.saveSetting('topic-schedules',plans);
-  control.user='ou_someone_else';
   await inspect(failed);
   assert.deepEqual(retries,[]);
   assert.equal(control.creates.length,0);
@@ -883,4 +883,179 @@ test('PRD10568 巡检和授权恢复在北京时间跨天后不重试昨日任�
   assert.deepEqual(calls,[]);
   assert.deepEqual(control.notices,[]);
   assert.equal(worker.pending.size,0);
+});
+
+test('旧任务停用后，两个已发布专题仍等三个晚启用专题，全部到齐才汇总一次', async t => {
+  const { service, store, scope, control, trigger, record } = fixture(t);
+  const schedules = service.topicSchedules, digest = service.topicDigest;
+  const plans = schedules.all(), template = plans[scope+':'+IDs[0]];
+  const add = (i,question,activatedAt) => {
+    const topicId = '33333333-3333-4333-8333-33333333333'+i;
+    const plan = {...template,topicId,activatedAt,research:{...template.research,question}};
+    plans[scope+':'+topicId] = plan;
+    return plan;
+  };
+  for (const i of [0,1]) record(await trigger(i),'Done'+i,'## 摘要\n原有日报'+i);
+  for (let i = 0; i < 4; i++) {
+    const plan = add(i,i === 0 ? template.research.question : '已停用'+i,template.activatedAt);
+    store.saveSetting('topic-schedules',plans);
+    const old = await schedules.trigger(plan.topicId,{scope,scheduledFor:slot('08:00')});
+    store.save({...old,status:'failed',dailyRecovery:{attempts:3}});
+    plan.enabled = false;
+  }
+  const late = [4,5,6].map(i => add(i,'晚启用'+i,new Date(slot('11:55')).toISOString()));
+  store.saveSetting('topic-schedules',plans);
+  await digest.tick();
+  assert.equal(control.creates.length,0);
+  const day = digest.days(scope)[DATE];
+  assert.equal(day.triggered.length,6);
+  assert.deepEqual(digest.roster(scope,DATE,day),[...IDs,...late.map(p=>p.topicId)]);
+  await Promise.all([schedules.catchUpMissed(control.now),schedules.catchUpMissed(control.now)]);
+  assert.equal(store.list().length,9);
+  for (const plan of late) {
+    const request = store.request(topicScheduleRequestKey(scope,plan.topicId,DATE));
+    const task = store.get(request.task_id);
+    assert.equal(task.scheduled.scheduledFor,new Date(slot('08:00')).toISOString());
+    await digest.tick();
+    assert.equal(control.creates.length,0);
+    record(task,'New'+plan.topicId.slice(-1),'## 摘要\n'+plan.research.question);
+  }
+  await digest.tick();
+  await schedules.catchUpMissed(control.now);
+  await digest.tick();
+  assert.equal(control.creates.length,1);
+  assert.equal(control.notices.length,1);
+  const content = control.creates[0].content;
+  for (const token of ['Done0','Done1','New4','New5','New6']) assert.ok(content.includes(reportUrl(token)));
+  assert.doesNotMatch(content,/已停用/);
+});
+
+test('停用后保留已发布的日报，删除专题连同历史触发标记一起排除，空名单不生成', async t => {
+  const { service, scope, store, trigger, record, control } = fixture(t);
+  const digest = service.topicDigest, plans = service.topicSchedules.all();
+  for (const i of [0,1]) record(await trigger(i),'Ready'+i,'## 摘要\n已生成');
+  plans[scope+':'+IDs[0]].enabled = false;
+  store.saveSetting('topic-schedules',plans);
+  store.saveSetting(topicDeletionKey(control.root,APP,IDs[1]),{status:'deleted'});
+  const day = digest.days(scope)[DATE];
+  assert.deepEqual(digest.roster(scope,DATE,day),[IDs[0]]);
+  store.saveSetting(topicDeletionKey(control.root,APP,IDs[0]),{status:'deleted'});
+  assert.deepEqual(digest.roster(scope,DATE,day),[]);
+  assert.equal(digest.manualStatus(scope),null);
+  await digest.tick();
+  assert.equal(control.creates.length,0);
+  assert.equal(store.list().length,2);
+});
+
+test('同名专题用 ID 与目录区分，新旧 ID 指向同一目录只纳入一次', async t => {
+  const { service, scope, store, control } = fixture(t);
+  const plans = service.topicSchedules.all();
+  const first = plans[scope+':'+IDs[0]], last = plans[scope+':'+IDs[1]];
+  last.research = first.research;
+  last.activatedAt = new Date(slot('11:50')).toISOString();
+  store.saveSetting('topic-schedules',plans);
+  const folder = (id,folderToken) => store.saveSetting(topicFolderKey({
+    feishuRoot:control.root,feishuApp:APP,topic:{topicId:id},
+  }),{folderToken});
+  folder(IDs[0],'Old');
+  folder(IDs[1],'New');
+  const roster = () => service.topicDigest.roster(scope,DATE,{triggered:IDs});
+  assert.deepEqual(roster(),IDs);
+  folder(IDs[0],'New');
+  assert.deepEqual(roster(),[IDs[1]]);
+  await service.topicSchedules.catchUpMissed(control.now);
+  assert.deepEqual(store.list().map(task=>task.topic.topicId),[IDs[1]]);
+});
+
+async function movedTopic(t) {
+  const f = fixture(t), { service, store, scope, control, trigger, record } = f;
+  record(await trigger(0),'First','## 摘要\n第一份');
+  const old = await trigger(1);
+  store.save({...old,status:'failed',topicLibrary:{folderToken:'Old'}});
+  control.root = {...control.root, locations:{[IDs[1]]:{token:'Next'}}};
+  service.cloudOnly = true;
+  const files = {Next:[{type:'folder',name:'日报',token:'Daily'}],Daily:[]};
+  service.directories.list = async (_,token) => files[token] ?? [];
+  const catchUp = () => service.topicSchedules.catchUpMissed(control.now);
+  return {...f, old, files, catchUp};
+}
+
+test('切换后的飞书目录已有同一统计时段的日报，核对正文后复用并参与汇总，重启不重发', async t => {
+  const {service, scope, store, old, files, documents, control, catchUp, worker, trigger} = await movedTopic(t);
+  const url = reportUrl('Verified');
+  files.Daily.push({type:'docx',name:old.direction,url});
+  documents.reports.set(url,'## 摘要\n新目录的日报。');
+  await catchUp();
+  assert.equal(store.list().length,2);
+  assert.equal(store.get(old.id).status,'failed');
+  assert.deepEqual(service.topicSchedules.failures(scope,control.now),[]);
+  worker();
+  assert.equal((await trigger(1)).publication.url,url);
+  await service.topicDigest.tick();
+  await catchUp();
+  await service.topicDigest.tick();
+  assert.equal(control.creates.length,1);
+  assert.match(control.creates[0].content,/新目录的日报/);
+  assert.equal(control.notices.length,1);
+});
+
+test('新目录只有往期文档，定时回调与并发补跑共用一次调研', async t => {
+  const { store, old, files, catchUp, trigger } = await movedTopic(t);
+  files.Daily.push({type:'docx',name:'专题日报 · 往期 · 2026-11-24',url:reportUrl('Older')});
+  await Promise.all([catchUp(),trigger(1),catchUp()]);
+  await catchUp();
+  assert.equal(store.list().length,3);
+  const current = await trigger(1);
+  assert.notEqual(current.id,old.id);
+  assert.equal(current.feishuRoot.locations[IDs[1]].token,'Next');
+  assert.equal(store.get(old.id).status,'failed');
+});
+
+test('目录中重复、空白、时间段冲突或核验途中换目录时，不创建第二份日报', async t => {
+  const {store, old, files, control, trigger, documents} = await movedTopic(t);
+  const url = reportUrl('Empty');
+  files.Daily.push({type:'docx',name:old.direction,url},{type:'docx',name:old.direction,url:reportUrl('Other')});
+  await assert.rejects(trigger(1),/多份/);
+  files.Daily.pop();
+  await assert.rejects(trigger(1),/正文为空/);
+  files.Daily[0].name = old.direction.replace(' 00:00 至',' 01:00 至');
+  await assert.rejects(trigger(1),/统计时段/);
+  files.Daily[0].name = old.direction;
+  documents.reports.set(url,'可读取的日报。');
+  control.onSourceRead = () => {control.root = {...control.root,locations:{[IDs[1]]:{token:'Another'}}};};
+  await assert.rejects(trigger(1),/已变化/);
+  assert.equal(store.list().length,2);
+});
+
+test('核对飞书时跨过北京时间午夜，停止补建昨日的日报',async t=>{
+  const {service,files,store} = await movedTopic(t);
+  t.mock.timers.enable({apis:['Date'],now:slot('23:59')});
+  service.directories.list = async (_,token) => {
+    t.mock.timers.setTime(slot('00:01','2026-11-27'));
+    return files[token] ?? [];
+  };
+  await service.topicSchedules.catchUpMissed();
+  assert.equal(store.list().length,2);
+});
+
+test('更换日报子目录后，原任务不会冒充新目录的日报，读取失败也不重复创建', async t => {
+  const {service,scope,store,trigger,control,record,documents} = fixture(t);
+  record(await trigger(0),'Before','## 摘要\n第一份');
+  const old = await trigger(1);
+  record({...old,topicLibrary:{folderToken:'Topic',dailyFolderToken:'Previous'}},'PreviousDoc','## 摘要\n旧内容');
+  store.saveSetting(topicFolderKey(old),{folderToken:'Topic',dailyFolderToken:'Current'});
+  assert.equal(service.topicDigest.readyTasks(scope,DATE,IDs),null);
+  service.cloudOnly = true;
+  service.directories.list = async () => {throw new Error('incomplete listing');};
+  await assert.rejects(trigger(1),/incomplete listing/);
+  assert.equal(store.list().length,2);
+  const url = reportUrl('NewDoc');
+  documents.reports.set(url,'## 摘要\n新内容');
+  service.directories.list = async (_,token) => token === 'Topic' ? [{type:'folder',name:'日报',token:'Current'}]
+    : token === 'Current' ? [{type:'docx',url,name:'专题日报 · 测试替代路线 · 2026-11-25'}] : [];
+  assert.equal((await trigger(1)).publication.url,url);
+  await service.topicDigest.tick();
+  assert.equal(control.creates.length,1);
+  assert.match(control.creates[0].content,/新内容/);
+  assert.doesNotMatch(control.creates[0].content,/旧内容/);
 });
