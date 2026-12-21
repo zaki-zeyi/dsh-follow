@@ -33,9 +33,9 @@ test('macOS 和显式 Windows exe 保留原有启动方式', () => {
   const args = ['--no-alt-screen']; assert.deepEqual(resolveCodexLaunch('/opt/bin/codex', args, { platform: 'darwin' }), { command: '/opt/bin/codex', args });
   const exe = 'D:\\Codex工具\\codex.exe'; assert.equal(resolveCodexLaunch(exe, args, windows([exe])).command, exe);
 });
-test('Windows 飞书 CLI 即使不在 PATH 也能从用户目录找到原生 exe', () => {
-  const home = 'C:\\Users\\测试用户', exe = win32.resolve(home, '.local/bin/lark-cli.exe');
-  assert.deepEqual(larkLaunch('lark-cli', ['profile', 'list'], { platform: 'win32', env: { Path: 'C:\\Windows' }, home, isFile: path => path === exe, resolvePath: win32.resolve }), { command: exe, args: ['profile', 'list'] });
+test('Windows 飞书 CLI 从独立版本目录加载，不需要 PATH', () => {
+  const home = 'C:\\Users\\测试用户', exe = win32.resolve(home, '.local/share/dsh-follow/lark-cli/1.0.100-win32-x64/lark-cli.exe');
+  assert.deepEqual(larkLaunch('lark-cli', ['profile', 'list'], { platform: 'win32', arch: 'x64', env: { Path: 'C:\\Windows' }, home, isFile: path => path === exe, resolvePath: win32.resolve }), { command: exe, args: ['profile', 'list'] });
 });
 test('Windows 显式无扩展飞书 CLI 路径自动补全 exe', () => {
   const command = 'D:\\工具 & 程序\\lark-cli', exe = command + '.exe';

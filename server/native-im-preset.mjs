@@ -256,6 +256,13 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
 
   return {
     assertAgent,
+    async assertCandidate(agent, id) {
+      assertComposition(agent, id);
+      await assertRevision();
+      assertComposition(agent, id);
+      const state = states.get(agent);
+      if (!state || state.switched) throw new Error(denial);
+    },
     markInput(agent, input, { isCurrent, context, resolveCommand } = {}) {
       const state = assertBound(agent, agent.id);
       const text = bridgeText(input);

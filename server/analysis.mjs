@@ -1,9 +1,6 @@
 import { cardTask } from './native-progress.mjs';
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
 import { z } from 'zod';
 import { normalizeAnalysisGaps, withIndexGaps } from './analysis-gaps.mjs';
 import { analysisReportFields } from './agent-delivery.mjs';
@@ -217,11 +214,9 @@ export async function refreshAnalysisLibrary(store, root, app, run = defaultExec
   const found = current.manifestUrl ? current : await discoverAnalysisIndex(root, app, run, command, current.rootFolderToken === root.folderToken ? current.folderToken : undefined);
   if (!found.manifestUrl) return current;
   const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', found.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
-  const local = resolve(homedir(), '.local/bin/lark-cli');
-  const executable = command ?? (existsSync(local) ? local : 'lark-cli');
   let stdout;
   try {
-    ({ stdout } = await runLark(executable, args, { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run));
+    ({ stdout } = await runLark(command, args, { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run));
   } catch (error) {
     throw analysisReadError(error);
   }

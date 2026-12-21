@@ -132,7 +132,9 @@ export class FeishuPrivateReportEvents {
   start() {
     if (this.#started || this.#closed) return;
     this.#started = true;
-    this.#poll();
+    if (this.#binding.preparingCLI) {
+      void this.#binding.preparingCLI.then(() => { if (!this.#closed) this.#poll(); });
+    } else this.#poll();
   }
 
   async close() {

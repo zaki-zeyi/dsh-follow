@@ -72,3 +72,16 @@ for (const recovered of [true, false]) test(`CLI 可用不清横幅，实际重�
   }
   expect(attempts).toBe(2);
 });
+
+test('专用版下载失败时只提示重试，不提示改动电脑已有的 CLI', async ({page}) => {
+  await page.route('**/api/feishu-cli', route => route.fulfill(route.request().method() === 'GET'
+    ? {json:{managed:true,expectedVersion:'1.0.100',status:'missing',autoInstallEligible:true,message:'准备工作台专用版本'}}
+    : {status:503,json:{error:'飞书 CLI 自动安装失败'}}));
+  await page.route('**/api/feishu-binding',route=>route.fulfill({json:{bound:false,available:false,code:'LARK_CLI_NOT_FOUND'}}));
+  await page.goto('/');
+  await page.getByRole('button', {name:'启动主题追踪',exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/无需安装全局 CLI/)).toBeVisible();
+  await expect(dialog.getByLabel('官方安装命令', {exact:true})).toHaveCount(0);
+  await expect(dialog.getByRole('button', {name:'重新检查绑定'})).toBeVisible();
+});

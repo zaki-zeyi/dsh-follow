@@ -32,19 +32,21 @@ async function bindingCompatibility(command, run) {
 
 // Read-only probe. Never infer package absence from CLI stderr or an auth failure.
 export async function inspectLarkCli(command = 'lark-cli', { run, platform = process.platform, arch = process.arch, absent = defaultLarkAbsent } = {}) {
-  const common = { platform, install: CLI_INSTALL, autoInstallEligible: false };
+  const managed = command === 'lark-cli' && Boolean(larkRelease(platform, arch));
+  const common = { platform, install: CLI_INSTALL, autoInstallEligible: false,
+    ...(managed ? { managed: true, expectedVersion: LARK_VERSION } : {}) };
   let checkingFlags = false;
   try {
     const response = await runLark(command, ['--version'], { timeout: 5000, maxBuffer: 16384 }, run);
     const version = /\b(?:v)?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)/.exec(response.stdout ?? '')?.[1];
     if (!version) return { ...common, status: 'unavailable', code: 'CLI_INVALID_RESPONSE', message: 'CLI 已启动，但版本响应无法识别，请检查指定的命令或修复安装' };
+    if (managed && version !== LARK_VERSION) return { ...common, status: 'unavailable', version,
+      code: 'CLI_INVALID_RESPONSE', message: '工作台专用飞书 CLI 版本异常，应为 ' + LARK_VERSION + '，请检查专用目录后重试。' };
     checkingFlags = true;
     const status = await bindingCompatibility(command,run);
     if (status === 'incompatible') {
-      const autoInstallEligible = command === 'lark-cli' && Boolean(larkRelease(platform, arch));
-      const advice = autoInstallEligible ? '开始绑定时将自动安装工作台专用兼容版本，保留原有安装。'
-        : '请更新指定的飞书 CLI 后重新检查。';
-      return { ...common, status, version, code:'LARK_CLI_INCOMPATIBLE', autoInstallEligible,
+      const advice = managed ? '请检查工作台专用版本。' : '请更新指定的飞书 CLI 后重新检查。';
+      return { ...common, status, version, code:'LARK_CLI_INCOMPATIBLE',
         message:'飞书 CLI '+version+' 缺少绑定所需的命令参数。'+advice };
     }
     if (status !== 'ready') return { ...common, status, version, code:'CLI_INVALID_RESPONSE',
@@ -52,12 +54,12 @@ export async function inspectLarkCli(command = 'lark-cli', { run, platform = pro
     return { ...common, status: 'ready', code: 'OK', version, message: '飞书 CLI 可用；账号授权状态请在飞书绑定或连接检测中查看' };
   } catch (error) {
     const isDefault = command === 'lark-cli';
-    const missing = !checkingFlags && error.code === 'ENOENT' && (!isDefault || absent({ platform }));
-    const autoInstallEligible = Boolean(missing && isDefault && larkRelease(platform, arch));
+    const missing = !checkingFlags && error.code === 'ENOENT' && (!isDefault || absent({ platform, arch }));
+    const autoInstallEligible = missing && managed;
     const classified = classifyFeishuError(error);
     const code = missing ? 'LARK_CLI_NOT_FOUND' : classified === 'CLI_NOT_FOUND' ? 'CLI_LAUNCH_FAILED' : classified;
     return { ...common, status: missing ? 'missing' : 'unavailable', code, autoInstallEligible,
-      message: autoInstallEligible ? '未找到默认飞书 CLI，开始绑定时将自动安装官方固定版本' : missing ? '未找到飞书 CLI，请检查指定路径或手动安装官方 CLI 后重新检测' : '飞书 CLI 无法正常启动，请检查安装、执行权限或超时后重新检测' };
+      message: autoInstallEligible ? '首次使用飞书时会自动下载并校验工作台专用 CLI，保留本机已有版本。' : missing ? '未找到飞书 CLI，请检查指定路径或手动安装官方 CLI 后重新检测' : '飞书 CLI 无法正常启动，请检查安装、执行权限或超时后重新检测' };
   }
 }
 
@@ -69,20 +71,19 @@ export function createBindingCliPreflight(command, inspect, install = installLar
     const state = await inspect();
     if (state.status === 'ready') return state;
     const missing = state.status === 'missing' && state.code === 'LARK_CLI_NOT_FOUND';
-    const compatibility = state.status === 'incompatible' && state.code === 'LARK_CLI_INCOMPATIBLE';
-    if (command !== 'lark-cli' || !(missing || compatibility) || state.autoInstallEligible !== true) {
+    if (command !== 'lark-cli' || !missing || state.autoInstallEligible !== true) {
       throw Object.assign(new ServiceError(503, state.message), { code: state.code });
     }
     const started=Date.now();
     let checked, rechecked=false;
     const record=error=>{
-      try { observe?.({compatibility,before:state.version,after:checked?.version,rechecked,duration:Date.now()-started},error); } catch {}
+      try { observe?.({compatibility:false,before:state.version,after:checked?.version,rechecked,duration:Date.now()-started},error); } catch {}
     };
     try {
-      await install({compatibility});
+      await install();
       rechecked=true;
       checked=await inspect();
-      if (checked.status !== 'ready') throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });
+      if (checked.status !== 'ready' || checked.version !== LARK_VERSION) throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });
       record();
       return checked;
     } catch (error) {

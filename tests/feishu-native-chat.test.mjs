@@ -80,6 +80,30 @@ test('原生私聊上下文溢出时仅传递错误类别，禁止重放输入�
   f.emit('user/message', f.input);
   f.emit('compaction/end', { turn: 1, error: '402 insufficient_balance private-detail' });
   f.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'CONTEXT_WINDOW_EXCEEDED' } } });
-  await assert.rejects(result, { code: 'CONTEXT_WINDOW_EXCEEDED', summaryBalance: true, message: 'Native IM context overflow' });
+  await assert.rejects(result, { code: 'CONTEXT_WINDOW_EXCEEDED', executed: false, message: 'Native IM context overflow' });
   assert.deepEqual(f.submitted, [f.input.id]);
+});
+
+test('压缩失败时区分尚未执行的输入和已有工具操作，混合输入不转发', async () => {
+  const f = fixture();
+  const reason = { kind: 'error', error: { code: 'MODEL_SWITCH_COMPACTION_FAILED' } };
+  const enter = turn => {
+    const work = f.start();
+    f.emit('turn/start', { turn });
+    f.claim(turn);
+    return work;
+  };
+  const before = enter(1);
+  f.emit('turn/end', { turn: 1, reason });
+  await assert.rejects(before, { code: 'CONTEXT_WINDOW_EXCEEDED', executed: false });
+  const after = enter(2);
+  f.emit('user/message', f.input);
+  f.emit('tool/call', { turn: 2 });
+  f.emit('turn/end', { turn: 2, reason });
+  await assert.rejects(after, { code: 'CONTEXT_WINDOW_EXCEEDED', executed: true });
+  const mixed = enter(3);
+  f.emit('user/message', f.input);
+  f.emit('user/message', { id: 'desktop' });
+  f.emit('turn/end', { turn: 3, reason });
+  await assert.rejects(mixed, /did not finish/);
 });

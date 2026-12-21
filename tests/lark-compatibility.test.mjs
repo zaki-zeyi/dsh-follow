@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inspectLarkCli, createBindingCliPreflight } from '../server/lark-setup.mjs';
-import { compatibilityDirectory, larkLaunch } from '../server/lark-launch.mjs';
+import { managedLarkDirectory, larkLaunch } from '../server/lark-launch.mjs';
 import { installLarkCli, LARK_VERSION } from '../server/lark-install.mjs';
 import { FeishuBinding } from '../server/feishu-binding.mjs';
 import { classifyFeishuError, verificationTransportCode } from '../server/feishu-monitor.mjs';
@@ -24,10 +24,10 @@ function cli(version, overrides={}) {
   };
 }
 
-test('1.0.45 的版本号有效，缺少必要参数才修复，旧版兼容及新版兼容时不安装', async()=>{
-  const check=run=>inspectLarkCli('lark-cli',{run,platform:'win32',arch:'x64'});
+test('显式指定的飞书 CLI 按能力检查，旧版不兼容时提示手动更新', async()=>{
+  const check=run=>inspectLarkCli('custom-cli',{run,platform:'win32',arch:'x64'});
   const before=await check(cli('1.0.45',{status:oldHelp}));
-  assert.equal(before.status,'incompatible');assert.equal(before.code,code);assert.equal(before.autoInstallEligible,true);
+  assert.equal(before.status,'incompatible');assert.equal(before.code,code);assert.equal(before.autoInstallEligible,false);
   assert.match(before.message,/1\.0\.45/);
   for (const [cmd,names] of Object.entries(flags)) for (const flag of names) {
     const partial=help(names.filter(n=>n!==flag))+'\n  This mentions --'+flag+' without declaring it';
@@ -58,9 +58,8 @@ test('显式命令、不支持的平台、帮助输出异常和启动中断不�
 test('安装前后独立探测，多个绑定请求只安装一次，复检不通过不能扫码',async()=>{
   let installed=false, installs=0, checks=0;
   const inspect=async()=>{checks++;return inspectLarkCli('lark-cli',{platform:'win32',arch:'x64',
-    run:installed?cli(LARK_VERSION):cli('1.0.45',{status:oldHelp})});};
-  const ensure=createBindingCliPreflight('lark-cli',inspect,async options=>{
-    assert.deepEqual(options,{compatibility:true});
+    absent:()=>true,run:installed?cli(LARK_VERSION):async()=>{throw Object.assign(Error('not installed'),{code:'ENOENT'});}});};
+  const ensure=createBindingCliPreflight('lark-cli',inspect,async()=>{
     installs++;installed=true;
   });
   const results=await Promise.all([ensure(),ensure()]);
@@ -88,7 +87,7 @@ test('命令参数与帮助文本不参与错误分类，连接探测、授权�
   ]) assert.equal(classifyFeishuError({message:'Command failed: lark-cli auth login --scope abc\n'+stderr,stderr}),expected);
 });
 
-test('工作台兼容副本按旧程序隔离，不覆盖用户 bin 或 npm 安装，用户更新后自动选回原路径',async t=>{
+test('工作台始终使用专用版本，保留用户 bin 和 npm 安装，用户升级或删除全局 CLI 不影响使用',async t=>{
   const root=await mkdtemp(join(tmpdir(),'飞书 CLI 兼容 '));
   t.after(()=>rm(root,{recursive:true,force:true}));
   for (const platform of ['win32','darwin','linux']) {
@@ -100,14 +99,16 @@ test('工作台兼容副本按旧程序隔离，不覆盖用户 bin 或 npm 安�
     const source=join(folder,name);
     await writeFile(source,'original');
     const launch=command=>larkLaunch(command,[],options).command;
-    assert.equal(launch('lark-cli'),source);
-    const dir=join(home,...compatibilityDirectory(options));
+    assert.throws(()=>launch('lark-cli'),{code:'ENOENT'});
+    const dir=join(home,...managedLarkDirectory(options));
     await mkdir(dir,{recursive:true});await writeFile(join(dir,name),'verified');
     assert.equal(launch('lark-cli'),join(dir,name));
     assert.equal(launch(source),source);
     assert.equal(await readFile(source,'utf8'),'original');
     await writeFile(source,'manually upgraded');
-    assert.equal(launch('lark-cli'),source);
+    assert.equal(launch('lark-cli'),join(dir,name));
+    await rm(source);
+    assert.equal(launch('lark-cli'),join(dir,name));
   }
 });
 
@@ -117,9 +118,10 @@ test('兼容包校验失败保留原程序，不激活失败的副本',async t=>
   const bin=join(home,'.local','bin'),options={home,platform:'linux',arch:'x64'};
   await mkdir(bin,{recursive:true});
   const original=join(bin,'lark-cli');await writeFile(original,'original');
-  await assert.rejects(installLarkCli({...options,compatibility:true,fetchImpl:async()=>new Response('invalid')}),
+  await assert.rejects(installLarkCli({...options,fetchImpl:async()=>new Response('invalid')}),
     {code:'INTEGRITY_MISMATCH'});
-  assert.equal(larkLaunch('lark-cli',[],options).command,original);
+  assert.throws(()=>larkLaunch('lark-cli',[],options),{code:'ENOENT'});
+  assert.equal(larkLaunch(original,[],options).command,original);
   assert.equal(await readFile(original,'utf8'),'original');
 });
 

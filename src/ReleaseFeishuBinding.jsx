@@ -1,4 +1,3 @@
-import { ImSessionControl } from './ImSessionControl.jsx';
 import { RepairButton } from './RepairButton.jsx';
 import { FeishuConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
@@ -101,7 +100,6 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     {state?.bound ? <p role="status">已绑定：{state.userName || '当前账号'} - {state.appName || state.appId || '飞书应用'}</p> : expired ? <ExpiredAuthorization/> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
     {state?.bound && state.canRepairPrivateChat && <FeishuConnection key={state.appId}
       disconnected={state.privateChatDisconnected} missing={state.privateChatPermissionMissing && !privateRepairSubmitted}/>}
-    {state?.bound && <ImSessionControl key={state.appId} channel="feishu" disabled={busy}/>}
     {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>当前应用缺少单聊消息接收权限，请扫码补充授权。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
     {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}

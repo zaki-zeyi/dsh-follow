@@ -21,16 +21,15 @@ export function feishuReportPrompt(date) {
 飞书私聊另支持 action=read_daily 查询最近五份公司日报，date 可选（北京时间发送日 YYYY-MM-DD）。action=request_retry 申请重试公司报告，kind=daily 或 weekly，date 为发送日。action=confirm_retry 核验本人在私聊输入的确认码，数字由工作台保管。`;
 }
 
-export async function createFeishuNativeChat(host, service, url, pending = () => false) {
+export async function createFeishuNativeChat(host, service, url, onSwitch) {
   const { nativeSessions, binding, store } = service;
   const activeScope = () => {
     const app = binding.applicationSnapshot();
     return isRegisteredFeishuApplication(app) ? scopeOf(app, service.feishuSettings(app).folderToken) : null;
   };
-  const native = await createNativeImChat(host, { nativeSessions, store, pending, setting: 'feishu-native-session', activeScope, definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) } });
+  const native = await createNativeImChat(host, { nativeSessions, store, onSwitch, setting: 'feishu-native-session', activeScope, definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) } });
   return {
     ownsSession: native.ownsSession,
-    recovery: native.recovery,
     pinCurrent: native.pinCurrent,
     ask(text, date, { signal, app, root, isCurrent, resolveCommand }) {
       // Actual confirmation digits stay with the original Feishu dispatcher.

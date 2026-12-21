@@ -2,9 +2,6 @@ import { canonicalDocumentUrl, documentRemoved, documentDeletionState } from './
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { companyReceiptSchema } from './agent-delivery.mjs';
 import { z } from 'zod';
-import { homedir } from 'node:os';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
@@ -208,10 +205,8 @@ const importPageSize = 200, importLimit = 1000;
 const importExcludedNames = new Set(['公司索引', '分析报告索引', '友商分析', '日报', '周报', '内部资料']);
 function cliArgs(app, args) { return [...(app?.profile ? ['--profile', app.profile] : []), ...args]; }
 async function runLarkCli(run, app, args, { command, timeout = 20000 } = {}) {
-  const local = resolve(homedir(), '.local/bin/lark-cli');
-  const executable = command ?? (existsSync(local) ? local : 'lark-cli');
   try {
-    const result = await runLark(executable, args, { timeout, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run);
+    const result = await runLark(command, args, { timeout, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run);
     return typeof result === 'string' ? result : result?.stdout ?? '';
   } catch (error) { throw libraryReadError(error); }
 }
@@ -352,11 +347,9 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
     return { ...summary, ...library(store, root, app) };
   }
   const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', current.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
-  const local = resolve(homedir(), '.local/bin/lark-cli');
   let stdout;
   try {
-    const executable = command ?? (existsSync(local) ? local : 'lark-cli');
-    ({ stdout } = await runLark(executable, args, { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run));
+    ({ stdout } = await runLark(command, args, { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run));
   } catch (e) {
     const error = libraryReadError(e);
     if (error.code === 'LIBRARY_DOCUMENT_DELETED' && rootToken(root)) {

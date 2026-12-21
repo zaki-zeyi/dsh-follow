@@ -329,3 +329,26 @@ test('启动前退出只记录一次退出信息，重连就绪后记录断线�
   assert.equal(rows.at(-1).signal,'SIGTERM');
   assert.equal(rows.at(-1).operation,'listener_disconnected');
 });
+
+test('restored binding waits for private CLI preparation and does not launch after close', async t => {
+  const { listener, binding, launches } = setup(t);
+  const gate = Promise.withResolvers();
+  binding.preparingCLI = gate.promise;
+  listener.start();
+  assert.equal(launches.length, 0);
+  await listener.close();
+  gate.resolve();
+  await gate.promise;
+  assert.equal(launches.length, 0);
+});
+
+test('a saved profile starts one consumer once the private CLI is ready', async t => {
+  const { listener, binding, launches } = setup(t);
+  const gate = Promise.withResolvers();
+  binding.preparingCLI = gate.promise;
+  listener.start(); listener.start();
+  assert.equal(launches.length, 0);
+  gate.resolve();
+  await gate.promise;
+  assert.equal(launches.length, 1);
+});

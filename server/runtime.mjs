@@ -123,6 +123,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service = new ResearchService(store, researcher, publisher, { mode });
     service.cloudOnly = mode === 'native';
     service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateChat: Boolean(nativeSessions) });
+    if (nativeSessions && !binding) service.binding.restoreCLI();
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Keep read-only verification and recovery for previously accepted drafts.
@@ -154,16 +155,12 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       await prepareWorkspace(nativeSessions,startup);
       if (supportsNativeIm(host)) {
         startup.step='feishu_chat';
-        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl, () => Boolean(privateReports?.pending.size));
+        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl, () => {
+          imActions.clearConfirmation('feishu');
+          if (privateReports) privateReports.pendingRetry = undefined;
+        });
         startup.step='wechat_chat';
-        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl, () => service.wechatBinding?.chatBusy);
-        service.imSessions = {
-          wechat: wechatChat.recovery, feishu: feishuChat.recovery,
-          clearConfirmation(channel) {
-            imActions.clearConfirmation(channel);
-            if (channel === 'feishu' && privateReports) privateReports.pendingRetry = undefined;
-          },
-        };
+        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl, () => imActions.clearConfirmation('wechat'));
       }
       startup.step='model_catalog';
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
