@@ -9,7 +9,9 @@ const {requestId,terminalId}=config;
 async function receipt(outcome) {
   if (!config.diagnostics) return;
   try {
-    await fetch(endpoint+'/receipt', { method:'POST', signal:AbortSignal.timeout(500),
+    // A busy host can take more than 500 ms to handle a loopback receipt.
+    // Keep the two signals parallel and bounded, without replaying the save.
+    await fetch(endpoint+'/receipt', { method:'POST', signal:AbortSignal.timeout(1500),
       headers:{'Content-Type':'application/json'}, body:JSON.stringify({requestId,terminalId,attempt,outcome}) });
   } catch { /* Best effort. */ }
 }

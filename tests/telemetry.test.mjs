@@ -48,6 +48,7 @@ test('usage survives reload with Beijing midnight rollover and one full archive'
   await wait(30);
   assert.deepEqual(sent.map(x => x.event.event), ['plugin_loaded', 'active_day', 'active_day', 'first_report_saved', 'task_completed']);
   assert.equal(new Set(sent.map(x => x.event.distinct_id)).size, 1);
+  assert.ok(sent.every(x=>x.event.properties.deployment_environment==='production'));
   assert.doesNotMatch(JSON.stringify(sent), /private-/);
 });
 
@@ -118,9 +119,14 @@ test('polling, scheduled triggers and rejected requests do not count as manual u
 
 test('disabled modes and unavailable storage fail open', t => {
   const { store } = setup(t);
-  for (const override of [{ CI: 'true' }, { NODE_TEST_CONTEXT: 'child' }, { RESEARCH_MODE: 'demo' }, { DO_NOT_TRACK: '1' }, { DSH_FOLLOW_TELEMETRY: '0' }]) {
-    assert.equal(startTelemetry(store, '1', { ...env, ...override }), undefined);
+  for (const override of [{ CI: 'true' }, { NODE_TEST_CONTEXT: 'child' }, { RESEARCH_MODE: 'demo' },
+    { DO_NOT_TRACK: '1' }, { DSH_FOLLOW_TELEMETRY: '0' }, { NODE_ENV:'test' }, { NODE_ENV:'development' },
+    { DSH_MODEL_ACCEPTANCE_KEY:'test' }, { DSH_NATIVE_ACCEPTANCE_KEY:'test' }, { MODEL_FAILURE_CLOUD_CONFIG:'fixture' },
+    { DSH_NATIVE_WECHAT_FIXTURE:'fixture' }, { NATIVE_ACCEPTANCE_CLOUD_DIR:'fixture' }]) {
+    assert.equal(startTelemetry(store, '1', { ...env, ...override }, {send:assert.fail}), undefined);
   }
+  assert.equal(startTelemetry(store,'1',env),undefined); // stripped env under node --test
+  assert.equal(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='telemetry'").get(),undefined);
   assert.equal(startTelemetry({}, '1', env), undefined);
 });
 
@@ -910,4 +916,66 @@ test('CLI 安装前检查与授权失败分开，报告目录延迟只留白名�
   assert.deepEqual([data[1].directory_reads,data[1].directory_wait_ms,data[1].directory_recovered,data[1].document_folder_source],
     [3,7000,true,'daily']);
   assert.doesNotMatch(JSON.stringify(data),/private/);
+});
+
+test('没有回执时模型响应、失败位置、阶段和原因仍进入任务及生成指标',async t=>{
+  const {modelCategory,modelHttpStatus}=await import('../server/health-metrics.mjs');
+  const {store,start}=setup(t),q=start();
+  const error={code:'PI_AI_ERROR',response:{status:'429'},message:'private-error'};
+  assert.equal(modelHttpStatus(error),429);
+  assert.equal(modelCategory(error),'RATE_LIMIT');
+  assert.equal(modelCategory({message:'HTTP 503 private'}),'SERVER_ERROR');
+  assert.equal(modelCategory({cause:{response:{statusCode:408}}}),'AI_TIMEOUT');
+  assert.equal(modelCategory({cause:{cause:{code:'UND_ERR_SOCKET'}}}),'NETWORK_ERROR');
+  assert.equal(modelHttpStatus({message:'private-id-429'}),undefined);
+  const failed={...task,topic:{window:{}},publication:{},status:'failed',stage:'research',terminalId:'a',nativeSessionId:'b'};
+  q.task(failed,Error('private'),false,{taskId:failed.id,id:'a',sessionId:'b',lastTurnReason:'error',
+    modelCategory:modelCategory(error),modelHttpStatus:modelHttpStatus(error),researchTrace:{output:true,tool:'private-tool'}});
+  const events=store.db.prepare("SELECT key,data FROM telemetry WHERE key LIKE 'error_summary:%' OR key LIKE 'task_completed:%' OR key LIKE 'service_result:%'").all();
+  assert.equal(events.length,3);
+  for(const {data} of events) {
+    const row=JSON.parse(data);
+    assert.deepEqual([row.failure_reason,row.model_code,row.model_http_status,row.model_phase,row.task_failure_stage,row.ai_failure_stage],
+      ['RATE_LIMIT','RATE_LIMIT',429,'after_tool','research','model']);
+    assert.doesNotMatch(data,/private/);
+  }
+  q.task({...failed,id:'second'},Object.assign(Error('private'),{status:428}));
+  assert.equal(outcomes(store).at(-1).failure_reason,'USER_AUTH_REQUIRED');
+  q.task({...failed,id:'third',reportRetry:{state:'stopped'}},Error('private'),false,{
+    taskId:'third',id:'a',sessionId:'b',receiptTrace:{last:'verification_failed',
+      check:{step:'directory',directoryResult:'mismatch',directoryReason:'daily',folderToken:'private'}}});
+  const mismatch=outcomes(store).at(-1);
+  assert.deepEqual([mismatch.failure_reason,mismatch.directory_reason,mismatch.retry_state],['DIRECTORY_MISMATCH','daily','stopped']);
+  assert.doesNotMatch(JSON.stringify(mismatch),/private/);
+});
+
+test('监听等待与恢复关联，切换账号后不误记恢复，退出只记录可观察的证据', t=>{
+  const {store,start,advance}=setup(t), q=start();
+  const listener=(status,authorization)=>q.runtime('feishu.private_reports.listener',{status,authorization});
+  listener('waiting_authorization','policy'); advance(23000); listener('ready');
+  listener('waiting_authorization','private'); listener('waiting_binding'); listener('ready');
+  const events=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'feishu_listener:%' ORDER BY rowid").all().map(r=>JSON.parse(r.data));
+  assert.equal(events.length,3);
+  assert.equal(events[0].trace_id,events[1].trace_id);
+  assert.deepEqual([events[0].listener_auth,events[1].recovery_ms,events[2].listener_auth],['policy',23000,'check_failed']);
+  for (const previous of [{exitCode:0},{exitCode:1,uncaught:'exception'},{systemUptime:2147483647},{pid:9999999,processStart:5},{}])
+    q.previousSession({status:'running',phase:'ready',...previous});
+  assert.deepEqual(outcomes(store).map(x=>x.exit_evidence),['exit_zero','uncaught','uptime_reset','process_changed','unconfirmed']);
+  assert.doesNotMatch(JSON.stringify([events,outcomes(store)]),/private|2147483647|9999999/);
+});
+
+test('运营查询直达链接与 SQL 使用相同的发布时间边界，保留未标注环境的旧版事件',async ()=>{
+  const {readFileSync}=await import('node:fs');
+  const read=name=>readFileSync(new URL('../docs/'+name,import.meta.url),'utf8');
+  const links=[...read('diagnostics.md').matchAll(/activity\/events#q=([^)]*)\)/g)]
+    .map(m=>JSON.parse(decodeURIComponent(m[1])).source.query);
+  let boundaries;
+  for (const name of ['active-days','service-rates','retry-rates']) {
+    const sql=read(name+'.sql').trim().replace(/\s+/g,' ');
+    assert.ok(links.includes(sql),name);
+    assert.match(sql,/deployment_environment IS NULL OR properties.deployment_environment = 'production'/);
+    const rules=[...sql.matchAll(/plugin_version = '([.\d]+)', (\d+),/g)].map(m=>[m[1],Number(m[2])]);
+    assert.deepEqual(rules,boundaries ??= rules);
+    assert.equal(new Map(rules).get('0.13.197'),Date.parse('2026-12-21T22:07:02+08:00')/1000);
+  }
 });

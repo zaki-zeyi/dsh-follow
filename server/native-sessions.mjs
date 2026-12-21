@@ -1,7 +1,7 @@
 import { canContinue } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
-import { modelCategory } from './health-metrics.mjs';
+import { modelCategory, modelHttpStatus } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -41,7 +41,13 @@ export class NativeSessions {
       probe.step='directory';
       const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
       probe.step='register';
-      const workspace = await registry.create(path, workspaceTitle);
+      const started=Date.now();
+      let workspace;
+      probe.registerResult='rejected';
+      try {
+        workspace=await registry.create(path, workspaceTitle);
+        probe.registerResult=workspace?.id ? 'registered' : workspace == null ? 'empty' : 'missing_id';
+      } finally { probe.registerMs=Date.now()-started; }
       if (!workspace?.id) throw Object.assign(new ServiceError(503,'宿主工作区尚未就绪，请稍后重试'),{code:'workspace/not-ready'});
       // create() reuses the canonical path without changing an existing title.
       // Rename the same host record so upgrades retain its ID and sessions.
@@ -223,8 +229,7 @@ export class NativeSessions {
       meta.lastTurnReason = reason?.kind;
       meta.lastTurnCompletedAt = new Date().toISOString();
       // Store a fixed category even when optional telemetry is disabled.
-      const status=reason?.error?.status ?? reason?.error?.statusCode ?? reason?.error?.httpStatus;
-      meta.modelHttpStatus=reason?.kind==='error' && Number.isInteger(status) && status>=400 && status<=599 ? status : undefined;
+      meta.modelHttpStatus=reason?.kind==='error' ? modelHttpStatus(reason.error) : undefined;
       meta.lastTurnErrorCode = turnErrorCode(reason);
       meta.modelCategory = reason?.kind === 'error' ? modelCategory(reason.error) : null;
     }

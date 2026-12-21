@@ -148,6 +148,24 @@ export class FeishuBinding {
     const block = this.#blocked.get(this.#scope(app));
     return Boolean(block && Date.now() < block.until);
   }
+  // A registered bot can outlive its owner's authorization. Share ongoing checks
+  // with the UI, and never substitute a deferred, local-only identity proof.
+  async listenerAuthorization(app) {
+    const key=this.#scope(app);
+    const pending=this.#checks.get(key);
+    const result=await (pending?.promise ?? this.status(app,{background:true}));
+    // A newer interactive check may have overtaken this background request.
+    if (this.#checks.has(key)) return 'deferred';
+    const state=this.backgroundPaused(app) ? this.#blocked.get(key).state : result;
+    if (state.verifyDeferred) return 'deferred';
+    if (state.bound || state.authenticated && !state.code) return 'verified';
+    if (state.code===policyCode) return 'policy';
+    if (['APP_MISMATCH_OR_MISSING','ACCOUNT_MISMATCH'].includes(state.code)) return 'mismatch';
+    if (state.available || state.code==='AUTH_EXPIRED') return 'authorization';
+    if (['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) return 'network';
+    if (['CLI_NOT_CONFIGURED','LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(state.code)) return 'cli';
+    return 'check_failed';
+  }
   // A small in-memory projection for users who cannot open private workspace logs.
   #recentChecks = [];
   recentChecks() { return this.#recentChecks.slice(); }

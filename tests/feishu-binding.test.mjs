@@ -453,3 +453,30 @@ test('等待手机确认仅按用户操作重试，明确拒绝不启动超时�
     }
   }
 });
+
+test('监听检查复用后台策略冷却，交互确认恢复后重新核对同一账号',async ()=>{
+  let calls=0, response={code:21001};
+  const binding=new FeishuBinding({run:async ()=>{calls++; return response;}});
+  assert.equal(await binding.listenerAuthorization(selected),'policy');
+  assert.equal(await binding.listenerAuthorization(selected),'policy');
+  assert.equal(calls,1);
+  response={...status(true),appId:selected.appId};
+  response.identities.user.openId=selected.ownerOpenId;
+  assert.equal((await binding.status(selected)).bound,true);
+  assert.equal(await binding.listenerAuthorization(selected),'verified');
+  response.identities.user.openId='ou_other';
+  assert.equal(await binding.listenerAuthorization(selected),'mismatch');
+});
+
+test('飞书交互检查拒绝后，迟到的后台成功不得放行监听',async ()=>{
+  let finish;
+  const first=new Promise(resolve=>{finish=resolve;});
+  let calls=0;
+  const binding=new FeishuBinding({run:async()=>++calls===1 ? first : {code:21001}});
+  const pending=binding.listenerAuthorization(selected);
+  assert.equal((await binding.status(selected)).code,'FEISHU_POLICY_RESTRICTED');
+  const valid=status(true);
+  valid.identities.user.openId=selected.ownerOpenId;
+  finish({...valid,appId:selected.appId});
+  assert.equal(await pending,'policy');
+});

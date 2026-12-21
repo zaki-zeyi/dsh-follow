@@ -352,3 +352,42 @@ test('a saved profile starts one consumer once the private CLI is ready', async 
   await gate.promise;
   assert.equal(launches.length, 1);
 });
+
+test('飞书策略受限时不启动监听，授权恢复后在同一绑定只启动一次',async t=>{
+  const changes=[];
+  const {listener,children,binding,tick}=setup(t,{onStatus:(...args)=>changes.push(args)});
+  let reason='policy';
+  binding.listenerAuthorization=async ()=>reason;
+  listener.start();
+  await Promise.resolve();
+  tick(); await Promise.resolve();
+  assert.equal(children.length,0);
+  assert.equal(listener.connection().state,'authorization');
+  assert.deepEqual(changes,[['waiting_authorization','listener_verify',{authorization:'policy'}]]);
+  reason='verified';
+  tick(); await Promise.resolve();
+  children[0].ready();
+  tick(); await Promise.resolve();
+  assert.equal(children.length,1);
+  assert.equal(changes.at(-1)[0],'ready');
+  assert.equal(binding.privateChatDisconnected,undefined);
+  assert.equal(listener.connection().state,'connected');
+});
+
+test('监听校验进行时不并发，换绑和关闭后迟到的授权不可启动原进程',async t=>{
+  const {listener,children,binding,state,tick}=setup(t);
+  const checks=[];
+  binding.listenerAuthorization=()=>new Promise(resolve=>checks.push(resolve));
+  listener.start();
+  tick();
+  assert.equal(checks.length,1);
+  state.selected={...pinned,ownerOpenId:'ou_other'};
+  tick();
+  checks[0]('verified');
+  await Promise.resolve();
+  assert.equal(children.length,0);
+  await listener.close();
+  checks[1]('verified');
+  await Promise.resolve();
+  assert.equal(children.length,0);
+});

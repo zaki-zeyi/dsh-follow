@@ -108,7 +108,12 @@ for (const [label,options,changes,reason] of [
   const check=f.service.store.terminal(f.meta.id).receiptTrace.check;
   if (label==='空文档') assert.deepEqual(check,{step:'content',inFolder:true,nonempty:false,folderSource:'report',directoryReads:1,directoryResult:'matched'});
   if (label==='目录不符') assert.deepEqual(check,{step:'directory',inFolder:false,folderSource:'report',directoryReads:5,directoryWait:37000,directoryResult:'not_found'});
-  if (label==='错误主题目录') assert.deepEqual(f.calls,[]);
+  if (label==='错误主题目录') {
+    assert.deepEqual(f.calls,[]);
+    assert.equal(check.directoryReason,'report_parent');
+    assert.equal(f.current().reportRetry.state,'stopped');
+    assert.equal(f.service.scheduledRecovery.pending.has(f.current().id),false);
+  }
 });
 
 test('取消不能被成功回执覆盖',async t=>{
