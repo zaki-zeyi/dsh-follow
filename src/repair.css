@@ -13,9 +13,9 @@
 .industry-top .repair-launcher { flex:none; margin:0 auto 0 0; padding-right:12px; max-width:100%; }
 .industry-top .repair-launcher > button[type=button] {
   min-height:34px; gap:6px; padding:7px 12px; border-radius:8px;
-  background:#4161e8; border-color:#4161e8; color:#fff; font-weight:600;
+  background:var(--tracking-button); border-color:var(--tracking-button); color:#fff; font-weight:600;
 }
-.industry-top .repair-launcher > button[type=button]:hover { background:#334fc9; border-color:#334fc9; }
+.industry-top .repair-launcher > button[type=button]:hover { background:var(--tracking-button-hover); border-color:var(--tracking-button-hover); }
 @container (max-width: 480px) {
   .industry-top .repair-launcher { flex-basis:100%; }
   .industry-top .repair-launcher > button[type=button] { min-height:30px; padding:5px 9px; }

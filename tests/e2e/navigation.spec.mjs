@@ -289,3 +289,30 @@ test('四个栏目均按最近启动排序，旧任务较晚结束或新增日�
     await expect(page.locator(selector)).toContainText(['晚启动','早启动']);
   }
 });
+
+test('侧栏鲸尾每三秒摆动一次，减少动态效果时保留静态 Logo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/');
+  const brand = page.locator('.industry-brand');
+  await expect(brand).toBeVisible();
+  const motion = await brand.evaluate(node => {
+    const tail = node.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement === '::after');
+    const { duration, iterations } = tail.effect.getTiming();
+    tail.pause();
+    const sample = time => {
+      tail.currentTime = time;
+      return getComputedStyle(node, '::after').transform;
+    };
+    return {
+      duration, repeats: iterations === Infinity,
+      rest: sample(0), left: sample(2430), right: sample(2700), next: sample(3000),
+      base: getComputedStyle(node.querySelector('img')).transform,
+    };
+  });
+  expect(motion).toMatchObject({ duration: 3000, repeats: true, base: 'none' });
+  expect(motion.next).toBe(motion.rest);
+  expect(new Set([motion.rest, motion.left, motion.right]).size).toBe(3);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(brand.locator('img')).toBeVisible();
+  await expect.poll(() => brand.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+});
