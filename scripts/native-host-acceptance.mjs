@@ -311,6 +311,7 @@ const model = createServer(async (req, res) => {
   const resultText = typeof observation?.content === 'string' ? observation.content
     : observation?.content?.map(block => block.text).join('');
   let final;
+  if (query === '测试修复会话首轮消息') final = '已收到修复会话首轮消息';
   if (workbenchAction || observation) {
     assert.ok(body.tools?.some(item => item.name === 'workbench'));
     if (workbenchAction) {
@@ -395,6 +396,21 @@ const dialogue = (...turns) => turns.flatMap(({ user, assistant }, index) => [
   ['user', user], ...(index === turns.length - 1 ? [] : [['assistant', assistant]]),
 ]);
 
+// The dedicated repair conversation is present before the first error or IM.
+async function repairSessionId() {
+  if (wechatBefore || workspaceBefore) return;
+  const db = new Store(resolve(dir, 'workbench/research.sqlite'));
+  try { return await until(() => db.setting('workbench-repair-session')?.id); }
+  finally { db.close(); }
+}
+async function expectRepairRow(id) {
+  if (!id) return;
+  const row = page.locator(`[data-row-key="session:${id}"]`);
+  await row.getByText('让AI修复问题',{exact:true}).waitFor();
+  await row.getByRole('img',{name:/^(Pinned|已置顶)$/}).waitFor();
+  assert.equal(await row.count(),1);
+}
+
 async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   const config = async () => (await (await fetch(`${workbenchURL}/api/config`)).json()).nativeWorkspace;
   const binding = async (method = 'GET', path = '') => {
@@ -425,11 +441,12 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     assert.equal((await binding()).state, 'ready');
     return actual.text;
   };
+  const repairId = await repairSessionId();
   const workspace = await config();
   const wechatIds = async () => (await config()).sessionIds.filter(id => id.startsWith('session-wechat-'));
   assert.equal(workspace.title, 'dsh-follow');
   assert.equal(realpathSync.native(workspace.path), realpathSync.native(resolve(dir, 'workbench/sessions/workspace')));
-  assert.deepEqual(workspace.sessionIds, []);
+  assert.deepEqual(workspace.sessionIds, repairId ? [repairId] : []);
   writeFileSync(resolve(workspace.path, 'AGENTS.md'), privateInstructionFixture);
   await bind();
   if (wechatExtraContext) await chooseChatModel(workbenchURL, 'deepseek-v4-pro', 'max');
@@ -438,12 +455,14 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   await sendPhone(phoneSecond);
   const afterPhone = await config();
   assert.equal(afterPhone.id, workspace.id);
-  assert.equal(afterPhone.sessionIds.length, wechatBefore ? 0 : 1);
-  const [id] = afterPhone.sessionIds;
+  const conversations = afterPhone.sessionIds.filter(id => id !== repairId);
+  assert.equal(conversations.length, wechatBefore ? 0 : 1);
+  const [id] = conversations;
   if (id) assert.match(id, /^session-wechat-/);
 
   mkdirSync(wechatEvidence, { recursive: true });
   await openNativeWorkspace(launchURL, afterPhone);
+  await expectRepairRow(repairId);
   const namedRows = page.getByRole('treeitem').filter({ has: page.getByText('微信会话', { exact: true }) });
   const rowFor = sessionId => page.locator(`[data-row-key="session:${sessionId}"]`);
   if (!wechatBefore) await rowFor(id).getByText('微信会话', { exact: true }).waitFor();
@@ -659,12 +678,14 @@ async function verifyStandardHost(launchURL, status, headers) {
     if (!legacyWorkspaceBefore) assert.match(id, /^session-feishu-/);
     const desktopRequestIndex = extraContext ? 1 : 2;
     const previousPrivateAnswer = extraContext ? privateAnswer : privateFollowupAnswer;
+    const repairId = await repairSessionId();
     const current = await (await fetch(`${status.url}/api/config`)).json();
-    assert.deepEqual(current.nativeWorkspace.sessionIds, legacyWorkspaceBefore ? [] : [id]);
+    assert.deepEqual([...current.nativeWorkspace.sessionIds].sort(), legacyWorkspaceBefore ? [] : [id,repairId].filter(Boolean).sort());
     if (workspaceBrowser) {
       const evidence = resolve(process.env.FEISHU_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts'));
       mkdirSync(evidence, { recursive: true });
       await openNativeWorkspace(launchURL, current.nativeWorkspace);
+      await expectRepairRow(repairId);
       const entry = page.getByText('飞书会话', { exact: true });
       if (legacyWorkspaceBefore) assert.equal(await entry.count(), 0);
       else await entry.waitFor();
@@ -818,6 +839,24 @@ async function verifyStandardHost(launchURL, status, headers) {
     await workbench.getByRole('button', { name: /^公司档案\s*\d+$/ }).click();
     await workbench.getByRole('tab', { name: '历史 AI 任务' }).click();
     const card = workbench.locator('#task-card-' + task.id);
+    const callsBeforeOpen = modelCalls;
+    const launcher = workbench.getByRole('button', { name: '让AI修复问题', exact: true });
+    await page.screenshot({path:resolve(root,'artifacts/repair-workbench.png')});
+    await launcher.click();
+    const helper = page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true });
+    await helper.getByRole('heading', { name: '让AI修复问题', exact: true }).waitFor();
+    await helper.locator('[contenteditable="true"]').last().waitFor();
+    await helper.locator('.rw-topbar > .rw-back:first-child').click();
+    await card.waitFor();
+    assert.equal(modelCalls, callsBeforeOpen, 'opening the pinned chat must not call a model');
+    await launcher.click();
+    const composer = helper.locator('[contenteditable="true"]').last();
+    await composer.fill('测试修复会话首轮消息');
+    await composer.press('Enter');
+    await helper.getByText('已收到修复会话首轮消息', {exact:true}).waitFor();
+    await page.screenshot({path:resolve(root,'artifacts/repair-chat.png')});
+    await helper.locator('.rw-topbar > .rw-back:first-child').click();
+    console.log('PASS: 打开置顶会话无需请求模型，首轮对话正常，从左上角返回原任务列表');
     await card.getByRole('button', { name: /继续会话/ }).click();
     await page.getByRole('region', { name: '资讯追踪平台原生对话', exact: true }).waitFor();
     await page.locator('[contenteditable="true"]').last().waitFor();

@@ -8,6 +8,7 @@
 .rw-host-label:before{content:"";width:5px;height:5px;background:#44805a;border-radius:50%}
 .rw-detail{width:100%;padding:29px 34px 35px;max-width:1600px;margin:0 auto}
 .rw-back{border:0;background:none;padding:0;display:flex;gap:7px;align-items:center;font:inherit;font-size:11px;color:#788970;margin-bottom:18px;cursor:pointer;line-height:1.5}
+.rw-topbar > .rw-back{margin:0;padding:8px 0;font-size:13px;font-weight:500;color:#365ddf}
 .rw-back:hover{color:var(--rw-selected-text)}
 .rw-back:focus-visible,.rw-tabs button:focus-visible,.rw-secondary:focus-visible{outline:3px solid var(--rw-accent);outline-offset:4px}
 .rw-title{display:flex;align-items:center;gap:15px;min-width:0}

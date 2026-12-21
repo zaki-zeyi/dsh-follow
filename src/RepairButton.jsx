@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useRef, useState } from 'react';
-import { recoveryAction } from '../server/repair-routing.mjs';
+import { recoveryAction, repairTarget, repairableReport } from '../server/repair-routing.mjs';
 import { Wrench } from 'lucide-react';
 import { hostOrigin } from './host-origin.mjs';
 import './repair.css';
@@ -13,7 +13,7 @@ function alertText(button) {
   return alert.textContent.trim();
 }
 
-function openRepair(origin, area, message, reportTaskId) {
+function openRepair(origin, payload) {
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
     function done(error,action) {
@@ -31,7 +31,7 @@ function openRepair(origin, area, message, reportTaskId) {
     const timeout = setTimeout(() => done('连接超时，请在 DSH 工作区核对原生会话。'), 30000);
     window.addEventListener('message', receive);
     window.parent.postMessage({ type:'industry-research:repair', taskId:requestId, requestId,
-      area, ...(reportTaskId && {reportTaskId}), message:message.slice(0,1200) }, origin);
+      ...payload }, origin);
   });
 }
 
@@ -41,16 +41,17 @@ export function retryLabel(task, fallback = '重试') {
   return recoveryAction(task) === 'retry' ? '重新尝试' : fallback;
 }
 
-export function RepairButton({area, message, task, hasRetry = false}) {
+export function RepairButton({area, message, task, hasRetry = false, launcher = false}) {
   const actions = useContext(RepairActions);
-  const id = task?.taskId ?? task?.id;
-  const reportTaskId = !task?.remoteOnly && /^[a-f0-9-]{36}$/.test(id ?? '') ? id : undefined;
-  const action = actions?.blocked ? 'settings' : recoveryAction(task, task?.error || message);
+  const reportTaskId = task?.taskId ?? task?.id;
+  const action = launcher ? null : actions?.blocked ? 'settings' : recoveryAction(task, task?.error || message);
 
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const lock = useRef(false);
   const query = new URLSearchParams(location.search);
   if (query.get('embed') !== 'dsh' || window.parent === window) return null;
+  const target = repairTarget(area,reportTaskId);
+  if (!launcher && (!target || (task && (target !== 'report' || !repairableReport(task))))) return null;
   // Report cards already offer manual retry. Reuse that control and its lock.
   if (action === 'retry' && hasRetry) return null;
   async function send(event) {
@@ -58,11 +59,14 @@ export function RepairButton({area, message, task, hasRetry = false}) {
     if (lock.current) return;
     const origin = hostOrigin(document.referrer, query.get('hostOrigin'));
     if (!origin) return setError('请从 DSH 重新打开工作台。');
-    const text = (typeof message === "string" && message) || alertText(event.currentTarget) || '工作台操作失败';
+    const payload = launcher ? {openOnly:true} : {
+      area, ...(reportTaskId && {reportTaskId}),
+      message:((typeof message === 'string' && message) || alertText(event.currentTarget) || '工作台操作失败').slice(0,1200),
+    };
     lock.current = true;
     setBusy(true); setError('');
     try {
-      const next = action || await openRepair(origin,area,text,reportTaskId);
+      const next = action || await openRepair(origin,payload);
       if (next === 'settings') {
         if (!actions?.openModel()) setError('请在 DSH 的模型设置中检查可用模型、密钥和额度。');
       } else if (next === 'retry') {
@@ -73,10 +77,10 @@ export function RepairButton({area, message, task, hasRetry = false}) {
     catch (cause) { setError(cause.message); }
     finally { lock.current = false; setBusy(false); }
   }
-  return <span data-repair="">
+  return <span data-repair="" className={launcher ? 'repair-launcher' : undefined}>
     <button type="button" disabled={busy} aria-busy={busy} onClick={send}>
-      {!action && <Wrench size={13} aria-hidden="true"/>}
-      {busy ? '正在连接…' : action === 'settings' ? '检查模型设置' : action === 'retry' ? '重新尝试' : '让AI修复'}
+      {!action && <Wrench size={launcher ? 15 : 13} aria-hidden="true"/>}
+      {busy ? '正在连接…' : launcher ? '让AI修复问题' : action === 'settings' ? '检查模型设置' : action === 'retry' ? '重新尝试' : '让AI修复'}
     </button>
     {error && <span role="status">{error}</span>}
   </span>;

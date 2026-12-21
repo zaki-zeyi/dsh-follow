@@ -21,15 +21,15 @@ test('让AI修复只发送当前报错，等待期间防重，保留手动重试
   await expect.poll(() => page.evaluate(() => window.requests.length)).toBe(1);
   const requests = await page.evaluate(()=>window.requests);
   expect(requests).toHaveLength(1);
-  expect(requests[0]).toEqual({type:'industry-research:repair',area:'topic',message:'读取主题网络超时',
+  expect(requests[0]).toEqual({type:'industry-research:repair',area:'workbench',message:'读取主题网络超时',
     requestId:expect.any(String),taskId:requests[0].requestId});
   const reply = id => page.evaluate(requestId => document.querySelector('iframe').contentWindow.postMessage({
-    type:'industry-research:session-result',requestId,ok:false,error:'暂时无法连接管家会话',
+    type:'industry-research:session-result',requestId,ok:false,error:'暂时无法连接修复会话',
   },location.origin),id);
   await reply('unrelated');
   await expect(error.getByRole('button',{name:'正在连接…'})).toBeDisabled();
   await reply(requests[0].requestId);
-  await expect(error).toContainText('暂时无法连接管家会话');
+  await expect(error).toContainText('暂时无法连接修复会话');
   await expect(repair).toBeEnabled();
   expect(await page.evaluate(() => window.requests)).toEqual(requests);
   await expect(error.getByRole('button',{name:'重试同步'})).toBeEnabled();
@@ -40,7 +40,7 @@ test('让AI修复只发送当前报错，等待期间防重，保留手动重试
   await expect(page.getByRole('button',{name:'让AI修复'})).toHaveCount(0);
 });
 
-test('失败报告按模型状态分流，模型设置和限流重试不会调用管家', async ({page}) => {
+test('失败报告按模型状态分流，模型设置和限流重试不会发起 AI 修复', async ({page}) => {
   const ids = [1,2,3].map(n => '11111111-1111-4111-8111-11111111111'+n);
   const tasks = ids.map((taskId,i) => ({taskId,title:['模型异常','模型限流','报告异常'][i],
     status:'failed',error:['模型额度不足','本轮未完成','飞书保存失败'][i],repairAction:['settings','retry',undefined][i],
@@ -72,4 +72,30 @@ test('失败报告按模型状态分流，模型设置和限流重试不会调�
   await expect.poll(()=>page.evaluate(()=>window.requests)).toEqual([
     expect.objectContaining({area:'company',reportTaskId:ids[2],message:'飞书保存失败'}),
   ]);
+});
+
+test('工作台左上角常驻蓝色入口，各窗口宽度不遮挡设置，直接打开不附带错误',async ({page})=>{
+  await page.route('**/repair-home',route=>route.fulfill({contentType:'text/html',body:
+    '<iframe src="/?embed=dsh" width="1250" height="850"></iframe>'}));
+  await page.goto('/repair-home');
+  const frame=page.frameLocator('iframe');
+  const launcher=frame.getByRole('button',{name:'让AI修复问题',exact:true});
+  await expect(launcher).toHaveCSS('background-color','rgb(65, 97, 232)');
+  for(const width of [1250,768,390,320]){
+    await page.locator('iframe').evaluate((el,width)=>{el.width=width;},width);
+    await expect.poll(()=>launcher.evaluate((button,width)=>{
+      const top=button.closest('.industry-top');
+      const box=button.getBoundingClientRect();
+      const settings=top.querySelector('.industry-settings-button').getBoundingClientRect();
+      return window.innerWidth===width && top.querySelector('button')===button && box.left>=0 &&
+        settings.right<=width && (box.right<=settings.left || box.bottom<=settings.top);
+    },width)).toBe(true);
+  }
+  const request=page.evaluate(()=>new Promise(resolve=>window.addEventListener('message',event=>{
+    if(event.data?.type==='industry-research:repair') resolve(event.data);
+  })));
+  await launcher.click();
+  const payload=await request;
+  expect(payload).toEqual({type:'industry-research:repair',openOnly:true,
+    requestId:expect.any(String),taskId:payload.requestId});
 });
