@@ -95,9 +95,8 @@ function CurrentBriefingCard({ kind, onOpen, task, loading, error, restricted, o
       {task?.dailySave?.saved && <p className="daily-save-detail">{task.dailySave.detail}</p>}
       {task?.briefing.window.display && <p>{task.briefing.window.display}</p>}
     </div>
-    {(error || isRetryable(task)) && <RepairButton area="briefing" task={error ? null : task} hasRetry={!error} message={error || task?.error || task?.dailySave?.detail || name+'生成失败'}/>}
+    {(error || isRetryable(task)) && <RepairButton area={error ? 'workbench' : 'briefing'} task={error ? null : task} hasRetry={!error} message={error || task?.error || task?.dailySave?.detail || name+'生成失败'}/>}
     <ReportRetry task={task}/>
-    {task?.notification?.status === 'failed' && <RepairButton area="delivery" message={task.notification.error || '飞书推送失败'}/>}
     <ReportDelivery url={url} notification={task?.notification}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>历史{name}</button>
@@ -143,7 +142,7 @@ function BriefingHistory({ kind, config, onOpen, onRetry, onFixNotification, onR
       <label className="industry-search"><input aria-label="搜索报告" placeholder="搜索报告" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <button type="button" className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''} aria-hidden="true"/>刷新</button>
     </div>
-    {error && <div className="industry-error" role="alert"><AlertCircle size={17} aria-hidden="true"/>{error}<button type="button" onClick={refresh}>重试同步</button><RepairButton area="briefing"/></div>}
+    {error && <div className="industry-error" role="alert"><AlertCircle size={17} aria-hidden="true"/>{error}<button type="button" onClick={refresh}>重试同步</button><RepairButton area="workbench"/></div>}
     {pending ? <div className="industry-empty" role="status"><LoaderCircle className="spin" aria-hidden="true"/>正在读取{name}…</div>
       : visible.length ? <div className="industry-cards">{visible.map(task => <HistoryCard key={task.id} {...{ task, kind, onOpen, onRetry, onFixNotification, onUpdated }} onDelete={() => setDeleting(task)}/>)}</div>
       : items.length ? <div className="industry-empty"><h2>没有匹配的报告</h2><p>试试其他关键词。</p></div>
@@ -167,7 +166,7 @@ function HistoryCard({ task, kind, onOpen, onRetry, onFixNotification, onUpdated
     <ReportRetry task={task}/>
     <ReportDelivery url={task.publication?.url} notification={task.notification}/>
     {task.notification?.status === 'sent' && task.notification.notice && <p className="card-caption notification-redirect-notice" role="status">{task.notification.notice}</p>}
-    {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15} aria-hidden="true"/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="briefings" onRepair={onFixNotification} onUpdated={onUpdated}/></div><RepairButton area="delivery"/></div>}
+    {task.notification?.status === 'failed' && <div className="card-alert" role="alert"><AlertCircle size={15} aria-hidden="true"/><span>{task.notification.error}</span><div className="card-alert-actions"><NotificationRetry task={task} base="briefings" onRepair={onFixNotification} onUpdated={onUpdated}/></div></div>}
     <footer className="document-card-footer">
       <button type="button" disabled={task.remoteOnly} title={task.remoteOnly ? '此报告没有本机 AI 会话记录' : undefined} onClick={() => onOpen(task)}>AI 会话详情 ↗</button>
       {isRetryable(task) && <button type="button" onClick={() => onRetry(task)}>{task.dailySave ? '仅重试保存' : retryLabel(task)}</button>}
