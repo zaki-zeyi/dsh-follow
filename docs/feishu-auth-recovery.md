@@ -53,4 +53,4 @@
 
 - 旧版已经扫码绑定、且应用已开通单聊接收权限和事件的，升级后可以直接私聊。如果机器人不回复，可点工作台顶部的「已绑定」（窄窗口显示为链接图标）进入「飞书绑定」，再点「补充私聊权限」，用原绑定账号扫码确认。该操作只补申请当前应用的单聊接收权限和事件，不更换应用或重新授权个人账号。本机默认应用或仅填写 App ID/Secret 不等同于扫码绑定，不启用 Agent 私聊。
 - 如果飞书需要额外审批或发布，由应用管理员在[飞书开放平台](https://open.feishu.cn/app)核对机器人能力、`im:message.p2p_msg:readonly` 和 `im:message:send_as_bot`，在「事件与回调」选择长连接、启用「接收消息 v2.0」并发布。为避免事件分流，同一个机器人不要同时连接到多个工作台或其他事件消费者。
-- 使用支持 `lark-cli event consume im.message.receive_v1` 的官方 CLI（例如工作台安装的 1.0.100）。平台日志 `feishu.private_reports.listener` 的 `waiting_binding` 表示没有可监听的扫码登记，`connection_failed` 时检查本机 CLI、应用权限和事件配置。`ready` 只表示本机监听器已就绪，实际接收还取决于飞书配置。若消息发出时工作台未运行或繁忙，稍后重新发送。
+- 默认使用[工作台专用 CLI](plugin-install.md)，自动下载并校验后复用。通过环境变量 `LARK_CLI_COMMAND` 指定的程序需要支持 `lark-cli event consume im.message.receive_v1`。平台日志 `feishu.private_reports.listener` 的 `waiting_binding` 表示没有可监听的扫码登记，`connection_failed` 时检查本机 CLI、应用权限和事件配置。`ready` 只表示本机监听器已就绪，实际接收还取决于飞书配置。若消息发出时工作台未运行或繁忙，稍后重新发送。

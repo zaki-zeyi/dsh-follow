@@ -161,11 +161,12 @@ test('CLI 缺失不在首页自动安装；选中操作并补装后重新核验�
   const flow = await firstRunFixture(page);
   const cli = [];
   let ready = false;
-  const missing = {status:'missing',code:'LARK_CLI_NOT_FOUND',autoInstallEligible:true};
+  const release = Promise.withResolvers();
+  const missing = {status:'missing',code:'LARK_CLI_NOT_FOUND',autoInstallEligible:true,managed:true,expectedVersion:'1.0.100'};
   await page.route('**/api/feishu-binding',route => route.fulfill({json:ready ? bound : {bound:false,available:false,code:missing.code,error:'未找到飞书 CLI'}}));
-  await page.route('**/api/feishu-cli',route => {
+  await page.route('**/api/feishu-cli',async route => {
     if (route.request().method() === 'GET') return route.fulfill({json:missing});
-    cli.push(route.request().postDataJSON()); ready = true;
+    cli.push(route.request().postDataJSON()); await release.promise; ready = true;
     return route.fulfill({json:{status:'ready',version:'1.2.3'}});
   });
   const inspected = page.waitForResponse(r => new URL(r.url()).pathname === '/api/feishu-binding');
@@ -175,6 +176,10 @@ test('CLI 缺失不在首页自动安装；选中操作并补装后重新核验�
   await page.waitForLoadState('networkidle');
   expect(cli).toEqual([]);
   await start(page);
+  try {
+    await expect(page.getByRole('dialog').getByRole('status')).toContainText('正在下载并校验工作台专用飞书 CLI 1.0.100');
+    expect(flow.writes).toEqual([]);
+  } finally { release.resolve(); }
   await expect(composer(page)).toBeVisible();
   expect(cli).toEqual([{}]); expect(flow.writes).toEqual([]);
 });

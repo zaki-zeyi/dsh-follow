@@ -7,7 +7,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { compatibilityDirectory, LARK_VERSION } from './lark-launch.mjs';
+import { managedLarkDirectory, managedLarkPath, LARK_VERSION } from './lark-launch.mjs';
 
 // Pin the upstream release digests in source, independent of the binary mirror.
 // Never trust a checksum, version or executable URL supplied by a request.
@@ -24,7 +24,7 @@ const hashes = Object.freeze({
   'windows-arm64': '69bdaad4925567165086109b2ee02352dc81dc6b90e994095b14638e5cb8709e',
 });
 export function larkRelease(platform = process.platform, arch = process.arch) {
-  if (!['darwin', 'linux', 'win32'].includes(platform)) return null;
+  if (!managedLarkDirectory({platform, arch})) return null;
   const os = platform === 'win32' ? 'windows' : platform;
   const key = `${os}-${arch === 'x64' ? 'amd64' : arch}`;
   if (!Object.hasOwn(hashes, key)) return null;
@@ -87,16 +87,20 @@ async function userBin(home, parts) {
   return dir;
 }
 const pending = new Map();
-export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch, compatibility = false } = {}) {
+// Readers and scheduled document writes may join an existing download.
+// A read or a status poll must never initiate an install.
+export function pendingLarkInstall() {
+  return pending.get(managedLarkPath());
+}
+export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
   const asset = larkRelease(platform, arch); if (!asset) throw Error('unsupported platform');
-  const parts = compatibility ? compatibilityDirectory({home,platform,arch}) : ['.local','bin'];
-  if (!parts) throw Error('original CLI is no longer available');
-  const key = join(home, ...parts, asset.binary);
+  const parts = managedLarkDirectory({platform, arch});
+  const key = managedLarkPath({home, platform, arch});
   if (!pending.has(key)) pending.set(key, (async () => {
     let step = 'directory';
     try {
       const bin = await userBin(home, parts), target = join(bin, asset.binary);
-      try { await lstat(target); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      try { if (!(await lstat(target)).isFile()) throw Error('invalid managed CLI target'); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
       const stage = await mkdtemp(join(bin, '.lark-install-'));
       try {
         step = 'download';

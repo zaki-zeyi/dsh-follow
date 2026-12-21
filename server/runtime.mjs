@@ -123,6 +123,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     service = new ResearchService(store, researcher, publisher, { mode });
     service.cloudOnly = mode === 'native';
     service.binding = binding ?? new FeishuBinding({ command: env.LARK_CLI_COMMAND, store, privateChat: Boolean(nativeSessions) });
+    if (nativeSessions && !binding) service.binding.restoreCLI();
     terminals.config.larkCommand = service.binding.command;
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Keep read-only verification and recovery for previously accepted drafts.

@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { FeishuBinding } from '../server/feishu-binding.mjs';
 import { larkLaunch } from '../server/lark-launch.mjs';
 
-test('Windows 不在PATH的用户目录飞书原生exe可被定位', () => {
-  const home = 'C:\\Users\\测试用户', exe = win32.resolve(home, '.local/bin/lark-cli.exe');
+test('Windows 使用工作台专用原生 exe，无需 PATH', () => {
+  const home = 'C:\\Users\\测试用户', exe = win32.resolve(home, '.local/share/dsh-follow/lark-cli/1.0.100-win32-x64/lark-cli.exe');
   const args = ['profile', 'list'];
-  assert.deepEqual(larkLaunch('lark-cli', args, { platform:'win32', env:{Path:'C:\\Windows'}, home, isFile:p=>p===exe, resolvePath:win32.resolve }), { command:exe, args });
+  assert.deepEqual(larkLaunch('lark-cli', args, { platform:'win32', arch:'x64', env:{Path:'C:\\Windows'}, home, isFile:p=>p===exe, resolvePath:win32.resolve }), { command:exe, args });
 });
 test('Windows 显式无扩展路径补全exe，参数不经过shell', () => {
   const command='D:\\工具 & 程序\\lark-cli', args=['auth','qrcode','https://example.feishu.cn/?code=1&state=2','--output','D:\\中文 & 空格\\qr.png'];

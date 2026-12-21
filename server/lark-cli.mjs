@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { pendingLarkInstall } from './lark-install.mjs';
 import { larkLaunch } from './lark-launch.mjs';
 
 // Backend readers, authentication and native-session helpers share this one
@@ -14,7 +15,15 @@ export function larkExec(command, args, options = {}) {
   });
 }
 
-export function runLark(command = 'lark-cli', args = [], options = {}, run = larkExec) {
+export async function runLark(command = 'lark-cli', args = [], options = {}, run = larkExec) {
+  if (command === 'lark-cli' && run === larkExec) {
+    const installing = pendingLarkInstall();
+    if (installing) {
+      // On failure, resolve the executable again to report a normal CLI error.
+      await installing.catch(() => {});
+      options.signal?.throwIfAborted();
+    }
+  }
   const launch = run === larkExec ? larkLaunch(command, args) : { command, args };
   return run(launch.command, launch.args, {
     timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true, ...options,

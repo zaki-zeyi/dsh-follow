@@ -22,8 +22,10 @@ async function resolveFeishuRoot(config) {
   const resolved = await readConfig('?resolveRootFor=' + encodeURIComponent(config.documentScope));
   return resolved.feishuRoot?.folderToken ? resolved : { ...config, feishuRootError: resolved.feishuRootError };
 }
-async function readIdentity() {
-  const binding = await request('feishu-binding', { signal: AbortSignal.timeout(feishuStatusRequestTimeout) });
+async function readIdentity({ restoring = false } = {}) {
+  // A saved application's first status may wait for its private CLI download.
+  const timeout = feishuStatusRequestTimeout + (restoring ? 150_000 : 0);
+  const binding = await request('feishu-binding', { signal: AbortSignal.timeout(timeout) });
   if (typeof binding?.bound !== 'boolean' || (binding.bound && (binding.available === false || binding.authenticated === false))) throw new Error('无法确认飞书绑定状态');
   return binding;
 }
@@ -52,7 +54,7 @@ export function FeishuStartupGate({ workspace }) {
     try {
       const mode = await readConfig();
       if (!current(id)) return;
-      const binding = mode.cloudOnly ? await readIdentity() : null;
+      const binding = mode.cloudOnly ? await readIdentity({ restoring: true }) : null;
       if (!current(id)) return;
       if (mode.cloudOnly && !binding.bound) {
         setAccess(guest);
@@ -134,7 +136,7 @@ export function FeishuStartupGate({ workspace }) {
       const config = await readConfig();
       if (!current(id)) return;
       if (!config.cloudOnly) { await finish(id, null, config); return; }
-      let binding = await readIdentity();
+      let binding = await readIdentity({ restoring: true });
       if (!current(id)) return;
       if (binding.bound) { await finish(id, binding, config); return; }
       pending.current.proceed = null; setAccess(guest); setDialog({phase:'checking'});
@@ -143,7 +145,7 @@ export function FeishuStartupGate({ workspace }) {
         const cli = await request('feishu-cli');
         if (!current(id)) return;
         if (cli.autoInstallEligible === true) {
-          setDialog({phase:'installing',version:cli.status === 'incompatible' ? cli.version : undefined});
+          setDialog({phase:'installing',managedVersion:cli.managed && cli.expectedVersion,version:cli.status === 'incompatible' ? cli.version : undefined});
           await request('feishu-cli', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', signal:AbortSignal.timeout(180000)});
         }
         if (!current(id)) return;
@@ -194,7 +196,7 @@ export function FeishuStartupGate({ workspace }) {
     {dialog?.phase === 'binding' ? <OnDemandBinding key={dialog.id} binding={dialog.binding} registration={dialog.registration} onClose={cancel} onRetry={preflight} onBound={identity => confirmed(dialog.id, identity)}/> : dialog &&
       <BindingDialog key={dialog.phase} title={dialog.phase === 'error' ? '无法确认飞书绑定' : '正在检查飞书绑定'} onClose={cancel}>
         {dialog.phase === 'error' ? <><p role="alert">{dialog.error}<RepairButton area="feishu"/></p>{dialog.cli && <LarkCliSetup/>}<button className="primary" onClick={preflight}>重新检查绑定</button><DiagnosticsToggle/></> : <p role="status">{dialog.phase === 'installing'
-          ? dialog.version ? '飞书 CLI '+dialog.version+' 不兼容，正在安装工作台专用版本。原有安装将保留，完成后自动重新检查绑定。' : '正在准备飞书 CLI，完成后将重新检查当前账号…'
+          ? dialog.managedVersion ? `正在下载并校验工作台专用飞书 CLI ${dialog.managedVersion}，保留本机已有版本。完成后会自动检查原账号。` : dialog.version ? '飞书 CLI '+dialog.version+' 不兼容，正在安装工作台专用版本。原有安装将保留，完成后自动重新检查绑定。' : '正在准备飞书 CLI，完成后将重新检查当前账号…'
           : '正在确认当前飞书账号…'}</p>}
       </BindingDialog>}
   </>;
