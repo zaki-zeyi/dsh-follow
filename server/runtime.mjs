@@ -13,6 +13,7 @@ import { InternalMaterialNotifications } from './internal-notifications.mjs';
 import { WeChatBinding } from './wechat-binding.mjs';
 import { WeChatNotifications } from './wechat-notifications.mjs';
 import { askWeChatAgent } from './wechat-chat.mjs';
+import { contextNotice } from './im-session-recovery.mjs';
 import { supportsNativeIm } from './native-im-preset.mjs';
 import { createWeChatNativeChat } from './wechat-native-chat.mjs';
 import { imCommand } from './im-visible-reply.mjs';
@@ -153,9 +154,16 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       await prepareWorkspace(nativeSessions,startup);
       if (supportsNativeIm(host)) {
         startup.step='feishu_chat';
-        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl);
+        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl, () => Boolean(privateReports?.pending.size));
         startup.step='wechat_chat';
-        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl);
+        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl, () => service.wechatBinding?.chatBusy);
+        service.imSessions = {
+          wechat: wechatChat.recovery, feishu: feishuChat.recovery,
+          clearConfirmation(channel) {
+            imActions.clearConfirmation(channel);
+            if (channel === 'feishu' && privateReports) privateReports.pendingRetry = undefined;
+          },
+        };
       }
       startup.step='model_catalog';
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
@@ -180,7 +188,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         try { output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand: calls.resolveCommand }); }
         catch(error) {
           if (!signal.aborted) store.telemetry?.failure('wechat.agent',{},error,store.telemetry.begin('wechat'));
-          if (!signal.aborted && isCurrent() && calls.interruptedReply) return calls.interruptedReply;
+          if (!signal.aborted && isCurrent()) {
+            const reply = [contextNotice('wechat', error), calls.interruptedReply].filter(Boolean).join('\n');
+            if (reply) return reply;
+          }
           throw error;
         }
         if (wechatChat) return calls.confirmation ?? output;

@@ -71,3 +71,15 @@ test('native chat refuses a blocked claim or a turn that mixed in desktop input'
   await assert.rejects(mixed, /did not finish in isolation/);
   assert.equal(f.bus.listenerCount('agent/inbox/claimed'), 0);
 });
+
+test('原生私聊上下文溢出时仅传递错误类别，禁止重放输入和泄露原始错误', async () => {
+  const f = fixture();
+  const result = f.start();
+  f.emit('turn/start', { turn: 1 });
+  f.claim(1);
+  f.emit('user/message', f.input);
+  f.emit('compaction/end', { turn: 1, error: '402 insufficient_balance private-detail' });
+  f.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'CONTEXT_WINDOW_EXCEEDED' } } });
+  await assert.rejects(result, { code: 'CONTEXT_WINDOW_EXCEEDED', summaryBalance: true, message: 'Native IM context overflow' });
+  assert.deepEqual(f.submitted, [f.input.id]);
+});
