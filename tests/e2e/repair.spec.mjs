@@ -80,7 +80,13 @@ test('工作台左上角常驻蓝色入口，各窗口宽度不遮挡设置，�
   await page.goto('/repair-home');
   const frame=page.frameLocator('iframe');
   const launcher=frame.getByRole('button',{name:'让AI修复问题',exact:true});
-  await expect(launcher).toHaveCSS('background-color','rgb(65, 97, 232)');
+  const contact=frame.getByRole('button',{name:'联系我们',exact:true});
+  for(const button of [contact,launcher]){
+    await expect(button).toHaveCSS('background-color','rgb(72, 104, 178)');
+    await expect(button).toHaveCSS('color','rgb(255, 255, 255)');
+    await button.hover();
+    await expect(button).toHaveCSS('background-color','rgb(54, 85, 147)');
+  }
   for(const width of [1250,768,390,320]){
     await page.locator('iframe').evaluate((el,width)=>{el.width=width;},width);
     await expect.poll(()=>launcher.evaluate((button,width)=>{

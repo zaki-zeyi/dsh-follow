@@ -289,3 +289,37 @@ test('四个栏目均按最近启动排序，旧任务较晚结束或新增日�
     await expect(page.locator(selector)).toContainText(['晚启动','早启动']);
   }
 });
+
+test('侧栏鲸尾每三秒摆动一次，减少动态效果时保留静态 Logo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/');
+  const brand = page.locator('.industry-brand');
+  await expect(brand).toBeVisible();
+  const whale = brand.locator('.industry-whale path');
+  await expect(whale).toBeVisible();
+  await expect(whale).toHaveCSS('animation-name', 'whale-tail');
+  const motion = await whale.evaluate(async path => {
+    const [tail] = path.getAnimations();
+    await tail.ready;
+    const { duration, iterations } = tail.effect.getTiming();
+    tail.pause();
+    const sample = time => {
+      tail.currentTime = time;
+      return { stem: path.getPointAtLength(100).x, tip: path.getBBox().y };
+    };
+    return {
+      duration, repeats: iterations === Infinity,
+      rest: sample(0), down: sample(1890), up: sample(2370), next: sample(3000),
+    };
+  });
+  expect(motion).toMatchObject({ duration: 3000, repeats: true });
+  expect(motion.next).toEqual(motion.rest);
+  expect(motion.down.stem).toBeGreaterThan(motion.up.stem);
+  expect(motion.up.tip).toBeLessThan(motion.rest.tip);
+  expect(motion.down.tip).toBeGreaterThan(motion.rest.tip);
+  await expect(brand.locator('img')).toHaveCSS('transform', 'none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(brand.locator('img')).toBeVisible();
+  await expect(brand.locator('.industry-whale')).toBeHidden();
+  await expect.poll(() => brand.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+});

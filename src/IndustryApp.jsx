@@ -378,6 +378,10 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
         <img src={workbenchLogo} alt="" width={34} height={34}/>
+        <svg className="industry-whale" viewBox="0 0 500 500" aria-hidden="true">
+          <circle cx="249.5" cy="249.5" r="113"/>
+          <path/>
+        </svg>
         资讯追踪
       </a>
       <RegistryUpdateNotice/>
