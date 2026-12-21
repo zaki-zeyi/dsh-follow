@@ -27,7 +27,7 @@ const temp = mkdtempSync(resolve(tmpdir(), 'dsh-up-'));
 const repo = resolve(temp, 'git'), profile = resolve(temp, 'profiles/acceptance');
 const config = resolve(temp, 'git-config');
 // Isolate git configuration and pnpm store; never rewrite GitHub or touch a developer profile.
-const env = { ...process.env, DSH_HOME: temp, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1',
+const env = { ...process.env, DSH_HOME: temp, DSH_FOLLOW_TELEMETRY: '0', GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1',
   GIT_TERMINAL_PROMPT: '0', npm_config_store_dir: resolve(temp, 'store') };
 const git = (args, cwd = repo) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args],
   { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true }).trim();

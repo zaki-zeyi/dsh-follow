@@ -40,7 +40,7 @@ const libraryImportRun = async (_, args) => {
   const files = parent === 'RootFixture' ? [{ type:'folder', token:'LibraryFixture', name:'公司档案' }] : [];
   return { stdout: JSON.stringify({ ok:true, data:{ files, has_more:false } }) };
 };
-const runtime=await startRuntime({port:Number(process.env.E2E_TEST_PORT ?? 3099),dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,wechatApi,workbenchModelsSupported:true,analysisRun,libraryImportRun,publicationRun:async()=>({stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})}),libraryRun:async()=>({stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({companies:library(runtime.service.store,runtime.service.feishuSettings()).companies.map(c=>({...c,updatedAt:'2026-11-02T19:41:58+08:00'}))})}}})})});
+const runtime=await startRuntime({port:Number(process.env.E2E_TEST_PORT ?? 3099),dataDir:dir,env:{RESEARCH_MODE:'native', DSH_FOLLOW_TELEMETRY: '0'},host,binding,wechatApi,workbenchModelsSupported:true,analysisRun,libraryImportRun,publicationRun:async()=>({stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})}),libraryRun:async()=>({stdout:JSON.stringify({ok:true,data:{document:{content:JSON.stringify({companies:library(runtime.service.store,runtime.service.feishuSettings()).companies.map(c=>({...c,updatedAt:'2026-11-02T19:41:58+08:00'}))})}}})})});
 // One response per socket keeps Playwright's loopback API requests from racing
 // reuse of an idle connection on busy Windows runners. Scope this to the fixture.
 runtime.server.maxRequestsPerSocket = 1;

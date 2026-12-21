@@ -25,7 +25,7 @@ function needsWeChatAlert(t) {
 }
 
 function failedReport(t) {
-  return t.nativeSession && t.cloudOnly && t.status === 'failed' && !t.resumeReason &&
+  return t.nativeSession && t.cloudOnly && t.status === 'failed' && !t.resumeReason && t.reportRetry?.state !== 'stopped' &&
     !t.queuedSave?.retryPaused && (!t.dailyRecovery?.notified || needsWeChatAlert(t)) && t.publication.status !== 'published' &&
     (t.queuedSave || (!t.publication.url && !t.previousDelivery && !t.analysisReport?.url));
 }
@@ -73,6 +73,12 @@ export class ScheduledRecovery {
       if (prior?.state === 'running' && ['plugin_shutdown','restart_recovery'].includes(interruption) &&
           t.dailyRecovery?.attempts) t.dailyRecovery.attempts--;
       delete t.reportRetry;
+      return;
+    }
+    // A mismatched receipt may refer to an existing document in a different
+    // folder. Keep the original task for explicit correction, even after restart.
+    if (t.status==='failed' && error?.diagnosticCause==='DIRECTORY_MISMATCH') {
+      t.reportRetry={state:'stopped',attempts:this.attempts(t),reason:'directory_mismatch'};
       return;
     }
     if (!failedReport(t) && !t.resumeReason) {

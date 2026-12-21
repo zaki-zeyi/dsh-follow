@@ -1,3 +1,4 @@
+import { uptime } from 'node:os';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -76,7 +77,7 @@ export function recordRuntimePhase(store,phase,service) {
       activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
       closeRequested:phase==='closing' || previous?.closeRequested===true,
       startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
-      pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
+      systemUptime:Math.floor(uptime()),pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
       dshVersion:store.telemetry.env?.dsh_version,active:service?.active?.size,queued:service?.queue?.length,
     } : {};
     store.saveSetting('monitor-runtime-state',{status,instanceId,...metrics});

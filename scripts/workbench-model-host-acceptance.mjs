@@ -2,6 +2,7 @@ import { hostHandoff, deliverCompany } from './fixtures/agent-result.mjs';
 // Real DSH model and reasoning selection, with disposable profile/data and loopback-only model and Feishu fixtures.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -262,7 +263,7 @@ try {
     { insert: [{ id: 'workbench-model-acceptance', name: probe, config: { token, cwd: resolve(dir, 'unrelated'), marker: unrelatedPrompt } }] },
   ]));
   child = spawn(process.execPath, ['--expose-internals', cli, '--profile', 'model-acceptance', '--patch', patch, '--no-open', '--port', '0'], {
-    cwd: dir, env: { ...process.env, DSH_HOME: dir, HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir,
+    cwd: dir, env: { ...process.env, DSH_HOME: dir, DSH_FOLLOW_TELEMETRY: '0', HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir,
       XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir, XDG_STATE_HOME: dir, LARK_CLI_COMMAND: fakeLark,
       DSH_TELEMETRY_DISABLED: '1', DSH_MODEL_ACCEPTANCE_KEY: fakeKey }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
@@ -280,6 +281,11 @@ try {
   });
   assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+$/);
   workbenchURL = ready.url;
+  const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telemetry'").get(),
+      undefined, '模型验收不得创建生产埋点队列');
+  } finally { db.close(); }
 
   // A linkless root name must resolve before any task creates a fresh one.
   await api('/api/feishu-settings', { method: 'PUT', body: { rootName: DEFAULT_FEISHU_ROOT_NAME } });

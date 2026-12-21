@@ -208,7 +208,7 @@ test('工作空间注册就绪后原地恢复，权限错误不重试，启动�
   let calls=0;
   const create=registry.create.bind(registry);
   registry.create=async(...args)=>{
-    if (++calls===1) throw Object.assign(Error('private-path'),{code:'workspace/not-ready'});
+    if (++calls===1) throw Error('workspace registry is not started yet');
     return create(...args);
   };
   const startup={step:'workspace',retries:0};
@@ -218,12 +218,23 @@ test('工作空间注册就绪后原地恢复，权限错误不重试，启动�
   assert.deepEqual([fields.workspace_step,fields.workspace_error_kind,fields.workspace_retries,fields.workspace_recovered],
     ['register','not_ready',1,true]);
   assert.doesNotMatch(JSON.stringify(fields),/private-path/);
+  assert.equal(fields.workspace_register_result,'registered');
+  assert.ok(fields.workspace_elapsed_ms>=fields.workspace_register_ms);
   f.sessions.cachedWorkspace=null;
   registry.create=async()=>{calls++;throw Object.assign(Error('private-path'),{code:'EACCES'});};
   const failure={step:'workspace',retries:0};
   await assert.rejects(prepareWorkspace(f.sessions,failure),{code:'EACCES'});
   assert.equal(calls,3);
   assert.equal(startupFields(failure).workspace_error_kind,'permission');
+  assert.equal(startupFields(failure).workspace_host_code,'EACCES');
+  assert.equal(startupFields(failure).workspace_register_result,'rejected');
+  registry.create=async()=>{calls++;throw Object.assign(Error('workspace domain is inconsistent: private-path'),{status:409,code:'private-code'});};
+  const conflict={step:'workspace',retries:0};
+  await assert.rejects(prepareWorkspace(f.sessions,conflict),{status:409});
+  assert.equal(calls,4);
+  assert.equal(startupFields(conflict).workspace_error_kind,'inconsistent');
+  assert.equal(startupFields(conflict).workspace_host_status,409);
+  assert.doesNotMatch(JSON.stringify(startupFields(conflict)),/private/);
 });
 
 test('宿主工作区始终不可用时最多重试两次',async()=>{
