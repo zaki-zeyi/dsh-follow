@@ -87,6 +87,21 @@ export class WorkbenchModels {
         }
       }),
       host.on('agent/inbox/claimed', ({ agent, turn }) => this.applyForTurn(agent, turn)),
+      host.on('llm/stream', (options, next) => {
+        if (options.purpose === 'compaction' && options.sessionId && this.ownsSession(String(options.sessionId))) {
+          const session = host.agents.get(options.sessionId)?.session;
+          const turn = this.#turns.get(session);
+          const selection = turn ? turn.selection : store.setting(setting);
+          if (selection) {
+            // Native compaction passes a mutable auxiliary request to the
+            // waterfall and records its route after streaming. Rewrite before
+            // adapter dispatch so the checkpoint records the same model.
+            Object.assign(options, modelRoute(selection));
+            if (selection.reasoningEffort === undefined) delete options.reasoningEffort;
+          }
+        }
+        return next();
+      }, { prepend: true }),
     ] : [];
   }
 

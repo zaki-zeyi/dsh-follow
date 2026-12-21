@@ -227,5 +227,5 @@ export function createBusinessActions({ service, askPath, scope, taskReply, docu
         return '已保存公司调研默认选项。';
     }
   }
-  return { run, confirm, clearConfirmation: channel => pending.delete(channel) };
+  return { run, confirm };
 }

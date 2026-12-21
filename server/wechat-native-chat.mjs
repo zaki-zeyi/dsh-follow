@@ -10,9 +10,9 @@ const definition = defineNativeImPreset({ channel: 'wechat', label: 'WeChat', ti
   validContext: date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date),
 });
 
-export async function createWeChatNativeChat(host, service, url, onSwitch) {
+export async function createWeChatNativeChat(host, service, url) {
   const { nativeSessions, store } = service;
-  const native = await createNativeImChat(host, { nativeSessions, store, onSwitch, setting: 'wechat-native-session', definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) },
+  const native = await createNativeImChat(host, { nativeSessions, store, setting: 'wechat-native-session', definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) },
     activeScope: () => service.wechatBinding?.generation });
   return {
     ownsSession: native.ownsSession,

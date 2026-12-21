@@ -242,7 +242,6 @@ export function createWorkbenchActions(service, url) {
   }
 
   return {
-    clearConfirmation: business.clearConfirmation,
     async confirm(options) {
       try { return await business.confirm(contextFor(options)); }
       catch (error) {
