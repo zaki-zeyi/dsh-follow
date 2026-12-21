@@ -1,37 +1,32 @@
 import { test, expect } from '@playwright/test';
 
-for (const [channel, label] of [['wechat', '微信'], ['feishu', '飞书']]) {
-  test(label + '绑定窗口支持核对后新建会话，取消和会话变化时不切换', async ({ page }) => {
-    const url = '**/api/im-sessions/' + channel;
-    const calls = [];
-    let revision = 'a'.repeat(64);
-    await page.route('**/api/wechat', route => route.fulfill({ json: { state: 'ready', userName: '测试' } }));
-    await page.route('**/api/feishu-binding', route => route.fulfill({
-      json: { bound: true, available: true, appId: 'cli_fixture123', userName: '原账号' }
-    }));
-    await page.route(url, route => route.fulfill({ json: { state: 'ready', revision, issue: 'summary_balance' } }));
-    await page.route(url + '/reset', route => {
-      const body = route.request().postDataJSON();
-      calls.push(body);
-      return body.revision !== revision ? route.fulfill({ status: 409, json: {} }) : route.fulfill({ json: { state: 'empty' } });
+for (const channel of ['wechat', 'feishu']) {
+  const wechat = channel === 'wechat';
+  test((wechat ? '微信' : '飞书') + '绑定窗口刷新后只显示一条消息连接，不显示手动新建会话', async ({ page }) => {
+    const requests = [];
+    await page.route('**/api/im-sessions/**', route => {
+      requests.push(route.request().url());
+      return route.fulfill({ json: { state: 'ready', revision: 'a'.repeat(64) } });
     });
+    await page.route('**/api/wechat', route => route.fulfill({ json: {
+      state: 'ready', userName: '测试', connection: { state: 'connected' },
+    } }));
+    await page.route('**/api/feishu-binding', route => route.fulfill({ json: {
+      bound: true, available: true, canRepairPrivateChat: true, appId: 'cli_fixture123', userName: '原账号',
+    } }));
+    await page.route('**/api/feishu-binding/connection', route => route.fulfill({ json: { state: 'listening' } }));
     await page.goto('/');
-    await page.getByRole('button', { name: channel === 'wechat' ? /^已绑定微信$/ : /管理飞书绑定/ }).click();
-    const section = page.getByRole('region', { name: label + '会话' });
-    await expect(section.getByRole('status')).toContainText('余额不足');
-    const start = section.getByRole('button', { name: '新建会话' });
-    const confirm = section.getByRole('button', { name: '确认新建' });
-    await start.click();
-    await expect(section).toContainText('旧记录保留在 DSH');
-    await section.getByRole('button', { name: '取消' }).click();
-    expect(calls).toEqual([]);
-    await start.click();
-    revision = 'b'.repeat(64);
-    await confirm.click();
-    await expect(section.getByRole('alert')).toContainText('重新核对');
-    await start.click();
-    await confirm.click();
-    await expect(section.getByRole('status')).toContainText('下一条' + label + '私聊将开启新会话');
-    expect(calls).toEqual([{ confirmed: true, revision: 'a'.repeat(64) }, { confirmed: true, revision }]);
+    await page.getByRole('button', { name: wechat ? /^已绑定微信$/ : /管理飞书绑定/ }).click();
+    const panel = page.getByRole('dialog').getByRole('region', { name: '消息连接' });
+    await expect(panel).toContainText(wechat ? '已连接' : '监听已启动，连接待确认');
+    for (let i = 0; i < 7; i++) {
+      await page.evaluate(() => new Promise(resolve => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
+      await expect(panel).toHaveCount(1);
+    }
+    await expect(page.getByRole('dialog').getByRole('button', { name: '新建会话' })).toHaveCount(0);
+    expect(requests).toEqual([]);
   });
 }

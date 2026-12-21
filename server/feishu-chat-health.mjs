@@ -4,6 +4,19 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { privateMessageEvent } from './feishu-application.mjs';
 
+// Match lark-cli's internal/core/workspace.go. These variables select a
+// workspace, not a path. A log from a sibling workspace belongs to another bus.
+export function larkRuntimeDir(env = process.env, home = homedir()) {
+  const base = env.LARKSUITE_CLI_CONFIG_DIR || join(home, '.lark-cli');
+  if (env.OPENCLAW_CLI === '1' || env.OPENCLAW_HOME || env.OPENCLAW_STATE_DIR ||
+      env.OPENCLAW_CONFIG_PATH || env.OPENCLAW_SERVICE_MARKER || env.OPENCLAW_SERVICE_VERSION ||
+      env.OPENCLAW_GATEWAY_PORT || env.OPENCLAW_SHELL) return join(base, 'openclaw');
+  if (env.HERMES_HOME || env.HERMES_QUIET === '1' || env.HERMES_EXEC_ASK === '1' ||
+      env.HERMES_GATEWAY_TOKEN || env.HERMES_SESSION_KEY) return join(base, 'hermes');
+  if (env.LARK_CHANNEL === '1') return join(base, 'lark-channel');
+  return base;
+}
+
 // The CLI daemon can reconnect its WebSocket without exiting the consumer.
 // Read only bounded, timestamped lifecycle markers, never expose raw log lines.
 export function connectionMarkers(text, since) {
@@ -32,7 +45,7 @@ export async function probeFeishu(binding, run) {
     return bus.consumers.some(c => c.event_key === privateMessageEvent) ? { unknown: true } : { missing: true };
   }
   if (!Number.isFinite(bus.uptime_sec)) return { unknown: true };
-  const path = join(homedir(), '.lark-cli', 'events', run.application.appId, 'bus.log');
+  const path = join(larkRuntimeDir(), 'events', run.application.appId, 'bus.log');
   const file = await open(path, 'r');
   try {
     const { size } = await file.stat();

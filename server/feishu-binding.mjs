@@ -5,6 +5,7 @@ import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
 import { feishuVerifyTimeout, feishuLocalStatusTimeout, feishuConfirmTimeout } from './feishu-status-timeouts.mjs';
 import { saveFeishuProfile } from './feishu-profile.mjs';
+import { defaultLarkAbsent } from './lark-launch.mjs';
 import { runLark } from './lark-cli.mjs';
 import { inspectLarkCli, createBindingCliPreflight } from './lark-setup.mjs';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -40,12 +41,25 @@ export class FeishuBinding {
   constructor({ command, run, store, registerApp, inspectCLI, installCLI, privateChat = false } = {}) {
     this.store = store; this.scopes = requiredScopes; this.optionalScopes = optionalScopes; this.tenantScopes = requiredTenantScopes;
     this.registration = new FeishuRegistration(this, registerApp, { privateChat });
-    this.command = command ?? 'lark-cli'; // Resolve the user bin at launch time, including after install.
+    this.command = command ?? 'lark-cli';
     this.inspectCLI = inspectCLI ?? (!run ? () => inspectLarkCli(this.command) : undefined);
     if (this.inspectCLI) this.ensureCLI = createBindingCliPreflight(this.command, this.inspectCLI, installCLI,
       (details,error)=>this.store?.telemetry?.cliSetup?.(details,error));
     this.run = run ?? (async (args, options = {}) => (await runLark(this.command, args, { timeout: 15000, maxBuffer: 128 * 1024, ...options })).stdout);
     installFeishuMonitor(this);
+  }
+  // Restoring a saved application starts real Feishu work (listener and
+  // scheduled jobs). A guest opening the workbench never triggers a download.
+  restoreCLI(absent = defaultLarkAbsent) {
+    if (this.preparingCLI) return this.preparingCLI;
+    const app = this.applicationSnapshot();
+    if (this.command !== 'lark-cli' || !this.ensureCLI || app.mode !== 'custom' ||
+        !app.appId || !app.profile || !absent()) return;
+    this.preparingCLI = this.ensureCLI().catch(error => {
+      // Keep the binding. Interactive setup may retry after a network failure.
+      if (!this.closed) this.store?.runtimeLog?.('feishu.cli.restore_failed', { code: error.code }, 'warn');
+    }).finally(() => { this.preparingCLI = undefined; });
+    return this.preparingCLI;
   }
   applicationSnapshot() { return this.store?.setting('feishu-application') ?? { mode: 'default' }; }
   async applicationInfo() {
@@ -63,6 +77,7 @@ export class FeishuBinding {
       const prior = this.applicationSnapshot();
       if (!data.appSecret && prior.mode === 'custom' && prior.appId === data.appId) return this.applicationInfo();
       if (!data.appSecret) throw new ServiceError(400, '首次配置或更换 App ID 时，请填写 App Secret');
+      if (this.command === 'lark-cli') await this.ensureCLI?.();
       let profile;
       try { profile = await saveFeishuProfile(this, data.appId, data.appSecret); }
       catch { throw new ServiceError(503, '飞书应用配置失败，请检查应用凭据、Lark CLI 和本机安全存储'); }
@@ -145,6 +160,7 @@ export class FeishuBinding {
     return row;
   }
   async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation } = {}) {
+    if (this.preparingCLI) await this.preparingCLI;
     // Only share concurrent background probes. Interactive checks and QR
     // confirmation always bypass the pause and can immediately lift it.
     const key = this.#scope(application);
@@ -236,7 +252,7 @@ export class FeishuBinding {
         probe.responseKind==='rejected' && cause==='UNKNOWN_ERROR' ? 'CLI_REJECTED' : cause;
       const advice = {
         ...loginAdvice,
-        LARK_CLI_NOT_FOUND:'未找到飞书 CLI，请先检查飞书环境并安装或修复 CLI',
+        LARK_CLI_NOT_FOUND:'未找到飞书 CLI，请重新检查绑定以准备飞书环境',
         LOCAL_KEY_UNAVAILABLE:'本机凭据存储暂不可用，请解锁系统钥匙串或检查 Windows 凭据，再重新检查绑定。',
         LOCAL_STORAGE_DENIED:'飞书 CLI 无法访问本机配置，请检查当前用户的目录读写权限后重试。',
         PROFILE_CONFLICT:'飞书应用已在其他配置中使用，请核对当前选择的账号和应用。',
@@ -465,5 +481,5 @@ export class FeishuBinding {
     rmSync(this.flow.directory, { recursive: true, force: true });
     this.flow = null;
   }
-  close() { this.registration.close(); this.clear('interrupted'); }
+  close() { this.closed = true; this.registration.close(); this.clear('interrupted'); }
 }

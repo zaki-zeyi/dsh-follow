@@ -1,4 +1,3 @@
-import { ImSessionControl } from './ImSessionControl.jsx';
 import { RepairButton } from './RepairButton.jsx';
 import { ChatConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
@@ -159,7 +158,6 @@ function WeChatDialog({ onClose, setName }) {
       <button type="submit" className="primary" disabled={busy}>提交验证码</button>
     </form>}
     {snapshot?.connection && <ChatConnection value={readFailed ? { state: 'unknown' } : snapshot.connection}/>}
-    {snapshot?.userName && !active(flow) && <ImSessionControl channel="wechat" disabled={busy || readFailed}/>}
     {snapshot?.lastDelivery === 'sent' && <p>最近一次推送：已发送。</p>}
     {snapshot?.lastDelivery === 'failed' && <p>最近一次推送未确认送达。请在报告卡片查看重试状态或核对收件。</p>}
     <div className="modal-footer">

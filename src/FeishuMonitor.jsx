@@ -9,7 +9,7 @@ import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs
 const phases = { directory_resolution: '目录唯一性检查', notification_preflight: '通知发送前检查', binding_validation: '绑定结果校验', app_registration: '应用扫码登记', credential_storage: '本机凭据保存', qr_generation: '二维码生成', identity_check: '身份及服务验证', authorization_start: '发起个人授权', authorization_confirm: '确认个人授权', bot_message: '机器人消息', bot_receipt: '核对机器人送达记录', cli_request: '飞书 CLI 调用', application: '应用配置', local_key: '本机登录密钥', user_authorization: '个人授权', document_permissions: '文档及云盘权限', account: '账号一致性', bot_identity: '机器人身份' };
 const codes = {
   [policyCode]: [policyTitle, policyAdvice],
-  LARK_CLI_INCOMPATIBLE: ['飞书 CLI 版本不兼容','请重新绑定以准备兼容版本。手动指定了 CLI 路径时，请更新该路径下的程序。'],
+  LARK_CLI_INCOMPATIBLE: ['飞书 CLI 版本不兼容','请检查工作台专用版本。如已指定外部程序，请检查该程序是否支持授权命令。'],
   CLI_NOT_CONFIGURED: ['飞书应用尚未配置','请从「绑定飞书」开始扫码登记应用。'],
   MISSING_RECIPIENT:['任务缺少接收账号','历史任务没有账号快照，无法安全推断接收人。请重新生成报告。'],
   RECIPIENT_UNVERIFIED:['接收账号未验证','请在原应用下验证任务保存的原账号，再重试通知。'],
@@ -18,7 +18,7 @@ const codes = {
   BOT_UNAVAILABLE:['机器人身份不可用','检查任务原应用的机器人能力和凭据。'],
   OK: ['正常', ''], PROFILE_CONFLICT: ['应用配置重复', '本机已有相同 App ID 的 profile。系统会尝试更新已有配置，请结合后续凭据保存日志确认恢复结果。'],
   LOCAL_KEY_UNAVAILABLE: ['本机密钥不可用', '检查当前 Windows 用户的凭据存储与登录密钥，再重新授权。'],
-  CLI_NOT_FOUND: ['未找到飞书 CLI', '确认运行插件的环境能够访问 lark-cli。'], LOCAL_STORAGE_DENIED: ['本机存储访问失败', '检查文件访问权限与系统凭据存储。'],
+  CLI_NOT_FOUND: ['未找到飞书 CLI', '请重新检查飞书绑定以准备专用 CLI。'], LOCAL_STORAGE_DENIED: ['本机存储访问失败', '检查文件访问权限与系统凭据存储。'],
   PERMISSION_DENIED: ['权限不足', '核对当前应用已发布的权限和用户可用范围。'], TIMEOUT: ['调用超时', '检查网络及本机 CLI 是否阻塞后重试。'],
   NETWORK_ERROR: ['网络连接异常', '检查代理、DNS、证书及飞书服务连通性。'], REMOTE_SERVICE_ERROR: ['飞书服务返回异常', '稍后重试，并结合该阶段与时间定位服务故障。'],
   AUTH_EXPIRED: ['授权已失效', '重新完成当前应用的个人授权。'], CANCELLED: ['流程已取消', '可重新发起扫码。'],
