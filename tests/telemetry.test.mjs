@@ -979,3 +979,72 @@ test('运营查询直达链接与 SQL 使用相同的发布时间边界，保留
     assert.equal(new Map(rules).get('0.13.197'),Date.parse('2026-12-21T22:07:02+08:00')/1000);
   }
 });
+
+test('按独立文档关联计划、交付和推送，原始内容与账号不上报',t=>{
+  const {store,start,advance}=setup(t);
+  const q=start(),key='private-plan',at=Date.parse('2026-12-14T15:58:00Z');
+  const pending={...task,cloudOnly:true,briefing:{kind:'daily'},scheduled:{kind:'daily'},
+    wechatGeneration:'private-owner',status:'queued',publication:{status:'pending'}};
+  q.due('company_daily',key,at);
+  q.due('company_daily',key,at);
+  q.created(pending,key);
+  store.save(pending);
+  advance(100);
+  const ready={...pending,status:'ready',publication:{status:'published',target:'feishu',
+    url:'https://private.feishu.cn/docx/Report',companies:[{name:'private',url:'https://private.feishu.cn/docx/Company'}]}};
+  store.save(ready);
+  for(const id of ['private-a','private-b']) {
+    q.retryStatus('feishu',id,ready,{state:'success'});
+    store.runtimeLog('feishu.notification.sent',{taskId:task.id,deliveryKey:id});
+  }
+  q.retryStatus('wechat','private-1',ready,{state:'reply',hasContext:false});
+  q.push('wechat',false,'private-1',ready,{hasContext:false,result:'failed',ret:-2,errcode:'private'});
+  advance(700);
+  q.retryStatus('wechat','private-1',ready,{state:'success',hasContext:true});
+  q.push('wechat',true,'private-1',ready,{hasContext:true,afterReply:true,result:'sent',ret:'0'});
+  const read=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  const due=read('report_due'),progress=read('report_progress'),retry=read('retry_status');
+  assert.equal(due.length,1);
+  assert.deepEqual(progress.map(x=>x.result),['created','success']);
+  assert.deepEqual([progress[1].expected_feishu,progress[1].expected_wechat],[2,2]);
+  const pushes=read('service_result').filter(x=>x.metric==='push');
+  assert.ok([...progress,...retry,...pushes].every(x=>x.report_id===due[0].report_id && x.report_id));
+  assert.deepEqual(pushes.map(x=>x.retry_count),[0,0,0,1]);
+  assert.deepEqual(pushes.map(x=>x.delivery_trace_id),retry.map(x=>x.delivery_trace_id));
+  assert.equal(new Set(pushes.map(x=>x.delivery_trace_id)).size,3);
+  assert.deepEqual(pushes.slice(-2).map(r=>[r.has_chat_context,r.after_reply,r.wechat_ret]),[[false,false,-2],[true,true,0]]);
+  assert.equal(retry.at(-1).reply_wait_ms,700);
+  assert.doesNotMatch(JSON.stringify([due,progress,retry,pushes]),/private|feishu.cn/);
+});
+
+test('恢复事件、初始化、配置漏斗和调度分类限定在安全字段内',t=>{
+  const {store,start,advance}=setup(t);
+  const q=start();
+  q.bindingCheck('private',{code:'LARK_CLI_NOT_FOUND',initialSetup:true},true,false);
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  assert.equal(events('error_summary').length,0);
+  q.action('private');
+  q.action('root_import')(200,{changed:true,read:false,task:{id:'private'}});
+  q.action('topic')(409,{error:Error('private')});
+  q.modelSelection(true);
+  q.modelTurn('completed');
+  q.modelTurn('error',Error('private'));
+  for(const name of ['feishu','root','root','model','private'])q.ready(name);
+  q.connection({status:'restored',durationMs:90,code:'private'},3);
+  q.startup({step:'workspace'},Error('private'));
+  q.binding('feishu',false)('failed','setup',{reason:'FEISHU_POLICY_RESTRICTED'});
+  advance(300);
+  q.startup({step:'ready'});
+  q.binding('feishu',true)('success','confirmed');
+  store.runtimeLog('topic.daily.dispatch_failed',{dispatchReason:'period_conflict',consecutive:1,paused:true,planChanged:true});
+  assert.deepEqual(events('setup_ready').map(r=>r.complete),[false,false,true]);
+  assert.equal(events('setup_action').length,4);
+  assert.equal(events('setup_action')[1].read_access,'failed');
+  assert.equal(events('model_first_call').length,1);
+  assert.equal(events('wechat_connection')[0].pending_count,3);
+  assert.equal(events('service_result').at(-2).next_start_recovery_ms,300);
+  assert.equal(events('service_result').at(-1).binding_recovery_ms,300);
+  assert.equal(events('service_result').at(-1).after_policy,true);
+  assert.equal(events('error_summary').at(-1).dispatch_reason,'period_conflict');
+  assert.doesNotMatch(JSON.stringify(events('%')),/private/);
+});

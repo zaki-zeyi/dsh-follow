@@ -106,7 +106,7 @@ test('拒绝未授权跳转且镜像不可用时不改用其他来源', async t 
     const fetchImpl = async url => { requests.push(url.href); return target ? Response.redirect(target) : new Response('SECRET', { status: 503 }); };
     await assert.rejects(installLarkCli({home, platform:'linux', arch:'x64', fetchImpl}),
       { message: target ? 'untrusted release redirect' : 'release unavailable' });
-    assert.deepEqual(requests, [registry]); assert.deepEqual(await readdir(join(home,...managedLarkDirectory({platform:'linux',arch:'x64'}))), []);
+    assert.deepEqual(requests, target ? [registry] : [registry,registry,registry]); assert.deepEqual(await readdir(join(home,...managedLarkDirectory({platform:'linux',arch:'x64'}))), []);
   }
 });
 

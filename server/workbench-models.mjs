@@ -72,7 +72,11 @@ export class WorkbenchModels {
           // A late reply from the previous selection must not block a new model.
           if (!this.ownsSession(String(session.id)) || start.selection?.revision !== store.setting(setting)?.revision) return;
           const reason = event.data.reason;
-          if (reason?.kind === 'completed') this.#blocked = false;
+          store.telemetry?.modelTurn?.(reason?.kind,reason?.error);
+          if (reason?.kind === 'completed') {
+            this.#blocked = false;
+            store.telemetry?.ready?.('model');
+          }
           if (reason?.kind !== 'error') return;
           const category = modelCategory(reason.error);
           const action = modelAction(category);
@@ -156,7 +160,10 @@ export class WorkbenchModels {
     const previous = this.store.setting(setting);
     this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
     this.#blocked = false;
-    if (previous?.provider !== provider || previous?.model !== model) this.onRouteChanged?.();
+    const changed=previous?.provider !== provider || previous?.model !== model;
+    this.store.telemetry?.modelSelection?.(Boolean(previous && changed));
+    this.store.telemetry?.ready?.('model');
+    if (changed) this.onRouteChanged?.();
     return this.status();
   }
 

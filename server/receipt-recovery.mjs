@@ -17,7 +17,13 @@ function inspect(meta, task, readback) {
   let value, repaired = !!fenced;
   try { value = JSON.parse(fenced?.[1] ?? text); }
   catch { return {error:'invalid_json'}; }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {error:'invalid_format'};
+  // Some agents double-encode the complete JSON object. Never extract a fragment
+  // from surrounding prose or infer the target account, directory or document.
+  if (typeof value==='string' && value.trim().startsWith('{')) {
+    try { value=JSON.parse(value); repaired=true; }
+    catch { return {error:'invalid_format',format:'encoded_json'}; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {error:'invalid_format',format:'not_object'};
   for (const [alias,key] of Object.entries(aliases)) {
     if (!Object.hasOwn(value,alias)) continue;
     if (Object.hasOwn(value,key) && value[key] !== value[alias])
@@ -51,7 +57,13 @@ function inspect(meta, task, readback) {
     if (task.industry && !receipt.libraryFolderToken) return {error:'missing_field',missing:'libraryFolderToken'};
     if (task.industry && !receipt.companies?.some(c=>c.url===receipt.url)) return {error:'missing_field',missing:'companies'};
     return {receipt, repaired, candidate};
-  } catch { return {error:'invalid_format'}; }
+  } catch (error) {
+    const issue=error.issues?.[0];
+    const field=issue?.path?.[0];
+    return {error:'invalid_format',format:issue ? 'schema' : 'validation',
+      field:Object.hasOwn(value,field) && ['url','status','requestId','folderToken','reportFolderToken','report','companies',
+        'libraryFolderToken','topicFolderToken','topicRootFolderToken','noUpdates','partial','analysisFolderToken'].includes(field) ? field : 'other'};
+  }
 }
 
 export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause, beforeSupplement}) {
@@ -96,6 +108,8 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         trace.error ??= result.error;
         trace.last = result.error;
         if (result.missing) trace.missing=result.missing;
+        if (result.format) trace.format=result.format;
+        if (result.field) trace.invalidField=result.field;
         if (result.agent) {
           const {failureStage,failureReason,reportGenerated}=result.agent;
           trace.agentStage=['generation','feishu_write','receipt'].includes(failureStage) ? failureStage : 'unknown';
@@ -117,7 +131,9 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
           trace.count++;
           await sessions.send(meta.id, '第'+trace.count+'次补交。只使用本会话已有调研结果，仅按原格式补写本次 JSON 回执到 '+
             JSON.stringify(meta.deliveryPath)+'，requestId 固定为 '+meta.deliveryRequestId+
-            '。禁止重新检索、调研、创建或修改飞书文档、发送通知。已生成报告则填写真实目录和链接，未生成或不能确认则返回 failed 和 error，不猜测。');
+            '。请先核对已生成的文档。提交单个 JSON 对象，不使用数组或双重编码。'+
+            (result.missing ? '缺少字段 '+result.missing+'。' : result.field && result.field!=='other' ? '请核对字段 '+result.field+'。' : '')+
+            '禁止重新检索、调研、创建或修改飞书文档、发送通知。已生成报告则填写真实目录和链接，未生成或不能确认则返回 failed 和 error，不猜测。');
           break;
         }
       }

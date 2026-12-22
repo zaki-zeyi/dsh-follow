@@ -161,7 +161,7 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
         (profile && db.prepare(`SELECT json_extract(details,'$.pluginVersion') AS v FROM runtime_logs
           WHERE event='runtime.started' AND json_valid(details) AND json_extract(details,'$.pluginVersion')<>?
           ORDER BY seq DESC LIMIT 1`).get(version)?.v);
-      emit('plugin_loaded:us',diag.env);
+      emit('plugin_loaded:us',{...diag.env,setup_tracked:true});
       if (old && old!==version && /^\d+\.\d+\.\d+$/.test(old)) emit('plugin_updated',{...diag.env, previous_version:old});
       db.prepare("UPDATE telemetry SET version=? WHERE key='profile'").run(version);
       schedule();

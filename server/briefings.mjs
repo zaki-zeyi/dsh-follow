@@ -178,6 +178,10 @@ export class BriefingSchedules {
     const date = beijingDate(when);
     const key = 'briefing:' + kind + ':' + date;
     const prior = this.service.store.request(key);
+    if (kind==='daily' && this.service.store.telemetry) {
+      const slot=Date.parse(date+'T'+plan.time+':00+08:00');
+      this.service.store.telemetry.due?.('company_daily',key,slot,plan.activatedAt,prior?.task_id);
+    }
     if (prior) return this.service.require(prior.task_id);
     if (this.dispatching.has(key)) return this.dispatching.get(key);
     const app = this.service.binding?.applicationSnapshot?.();
@@ -213,6 +217,17 @@ export class BriefingSchedules {
     this.dispatching.set(key,work);
     return work;
   }
+  // The recovery loop skips offline periods. Observe today's slot without dispatching it.
+  observeDaily(now=Date.now()) {
+    if (!this.service.store.telemetry?.due) return;
+    const plan=this.get('daily');
+    if (!plan.enabled || !plan.activatedAt) return;
+    const date=beijingDate(new Date(now));
+    const slot=Date.parse(date+'T'+plan.time+':00+08:00');
+    if (slot>now || Date.parse(plan.activatedAt)>slot) return;
+    const key='briefing:daily:'+date;
+    this.service.store.telemetry.due('company_daily',key,slot,plan.activatedAt,this.service.store.request(key)?.task_id);
+  }
   async catchUpMissed(now = Date.now()) {
     if (this.service.offline?.()) return [];
     const saved=this.service.store.setting('briefing-schedule');if(!saved)return [];
@@ -242,7 +257,10 @@ export class BriefingSchedules {
       if(Date.parse(plan.activatedAt)>Date.parse(slot))continue;
       const date=beijingDate(new Date(slot));
       if(kind==='daily' && date!==today)continue;
-      if(this.service.store.request(`briefing:${kind}:${date}`))continue;
+      const key='briefing:'+kind+':'+date;
+      const prior=this.service.store.request(key);
+      if(kind==='daily')this.service.store.telemetry?.due?.('company_daily',key,Date.parse(slot),plan.activatedAt,prior?.task_id);
+      if(prior)continue;
       try{
         created.push(await this.trigger(kind,{scheduledFor:Date.parse(slot)}));
         const latest=this.service.store.setting('briefing-schedule')??{};

@@ -1,3 +1,4 @@
+import { operationMetrics } from './operation-metrics.mjs';
 import { startupFields, exitContext } from './runtime-diagnostics.mjs';
 import { modelPause } from './native-model-failure.mjs';
 import { gapReason } from './report-coverage.mjs';
@@ -82,6 +83,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   const env = { deployment_environment:'production', plugin_version:safeVersion(version), dsh_version:safeVersion(dshVersion),
     node_version:process.versions.node, os:process.platform, arch:process.arch, os_version:release().match(/^\d+(?:\.\d+){0,3}/)?.[0] };
   const guard = fn => (...args) => { try { return fn(...args); } catch { /* Diagnostics must never break an operation. */ } };
+  const ops=operationMetrics({state,save,hash,now,emit,env,guard});
   const limit = 50 * 1024 * 1024;
   function prune() {
     db.prepare('DELETE FROM diagnostic_log WHERE at < ?').run(now()-30*86400000);
@@ -134,6 +136,17 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       Object.assign(fields,saveFields(details));
       fields.save_recovery_result=details.retryState==='exhausted' ? 'exhausted' : details.retryState==='stopped' ? 'stopped' : 'waiting';
     }
+    if (name==='topic.daily.dispatch_failed') {
+      fields.dispatch_reason=['duplicate_folder','period_conflict','truncated','missing_folder','folder_mismatch','deleted',
+        'duplicate_report','unverified','invalid_link','deletion_changed','empty_document','prior_binding','conflict',
+        'authorization','transient'].includes(details.dispatchReason) ? details.dispatchReason : 'unknown';
+      fields.consecutive_failures=number(details.consecutive);
+      fields.plan_changed=details.planChanged===true;
+      fields.existing_report=typeof details.existingReport==='boolean' ? details.existingReport : undefined;
+      fields.dispatch_stopped=details.paused===true;
+    }
+    if (name==='feishu.notification.failed' && (details.deliveryKey || details.taskId))
+      fields.delivery_trace_id=deliveryTrace('feishu:'+(details.deliveryKey ?? details.taskId));
     if (name === 'wechat.notification.failed') {
       if (details.deliveryKey) fields.delivery_trace_id=deliveryTrace(details.deliveryKey);
       if (['digest','topic_daily','company_daily','company_weekly'].includes(details.reportKind)) fields.report_kind = details.reportKind;
@@ -172,7 +185,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (number(details.supplements) !== undefined) fields.supplement_count = details.supplements;
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
-      fields.operation,fields.conflict_reason,
+      fields.operation,fields.conflict_reason,fields.dispatch_reason,fields.dispatch_stopped,
       ...(fields.listener_cause ? [fields.listener_cause,fields.listener_exit_code,fields.listener_signal] : []),
       ...(fields.directory_result ? [fields.directory_result,fields.directory_reason] : []),
       ...(fields.operation==='binding_status' ? [fields.cli_exit_code,fields.cli_response_kind] : []),fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
@@ -218,14 +231,15 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   // A stable random metric_id per report or channel delivery. Never send
   // task IDs, recipient IDs, URLs, errors or provider payloads to PostHog.
-  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending}) {
+  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext}) {
     if (!id || !['report','feishu','wechat'].includes(channel) ||
         !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
           'quota','model_auth','model_missing','exhausted','stopped','interrupted','reply'].includes(status)) return;
     const key = 'recovery:'+hash(channel+':'+id);
     const last = state(key);
     const count = number(attempts) ?? 0;
-    if (last?.status === status && last.count === count && last.manual === manual) return;
+    if (last?.status === status && last.count === count && last.manual === manual &&
+        !(channel==='wechat' && typeof hasContext==='boolean' && last.hasContext!==hasContext)) return;
     const at = now(), start = last?.start ?? at;
     const replySince = last?.replySince ?? (status==='reply' ? at : undefined);
     const replyWait = last?.replyWait ?? (replySince!=null && status!=='reply' ? number(at-replySince) : undefined);
@@ -234,11 +248,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const first = last?.first ?? (paused ? undefined : delivered ? 'success' :
       status === 'unknown' ? 'unknown' : 'failed');
     const row = {retried:(!manual && count>0) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
-      start,status,count,first,manual,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
+      start,status,count,first,manual,hasContext:typeof hasContext==='boolean' ? hasContext : undefined,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
-    emit('retry_status',{...env,channel,metric_id:row.metric_id,sequence:row.sequence,
+    emit('retry_status',{...env,channel,report_id:ops.reportId(t),metric_id:row.metric_id,sequence:row.sequence,
+      ...(channel==='feishu' ? {delivery_trace_id:deliveryTrace('feishu:'+id)} : {}),
       ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),
+        has_chat_context:typeof hasContext==='boolean' ? hasContext : undefined,
         pending_count:Number.isSafeInteger(pending) && pending>=0 ? Math.min(10000,pending) : undefined,
         reply_age_bucket:!Number.isFinite(replyAge) || replyAge<0 ? 'unknown' :
           replyAge<3600000 ? 'under_hour' : replyAge<86400000 ? 'under_day' : replyAge<604800000 ? 'under_week' : 'older'} : {}),
@@ -323,6 +339,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         delete ctx.repairId;
         delete ctx.repairStart;
       }
+      ops.outcome(t,result,metrics);
       if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
       if (result==='failed') {
         firstFailure ??= now();
@@ -379,7 +396,15 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const binding_phase=['setup','qr','authorization','verification','confirmed'].includes(phase) ? phase : 'unknown';
       const binding_step=['cli_check','identity_check','login_start','qr_render','await_scan','login_confirm','identity_confirm']
         .includes(details.step) ? details.step : undefined;
-      emit('service_result',{...fields,metric:'binding',binding_phase,binding_outcome:outcome,binding_step,
+      const pending=state('binding-pending:'+channel);
+      if (outcome==='success') forget('binding-pending:'+channel);
+      else if (['failed','expired'].includes(outcome)) save('binding-pending:'+channel,{
+        at:pending?.at ?? now(),policy:pending?.policy || details.reason==='FEISHU_POLICY_RESTRICTED'});
+      emit('service_result',{...fields,metric:'binding',
+        binding_recovery_ms:outcome==='success' && pending ? number(now()-pending.at) : undefined,
+        after_policy:outcome==='success' && pending ? Boolean(pending.policy) : undefined,
+        qr_confirm_ms:outcome==='success' && Number.isSafeInteger(details.qrAt) ? number(now()-details.qrAt) : undefined,
+        binding_phase,binding_outcome:outcome,binding_step,
         qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
         setup_retried:details.retried===true,
         ...(channel==='feishu' ? { exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
@@ -394,16 +419,17 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function cliSetup(details,error) {
     emit('feishu_cli_setup',{...env,trigger:details.compatibility ? 'incompatible' : 'missing',
       previous_cli_version:safeVersion(details.before),cli_version:safeVersion(details.after),
-      rechecked:details.rechecked===true, elapsed_ms:number(details.duration),
+      download_retries:number(details.downloadRetries),rechecked:details.rechecked===true, elapsed_ms:number(details.duration),
       result:error ? details.rechecked ? 'recheck_failed' : 'install_failed' : 'success',
       ...(error && !details.rechecked ? diagnosticFields({}, {code:'LARK_CLI_INSTALL_FAILED',
-        installStep:error.installStep,installCode:error.cause?.code ?? error.code}) : {})});
+        installStep:error.installStep,installCode:error.name==='TimeoutError' ? 'ETIMEDOUT' : error.cause?.code ?? error.code}) : {})});
   }
   function bindingCheck(scope,row,failed,bound,confirmed=false) {
     const key='binding-check:'+hash(scope);
     const last=state(key);
     if (failed) {
       const reason=diagnosticFields({},{code:row.code}).failure_reason;
+      if (reason==='LARK_CLI_NOT_FOUND' && row.initialSetup) return;
       if (last && reason && last.prior?.failure_reason===reason &&
           last.prior.cli_exit_code===row.cliExitCode && last.prior.cli_response_kind===row.responseKind &&
           now()-last.firstFailure<300000) {
@@ -417,6 +443,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       if (reason==='FEISHU_POLICY_RESTRICTED') save('binding-policy',{key});
       else if (state('binding-policy')?.key===key) forget('binding-policy');
     } else if (bound) {
+      ops.ready('feishu');
       if (last) recover({...last.prior,binding_resolution:'same_scope'},1+(last.repeats??0),last.firstFailure);
       forget(key);
       const policy=state('binding-policy');
@@ -469,7 +496,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const ctx=begin();
     const elapsed_ms=number(now()-details.started);
     if (error) failure('runtime.start_failed',{...details,durationMs:elapsed_ms},error,ctx);
-    emit('service_result',{...env,startup_recovered:details.retries>0 ? !error : undefined,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
+    const pending=state('startup-failure');
+    if (error && !pending) save('startup-failure',{at:now()});
+    if (!error && pending) forget('startup-failure');
+    emit('service_result',{...env,next_start_recovery_ms:!error && pending ? number(now()-pending.at) : undefined,startup_recovered:details.retries>0 ? !error : undefined,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
       ...startupFields(details,error),elapsed_ms,result:error?'failed':'success',retry_count:0});
   }
   function previousSession(previous) {
@@ -482,15 +512,20 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       dsh_version:safeVersion(previous.dshVersion),metric:'shutdown',metric_id:randomUUID(),
       result:unclean?'unclean':'success'});
   }
-  function push(channel,success,id,t) {
+  const vendorNumber=value=>['number','string'].includes(typeof value) && /^-?\d{1,10}$/.test(String(value)) ? Number(value) : undefined;
+  function push(channel,success,id,t,details={}) {
     if (!['feishu','wechat'].includes(channel) || !id) return;
     const key='push:'+hash(channel+':'+id);
     const old=state(key);
     const metric_id=old?.metric_id ?? randomUUID();
     const retry_count=old ? old.retry_count+1 : 0;
     const trace=t?.id && state('task:'+hash(t.id))?.ctx?.id;
-    emit('service_result',{...env,metric:'push',channel,metric_id,retry_count,task_trace_id:trace,
-      ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id)} : {}),
+    emit('service_result',{...env,metric:'push',channel,report_id:ops.reportId(t),metric_id,retry_count,task_trace_id:trace,
+      delivery_trace_id:deliveryTrace(channel==='wechat' ? id : 'feishu:'+id),
+      ...(channel==='wechat' ? {
+        has_chat_context:typeof details.hasContext==='boolean' ? details.hasContext : undefined,
+        after_reply:details.afterReply===true,send_outcome:['sent','failed','retrying','unknown'].includes(details.result) ? details.result : undefined,
+        wechat_ret:vendorNumber(details.ret),wechat_errcode:vendorNumber(details.errcode)} : {}),
       report_kind:reportKind(t ?? {}),module:t ? taskModule(t) : undefined,
       result:success?'success':'failed'});
     save(key,{metric_id,retry_count});
@@ -525,7 +560,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function runtime(name,details) {
     if (['feishu.notification.sent','feishu.notification.failed'].includes(name) && details.taskId) {
       const row=db.prepare('SELECT body FROM tasks WHERE id=?').get(details.taskId);
-      push('feishu',name.endsWith('.sent'),details.taskId,row && JSON.parse(row.body));
+      push('feishu',name.endsWith('.sent'),details.deliveryKey ?? details.taskId,row && JSON.parse(row.body));
     }
     if(name==='feishu.private_reports.listener') {
       if (details.status==='waiting_authorization') {
@@ -560,9 +595,9 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       }
       return failure(details.httpStatus===409?'feishu.conflict':'feishu.auth.failed',details,error);
     }
-    if (name==='feishu.notification.sent' && details.taskId) return retry('notify:'+details.taskId,null,null,1);
+    if (name==='feishu.notification.sent' && details.taskId) return retry('notify:'+(details.deliveryKey ?? details.taskId),null,null,1);
     if (name==='feishu.notification.failed' && details.taskId) {
-      const key='retry:'+hash('notify:'+details.taskId);
+      const key='retry:'+hash('notify:'+(details.deliveryKey ?? details.taskId));
       const prior=failure(name,details,{code:details.code});
       save(key,{prior,firstFailure:state(key)?.firstFailure ?? now()}); return;
     }
@@ -575,7 +610,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       Object.assign(record.ctx,{repairId,repairStart:now()});
       save(key,record);
     }),
-    cliSetup:guard(cliSetup), retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), bindingCheck:guard(bindingCheck), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
+    ...ops,cliSetup:guard(cliSetup), retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), bindingCheck:guard(bindingCheck), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
     }) };
@@ -589,6 +624,9 @@ function receiptFields(turn,success=false) {
   const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
   return {
     ...handoffFields(turn,trace,success),
+    receipt_format:['not_object','encoded_json','schema','validation'].includes(trace.format) ? trace.format : undefined,
+    receipt_invalid_field:['url','status','requestId','folderToken','reportFolderToken','report','companies','libraryFolderToken',
+      'topicFolderToken','topicRootFolderToken','noUpdates','partial','analysisFolderToken','other'].includes(trace.invalidField) ? trace.invalidField : undefined,
     receipt_error:receiptErrors.has(trace.error) ? trace.error : receiptErrors.has(trace.last) ? trace.last : undefined,
     receipt_last_error:receiptErrors.has(trace.last) ? trace.last : undefined,
     receipt_wait_ms:Number.isInteger(trace.wait) && trace.wait>=0 && trace.wait<=15000 ? trace.wait : undefined,
