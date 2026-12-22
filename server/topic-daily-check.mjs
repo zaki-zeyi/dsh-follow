@@ -6,13 +6,13 @@ import { ServiceError } from './service-error.mjs';
 import { topicDailyDocumentKey, topicDeletionState, topicFolderKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { readTopicMinuteTitle } from './topic-window.mjs';
 
-function conflict(message) {
-  throw new ServiceError(409, message);
+function conflict(reason, message) {
+  throw Object.assign(new ServiceError(409, message), {dispatchReason:reason});
 }
 
 function oneFolder(files, name) {
   const matches = matchingFolders(files, name);
-  if (matches.length > 1) conflict('存在多个同名目录，请先确认专题的存储位置');
+  if (matches.length > 1) conflict('duplicate_folder', '存在多个同名目录，请先确认专题的存储位置');
   return matches.length ? driveToken(matches[0]) : undefined;
 }
 
@@ -24,7 +24,7 @@ function samePeriod(file, window) {
   if (precise) {
     if (precise.reportDate !== window.reportDate) return false;
     if (precise.start !== window.start || precise.end !== window.end)
-      conflict('当天已有其他统计时段的日报，请核对后再试');
+      conflict('period_conflict', '当天已有其他统计时段的日报，请核对后再试');
     return true;
   }
   const range = /(\d{4}-\d{2}-\d{2})(?: 至 (\d{4}-\d{2}-\d{2}))?$/.exec(name);
@@ -45,7 +45,7 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
   const list = async token => {
     if (!publicationRun) return service.directories.list(app,token);
     const result = await listDriveFolder(publicationRun, app, token, {command:service.binding.command});
-    if (result.truncated) conflict('飞书目录未读取完整，请稍后重试');
+    if (result.truncated) conflict('truncated', '飞书目录未读取完整，请稍后重试');
     return result.files;
   };
   const task = { ...input, feishuRoot:root, feishuApp:app };
@@ -61,34 +61,34 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
     if (parent) folderToken = oneFolder(await list(parent), previous.name);
   }
   if (!folderToken) {
-    if (known || document) conflict('找不到原专题目录，请先核对存储位置');
+    if (known || document) conflict('missing_folder', '找不到原专题目录，请先核对存储位置');
     return;
   }
   const content = await list(folderToken);
   const dailyFolderToken = oneFolder(content,'日报');
   if (!explicit && !state.folderToken && !previous.folderToken) {
     if (document && !content.some(file => documentToken(file.url) === document))
-      conflict('同名目录与原专题文档不匹配，请核对存储位置');
+      conflict('folder_mismatch', '同名目录与原专题文档不匹配，请核对存储位置');
   }
-  if (topicDeletionState(store,root,app,plan.topicId,folderToken)) conflict('专题已删除或正在删除');
+  if (topicDeletionState(store,root,app,plan.topicId,folderToken)) conflict('deleted', '专题已删除或正在删除');
   const files = dailyFolderToken ? await list(dailyFolderToken) : [];
   const matches = files.filter(f => ['doc','docx'].includes(driveType(f)) && samePeriod(f,input.topic.window));
-  if (matches.length > 1) conflict('当前目录存在多份同一期日报，请先核对');
+  if (matches.length > 1) conflict('duplicate_report', '当前目录存在多份同一期日报，请先核对');
   const target = { ...previous, rootFolderToken:root.folderToken, topicsFolderToken:parent ?? root.folderToken,
     folderToken, dailyFolderToken };
   if (!matches.length) {
     if (known || previous.dailyFolderToken && !dailyFolderToken)
-      conflict('原日报或日报目录暂时无法确认，已暂停重复创建');
+      conflict('unverified', '原日报或日报目录暂时无法确认，已暂停重复创建');
     return { target };
   }
   const url = matches[0].url;
   if (!documentToken(url) || documentToken(url) === document || documentRemoved(store,root,app,url) ||
       topicDeletionState(store,root,app,plan.topicId,folderToken,url))
-    conflict('已有日报的链接或删除状态无法确认');
+    conflict('invalid_link', '已有日报的链接或删除状态无法确认');
   const {content:body} = await service.topicDigest.documents.read(app,url,'markdown');
   if (documentRemoved(store,root,app,url) || topicDeletionState(store,root,app,plan.topicId,folderToken,url))
-    conflict('日报删除状态已变化，请刷新后重试');
-  if (!body?.trim()) conflict('已有日报正文为空，暂不能纳入汇总');
+    conflict('deletion_changed', '日报删除状态已变化，请刷新后重试');
+  if (!body?.trim()) conflict('empty_document', '已有日报正文为空，暂不能纳入汇总');
   return { target, receipt: { url, direction:input.direction, question:input.topic.question, window:input.topic.window, folderToken,
     dailyFolderToken, openId:bound.openId, appId:bound.appId } };
 }

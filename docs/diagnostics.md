@@ -228,3 +228,15 @@ GROUP BY route
 | 目录核对失败 | `directory_result=mismatch` 时按 `directory_reason` 区分根目录、指定位置、层级重复、报告父目录、主题上级、主题和日报目录。核对后手动重试。仅目录列表未刷新时查看 `directory_reads` 和 `directory_wait_ms`。 |
 | 工作区注册失败 | 查看 `workspace_register_result`、`workspace_host_code`、`workspace_host_status`、`workspace_error_kind`、最后一次注册耗时 `workspace_register_ms` 和含重试的总耗时 `workspace_elapsed_ms`。未就绪最多重试两次，数据不一致或权限不足直接停止。 |
 | 上次未确认正常退出 | 结合 `exit_context`、`exit_evidence` 与 `system_uptime_reset`。系统运行时长变短提示两次观测之间可能重启过。进程变化、退出码为零或缺少停止标记都不能单独证明崩溃或断电。 |
+
+## 0.13.202 起的首次配置、应生成日报和通知交付
+
+在 PostHog SQL 编辑器运行下列查询。时间按北京时间理解，去重单位为安装实例和随机业务编号。新字段不能回填旧版。
+
+- [首次配置完成率](setup-rate.sql)以首次上报 plugin_loaded 的生产实例为分母，观察满 24 小时后统计同期完成飞书验证、可用根目录和模型选择或默认模型成功调用的实例。微信选配，不影响完成判定。setup_ready 是各步骤首次观测记录，不表示权限永久有效。
+- [日报按时率和端到端交付率](report-outcomes.sql)用 report_due 记录到期计划，即使调度没有创建任务也保留分母。按时率默认观察到期满 30 分钟的计划，窗口内生成、确认无更新、只读核实已有日报算正常。调整 SQL 中两处 1800000 可变更时限。插件整天未运行且未观测到的计划无法计入。临时关闭、网络延迟或未上报可能影响最近数据。
+- 端到端交付按报告计数。分母含已到期或已创建、应交付的报告，排除确认无更新、复用和没有新通知的成功任务。需成功生成且飞书、微信分别达到预期通知数。每条按 delivery_trace_id 去重，等待、失败和结果不明均未完成。包括人工确认收到。渠道接受发送不能证明用户阅读。
+- [微信首次直发](wechat-direct.sql)按无私聊上下文的独立通知统计首次接受、结果不明、明确要求回复及回复后补发。service_result 可查 has_chat_context、send_outcome、wechat_ret、wechat_errcode、after_reply。retry_status 可查等待时长，wechat_connection 可查断线时长和恢复时积压条数。
+- setup_action 记录工作台收到创建请求、模型目录检查、选模、目录设置或计划修改到返回结果的过程。action_id 关联开始与结果，report_id 关联创建、报告结果和每个渠道的状态。请求未到达本机服务无法计数。root_import 的设置保存与读取成功分开记录，写入仅根据报告实际验证记录，不主动创建测试文档。model_first_call 记录选模后首个有明确结果的会话轮次。
+- 飞书扫码用 qr_confirm_ms 查看二维码就绪到授权确认时间，binding_recovery_ms 和 after_policy 统计失败后本实例再次绑定。binding_resolution 区分原范围恢复与换绑，不能推断旧账号解除限制。CLI 下载次数见 download_retries。
+- 主题调度冲突查看 dispatch_reason、plan_changed、existing_report、consecutive_failures、dispatch_stopped。工作区注册结合 registry_api_available、registration_present、next_start_recovery_ms。回执查看 receipt_format、receipt_invalid_field、receipt_missing_field、document_verified。close_source 区分宿主释放、进程停止信号和运行时关闭。缺少关闭记录不能证明崩溃，宿主释放也无法单独识别用户主动退出。

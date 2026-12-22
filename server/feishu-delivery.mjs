@@ -61,7 +61,7 @@ export async function deliverFeishu(service, task, {
     return false;
   }
   const trace = (event, details, level) => recordTrace(store,'feishu.notification.'+event,{
-    taskId:task.topicDigest ? undefined : task.id, appId:context?.application.appId ?? row?.appId, attempt:retryCount, automatic, ...details,
+    taskId:task.topicDigest ? undefined : task.id, deliveryKey:key ?? task.id, appId:context?.application.appId ?? row?.appId, attempt:retryCount, automatic, ...details,
   },level);
   function sent(messageId, chatId, verified = false) {
     const notice = !key && notificationSent(task,context);

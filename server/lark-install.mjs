@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 import { chmod, link, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
@@ -43,7 +44,7 @@ async function download(asset, file, fetchImpl) {
       const location = response.headers.get('location'); if (!location) throw Error('invalid release redirect');
       url = new URL(location, url); continue;
     }
-    if (response.status !== 200 || !response.body) { await response.body?.cancel(); throw Error('release unavailable'); }
+    if (response.status !== 200 || !response.body) { await response.body?.cancel(); throw Object.assign(Error('release unavailable'),{status:response.status}); }
     const hash = createHash('sha256'); let size = 0;
     const verify = new Transform({ transform(chunk, _encoding, done) {
       size += chunk.length; if (size > 32 * 1024 * 1024) return done(Error('release archive too large'));
@@ -54,6 +55,20 @@ async function download(asset, file, fetchImpl) {
     return;
   }
   throw Error('too many release redirects');
+}
+async function downloadWithRetry(asset,file,fetchImpl) {
+  for (let attempt=0;;attempt++) {
+    try { await download(asset,file,fetchImpl); return attempt; }
+    catch (error) {
+      const transient=error.name==='TimeoutError' || error.name==='AbortError' ||
+        [408,429,500,502,503,504].includes(error.status) ||
+        ['ECONNRESET','ECONNREFUSED','ENETUNREACH','EAI_AGAIN','ETIMEDOUT','UND_ERR_SOCKET',
+          'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(error.cause?.code ?? error.code);
+      if (!transient || attempt>=2) throw Object.assign(error,{downloadRetries:attempt});
+      await rm(file,{force:true});
+      await wait(attempt ? 1200 : 300);
+    }
+  }
 }
 const exec = promisify(execFile);
 // Both paths are backend-owned. Called only after verifying the entire archive;
@@ -101,13 +116,22 @@ export function installLarkCli({ home = homedir(), platform = process.platform, 
     try {
       const bin = await userBin(home, parts), target = join(bin, asset.binary);
       try { if (!(await lstat(target)).isFile()) throw Error('invalid managed CLI target'); return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (platform==='win32') {
+        step='extractor';
+        const tar=await lstat(join(process.env.SystemRoot ?? '', 'System32','tar.exe'));
+        if (!tar.isFile()) throw Object.assign(Error('invalid archive extractor'),{code:'ENOENT'});
+      }
       const stage = await mkdtemp(join(bin, '.lark-install-'));
       try {
         step = 'download';
-        const file = join(stage, 'release.archive'); await download(asset, file, fetchImpl);
+        const file = join(stage, 'release.archive'); const retries=await downloadWithRetry(asset, file, fetchImpl);
         step = 'install';
         await publishVerifiedLarkArchive(stage, bin, platform);
+        step = 'verify';
+        const entry=await lstat(target);
+        if (!entry.isFile() || !entry.size) throw Object.assign(Error('invalid published CLI'),{code:'INTEGRITY_MISMATCH'});
         step = 'cleanup';
+        return {retries};
       } finally { await rm(stage, { recursive: true, force: true }); }
     } catch (error) {
       if (error instanceof Error) error.installStep=step;

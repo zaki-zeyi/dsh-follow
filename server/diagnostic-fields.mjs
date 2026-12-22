@@ -32,7 +32,7 @@ export function diagnosticFields(details, error) {
     conflict_reason:conflict(details.conflictReason),
     save_role:role(details.role), save_step:step(error?.saveStep) ?? step(details.saveStep),
     ...(error?.code==='LARK_CLI_INSTALL_FAILED' ? {
-      cli_install_stage:['directory','download','install','cleanup'].includes(error.installStep) ? error.installStep : 'unknown',
+      cli_install_stage:['directory','extractor','download','install','verify','cleanup'].includes(error.installStep) ? error.installStep : 'unknown',
       cli_install_reason:transportCodes.get(error.installCode) ?? (['EPERM','EACCES','EROFS'].includes(error.installCode) ? 'permission' :
         ['ENOSPC','ENOENT','INTEGRITY_MISMATCH'].includes(error.installCode) ? error.installCode : 'unknown'),
     } : {}),

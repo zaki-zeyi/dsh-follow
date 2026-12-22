@@ -86,9 +86,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
   const server = createServer();
   let store, terminals, service, terminalSockets, nativeSessions, workbenchModels, privateReports, privateReportEvents, feishuChat, wechatChat;
   let imActions, heartbeat, removeExitObservers;
-  function beginShutdown() {
+  function beginShutdown(source='runtime') {
     clearInterval(heartbeat);
-    recordRuntimePhase(store,'closing',service);
+    recordRuntimePhase(store,'closing',service,source);
   }
   const stopPrivateChats = async () => {
     await Promise.allSettled([privateReports?.close(), privateReportEvents?.close(), service?.wechatBinding?.close()]);
@@ -169,7 +169,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, { ...options, route: workbenchModels.selectedRoute() }));
       startup.step='wechat_binding';
       service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, binding: service.store.telemetry?.binding,
-        record: details => store.runtimeLog('wechat.chat.connection', details),
+        record: details => {
+          store.runtimeLog('wechat.chat.connection', details);
+          store.telemetry?.connection?.(details,service.wechatNotifications?.pendingSummary()?.pending);
+        },
         diagnose: (name,error,operation,delayMs,cycleMs)=>store.telemetry?.channel?.(name,{operation,delayMs,cycleMs},error), async askAgent(text, options) {
         store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
@@ -239,7 +242,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       privateReportEvents.start();
     }
     if (store.telemetry) {
-      const beat=()=>recordRuntimePhase(store,'ready',service);
+      const beat=()=>{
+        recordRuntimePhase(store,'ready',service);
+        try { service.briefingSchedules?.observeDaily(); } catch { /* Optional schedule coverage. */ }
+      };
       beat();
       heartbeat=setInterval(beat,60000).unref();
       startup.step='ready';
@@ -263,9 +269,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     throw error;
   }
   let closing;
-  return { server, service, dataDir, beginShutdown, url: `http://127.0.0.1:${server.address().port}`, close() {
+  return { server, service, dataDir, beginShutdown, url: `http://127.0.0.1:${server.address().port}`, close(source) {
     return closing ??= (async () => {
-      beginShutdown();
+      beginShutdown(source);
       terminalSockets.close(); const stopped = new Promise((done, reject) => server.close(error => error ? reject(error) : done())); server.closeAllConnections(); await stopPrivateChats(); await stopped; workbenchModels?.close(); await service.close(); service.binding?.close(); await terminals.close(); nativeSessions?.close(); removeExitObservers?.(); recordRuntimeStop(store); store.close(); release(); })();
   } };
 }

@@ -32,6 +32,7 @@ function workspaceKind(error) {
   if (['ENOTDIR','EISDIR','ENOENT','EEXIST','EINVAL'].includes(code)) return 'path';
   if (['ERR_SQLITE_ERROR','ENOSPC','EIO'].includes(code)) return 'storage';
   if (code==='ETIMEDOUT' || error?.name==='TimeoutError') return 'timeout';
+  if ([502,503,504].includes(error?.status ?? error?.cause?.status)) return 'unavailable';
   return 'unknown';
 }
 
@@ -55,8 +56,14 @@ export async function prepareWorkspace(sessions,startup) {
       startup.workspaceError=kind;
       startup.workspaceHostStatus=error?.status ?? error?.cause?.status;
       startup.workspaceHostCode=error?.code ?? error?.cause?.code;
-      const transient = kind==='busy' ||
-        (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout'].includes(kind));
+      startup.registryReady=probe.registryReady;
+      startup.registrationPresent=probe.registrationPresent;
+      // A plain rejection during host startup may race registry initialization.
+      // Only recheck an unclassified, status-less create once. Reconciliation reuses the canonical path.
+      const retryUnknown = probe.step==='register' && kind==='unknown' && !startup.workspaceHostStatus &&
+        !startup.workspaceHostCode && attempt===0 && error?.name==='Error' && probe.registryReady===true;
+      const transient = retryUnknown || kind==='busy' ||
+        (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout','unavailable'].includes(kind));
       if (!transient || attempt>=2) throw error;
       startup.retries++;
       startup.workspaceRetries=attempt+1;
@@ -75,6 +82,8 @@ export function startupFields(details,error) {
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
   const duration=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   return {
+    registry_api_available:typeof details.registryReady==='boolean' ? details.registryReady : undefined,
+    registration_present:typeof details.registrationPresent==='boolean' ? details.registrationPresent : undefined,
     workspace_elapsed_ms:duration(details.workspaceMs),
     workspace_register_ms:duration(details.registerMs),
     workspace_register_result:['registered','missing_id','empty','rejected'].includes(details.registerResult) ? details.registerResult : undefined,
@@ -128,7 +137,9 @@ export function exitContext(previous,env) {
     previous.closeRequested===true ? 'close_requested' :
     system_uptime_reset ? 'uptime_reset' : same_process===true ? 'same_process' :
     same_process===false ? 'process_changed' : 'unconfirmed';
-  return {exit_context,exit_evidence,system_uptime_reset,plugin_changed,host_changed,same_process,
+  return {exit_context,exit_evidence,
+    close_source:['host_dispose','interrupt','terminate','runtime'].includes(previous.closeSource) ? previous.closeSource : undefined,
+    system_uptime_reset,plugin_changed,host_changed,same_process,
     shutdown_requested:typeof previous.closeRequested==='boolean' ? previous.closeRequested : undefined,
     process_exit_code:Number.isInteger(previous.exitCode) && previous.exitCode>=0 && previous.exitCode<=255 ? previous.exitCode : undefined,
     uncaught_kind:['exception','rejection'].includes(previous.uncaught) ? previous.uncaught : undefined,

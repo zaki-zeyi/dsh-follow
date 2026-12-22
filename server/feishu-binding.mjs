@@ -196,7 +196,8 @@ export class FeishuBinding {
           state.authenticated ? 'SCOPE_MISSING' : 'USER_AUTH_REQUIRED');
         const row = this.#recordCheck(operation, probe, code, started);
         if (operation==='binding_status' && this.#checks.get(key)===check && !state.verifyDeferred)
-          this.store?.telemetry?.bindingCheck?.(key,row,state.available===false,state.bound);
+          this.store?.telemetry?.bindingCheck?.(key,{...row,initialSetup:code==='LARK_CLI_NOT_FOUND' && this.command==='lark-cli' &&
+            !application?.ownerOpenId && Boolean(this.ensureCLI) && defaultLarkAbsent()},state.available===false,state.bound);
       }
       if (this.#checks.get(key) === check) {
         const previous = this.#blocked.get(key);
@@ -359,6 +360,7 @@ export class FeishuBinding {
       observeFlow(this.store,this.flow);
       const flow = this.flow;
       details.renderer = await renderFeishuQr(this,flow,this.selectedArgs(['auth', 'qrcode', url, '--output', './qrcode.png'], application));
+      details.qrAt=Date.now();
       details.step='await_scan';
       if (finish) flow.timeout = setTimeout(() => {
         if (this.flow === flow && !this.completing) this.finishExpired(flow);

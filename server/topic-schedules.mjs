@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { dailyRoster, dailyState } from './topic-daily-state.mjs';
 import { inspectDaily, rememberDaily } from './topic-daily-check.mjs';
 import { isDailyForDate } from './daily-date.mjs';
@@ -12,6 +13,10 @@ import { matchReboundTopics, rebindCandidates, topicScheduleReference } from './
 const DEFAULT_TOPIC_DAILY_TIME = '10:00';
 const catchUpInterval = 60_000;
 const hostTriggerGrace = 120_000;
+// Resume paused conflicts after plan edits. Transient retries keep the original input.
+const revision = plan => createHash('sha256').update(JSON.stringify([plan.activatedAt, plan.time, plan.range, plan.lookbackDays, plan.research, plan.storage])).digest('hex');
+const sameRevision = (failure, plan) => !failure?.revision || failure.revision===revision(plan);
+const permanent = new Set(['duplicate_folder','period_conflict','folder_mismatch','deleted','duplicate_report','prior_binding']);
 const failureRetryDelay = 5 * 60_000;
 const failureSetting = scope => 'topic-daily-dispatch:' + scope;
 const pendingError = '未确认启动日报，请重试本期。';
@@ -68,8 +73,13 @@ export class TopicSchedules {
     // On interruption there is no proof that the host did or did not accept the plan.
     this.service.store.saveSetting(key, this.unconfirmedAutoDaily());
     this.#initializing.add(key);
+    const finish=this.service.store.telemetry?.action?.('topic_plan');
     void this.initializeDaily(task,input,scope,bound,true)
-      .catch(() => this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn'))
+      .then(plan=>finish?.(plan?.status==='unconfirmed'?503:200,{task,plan:plan?.status,enabled:plan?.status==='enabled'}))
+      .catch(() => {
+        finish?.(503,{task,plan:'unconfirmed'});
+        this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn');
+      })
       .finally(() => this.#initializing.delete(key));
     return this.autoDailyResult(task);
   }
@@ -148,7 +158,10 @@ export class TopicSchedules {
       } catch(error){this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:Object.keys(old).length?{...old,sessionId}:{...v,topicId:id,scope,sessionId,storage,enabled:false}});this.service.store.runtimeLog('topic.schedule.failed',{phase:'schedule_save',code:typeof error.code==='string'?error.code:'SCHEDULE_SAVE_FAILED'},'error');throw scheduleFailure(error);}
     }
     if(!v.enabled&&old.record){try{await removeHostSchedule(this.schedule,sessionId,old.record.id);}catch(error){throw scheduleFailure(error);}}
-    plan.enabled=v.enabled;plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();persist();return this.get(id);
+    plan.enabled=v.enabled;
+    plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();
+    persist();
+    return this.get(id);
   }
   #dispatching = new Map();
   #failures(scope) { return this.service.store.setting(failureSetting(scope)) ?? {}; }
@@ -190,9 +203,9 @@ export class TopicSchedules {
     }
     return Object.entries(candidates).filter(([key, failure]) =>
       plans[scope+':'+failure.input.topic.topicId]?.enabled && this.#missing(key,failure))
-      .map(([, {scheduledFor,input,error}]) => ({
+      .map(([, {scheduledFor,input,error,paused}]) => ({
         topicId:input.topic.topicId, title:input.topic.question, scheduledFor:new Date(scheduledFor).toISOString(),
-        date:topicScheduleDate(new Date(scheduledFor)), window:input.topic.window.display, error,
+        date:topicScheduleDate(new Date(scheduledFor)), window:input.topic.window.display, error:paused ? error+'（本期已暂停自动重试，核对后可手动重试）' : error,
       })).sort((a,b) => b.scheduledFor.localeCompare(a.scheduledFor));
   }
   async retryFailure(scope, id, date) {
@@ -258,6 +271,7 @@ export class TopicSchedules {
     const date = new Date(scheduledFor), day = topicScheduleDate(date);
     const state = dailyState(this.service,scope,id,day,saved);
     const {key} = state;
+    if (!state.deleted) this.service.store.telemetry?.due?.('topic_daily',key,scheduledFor,saved.activatedAt,state.request?.task_id,!!state.source);
     if (state.source && !state.request) return state.source;
     const now = this.service.topicDigest?.now?.() ?? Date.now();
     if (state.folderToken && !dailyRoster(this.service,scope,day,{},Math.max(now,scheduledFor),plans).includes(id))
@@ -268,7 +282,8 @@ export class TopicSchedules {
     const pending = this.#dispatching.get(key);
     if (pending) return pending;
 
-    const failure = this.#failures(scope)[key];
+    const priorFailure = this.#failures(scope)[key];
+    const failure = !priorFailure?.paused || sameRevision(priorFailure,saved) ? priorFailure : undefined;
     scheduledFor = failure?.scheduledFor ?? scheduledFor;
     const input = failure?.input ?? this.#input(plan,scheduledFor);
     this.service.topicDigest?.expect(scope,day,id);
@@ -305,13 +320,14 @@ export class TopicSchedules {
             const {source} = dailyState(this.service,scope,plan.topicId,day,plan);
             if (!source) throw new ServiceError(409,'已有日报的状态已变化，请重新核对');
             this.#changeFailure(scope,key,null);
+            this.service.store.telemetry?.due?.('topic_daily',key,scheduledFor,plan.activatedAt,undefined,true);
             return source;
           }
         }
       }
       // A rebound plan may reuse an actual document in the current folder,
       // but an existing submission in the old binding must not run twice.
-      if (this.#previousRequest(plan,day)) throw new ServiceError(409,'原绑定已提交本期日报，请核对当前目录');
+      if (this.#previousRequest(plan,day)) throw Object.assign(new ServiceError(409,'原绑定已提交本期日报，请核对当前目录'),{dispatchReason:'prior_binding'});
       const task = await this.service.createAuthorized(input,key,{
         scheduled:{kind:'topic',scheduledFor:new Date(scheduledFor).toISOString()},topicScheduleScope:scope,verifyPlan:current,
       });
@@ -319,9 +335,16 @@ export class TopicSchedules {
       return task;
     } catch (error) {
       if (current() && !this.service.store.request(key)) {
-        this.#changeFailure(scope,key,{scheduledFor,input,error:dispatchError(error),failedAt:Date.now(),authorization:error.status===428});
+        const old = this.#failures(scope)[key];
+        const reason = error.dispatchReason ?? (error.status===409 ? 'conflict' : error.status===428 ? 'authorization' : 'transient');
+        const consecutive = sameRevision(old,plan) && old?.reason===reason ? (old.consecutive ?? 0)+1 : 1;
+        const paused = error.status===409 && (permanent.has(reason) || consecutive>=3);
+        this.#changeFailure(scope,key,{scheduledFor,input,error:dispatchError(error),failedAt:Date.now(),
+          authorization:error.status===428,revision:revision(plan),reason,consecutive,paused});
         this.service.store.runtimeLog('topic.daily.dispatch_failed',{
-          code:error.code ?? 'TOPIC_SCHEDULE_FAILED',httpStatus:error.status,
+          code:error.code ?? 'TOPIC_SCHEDULE_FAILED',httpStatus:error.status,dispatchReason:reason,consecutive,paused,
+          planChanged:Boolean(old && !sameRevision(old,plan)),
+          existingReport:['period_conflict','duplicate_report','invalid_link','empty_document'].includes(reason) ? true : undefined,
         },'warn');
       }
       throw error;
@@ -380,7 +403,7 @@ export class TopicSchedules {
     return this.catchingUp;
   }
   async catchUpMissed(at, graceMs = 0) {
-    if (this.service.offline?.()) return;
+    const offline = this.service.offline?.();
     const now = at ?? Date.now();
     const scope = this.scope(), failures = this.#failures(scope);
     const today = topicScheduleDate(new Date(now));
@@ -389,7 +412,7 @@ export class TopicSchedules {
     const enabled = Object.values(plans).filter(p => p.scope === scope && p.enabled && p.research);
     const eligible = new Set(dailyRoster(this.service,scope,today,{},now,enabled));
     for (const [key, failure] of Object.entries(failures)) {
-      if (!failure.authorization || failure.scheduledFor > now ||
+      if (offline || !failure.authorization || failure.scheduledFor > now ||
           topicScheduleDate(new Date(failure.scheduledFor)) !== today || !this.#missing(key, failure)) continue;
       const id = failure.input.topic.topicId, plan = plans[scope+':'+id];
       if (!plan?.enabled || !eligible.has(id) || Date.parse(plan.activatedAt) > now) continue;
@@ -408,8 +431,9 @@ export class TopicSchedules {
       if (!Number.isFinite(slot) || slot > now || activated > now ||
           ((!plan.activatedAt || activated <= slot) && now-slot < graceMs)) continue;
       const state = dailyState(this.service,scope,plan.topicId,today,plan);
-      const failure = failures[state.key];
-      if (state.deleted || state.request || state.source ||
+      const failure = sameRevision(failures[state.key],plan) ? failures[state.key] : undefined;
+      if (!state.deleted) this.service.store.telemetry?.due?.('topic_daily',state.key,slot,plan.activatedAt,state.request?.task_id,!!state.source);
+      if (offline || failure?.paused || state.deleted || state.request || state.source ||
           failure?.authorization || now < (failure?.failedAt ?? 0) + failureRetryDelay) continue;
       await this.trigger(plan.topicId,{scope,scheduledFor:slot,manualRetry:true},dayChanged).catch(() => {});
     }

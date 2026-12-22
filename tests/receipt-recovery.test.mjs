@@ -73,3 +73,19 @@ test('补交前重新检查会话、账号、取消信号和晚到回执',async 
   assert.equal((await f.run({beforeSupplement:async()=>f.write(f.receipt)})).cloudDelivery.url,f.receipt.url);
   assert.deepEqual(f.prompts,[]);
 });
+
+test('双重编码只解开一层，仍校验原请求及目录，格式错误只记录限定字段',async t=>{
+  const good=fixture(t);
+  good.write(JSON.stringify(JSON.stringify(good.receipt)));
+  assert.equal((await good.run()).cloudDelivery.url,good.receipt.url);
+  assert.equal(good.meta.receiptTrace.method,'format_repair');
+  const wrong=fixture(t);
+  wrong.write(JSON.stringify(JSON.stringify({...wrong.receipt,folderToken:'foreign'})));
+  await assert.rejects(wrong.run());
+  assert.equal(wrong.meta.receiptTrace.last,'folder_mismatch');
+  const invalid=fixture(t);
+  invalid.write({...invalid.receipt,url:'https://untrusted.invalid/private'});
+  await assert.rejects(invalid.run());
+  assert.equal(invalid.meta.receiptTrace.invalidField,'url');
+  assert.ok(invalid.prompts.every(p=>p.includes('核对字段 url')&&!p.includes('untrusted')));
+});

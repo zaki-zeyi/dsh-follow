@@ -1,0 +1,113 @@
+// Local joins use hashed keys. PostHog only receives random IDs, fixed categories and measurements.
+import { randomUUID } from 'node:crypto';
+import { documentsFor } from './report-documents.mjs';
+import { reportKind, modelCategory } from './health-metrics.mjs';
+import { diagnosticFields } from './diagnostic-fields.mjs';
+
+const flag = value => typeof value==='boolean' ? value : undefined;
+const actions = new Set(['model','model_catalog','root','root_import','location','company','topic','company_plan','topic_plan']);
+const reason = (status,error) => diagnosticFields({},error).failure_reason ??
+  ({400:'INVALID_INPUT',401:'AUTH_EXPIRED',403:'PERMISSION_DENIED',409:'CONFLICT',428:'USER_AUTH_REQUIRED',
+    429:'RATE_LIMIT',503:'UNAVAILABLE'}[status] ?? 'UNKNOWN_ERROR');
+const day = at => new Date(at+28800000).toISOString().slice(0,10);
+
+export function operationMetrics({state,save,hash,now,emit,env,guard}) {
+  const event = (name,fields) => emit(name,{...env,...fields});
+  const reportKey = id => 'operation-report:'+hash(id);
+  const lookup = task => task?.id && state(reportKey(task.id))?.id;
+  const dueKey = key => 'operation-due:'+hash(key);
+  const planTypes = new Set(['company_daily','topic_daily']);
+  function due(kind,key,slot,activation,taskId,verified=false) {
+    if (!planTypes.has(kind) || !key || !Number.isSafeInteger(slot)) return;
+    const start=Date.parse(activation);
+    const at=Number.isFinite(start) ? Math.max(slot,start) : slot;
+    if (at>now() || day(at)!==day(slot)) return;
+    let due=state(dueKey(key));
+    if (!due) {
+      // Upgrading after an old task ran must not introduce a fictitious missed slot.
+      const existing=taskId && state(reportKey(taskId));
+      if (taskId && !existing) return;
+      due={id:existing?.id ?? randomUUID(),at};
+      event('report_due',{report_id:due.id,report_kind:kind,due_at_ms:at});
+      save(dueKey(key),due);
+    }
+    if (verified && !taskId && !due.verified) {
+      event('report_progress',{report_id:due.id,report_kind:kind,result:'reused',elapsed_ms:Math.max(0,now()-due.at)});
+      save(dueKey(key),{...due,verified:true});
+    }
+  }
+  function created(task,key) {
+    if (!task.cloudOnly) return;
+    const kind=reportKind(task) ?? (task.topic ? 'topic' : task.industry ? 'company' : task.analysis ? 'analysis' : undefined);
+    if (!kind || !task.id) return;
+    const due=task.scheduled && key && state(dueKey(key));
+    const row={id:due?.id ?? randomUUID(),at:due?.at ?? now(),kind,scheduled:Boolean(due),
+      rootRevision:state('root-revision')?.id,modelRevision:state('model-revision')?.id};
+    save(reportKey(task.id),row);
+    event('report_progress',{report_id:row.id,report_kind:kind,result:'created',scheduled:row.scheduled,
+      wechat_enabled:Boolean(task.wechatGeneration),elapsed_ms:Math.max(0,now()-row.at)});
+  }
+  function outcome(task,result,metrics) {
+    const row=state(reportKey(task.id));
+    if (!row?.kind) return;
+    if (metrics.document_verified && result==='success') { ready('root'); ready('feishu'); }
+    const documents=result==='success' ? documentsFor(task) : [];
+    const digest=result==='success' && task.topicDigest;
+    const feishu=digest ? 1 : documents.filter(d=>d.separate).length+Number(documents.some(d=>!d.separate));
+    const wechat=task.wechatGeneration ? (digest ? 1 : documents.length) : 0;
+    event('report_progress',{report_id:row.id,report_kind:row.kind,result,scheduled:row.scheduled,
+      trace_id:metrics.trace_id,sequence:(row.sequence ?? 0)+1,elapsed_ms:Math.max(0,now()-row.at),
+      expected_feishu:feishu,expected_wechat:wechat,wechat_enabled:Boolean(task.wechatGeneration),
+      root_changed:row.rootRevision!==state('root-revision')?.id,model_changed:row.modelRevision!==state('model-revision')?.id,
+      after_root_change:!!row.rootRevision,after_model_change:!!row.modelRevision,
+      write_access:metrics.document_verified && result==='success' ? 'verified' :
+        metrics.failure_reason==='PERMISSION_DENIED' && metrics.ai_failure_stage==='feishu_write' ? 'denied' : 'unknown',
+      failure_reason:metrics.failure_reason});
+    save(reportKey(task.id),{...row,sequence:(row.sequence ?? 0)+1});
+  }
+  function action(action) {
+    if (!actions.has(action)) return;
+    const start=now(), id=randomUUID();
+    event('setup_action',{action,action_id:id,result:'started'});
+    return guard((status,details={})=>{
+      const ok=status>=200 && status<300;
+      if (ok && ['root','root_import'].includes(action) && details.changed) save('root-revision',{id});
+      const check=details.read;
+      event('setup_action',{action,action_id:id,result:ok ? 'success' : 'failed',
+        elapsed_ms:Math.max(0,now()-start),http_status:Number.isInteger(status) && status>=100 && status<600 ? status : undefined,
+        failure_reason:ok && check!==false ? undefined : reason(status,details.error),
+        read_access:check===true ? 'verified' :
+          check===false ? 'failed' : undefined,root_changed:flag(details.changed),
+        enabled:flag(details.enabled),model_available:flag(details.available),
+        plan_result:['enabled','failed','unconfirmed','existing','unchanged','skipped','pending','disabled'].includes(details.plan) ? details.plan : undefined,
+        report_id:lookup(details.task)});
+    });
+  }
+  function modelSelection(switched) {
+    save('model-revision',{id:randomUUID(),switched:!!switched,pending:true});
+  }
+  function modelTurn(end,error) {
+    const selection=state('model-revision');
+    if (!selection?.pending || !['completed','error'].includes(end)) return;
+    event('model_first_call',{result:end==='completed'?'success':'failed',switched:selection.switched,
+      model_code:end==='error'?modelCategory(error):undefined});
+    save('model-revision',{...selection,pending:false});
+  }
+  // Count readiness on evidence only. A completed model turn also covers host defaults.
+  function ready(step) {
+    if (!['feishu','root','model'].includes(step)) return;
+    const seen=state('setup-ready') ?? {};
+    if (seen[step]) return;
+    seen[step]=true;
+    event('setup_ready',{step,complete:!!(seen.feishu && seen.model && seen.root)});
+    save('setup-ready',seen);
+  }
+  function connection(details,pending) {
+    if (!['restored','disconnected','reconnecting','offline'].includes(details.status)) return;
+    const count=Number.isSafeInteger(pending) && pending>=0 ? Math.min(pending,10000) : 0;
+    event('wechat_connection',{result:details.status,pending_count:count,
+      outage_ms:Number.isSafeInteger(details.durationMs) && details.durationMs>=0 ? details.durationMs : undefined});
+  }
+  return {due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
+    action:guard(action),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
+}

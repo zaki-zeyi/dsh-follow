@@ -31,11 +31,16 @@ export class NativeSessions {
   async workspace(probe = {}) {
     probe.step='registry';
     const registry = this.host.workspaceRegistry;
+    probe.registryReady=typeof registry?.get==='function' && typeof registry?.create==='function';
     if (!registry?.get || !registry?.create) throw Object.assign(new ServiceError(503, '宿主未提供工作区注册服务，无法绑定插件会话'),{code:'workspace/not-ready'});
     if (this.workspacePromise) return this.workspacePromise;
     // The host can remove or replace a registration while the plugin stays loaded.
     const cached = this.cachedWorkspace;
-    if (cached && registry.get(cached.id) === cached) return cached;
+    const savedId=cached?.id ?? this.store.setting('native-workspace')?.id;
+    const registered=cached && registry.get(cached.id);
+    try { probe.registrationPresent=Boolean(registered || (!cached && savedId && registry.get(savedId))); }
+    catch { /* A stale persisted id must not prevent reconciliation by path. */ }
+    if (cached && registered === cached) return cached;
     this.cachedWorkspace = null;
     this.workspacePromise = (async () => {
       probe.step='directory';

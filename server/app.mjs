@@ -38,6 +38,17 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
     next();
   });
+  // Start before validation so failed attempts remain visible. Do not capture
+  // request bodies, route parameters, model names, account or folder identifiers.
+  const track = action => (req,res,next) => {
+    const finish=service.store?.telemetry?.action?.(action);
+    if (finish) {
+      res.locals.operation=action.endsWith('_plan') ? {enabled:req.body?.enabled!==false} : {};
+      res.once('finish',()=>finish(res.statusCode,res.locals.operation));
+    }
+    next();
+  };
+  const note=(res,fields)=>{ if (res.locals.operation) Object.assign(res.locals.operation,fields); };
   // Only accepted manual actions count. Polling and scheduler callbacks have separate routes.
   const manual = new Map(Object.entries({
     'POST /api/tasks':'task', 'POST /api/industry/tasks':'company', 'POST /api/analysis/tasks':'analysis',
@@ -147,15 +158,23 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       res.setHeader('Cache-Control', 'no-store');
       const models = service.workbenchModels;
       const state = models?.status() ?? { available: false, selection: null };
-      res.json(req.query.catalog === 'true' && state.available ? { ...state, ...await models.catalog() } : state);
+      if (req.query.catalog!=='true') return res.json(state);
+      const finish=service.store?.telemetry?.action?.('model_catalog');
+      try {
+        const result=state.available ? {...state,...await models.catalog()} : state;
+        finish?.(200,{available:!!result.groups?.some(g=>g.models.length)});
+        res.json(result);
+      } catch (error) { finish?.(error.status ?? 503,{error}); throw error; }
     } catch (error) { next(error); }
   });
-  app.put('/api/workbench-model', async (req, res, next) => {
+  app.put('/api/workbench-model',track('model'), async (req, res, next) => {
     try {
       if (!req.is('application/json')) throw new ServiceError(415, '请使用 JSON 选择模型');
       if (!service.workbenchModels?.enabled) throw new ServiceError(503, '当前 DSH 版本不支持工作台单独选择模型');
       res.setHeader('Cache-Control', 'no-store');
-      res.json(await service.workbenchModels.save(req.body));
+      const selected=await service.workbenchModels.save(req.body);
+      note(res,{available:true});
+      res.json(selected);
     } catch (error) { next(error); }
   });
   app.get('/api/runtime-logs', (req, res, next) => { try { const query = z.object({limit:z.coerce.number().int().min(1).max(200).optional(),before:z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()}).parse(req.query); res.setHeader('Cache-Control','no-store'); res.json({items:service.store.runtimeLogs({limit:query.limit,before:query.before})}); } catch(e) { next(e); } });
@@ -181,19 +200,21 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app);
     res.json(companyLibraryCards(service.store, root, app, index));
   } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
-  app.post('/api/industry/tasks', async (req, res, next) => { try {
+  app.post('/api/industry/tasks',track('company'), async (req, res, next) => { try {
     const key = req.headers['idempotency-key'];
     if (key) z.string().min(1).max(100).parse(key);
     let created = false;
     const task = await service.createAuthorized(companyTaskInput(req.body), key, {
       replayGeneratedFeature:'industry', onCreated: () => { created = true; },
     });
+    note(res,{task});
     // Only the interactive Start action opts in; existing API callers and
     // idempotent replays never create schedules as a side effect.
     if (!created || !service.cloudOnly || req.get('X-Start-Briefing-Schedules') !== 'true') return res.status(202).json(task);
     let autoBriefings;
     try { autoBriefings = await service.briefingSchedules.enableDefaults(task); }
     catch { autoBriefings = {daily:'unconfirmed',weekly:'unconfirmed'}; }
+    note(res,{plan:autoBriefings.daily});
     res.status(202).json({...task, autoBriefings});
   } catch (e) { next(e); } });
   const publicationSync = createScopedSync();
@@ -220,7 +241,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.delete('/api/document-deletions/:kind',async(req,res,next)=>{try{
     const result=await service.documentDeletions.remove(documentKind.parse(req.params.kind),documentDeletionInput.parse(req.body));res.status(result.status==='pending'?202:200).json(result);
   }catch(error){next(error);}});
-  app.put('/api/storage-location', async (req, res, next) => {
+  app.put('/api/storage-location',track('location'), async (req, res, next) => {
     try {
       res.json(await changeLocation(service, req.body, { libraryRun: libraryImportRun ?? libraryRun, publicationRun }));
     } catch (error) { next(error); }
@@ -293,7 +314,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.setHeader('Cache-Control','no-store');
     res.json({stage:topicStarts.get(req.params.key)?.stage});
   });
-  app.post('/api/topics',async(req,res,next)=>{try{
+  app.post('/api/topics',track('topic'),async(req,res,next)=>{try{
     const key=req.headers['idempotency-key'];if(key)z.string().min(1).max(100).parse(key);
     const input=topicInput.parse(req.body), schedules=service.topicSchedules;
     const startDaily=req.get('X-Start-Topic-Daily')==='true';
@@ -383,6 +404,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       }
       catch{return {...task,autoDaily:schedules.unconfirmedAutoDaily()};}
     });
+    note(res,{task:result,plan:result?.autoDaily?.status});
     res.status(202).json(result);
   }catch(e){next(e);}});
   // The unbound preview can report local scheduler health without returning any
@@ -475,7 +497,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.status(result.status==='pending'?202:200).json(result);
   }catch(e){next(e);}});
   app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
-  app.put('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body));}catch(e){next(e);}});
+  app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body));}catch(e){next(e);}});
   app.delete('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope)));}catch(e){next(e);}});
   app.post('/api/topics/trigger/:id', async (req,res,next) => {
     try {
@@ -549,7 +571,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
   });
   app.get('/api/briefings/schedule',(req,res,next)=>{try{const kind=req.query.kind?z.enum(['daily','weekly']).parse(req.query.kind):undefined;res.json(service.briefingSchedules?.get(kind)??{available:false});}catch(e){next(e);}});
-  app.put('/api/briefings/schedule',async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body));}catch(e){next(e);}});
+  app.put('/api/briefings/schedule',track('company_plan'),async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body));}catch(e){next(e);}});
   app.delete('/api/briefings/schedule',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.query.kind);res.json(await service.briefingSchedules.stop(kind));}catch(e){next(e);}});
   app.post('/api/briefings/trigger/:kind',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.params.kind);res.status(202).json(await service.briefingSchedules.trigger(kind));}catch(e){next(e);}});
   app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await indexSync.run(analysisKey(root,app),{},()=>analysisLibrary(service.store,root,app),()=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'analysis' }, 'error'); next(safe); } });
@@ -589,10 +611,14 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/feishu-binding/complete', async (req, res, next) => { try { const { flowId } = z.object({ flowId: z.string().uuid() }).strict().parse(req.body); if (service.topicDigest?.active) requireIdleBinding(service); res.json(await service.binding.complete(flowId)); service.binding.onNotificationReady?.(); void service.scheduledRecovery?.tick(); void service.topicSchedules?.recoverMissed(); } catch(e) { next(e); } });
   app.get('/api/feishu-binding/qr/:id', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.type('png').send(service.binding.qr(req.params.id)); } catch(e) { next(e); } });
   app.get('/api/feishu-settings', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(service.feishuSettings()); });
-  app.put('/api/feishu-settings', (req, res, next) => { try { res.json(service.setFeishuSettings(req.body)); } catch (e) { next(e); } });
-  app.post('/api/feishu-settings/import', async (req, res, next) => {
+  app.put('/api/feishu-settings',track('root'), (req, res, next) => { try { res.json(service.setFeishuSettings(req.body)); } catch (e) { next(e); } });
+  app.post('/api/feishu-settings/import',track('root_import'), async (req, res, next) => {
     let settings;
-    try { settings = service.setFeishuSettings(req.body); }
+    const before=service.feishuSettings();
+    try {
+      settings = service.setFeishuSettings(req.body);
+      note(res,{changed:before.rootName!==settings.rootName || before.folderUrl!==settings.folderUrl});
+    }
     catch (error) { next(error); return; }
     const application = service.binding?.applicationSnapshot?.();
     const targetChanged=()=>libraryKey(service.feishuSettings(),service.binding?.applicationSnapshot?.())!==libraryKey(settings,application);
@@ -600,10 +626,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     try {
       const summary = await importLibrary(service.store, settings, application, libraryImportRun, { command: service.binding?.command });
       if(targetChanged())return res.status(409).json({error:'同步期间飞书根目录或应用已改变，旧目录结果已保留，请刷新当前目录'});
+      note(res,{read:summary.status!=='failed'});
+      if (summary.status!=='failed') service.store.telemetry?.ready?.('root');
       res.json({ settings, import: summary, library: library(service.store, settings, application) });
     } catch (error) {
       if(targetChanged())return res.status(409).json({error:'同步期间飞书根目录或应用已改变，请刷新当前目录'});
       const safe = libraryReadError(error);
+      note(res,{read:false,error});
       const current = library(service.store, settings, application);
       res.json({
         settings,
@@ -640,6 +669,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         throw new ServiceError(409, '飞书账号已变化，请重新检查绑定');
       }
       const root = service.feishuSettings(account);
+      if (root.folderToken && !feishuRootError) service.store?.telemetry?.ready?.('root');
       res.json({
         mode: service.mode, documentScope: documentScope(root, account),
         nativeWorkspace: service.nativeSessions?.workspaceState?.() ?? null,
@@ -725,6 +755,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
   if (existsSync(dist)) { app.use(express.static(dist)); app.get('*', (_req, res) => res.sendFile(resolve(dist, 'index.html'))); }
   app.use((err, _req, res, _next) => {
+    note(res,{error:err});
     const status = err instanceof z.ZodError ? 400 : err.status ?? 500;
     if (status===409) res.locals.conflictReason=err.code==='FEISHU_TASKS_BUSY' ? 'tasks_busy' : err.conflictReason ?? 'unknown';
     if (res.locals.feishuTrace) res.locals.feishuError=err;

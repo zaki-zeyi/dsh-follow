@@ -644,3 +644,62 @@ test('微信等待当前会话结束再回复，重复消息不执行，追问�
   await chat.settle();
   assert.deepEqual(sends, [{ context: 'a', text: '计划全部保存' }, { context: 'b', text: '这是新问题的答复' }]);
 });
+
+test('无私聊上下文时只投递到扫码用户，省略会话字段，空响应不能算成功',async()=>{
+  let response={ret:0}, requests=[];
+  const transport=createWeChatApi(async(url,options)=>{
+    requests.push(JSON.parse(options.body).msg);
+    return Response.json(response);
+  });
+  const account={base:confirmed.baseurl,owner:'owner',token:'secret',context:''};
+  await transport.send(account,'report');
+  assert.equal(requests[0].to_user_id,'owner');
+  assert.equal(Object.hasOwn(requests[0],'context_token'),false);
+  response={};
+  await assert.rejects(transport.send(account,'report'),/Unconfirmed/);
+  response={errcode:-2};
+  await assert.rejects(transport.send(account,'report'),{rejected:true,errcode:-2});
+});
+
+test('微信首次直发先连接，无需提前私聊，明确拒收才暂停，重启后由原账号回复补发',async t=>{
+  const path=fixture(t),store=new Store(':memory:'),sends=[];
+  let msgs=[],unblock;
+  const connected=new Promise(resolve=>{unblock=resolve;});
+  const api={begin:async()=>initial,login:async()=>confirmed,connect:()=>connected,
+    updates:async()=>({msgs}),send:async(account,text)=>{
+      sends.push([account.owner,account.context,text.split('\n')[0]]);
+      if(sends.length===2) throw Object.assign(Error('reply'),{rejected:true,ret:-2});
+      return {ret:0};
+    }};
+  let binding=new WeChatBinding(path,{api}),notices=new WeChatNotifications({store},binding);
+  t.after(async()=>{await binding.close();await notices.close();store.close();});
+  notices.start();
+  await binding.begin();
+  await until(()=>!!binding.generation);
+  const task=i=>({id:'first'+i,createdAt:'2026-12-15',status:'ready',wechatGeneration:binding.generation,
+    publication:{...publication,url:'https://fixture.feishu.cn/docx/Doc'+i},direction:'通知'+i});
+  for(const i of [1,2,3])store.save(task(i));
+  await notices.report(task(1));
+  assert.equal(sends.length,0);
+  unblock();
+  await until(()=>notices.statuses([task(1).publication.url])[0].wechat==='sent');
+  assert.equal(binding.status().state,'waiting_message');
+  assert.equal(binding.canSend(binding.generation),false);
+  assert.equal(binding.canSend('different',true),false);
+  await notices.report(task(2));
+  await notices.report(task(3));
+  assert.deepEqual(sends,[['test-owner','','通知1'],['test-owner','','通知2']]);
+  assert.deepEqual(notices.pendingSummary(),{pending:2,waitingReply:2});
+  await binding.close();await notices.close();
+  binding=new WeChatBinding(path,{api});
+  notices=new WeChatNotifications({store},binding);notices.start();
+  await until(()=>binding.status().state==='waiting_message');
+  await notices.recover();
+  assert.equal(sends.length,2);
+  msgs=[{message_id:9,message_type:1,from_user_id:'test-owner',context_token:'new-context'}];
+  await until(()=>!notices.pendingSummary());
+  await notices.recover();
+  assert.equal(sends.length,4);
+  assert.deepEqual(sends.slice(2).map(s=>s[2]).sort(),['通知2','通知3']);
+  assert.ok(sends.slice(2).every(s=>s[0]==='test-owner'&&s[1]==='new-context'));
+});

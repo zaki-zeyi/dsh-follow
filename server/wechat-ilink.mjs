@@ -57,6 +57,9 @@ export function createWeChatApi(fetchImpl = fetch) {
       throw Object.assign(new Error('Invalid WeChat response code'), { httpStatus:response.status });
     if (codes.ret || codes.errcode) throw Object.assign(new Error('WeChat rejected the request'), {
       ...codes, expired: [codes.ret,codes.errcode].includes(-14), rejected: true });
+    // An empty response does not confirm a context-free first delivery.
+    if (path === 'sendmessage' && !body.msg.context_token && codes.ret !== 0 && codes.errcode !== 0)
+      throw Object.assign(new Error('Unconfirmed WeChat send'), {httpStatus:response.status});
     return result;
   }
   return {
@@ -67,7 +70,7 @@ export function createWeChatApi(fetchImpl = fetch) {
     send: (account, text, signal) => request(account.base, 'sendmessage', { token: account.token, signal, body: {
       msg: {
         from_user_id: '', to_user_id: account.owner, client_id: `dsh-follow-${randomUUID()}`,
-        message_type: 2, message_state: 2, context_token: account.context,
+        message_type: 2, message_state: 2, context_token: account.context || undefined,
         item_list: [{ type: 1, text_item: { text } }],
       },
       base_info,

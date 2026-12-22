@@ -247,3 +247,21 @@ test('宿主工作区始终不可用时最多重试两次',async()=>{
   assert.equal(calls,3);
   assert.equal(startup.workspaceRetries,2);
 });
+
+test('注册接口可用但直接拒绝时只复查一次，权限故障不重试',async()=>{
+  const {prepareWorkspace,startupFields}=await import('../server/runtime-diagnostics.mjs');
+  let calls=0;
+  const startup={step:'workspace',retries:0};
+  await prepareWorkspace({async reconcileWorkspace(probe){
+    Object.assign(probe,{step:'register',registryReady:true,registrationPresent:false});
+    if (++calls===1) throw Error('private');
+    return {id:'workspace'};
+  }},startup);
+  assert.equal(calls,2);
+  assert.equal(startupFields(startup).workspace_recovered,true);
+  calls=0;
+  await assert.rejects(prepareWorkspace({async reconcileWorkspace(probe){
+    Object.assign(probe,{step:'register',registryReady:true});calls++;throw Object.assign(Error('private'),{status:403});
+  }},{step:'workspace',retries:0}),{status:403});
+  assert.equal(calls,1);
+});
