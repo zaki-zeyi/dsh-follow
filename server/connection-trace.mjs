@@ -66,7 +66,7 @@ export function observeProcessExit(store) {
     process.off('uncaughtExceptionMonitor',onError);
   };
 }
-export function recordRuntimePhase(store,phase,service) {
+export function recordRuntimePhase(store,phase,service,source) {
   try {
     const previous=phase==='starting' ? null : store.setting('monitor-runtime-state');
     const lastAt=Date.now();
@@ -75,6 +75,7 @@ export function recordRuntimePhase(store,phase,service) {
     const stage=active && store.get(active)?.stage;
     const metrics=store.telemetry ? {
       activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
+      closeSource:previous?.closeSource ?? (['host_dispose','interrupt','terminate','runtime'].includes(source) ? source : undefined),
       closeRequested:phase==='closing' || previous?.closeRequested===true,
       startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
       systemUptime:Math.floor(uptime()),pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),

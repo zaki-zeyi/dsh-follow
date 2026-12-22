@@ -715,3 +715,24 @@ test('前台显示实际启动阶段，宿主日报保存阻塞时会话已可�
     assert.equal(count,1);
   }finally{resume.resolve();finish.resolve();await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('主题日报持续 409 三次暂停自动补跑，手动核对仍可触发',async()=>{
+  const values=new Map(),events=[];
+  const service={store:{setting:k=>values.get(k),saveSetting:(k,v)=>values.set(k,v),request:()=>null,
+    runtimeLog:(name,fields)=>events.push(fields)},feishuSettings:()=>({rootName:'研究',folderToken:'Root'}),
+    binding:{applicationSnapshot:()=>({appId:'app',ownerOpenId:'owner'})},
+    async createAuthorized(){throw Object.assign(Error('private'),{status:409});}};
+  const schedules=new TopicSchedules(service,{}),scope=schedules.scope(),key=scope+':'+id;
+  const plan={topicId:id,scope,enabled:true,time:'10:00',range:wholeDayTopicRange(),research:input};
+  values.set('topic-schedules',{[key]:plan});
+  const at=Date.parse('2035-02-03T04:00:00Z');
+  for(let i=0;i<5;i++)await schedules.catchUpMissed(at+i*360000);
+  assert.deepEqual(events.map(x=>[x.consecutive,x.paused]),[[1,false],[2,false],[3,true]]);
+  assert.doesNotMatch(JSON.stringify(events),/private|Root|owner/);
+  await assert.rejects(schedules.retryFailure(scope,id,'2035-02-03'),{status:409});
+  assert.equal(events.length,4);
+  values.set('topic-schedules',{[key]:{...plan,time:'11:00'}});
+  await schedules.catchUpMissed(at+6*360000);
+  assert.equal(events.at(-1).planChanged,true);
+  assert.equal(events.at(-1).consecutive,1);
+});

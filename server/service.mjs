@@ -71,6 +71,7 @@ export class ResearchService {
     }
     if (root && !this.feishuSettings(app).folderToken) {
       this.store.saveSetting(folderCacheKey({ ...settings, rootName: root.rootName }), { folderToken: root.folderToken });
+      this.store.telemetry?.ready?.('root');
     }
   }
   prepareCloudRoot(task) {
@@ -162,6 +163,7 @@ export class ResearchService {
       task.notificationApp = { ...application, ...(appId ? { appId } : {}) };
     }
     this.store.transaction(() => {
+      this.store.telemetry?.created?.(task,key);
       this.store.save(task);
       if (task.topicDigest) this.topicDigest.claim(task);
       this.store.event(id, 'user', task.prompt);

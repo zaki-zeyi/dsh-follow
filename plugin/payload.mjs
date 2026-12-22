@@ -112,6 +112,6 @@ export function apply(ctx, config = {}) {
       res.end(JSON.stringify({error:error instanceof ServiceError ? error.message : '无法发起修复，请检查 DSH 原生会话和工作区。'}));
     }
   });
-  ctx.effect(() => async () => { stopped = true; runtime?.beginShutdown?.(); await ready.catch(() => {}); await repair?.close(); await runtime?.close(); });
+  ctx.effect(() => async () => { stopped = true; runtime?.beginShutdown?.('host_dispose'); await ready.catch(() => {}); await repair?.close(); await runtime?.close(); });
   return ready;
 }

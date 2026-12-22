@@ -8,7 +8,7 @@ import { BindingDialog } from './ReleaseFeishuBinding.jsx';
 const labels = {
   unavailable: '请在 DSH 工作台中绑定微信。',
   unbound: '尚未绑定个人微信。',
-  waiting_message: '已扫码绑定。请在微信里给机器人发一条消息，开启对话与推送。',
+  waiting_message: '已绑定微信。工作台会直接尝试推送新报告，微信要求回复时会提示你。',
   ready: '已绑定微信，可以在微信里与 DSH Agent 对话。',
   offline: '微信机器人暂时离线，正在重连。',
   expired: '微信绑定已过期，请解绑后重新扫码。',

@@ -73,11 +73,19 @@ export class WeChatNotifications {
       this.send(task.wechatGeneration, 'report', title, url, () => this.available(task, url), task)));
   }
 
+  awaitingReply(generation) {
+    return this.service.store.setting('wechat-blocked-reply:'+generation) === (this.binding.replyId || 'no-context');
+  }
+
+  canDeliver(generation) {
+    return !this.service.offline?.() && this.binding.canSend(generation,true) && !this.awaitingReply(generation);
+  }
+
   waitingFor(generation) {
     if (this.binding.generation !== generation) return 'binding';
     if (this.service.offline?.()) return 'network';
     const state = this.binding.status?.().state;
-    return state === 'expired' ? 'authorization' : state === 'waiting_message' ? 'reply' : 'network';
+    return state === 'expired' ? 'authorization' : this.awaitingReply(generation) ? 'reply' : 'network';
   }
 
   async send(generation, event, title, url, guard, task, previous, manual = false) {
@@ -85,11 +93,12 @@ export class WeChatNotifications {
     if (!generation || !message || this.service.closed) return;
     const { store } = this.service, key = attemptKey(generation, event, message.link);
     const source = task ?? (event.startsWith('digest:') ? {topicDigest:true} : undefined);
+    const hasContext=this.binding.hasContext;
     const metric = (state,attempts) => {
       try {
         if (!store.telemetry?.retryStatus) return;
         const current=this.binding.generation===generation;
-        store.telemetry.retryStatus('wechat',key,source,{state,attempts,manual:manual && !needsReply(previous?.row),
+        store.telemetry.retryStatus('wechat',key,source,{state,attempts,hasContext,manual:manual && !needsReply(previous?.row),
           replyAge:current && this.binding.replyAt ? this.now()-this.binding.replyAt : undefined,
           pending:current && state==='reply' ? this.pendingSummary()?.pending : undefined});
       } catch { /* A diagnostic read cannot change delivery. */ }
@@ -99,7 +108,8 @@ export class WeChatNotifications {
     try {
       if (!previous && store.setting(key)) return;
       if (guard?.() === false) return;
-      const online = !this.service.offline?.() && this.binding.canSend(generation);
+      const online = this.canDeliver(generation);
+      if (manual && this.probing===generation) return;
       if (!online && this.binding.generation !== generation) return;
       // Claim synchronously. If interrupted after this commit, the outcome stays unknown.
       row = store.transaction(() => {
@@ -111,7 +121,12 @@ export class WeChatNotifications {
           // The user approved only this document and this binding, not the entire task.
           store.saveSetting(previous.route, { generation });
         } else if (previous ? !old || previous.version !== (old.version ?? old.attemptedAt) : old) return;
-        if (!online) {
+        // Only one first attempt can be in flight. Persist other links before yielding.
+        if (!online || this.probing===generation) {
+          if (online) {
+            if (!old) store.saveSetting(key,{status:'pending',version:randomUUID()});
+            return;
+          }
           const paused = this.waitingFor(generation);
           if (!old) store.saveSetting(key, { status:'pending', paused, version:randomUUID() });
           metric(paused,old?.attempt ?? 0);
@@ -123,14 +138,18 @@ export class WeChatNotifications {
     } catch { return; }
     if (!row) return;
     const replyId = this.binding.replyId;
+    let scanPending=true;
     this.active.add(key);
+    if (hasContext===false) this.probing=generation;
     try {
-      let sent = false, error;
-      try { sent = await this.binding.send(generation, message.text, e => { error = e; }); }
+      let sent = false, error, ack;
+      try { sent = await this.binding.send(generation, message.text, e => { error = e; },
+        {directReport:true,onAck:result=>{ack=result;}}); }
       catch (cause) { error = cause; }
       if (!sent && (error?.notConnected || error?.expired)) {
         // A disconnected transport never sent this attempt. Restore the
         // previous counter, including the distinction between 0 and unsent.
+        scanPending=false;
         const paused = error.expired ? 'authorization' : 'network';
         const attempt = manual ? undefined : previous?.row?.attempt;
         store.saveSetting(key,{status:'pending',paused,attempt,version:randomUUID()});
@@ -143,7 +162,8 @@ export class WeChatNotifications {
       const status = sent ? 'sent' : !error?.rejected ? 'unknown' : delay ? 'retrying' : 'failed';
       store.saveSetting(key, { ...row, status, ...details, version:randomUUID(),
         retryAt:status === 'retrying' ? this.now() + delay : undefined });
-      if (wait && replyId && replyId === this.binding.replyId) store.saveSetting('wechat-blocked-reply:'+generation, replyId);
+      if (wait && generation===this.binding.generation && replyId === this.binding.replyId)
+        store.saveSetting('wechat-blocked-reply:'+generation, replyId || 'no-context');
       if (wait && replyId !== this.binding.replyId) {
         // A new reply raced the old send. The first scan saw only "sending".
         this.scannedReply = undefined;
@@ -151,11 +171,19 @@ export class WeChatNotifications {
       }
       metric(sent ? 'success' : wait ? 'reply' : status === 'unknown' ? 'unknown' :
         status === 'retrying' ? 'waiting' : 'exhausted',row.attempt);
-      store.telemetry?.push?.('wechat',sent,key,source);
+      store.telemetry?.push?.('wechat',sent,key,source,{hasContext, result:status,
+        ret:ack?.ret ?? details.ret,errcode:ack?.errcode ?? details.errcode,
+        afterReply:needsReply(previous?.row) || previous?.row?.paused==='reply'});
       store.runtimeLog(sent ? 'wechat.notification.sent' : 'wechat.notification.failed',
         { ...details, deliveryKey:key, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');
       return true;
-    } finally { this.active.delete(key); }
+    } finally {
+      this.active.delete(key);
+      if (hasContext===false && this.probing===generation) {
+        this.probing=undefined;
+        if (!this.recovery && !this.service.closed && scanPending) queueMicrotask(()=>void this.recover().catch(()=>{}));
+      }
+    }
   }
 
   // Only reconstruct links from the current workspace. The browser cannot supply a recipient or message.
@@ -239,7 +267,7 @@ export class WeChatNotifications {
       if (!waiting && !['pending','retrying'].includes(row.status)) continue;
       const key=attemptKey(owner,event,canonicalDocumentUrl(url));
       pending.add(key);
-      if (waiting || row.status==='pending' && this.waitingFor(owner)==='reply') reply.add(key);
+      if (waiting || this.waitingFor(owner)==='reply') reply.add(key);
     }
     if (pending.size) return {pending:pending.size,waitingReply:reply.size};
   }
@@ -250,8 +278,8 @@ export class WeChatNotifications {
       const {url, feishu, status, version, generation, row} = item;
       const link = canonicalDocumentUrl(url);
       if (result.has(link) && (result.get(link).wechat !== 'none' || !row)) continue;
-      const connected = !this.service.offline?.() && this.binding.canSend(generation);
-      const paused = ['pending','retrying'].includes(status) && (!connected ? this.waitingFor(generation) : row?.paused);
+      const connected = this.canDeliver(generation);
+      const paused = ['pending','retrying'].includes(status) && (!connected ? this.waitingFor(generation) : row?.paused==='reply' ? undefined : row?.paused);
       const notice = item.notice;
       result.set(link, { link, feishu, wechat:status, version, connected,
         ...(row ? {wechatDetail:{retryCount:row.attempt ?? 0,retryAt:row.retryAt,paused:paused || undefined}} : {}),
@@ -288,7 +316,7 @@ export class WeChatNotifications {
   }
 
   async recover() {
-    if (this.recovery || this.service.closed || this.service.offline?.() || !this.binding.canSend(this.binding.generation)) return;
+    if (this.probing || this.recovery || this.service.closed || this.service.offline?.() || !this.canDeliver(this.binding.generation)) return;
     const {replyId, generation:owner} = this.binding;
     const fresh = replyId && this.scannedReply !== replyId;
     const blocked = () => this.service.store.setting('wechat-blocked-reply:'+owner) === replyId;
@@ -298,7 +326,7 @@ export class WeChatNotifications {
       for (const item of this.records()) {
         const {generation,event,title,url,guard,task,row} = item;
         if (this.service.closed || this.binding.generation !== owner || this.binding.replyId !== replyId) break;
-        if (!row || !this.binding.canSend(generation)) continue;
+        if (!row || !this.canDeliver(generation)) continue;
         const waiting = needsReply(row) && ['failed','retrying'].includes(row.status);
         if (waiting) {
           if (!fresh || blocked()) continue;

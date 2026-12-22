@@ -83,6 +83,7 @@ export class WeChatBinding {
   }
 
   get replyId() { return this.#account?.replyId; }
+  get hasContext() { return Boolean(this.#account?.context); }
   get replyAt() { return this.#account?.replyAt; }
   get generation() { return this.#account?.id; }
 
@@ -246,7 +247,7 @@ export class WeChatBinding {
     this.#health = new ChatHealth(this.record);
     this.diagnose?.('wechat.reset');
     const account = this.#account, { signal } = controller;
-    this.#state = account.context ? 'offline' : 'waiting_message';
+    this.#state = 'offline';
     const ask = this.askAgent && ((text, options) => this.askAgent(text, { ...options, generation: account.id,
       isCurrent: () => this.#account === account && !signal.aborted }));
     const chat = new WeChatChat(ask, (context, text) => this.#send(account, context, text, signal, false), signal);
@@ -276,7 +277,7 @@ export class WeChatBinding {
           connected = true;
           this.#health.up();
           this.#state = account.context ? 'ready' : 'waiting_message';
-          if (account.context) this.onReady?.();
+          this.onReady?.();
         }
         operation = 'wechat_poll';
         const result = await this.api.updates(account, signal);
@@ -368,24 +369,26 @@ export class WeChatBinding {
     return this.status();
   }
 
-  canSend(generation) {
-    return !this.#closed && Boolean(generation) && this.generation === generation && this.#state === 'ready';
+  canSend(generation, directReport = false) {
+    return !this.#closed && Boolean(generation) && this.generation === generation && !this.#listener?.signal.aborted &&
+      (this.#state === 'ready' || (directReport && this.#state === 'waiting_message'));
   }
 
-  async send(generation, text, onFailure) {
-    if (!this.canSend(generation)) {
+  async send(generation, text, onFailure, {directReport=false,onAck}={}) {
+    if (!this.canSend(generation, directReport)) {
       onFailure?.({notConnected:true,expired:this.#state === 'expired'});
       return false;
     }
     const account = this.#account;
-    return this.#send(account, account.context, text, this.#listener.signal, true, onFailure);
+    return this.#send(account, account.context, text, this.#listener.signal, true, onFailure, onAck);
   }
 
-  async #send(account, context, text, signal, report, onFailure) {
-    if (signal.aborted || !this.canSend(account.id)) return false;
+  async #send(account, context, text, signal, report, onFailure, onAck) {
+    if (signal.aborted || !this.canSend(account.id, report)) return false;
     let sent = false;
     try {
-      await this.#track(this.api.send({ ...account, context }, text, signal));
+      const ack = await this.#track(this.api.send({ ...account, context }, text, signal));
+      onAck?.(ack);
       sent = !signal.aborted;
     } catch (error) {
       onFailure?.(error);

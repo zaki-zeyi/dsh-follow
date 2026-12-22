@@ -623,10 +623,10 @@ export class TopicDigest {
         }
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
         if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,
-          () => this.assertCurrent(scope)).catch(() => {});
+          () => this.assertCurrent(scope),task).catch(() => {});
         const ok = await this.notify(context, date, url, destination, day);
         if (!this.days(scope)[date]?.notification?.paused)
-          this.store.telemetry?.push?.('feishu',ok,'digest:'+key,{topicDigest:true});
+          this.store.telemetry?.push?.('feishu',ok,notificationId(url,context.app,destination.notificationRecipient ?? destination.feishuApp?.ownerOpenId),task ?? {topicDigest:true});
         if (!ok) continue;
         this.save(scope, date, { url, sent:true, destination:undefined, expected:undefined, triggered:undefined, attempt:undefined, retryAt:undefined, deliveryIssue:undefined });
       } catch (error) {
@@ -651,7 +651,7 @@ export class TopicDigest {
   notifyAgentResult(task) {
     const {scope,date} = task.topicDigest;
     void this.service.wechatNotifications?.send(task.wechatGeneration, 'digest:'+scope+':'+date,
-      titleFor(date), task.publication.url, () => this.assertCurrent(scope)).catch(() => {});
+      titleFor(date), task.publication.url, () => this.assertCurrent(scope),task).catch(() => {});
     void this.tick();
   }
 
@@ -808,7 +808,7 @@ export class TopicDigest {
     const previous = day.notification?.status === 'sending'
       ? {...day.notification,status:'failed',review:'checking'} : day.notification;
     return deliverFeishu(this.service,{
-      id,topicDigest:true,notificationRecipient:recipient,notificationApp:task.notificationApp ?? task.feishuApp,
+      id:day.taskId ?? id,topicDigest:true,notificationRecipient:recipient,notificationApp:task.notificationApp ?? task.feishuApp,
     },{
       previous, key:id, links:[url], now:this.now, automatic:!day.retryRequested,
       validate:()=>this.assertCurrent(scope),
