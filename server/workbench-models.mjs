@@ -54,6 +54,7 @@ const publicSelection = value => value ? { ...modelRoute(value), name: value.nam
 export class WorkbenchModels {
   #turns = new WeakMap();
   #blocked = false;
+  #issue;
   constructor(store, host, ownsSession, enabled) {
     this.store = store;
     this.ownsSession = ownsSession;
@@ -75,10 +76,13 @@ export class WorkbenchModels {
           store.telemetry?.modelTurn?.(reason?.kind,reason?.error);
           if (reason?.kind === 'completed') {
             this.#blocked = false;
+            this.#issue = undefined;
             store.telemetry?.ready?.('model');
           }
           if (reason?.kind !== 'error') return;
           const category = modelCategory(reason.error);
+          if (['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','MODEL_NOT_FOUND','RATE_LIMIT','PERMISSION_DENIED'].includes(category))
+            this.#issue=category;
           const action = modelAction(category);
           if (!action) return;
           if (action === 'settings') this.#blocked = true;
@@ -115,7 +119,7 @@ export class WorkbenchModels {
   }
 
   status() {
-    return { available: this.enabled, ...(this.#blocked && {blocked:true}), selection: publicSelection(this.store.setting(setting)) };
+    return { available: this.enabled, ...(this.#issue && {issue:this.#issue}), ...(this.#blocked && {blocked:true}), selection: publicSelection(this.store.setting(setting)) };
   }
 
   async catalog() {
@@ -159,8 +163,8 @@ export class WorkbenchModels {
     }
     const previous = this.store.setting(setting);
     this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
-    this.#blocked = false;
     const changed=previous?.provider !== provider || previous?.model !== model;
+    if (changed) { this.#blocked=false; this.#issue=undefined; }
     this.store.telemetry?.modelSelection?.(Boolean(previous && changed));
     this.store.telemetry?.ready?.('model');
     if (changed) this.onRouteChanged?.();

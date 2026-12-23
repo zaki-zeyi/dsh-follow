@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { parseAgentDelivery } from './agent-delivery.mjs';
+import { parseAgentDelivery, feishuUrl } from './agent-delivery.mjs';
 import { modelIssue } from './native-model-failure.mjs';
 
 const aliases = {
@@ -7,6 +7,26 @@ const aliases = {
   document_url:'url', topic_root_folder_token:'topicRootFolderToken', topic_folder_token:'topicFolderToken',
   library_folder_token:'libraryFolderToken', analysis_folder_token:'analysisFolderToken',
 };
+
+// Only strip a single wrapper enclosing the entire field. A repaired link still
+// needs the original schema, account, folder and remote document checks.
+function inspectUrl(raw) {
+  if (typeof raw!=='string') return {urlIssue:'type'};
+  if (raw.length>2000) return {urlIssue:'length'};
+  const text=raw.trim();
+  const match=/^\[[^\[\]\r\n]*\]\((https:\/\/[^\s()<>]+)\)$/.exec(text) ??
+    /^<(https:\/\/[^\s<>]+)>$/.exec(text) ?? /^`(https:\/\/[^\s`]+)`$/.exec(text);
+  const link=match?.[1] ?? text;
+  if (/[\s\\<>`\x00-\x1f\x7f]/.test(link) || !/^https:\/\//i.test(link)) return {urlIssue:'syntax'};
+  let url;
+  try { url=new URL(link); } catch { return {urlIssue:'syntax'}; }
+  if (url.username || url.password || url.port || !/(^|\.)(feishu\.cn|larksuite\.com)$/.test(url.hostname))
+    return {urlIssue:'host'};
+  if (!feishuUrl(link) || !/^https:\/\/[^/?#]+\/(docx|docs|wiki)\/[a-z0-9_-]+\/?(?:[?#]|$)/i.test(link))
+    return {urlIssue:'path'};
+  if (link!==raw) return {urlIssue:match?'wrapper':'whitespace',link};
+  return {};
+}
 
 function inspect(meta, task, readback) {
   let text;
@@ -44,7 +64,10 @@ function inspect(meta, task, readback) {
   if (value.status === 'failed' || value.status === 'awaiting_authorization')
     return {error:'agent_failed',stop:true,agent:value.requestId ? value : undefined,message:value.requestId && typeof value.error === 'string' && value.error.slice(0,500)};
   const missing=['requestId','folderToken','url'].find(key=>!value[key]);
-  if (missing) return {error:'missing_field',missing};
+  if (missing) return {error:'missing_field',missing,...(missing==='url'?{urlIssue:'missing'}:{})};
+  const {urlIssue,link}=inspectUrl(value.url);
+  if (link) { value.url=link; repaired=true; }
+  else if (urlIssue) return {error:'invalid_format',format:'schema',field:'url',urlIssue};
   // Only a missing status can be inferred, and only behind mandatory remote verification.
   const candidate = !Object.hasOwn(value,'status') && !value.error;
   if (candidate && readback) value.status = 'published';
@@ -56,7 +79,7 @@ function inspect(meta, task, readback) {
     if (task.topicDigest && !receipt.reportFolderToken) return {error:'missing_field',missing:'reportFolderToken'};
     if (task.industry && !receipt.libraryFolderToken) return {error:'missing_field',missing:'libraryFolderToken'};
     if (task.industry && !receipt.companies?.some(c=>c.url===receipt.url)) return {error:'missing_field',missing:'companies'};
-    return {receipt, repaired, candidate};
+    return {receipt, repaired, candidate:candidate || !!link,urlIssue};
   } catch (error) {
     const issue=error.issues?.[0];
     const field=issue?.path?.[0];
@@ -99,7 +122,9 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         current(state.turnSequence);
         const elapsed = now() - start;
         const result = inspect(meta,task,trace.count === 2 && elapsed >= 5000);
+        if (result.urlIssue) trace.urlIssue=result.urlIssue;
         if (result.receipt) {
+          if (result.urlIssue) trace.urlNormalized=true;
           trace.method = result.candidate ? 'feishu_readback' : trace.count ? 'ai_resubmit' :
             result.repaired ? 'format_repair' : trace.error ? 'delayed_read' : 'none';
           if (result.repaired) trace.error ??= 'invalid_format';
@@ -133,6 +158,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
             JSON.stringify(meta.deliveryPath)+'，requestId 固定为 '+meta.deliveryRequestId+
             '。请先核对已生成的文档。提交单个 JSON 对象，不使用数组或双重编码。'+
             (result.missing ? '缺少字段 '+result.missing+'。' : result.field && result.field!=='other' ? '请核对字段 '+result.field+'。' : '')+
+            (result.urlIssue ? 'url 只填写真实飞书文档的完整 HTTPS 链接，不要使用 Markdown、代码块或其他文字。' : '')+
             '禁止重新检索、调研、创建或修改飞书文档、发送通知。已生成报告则填写真实目录和链接，未生成或不能确认则返回 failed 和 error，不猜测。');
           break;
         }

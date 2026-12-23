@@ -196,13 +196,16 @@ export class BriefingSchedules {
     }
     if (prior) return this.service.require(prior.task_id);
     if (this.dispatching.has(key)) return this.dispatching.get(key);
+    const dispatch=state=>{ if (kind==='daily') this.service.store.telemetry?.dispatch?.(key,state); };
     const app = this.service.binding?.applicationSnapshot?.();
     const root = this.service.feishuSettings?.().folderToken;
     const keyName = 'briefing-pending-authorization';
     const pending = this.service.store.setting(keyName)?.[key];
     const scope = JSON.stringify([app?.mode, app?.profile, app?.appId, app?.ownerOpenId, root]);
-    if (pending && pending.activation === plan.activatedAt && scope !== pending.scope)
+    if (pending && pending.activation === plan.activatedAt && scope !== pending.scope) {
+      dispatch('conflict');
       throw Object.assign(new Error('请恢复本期计划的飞书账号与目录'),{status:409});
+    }
     const verifyPlan = () => {
       const latest = this.get(kind), selected = this.service.binding?.applicationSnapshot?.();
       return latest.enabled && latest.activatedAt === plan.activatedAt &&
@@ -210,10 +213,12 @@ export class BriefingSchedules {
         ['mode','profile','appId','ownerOpenId'].every(k => app?.[k] === selected?.[k]);
     };
     const input = pending && pending.activation === plan.activatedAt ? pending.input : briefingTask({...plan.research,kind},when);
+    dispatch('attempt');
     const work = this.service.createAuthorized(input,key,{
       reportLanguage:plan.reportLanguage,
       scheduled:{kind,scheduledFor:when.toISOString()},verifyPlan,
-    }).catch(error => {
+    }).then(task=>{ dispatch('started');return task; }).catch(error => {
+      dispatch(error.status===428?'authorization':error.status===409?'conflict':'failed');
       if (error.status === 428 && !this.service.closed && !this.service.store.request(key)) {
         const waiting = this.service.store.setting(keyName) ?? {};
         waiting[key] = {kind, scope, activation:plan.activatedAt, at:when.toISOString(), input};
@@ -239,7 +244,9 @@ export class BriefingSchedules {
     const slot=Date.parse(date+'T'+plan.time+':00+08:00');
     if (slot>now || Date.parse(plan.activatedAt)>slot) return;
     const key='briefing:daily:'+date;
-    this.service.store.telemetry.due('company_daily',key,slot,plan.activatedAt,this.service.store.request(key)?.task_id);
+    const prior=this.service.store.request(key);
+    this.service.store.telemetry.due('company_daily',key,slot,plan.activatedAt,prior?.task_id);
+    if (!prior && this.service.offline?.()) this.service.store.telemetry.dispatch?.(key,'offline');
   }
   async catchUpMissed(now = Date.now()) {
     if (this.service.offline?.()) return [];

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { folderTokenSchema } from './feishu-folder.mjs';
 import { cleanAnalysisTitle } from './analysis-defaults.mjs';
 
-const feishuUrl = (value, auth = false) => {
+export const feishuUrl = (value, auth = false) => {
   try {
     const u = new URL(value);
     return u.protocol === 'https:' && !u.username && !u.password && !u.port &&

@@ -240,3 +240,19 @@ GROUP BY route
 - setup_action 记录工作台收到创建请求、模型目录检查、选模、目录设置或计划修改到返回结果的过程。action_id 关联开始与结果，report_id 关联创建、报告结果和每个渠道的状态。请求未到达本机服务无法计数。root_import 的设置保存与读取成功分开记录，写入仅根据报告实际验证记录，不主动创建测试文档。model_first_call 记录选模后首个有明确结果的会话轮次。
 - 飞书扫码用 qr_confirm_ms 查看二维码就绪到授权确认时间，binding_recovery_ms 和 after_policy 统计失败后本实例再次绑定。binding_resolution 区分原范围恢复与换绑，不能推断旧账号解除限制。CLI 下载次数见 download_retries。
 - 主题调度冲突查看 dispatch_reason、plan_changed、existing_report、consecutive_failures、dispatch_stopped。工作区注册结合 registry_api_available、registration_present、next_start_recovery_ms。回执查看 receipt_format、receipt_invalid_field、receipt_missing_field、document_verified。close_source 区分宿主释放、进程停止信号和运行时关闭。缺少关闭记录不能证明崩溃，宿主释放也无法单独识别用户主动退出。
+
+## 0.13.207 起的调度和恢复诊断
+
+在 PostHog 的 SQL 编辑器中运行下面的查询。数据从实例升级后开始积累。各事件只增加固定分类、布尔值、数值及随机关联编号，目录、链接、账号、消息和模型原始响应留在本机。
+
+- [主题日报启用结果](topic-plan.sql)按首份总报的 `report_id` 取最近一次自动决定。查 `setup_action` 的 `action=topic_plan`，用 `plan_phase` 区分首次申请、确认目录后补建和手动设置。`waiting_root` 仍在等待，只有 `enabled` 表示启用成功。`root_check` 区分目录发现与交付回执。`root_wait_ms` 包含调研和离线时间，`elapsed_ms` 为本次操作耗时。`host_called` 仅表示是否尝试保存宿主计划。手动设置单独查询。
+- [今天尚无任务的日报](report-dispatch.sql)按北京时间当天观测到的 `report_due` 关联 `report_dispatch` 和 `report_progress`。`observed_lag_ms` 是首次观测距到期的时间，`dispatch_state` 区分离线、等待授权、冲突、退避、尝试、失败、旧绑定已有任务、复用或创建。未观测到调度原因的旧数据单列。按时率查询把秒级到期时间转为毫秒，耗时仍使用毫秒。
+- [模型、微信、飞书和退出诊断](recovery-diagnostics.sql)统计近七天事件数及实例数。同一事件可能多次出现，不能用事件数代替失败报告数。
+
+| 排查对象 | 事件与判断 |
+| --- | --- |
+| 模型 | `model_first_call` 只统计选模后的真实完成或失败。连续多次选模首轮失败视为一次未恢复过程，首次成功才发 `model_recovery`，用首次失败的 `selection_id` 关联。`switched` 标识期间是否切换模型，`recovery_ms` 包含用户等待时间。报告实际重试另看 `retry_status` 的 `model_switch_retry`、`rate_limited` 和 `backoff_ms`。 |
+| 微信 | `wechat_guide` 按 `guide_id` 关联展示、跳过和收到私聊。跳过后仍可激活。推送看 `service_result` 的 `wechat_ack`，区分明确确认、沿用已有上下文的隐式成功、拒绝、缺失或无效确认码、响应体异常和超时。结合数值码、`after_reply`、`delivery_trace_id` 判断补发结果。 |
+| 飞书 CLI | `feishu_cli_setup` 的 `download_phase`、`download_http_status`、`download_timeout` 记录末次下载失败，成功重试时展示首次失败。区分本机截止时间和传输超时。结合 `download_first_timeout`、`download_retries`、`download_recovered` 及复检结果。 |
+| 文档回执 | `task_completed`、`error_summary` 的 `receipt_url_issue` 区分缺失、类型、长度、语法、域名、路径、单层包装和空白。格式规范化看 `receipt_url_normalized`，是否通过文档核验另看 `document_verified`。 |
+| 退出 | `service_result` 的 `metric=shutdown` 保留原分母。`exit_class` 与 `exit_evidence` 区分未捕获异常、非零退出、关闭中断、系统重启迹象和进程变化等。仅未捕获异常和非零退出按 P0 记录，其他未确认关闭按 P2 记录。 |

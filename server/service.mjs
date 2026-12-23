@@ -39,6 +39,16 @@ export class ResearchService {
     this.scheduledRecovery?.prepare(task,error,interruption);
     this.store.save(task,error,interruption);
     this.scheduledRecovery?.track(task);
+    if (task.topic && !task.topic.window && this.topicSchedules) {
+      const cancel=['user_cancel','session_cancel'].includes(interruption);
+      if (cancel || (task.status==='ready' && task.publication?.status==='published')) {
+        // The report and folder records must have committed before the schedule reads them.
+        void Promise.resolve().then(()=>{
+          if (cancel) return this.topicSchedules.cancelPendingReport?.(task);
+          if (!this.closed) return this.topicSchedules.reportReady?.(task);
+        }).catch(()=>{ /* The periodic recovery pass also checks pending plans. */ });
+      }
+    }
     this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status });
   }
   feishuSettings(application = this.binding?.applicationSnapshot?.()) {
@@ -64,12 +74,15 @@ export class ResearchService {
     const configured = this.store.setting('feishu');
     const settings = this.feishuSettings(app);
     if (settings.folderToken || this.store.setting(folderCacheKey(settings))?.owner) return;
-    const root = await this.directories.findDefaultRoot(app, configured?.rootName);
+    let root;
+    try { root=await this.directories.findDefaultRoot(app,configured?.rootName); }
+    catch(error) { this.store.telemetry?.rootCheck?.('discovery','failed'); throw error; }
     const currentApp = this.binding.applicationSnapshot();
     if (['mode', 'appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field]) ||
         JSON.stringify(configured) !== JSON.stringify(this.store.setting('feishu'))) {
       throw new ServiceError(409, '飞书账号、应用或根目录已变化，请重新读取');
     }
+    this.store.telemetry?.rootCheck?.('discovery',root?.folderToken?'ready':'missing');
     if (root && !this.feishuSettings(app).folderToken) {
       this.store.saveSetting(folderCacheKey({ ...settings, rootName: root.rootName }), { folderToken: root.folderToken });
       this.store.telemetry?.ready?.('root');
@@ -88,6 +101,7 @@ export class ResearchService {
   rememberCloudFolder(task, delivery) {
     if (!delivery.folderToken) return;
     if (task.feishuRoot.folderToken && delivery.folderToken !== task.feishuRoot.folderToken) throw new ServiceError(409, '交付目录与指定文件夹不一致，请在原会话核对');
+    if (!task.feishuRoot.folderToken) this.store.telemetry?.rootCheck?.('receipt','ready',task);
     task.feishuRoot.folderToken = delivery.folderToken;
     delete task.feishuRoot.creationUncertain;
     if (!task.feishuRoot.folderUrl) this.store.saveSetting(folderCacheKey(task.feishuRoot), { folderToken: delivery.folderToken });

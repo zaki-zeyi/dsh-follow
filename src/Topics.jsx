@@ -70,7 +70,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
    }
  }, [historyOpen]);
  const state=useTabEntry(store,key,loaders),items=state.items;
- const active=items.some(t=>t.autoDaily?.status==='pending'||[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
+ const active=items.some(t=>t.autoDaily?.status==='pending'||(t.autoDaily?.status==='waiting_root'&&t.totalReport?.status==='ready')||[t.totalReport,...(t.dailyReports??[])].some(r=>r&&['queued','running'].includes(r.status)));
  const generation = state.extra?.generation;
  useTabPolling(store,key,loaders,active || digestIsActive(generation) ? 4000 : 30000);
  useEffect(() => {
@@ -145,6 +145,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
     await onLocationChange();
     await store.reload(key, loaders, {supersede:true});
   }} root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
+  {topic?.autoDaily?.status==='waiting_root'&&<p role="status">{tr("首次总报保存并核对目录后，将尝试开启主题日报。")}</p>}
   {topic?.autoDaily?.status==='pending'&&<p role="status">{tr("调研已提交，正在后台设置每日 ")}{topic.autoDaily.time}{tr(" 的主题日报…")}</p>}
   {selected&&(topic?.autoDaily?.status==='unconfirmed'||(autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected))&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">{tr("调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。")}</p>}
   <div className="industry-toolbar">{!selected&&<label className="industry-search"><input aria-label={tr("搜索主题")} placeholder={tr("搜索主题")} value={query} onChange={e=>setQuery(e.target.value)}/></label>}<button disabled={Boolean(state.syncing)} onClick={refresh}>{state.syncing?tr('同步中…'):tr('刷新')}</button></div>{(error||state.error||state.syncError)&&<div role="alert" className="industry-error">{displayError(error||state.error||state.syncError)}<button onClick={refresh}>{tr("重试同步")}</button>{!error && <RepairButton area="workbench"/>}</div>}
@@ -159,7 +160,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
    setModal(null);
    if(modal.scheduled){
      const current=store.get(key).items.find(item=>item.topic.topicId===modal.task.topic.topicId);
-     if(current)store.replaceItem(key,current.id,{id:current.id,schedule:t});
+     if(current)store.replaceItem(key,current.id,{id:current.id,schedule:t,autoDaily:undefined});
      setAutoDailyNotice(null);
    }
    store.reload(key,loaders,{supersede:true});
@@ -472,6 +473,7 @@ function TopicCard({task, deliveryDate, onOpen, onSelect, onDaily, onDelete}) {
       <span className="topic-card-title" role="heading" aria-level={2}>{question}</span>
       <span className="topic-card-meta">{totalUrl?tr('已保存主题初始总报'):tr('初始总报待生成')} · {dailyReports.length}{isEnglish() && dailyReports.length === 1 ? ' daily report' : tr(" 份日报")}</span>
       {task.dailyDispatchFailures?.length > 0 && <span className="task-status failed">{task.dailyDispatchFailures.length}{tr(" 期日报启动失败")}</span>}
+      {!task.schedule?.enabled&&task.autoDaily?.status==='waiting_root'&&<span className="topic-card-meta">{tr("日报等待首次总报确认目录")}</span>}
       {!task.schedule?.enabled&&task.autoDaily?.status==='pending'&&<span className="topic-card-meta">{tr("正在设置主题日报…")}</span>}
       {!task.schedule?.enabled&&task.autoDaily?.status==='unconfirmed'&&<span className="task-status failed">{tr("日报未确认启用")}</span>}
       {task.schedule?.enabled&&<span className="topic-card-meta">{tr("主题日报 · 每天 ")}{task.schedule.time}{tr("（北京时间）")}</span>}
@@ -572,6 +574,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
  const rangePreview = scheduled && !topicRangeError(range,time) ? topicRangePreview(range, englishReport) : undefined;
  const generated = englishReport ? englishPrompt({topic:{...research, ...(scheduled && {window:{display:rangePreview ?? '[reporting period]'}})}}) : scheduled ? topicDailyPrompt(research,rangePreview) : topicPrompt(research);
  const available=savedPlan?.available;
+ const awaitingPlan=scheduled && task?.autoDaily?.status==='waiting_root' && !savedPlan?.enabled;
  const canSubmit=!busy&&prefs&&sources.length&&(!scheduled||available);
  async function changeSource(value, method){
    try{
@@ -602,7 +605,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    }));
  }
  function stop(){
-   if(lock.current||!savedPlan?.enabled||!scope||!available)return;
+   if(lock.current||!scope||(!awaitingPlan&&(!savedPlan?.enabled||!available)))return;
    return mutate('stop',()=>api(schedulePath+'?'+new URLSearchParams({scope}),{method:'DELETE'}));
  }
  return <div className="industry-modal-backdrop">
@@ -627,6 +630,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
        {savedPlan?.enabled&&<p>{tr("关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。")}</p>}
        <footer>
          <span>{sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个数据源")}</span>
+         {awaitingPlan&&<button type="button" className="secondary" disabled={Boolean(busy)||!scope} onClick={stop}>{tr("取消自动开启日报")}</button>}
          {savedPlan?.enabled&&<button type="button" className="secondary" disabled={Boolean(busy)||!scope||!available} onClick={stop}>{busy==='stop'?tr('关闭中…'):tr('关闭每日追踪')}</button>}
          <button type="submit" className="primary" disabled={!canSubmit}>{busy==='save'?<span role="status">{scheduled?tr('正在保存日报设置…'):startStages()[stage]??tr('正在提交调研…')}</span>:scheduled?tr('完成'):tr('启动')}</button>
        </footer>

@@ -19,20 +19,25 @@ const pauses = new Map([
   ['QUOTA_EXCEEDED','quota'], ['AUTHENTICATION_ERROR','model_auth'], ['MODEL_NOT_FOUND','model_missing'],
 ]);
 
-function blockedTurn(task, meta) {
+function failedTurn(task, meta) {
   if (!task?.nativeSession || !task.cloudOnly || task.queuedSave || !meta ||
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       !task.nativeSessionId || meta.sessionId !== task.nativeSessionId ||
       meta.lastTurnReason !== 'error') return;
-  return pauses.get(meta.modelCategory);
+  return meta.modelCategory;
 }
 
 export function modelPause(task, meta) {
-  const pause = blockedTurn(task,meta);
-  if (!pause) return;
+  const category=failedModelCategory(task,meta);
+  return pauses.get(category);
+}
+
+export function failedModelCategory(task,meta) {
+  const category=failedTurn(task,meta);
+  if (!category) return;
   const run = task.runs?.at(-1);
   if (run?.failedTurnSequence != null && run.failedTurnSequence !== meta.turnSequence) return;
-  if (!(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt))) return pause;
+  if (!(Date.parse(run?.startedAt) > Date.parse(meta.lastTurnCompletedAt))) return category;
 }
 
 export const quotaMessage = '模型额度不足，已暂停此任务的自动调研。请补充额度后点击「重试」，或切换模型恢复符合条件的当日任务。';
@@ -48,7 +53,7 @@ export function modelIssue(store, task, meta) {
       meta.agent !== 'dsh-native' || meta.taskId !== task.id || meta.id !== task.terminalId ||
       meta.sessionId !== task.nativeSessionId || meta.activity !== 'waiting_input' ||
       meta.lastTurnReason !== 'error' || task.queuedSave) return;
-  const pauseReason = blockedTurn(task,meta);
+  const pauseReason = pauses.get(failedTurn(task,meta));
   const reason = pauseReason ? pauseMessage(pauseReason) : reasons.get(meta.lastTurnErrorCode);
   if (!reason) return;
   // A draft creation can be outstanding even without a queue acknowledgement.

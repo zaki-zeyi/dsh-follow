@@ -97,6 +97,10 @@ function WeChatDialog({ onClose, setName }) {
   const [snapshot, setSnapshot] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [readFailed, setReadFailed] = useState(false);
   const activity = useRef(null);
+  const guide=Boolean(snapshot?.guide && snapshot.state==='waiting_message' && !active(snapshot.flow) && !readFailed);
+  useEffect(()=>{
+    if (guide) void request(new AbortController().signal,'/guide','POST',{action:'shown'}).catch(()=>{});
+  },[guide]);
 
   useEffect(() => {
     const session = activity.current = { schedule: () => { session.timer = setTimeout(poll, 1500); } };
@@ -147,6 +151,14 @@ function WeChatDialog({ onClose, setName }) {
     <p role="status">{busy ? tr('正在处理微信绑定…') : failures()[flow?.reason] ?? phases()[flow?.state] ?? labels()[state] ?? (readFailed ? tr('微信绑定状态未知。') : tr('正在读取微信绑定状态…'))}</p>
     {!error && !readFailed && flow?.state === 'failed' && <RepairButton area="wechat" message={failures()[flow.reason] || phases().failed}/>}
     {(error || readFailed) && <p className="form-error" role="alert">{error || tr('暂时无法读取微信绑定状态，正在重试。')}<RepairButton area="wechat"/></p>}
+    {guide && <div className="binding-hint">
+      <p>{tr('建议先在微信私聊中给机器人发一句「你好」，方便接收报告。跳过后仍会尝试推送。')}</p>
+      <button type="button" className="secondary" disabled={busy} onClick={()=>{
+        void request(new AbortController().signal,'/guide','POST',{action:'skipped'}).catch(()=>{});
+        onClose();
+      }}>{tr('暂时跳过')}</button>
+    </div>}
+    {snapshot?.delivery?.waitingReply>0 && !active(flow) && <p role="status">{tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。')}</p>}
     {snapshot?.userName && !active(flow) && <p>{tr("已绑定微信：")}{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>{tr("当前绑定微信为")}{snapshot.userName}{tr("，新账号确认前仍保留原绑定。")}</p>}
     {flow?.state === 'waiting' && <div className="binding-qr"><WeChatQr key={flow.id} flow={flow}/></div>}

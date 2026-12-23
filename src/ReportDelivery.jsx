@@ -149,7 +149,7 @@ export function ReportRetry({task}) {
     resuming:tr('正在恢复任务'),
     running:tr('正在自动重试 ')+attempts+tr('/3 次'),
     recovered:attempts ? tr('第 ')+attempts+tr(' 次自动重试成功') : tr('已恢复完成'),
-    waiting:count+(nextAt ? tr(' · 预计北京时间 ')+beijingTime(nextAt)+tr(' 重试') : ''),
+    waiting:(retry.rateLimited?tr('模型限流，已延后重试。'):'')+count+(nextAt ? tr(' · 预计北京时间 ')+beijingTime(nextAt)+tr(' 重试') : ''),
   };
   const expired = (state === 'waiting' || pausedText()[state]) && retry.expiresAt &&
     Math.max(Date.now(),nextAt ?? 0) >= retry.expiresAt;

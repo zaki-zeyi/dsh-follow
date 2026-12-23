@@ -703,3 +703,23 @@ test('微信首次直发先连接，无需提前私聊，明确拒收才暂停�
   assert.deepEqual(sends.slice(2).map(s=>s[2]).sort(),['通知2','通知3']);
   assert.ok(sends.slice(2).every(s=>s[0]==='test-owner'&&s[1]==='new-context'));
 });
+
+test('私聊引导按绑定去重，跳过允许直发，明确拒绝后改用等待回复提示',t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const calls=[];
+  store.telemetry={close(){},wechatGuide:(_,action)=>calls.push(action)};
+  const binding={generation:'first',hasContext:false,status:()=>({state:'waiting_message'}),canSend:()=>true};
+  const notices=new WeChatNotifications({store},binding);
+  assert.equal(notices.showGuide(),true);
+  for(const action of ['shown','shown','skipped','skipped','activated']) notices.guide(action);
+  assert.equal(notices.showGuide(),false);
+  assert.equal(notices.canDeliver('first'),true);
+  binding.hasContext=true;
+  notices.guide('activated');notices.guide('activated');
+  assert.deepEqual(calls,['shown','skipped','activated']);
+  binding.generation='next';binding.hasContext=false;
+  assert.equal(notices.showGuide(),true);
+  store.saveSetting('wechat-blocked-reply:next','no-context');
+  assert.equal(notices.showGuide(),false);
+});

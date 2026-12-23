@@ -11,7 +11,9 @@ SELECT kind, count() AS observed,
        round(100.0 * countIf(needs_delivery = 1 AND delivered = 1)
              / nullIf(countIf(needs_delivery = 1), 0), 2) AS end_to_end_pct
 FROM (
-  SELECT *, if(due_at + 1800000 <= toUnixTimestamp(now()) * 1000.0, 1, 0) AS mature,
+  -- PostHog can infer a timestamp and return seconds, or expose the original millisecond integer.
+  SELECT *, if(due_at > 0 AND if(due_at < 100000000000, due_at * 1000.0, due_at) + 1800000
+               <= toUnixTimestamp(now()) * 1000.0, 1, 0) AS mature,
          if(reused = 0 AND no_updates = 0 AND (generated = 0 OR need_f + need_w > 0), 1, 0) AS needs_delivery,
          if(generated = 1 AND sent_f >= need_f AND sent_w >= need_w, 1, 0) AS delivered
   FROM (

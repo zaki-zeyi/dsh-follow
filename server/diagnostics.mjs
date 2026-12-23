@@ -12,7 +12,7 @@ import { diagnosticFields, saveFields, networkFields } from './diagnostic-fields
 // Only constants and typed measurements cross the diagnostic boundary.
 const catalog = new Map([
   ['runtime.start_failed', ['runtime','startup','START_FAILED','插件启动失败','P0']],
-  ['runtime.unexpected', ['runtime','shutdown','UNCLEAN_EXIT','上次运行未正常关闭','P0']],
+  ['runtime.unexpected', ['runtime','shutdown','UNCLEAN_EXIT','上次运行未确认正常关闭','P0']],
   ['runtime.storage', ['storage','write','DATABASE_WRITE_FAILED','本地写入失败','P0']],
   ['runtime.request', ['runtime','request','REQUEST_FAILED','工作台请求异常','P2']],
   ['task.failed', ['research','research','TASK_FAILED','调研执行失败','P1']],
@@ -107,7 +107,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   function failure(name, details={}, error, ctx=begin(), module) {
     if (!catalog.has(name)) return;
-    const [area,stage,base,description,severity] = catalog.get(name);
+    const [area,stage,base,description,priority] = catalog.get(name);
     const status = error?.status ?? error?.httpStatus ?? details.httpStatus;
     let code = base, message = description;
     if (error?.code==='AI_TIMEOUT' || error?.name === 'TimeoutError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error?.code)) {
@@ -193,6 +193,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
+    const severity=name==='runtime.unexpected' && !['uncaught','exit_nonzero'].includes(fields.exit_evidence) ? 'P2' : priority;
     const data = { ...env, code, stage, module:areaName, message, severity, fingerprint, trace_id:ctx.id,
       trigger:ctx.trigger, duration_ms:number(details.durationMs) ?? number(now()-ctx.start),
       retry_count:number(details.attempt) ?? 0, recovered:false, exception_type:type,
@@ -252,6 +253,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
     emit('retry_status',{...env,channel,report_id:ops.reportId(t),metric_id:row.metric_id,sequence:row.sequence,
+      ...(channel==='report' ? {model_switch_retry:t?.dailyRecovery?.modelChanged===true,
+        rate_limited:t?.reportRetry?.rateLimited===true,backoff_ms:status==='waiting'?number(t?.reportRetry?.nextAt-at):undefined} : {}),
       ...(channel==='feishu' ? {delivery_trace_id:deliveryTrace('feishu:'+id)} : {}),
       ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),
         has_chat_context:typeof hasContext==='boolean' ? hasContext : undefined,
@@ -417,8 +420,14 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   // GET /feishu-binding can return HTTP 200 with an unavailable identity.
   // Keep this out of binding conversion metrics and the background probe state.
   function cliSetup(details,error) {
+    const download=details.downloadFailure ?? details.firstFailure;
+    const timeout=value=>['none','deadline','transport'].includes(value) ? value : undefined;
     emit('feishu_cli_setup',{...env,trigger:details.compatibility ? 'incompatible' : 'missing',
       previous_cli_version:safeVersion(details.before),cli_version:safeVersion(details.after),
+      download_phase:['headers','redirect','body','integrity'].includes(download?.phase) ? download.phase : undefined,
+      download_http_status:Number.isInteger(download?.status) && download.status>=100 && download.status<=599 ? download.status : undefined,
+      download_timeout:timeout(download?.timeout),download_first_timeout:timeout(details.firstFailure?.timeout),
+      download_recovered:details.downloadRetries>0 ? details.rechecked===true : undefined,
       download_retries:number(details.downloadRetries),rechecked:details.rechecked===true, elapsed_ms:number(details.duration),
       result:error ? details.rechecked ? 'recheck_failed' : 'install_failed' : 'success',
       ...(error && !details.rechecked ? diagnosticFields({}, {code:'LARK_CLI_INSTALL_FAILED',
@@ -524,6 +533,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       delivery_trace_id:deliveryTrace(channel==='wechat' ? id : 'feishu:'+id),
       ...(channel==='wechat' ? {
         has_chat_context:typeof details.hasContext==='boolean' ? details.hasContext : undefined,
+        wechat_ack:['confirmed','implicit','invalid_json','invalid_body','invalid_code','missing_code','rejected','timeout','unconfirmed'].includes(details.ackState)?details.ackState:undefined,
         after_reply:details.afterReply===true,send_outcome:['sent','failed','retrying','unknown'].includes(details.result) ? details.result : undefined,
         wechat_ret:vendorNumber(details.ret),wechat_errcode:vendorNumber(details.errcode)} : {}),
       report_kind:reportKind(t ?? {}),module:t ? taskModule(t) : undefined,
@@ -624,6 +634,8 @@ function receiptFields(turn,success=false) {
   const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
   return {
     ...handoffFields(turn,trace,success),
+    receipt_url_issue:['wrapper','whitespace','type','length','host','syntax','path','missing'].includes(trace.urlIssue)?trace.urlIssue:undefined,
+    receipt_url_normalized:trace.urlNormalized===true ? true : undefined,
     receipt_format:['not_object','encoded_json','schema','validation'].includes(trace.format) ? trace.format : undefined,
     receipt_invalid_field:['url','status','requestId','folderToken','reportFolderToken','report','companies','libraryFolderToken',
       'topicFolderToken','topicRootFolderToken','noUpdates','partial','analysisFolderToken','other'].includes(trace.invalidField) ? trace.invalidField : undefined,

@@ -1,5 +1,5 @@
 import { reportDelays, waitReason } from './retry-policy.mjs';
-import { modelPause } from './native-model-failure.mjs';
+import { modelPause, failedModelCategory } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
 import { randomUUID } from 'node:crypto';
 import { topicDailyDocumentKey, topicDocumentKey, assertTopicAvailable } from './topics.mjs';
@@ -91,11 +91,13 @@ export class ScheduledRecovery {
     // A retry interrupted before completion still has its full budget.
     if (wait && prior?.state === 'running' && t.dailyRecovery?.attempts) t.dailyRecovery.attempts--;
     const attempts = this.attempts(t);
-    const pauseReason = t.terminalId && modelPause(t,this.service.store.terminal(t.terminalId));
+    const meta=t.terminalId && this.service.store.terminal(t.terminalId);
+    const pauseReason = modelPause(t,meta);
     const state = pauseReason || (attempts >= retryLimit ? 'exhausted' : wait ?? 'waiting');
     const now = this.now();
     const expiresAt = Date.parse(beijingDate(new Date(now))+'T00:00:00+08:00')+86_400_000;
     t.reportRetry = {state,attempts,
+      ...(state==='waiting' && failedModelCategory(t,meta)==='RATE_LIMIT' ? {rateLimited:true} : {}),
       ...(wait && prior?.state === 'running' ? {resumeRetry:true} : {}),
       ...(t.briefing?.kind === 'weekly' && t.resumeReason ? {} : {expiresAt}),
       ...(state === 'waiting' ? {nextAt:now+reportDelays[attempts]} : {})};

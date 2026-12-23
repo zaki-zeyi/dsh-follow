@@ -75,12 +75,13 @@ export function createBindingCliPreflight(command, inspect, install = installLar
       throw Object.assign(new ServiceError(503, state.message), { code: state.code });
     }
     const started=Date.now();
-    let checked, downloadRetries, rechecked=false;
+    let checked, downloadResult, rechecked=false;
     const record=error=>{
-      try { observe?.({downloadRetries:downloadRetries ?? error?.downloadRetries,compatibility:false,before:state.version,after:checked?.version,rechecked,duration:Date.now()-started},error); } catch {}
+      try { observe?.({downloadRetries:downloadResult?.retries ?? error?.downloadRetries,
+        firstFailure:downloadResult?.firstFailure ?? error?.firstFailure,downloadFailure:error?.downloadFailure,compatibility:false,before:state.version,after:checked?.version,rechecked,duration:Date.now()-started},error); } catch {}
     };
     try {
-      downloadRetries=(await install())?.retries;
+      downloadResult=await install();
       rechecked=true;
       checked=await inspect();
       if (checked.status !== 'ready' || checked.version !== LARK_VERSION) throw Object.assign(new ServiceError(503, '已尝试安装飞书 CLI，但复检仍不可用；请检查本机安装后重试'), { code: 'LARK_CLI_INSTALL_CHECK_FAILED' });

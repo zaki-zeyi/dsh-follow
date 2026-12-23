@@ -438,7 +438,7 @@ for (const failure of ['missing host', 'unconfirmed host save', 'unresolved root
     const post=()=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'partial','X-Start-Topic-Daily':'true'},body:JSON.stringify(input)});
     const response=await post();assert.equal(response.status,202);
     const first=await response.json();
-    assert.deepEqual(first.autoDaily,{status:'unconfirmed',time:'10:00'});
+    assert.deepEqual(first.autoDaily,{status:failure==='unresolved root'?'waiting_root':'unconfirmed',time:'10:00'});
     assert.equal(runtime.service.require(first.id).topic.topicId,first.topic.topicId);
     assert.equal(runtime.service.topicSchedules.get(first.topic.topicId).enabled,false);
     host.schedule={async create(){creates++;return {id:'newly-available'};}};
@@ -735,4 +735,46 @@ test('主题日报持续 409 三次暂停自动补跑，手动核对仍可触发
   await schedules.catchUpMissed(at+6*360000);
   assert.equal(events.at(-1).planChanged,true);
   assert.equal(events.at(-1).consecutive,1);
+});
+
+for (const scenario of ['ready','stop','switch','unverified','uncertain','account','manual','cancel','deferred','automatic']) test('首次总报确认目录后仅补建原主题的日报计划 '+scenario,async t=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-plan-defer-')),host=mockHost({noReport:true});
+  let account='original',creates=0;
+  host.schedule={async create(){creates++;return scenario==='uncertain'?{}:{id:'daily-'+creates};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding:{
+    requireBound:async()=>({openId:account,verifyDeferred:scenario==='deferred'}),applicationSnapshot:()=>({mode:'default'}),close(){}}});
+  t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
+  const {service}=runtime,{store,topicSchedules:s}=service;
+  const work={...topicTask({...input,topicId:id}),id,feishuRoot:service.feishuSettings(),feishuApp:{mode:'default'},
+    status:'running',publication:{target:'feishu',status:'pending'},createdAt:new Date().toISOString()};
+  store.save(work);
+  assert.equal((await s.initializeDaily(work,input,undefined,{openId:account})).status,'waiting_root');
+  assert.equal(creates,0);
+  if (scenario==='stop') await s.stop(id,s.scope());
+  if (scenario==='cancel') {
+    service.save({...work,status:'interrupted'},undefined,'user_cancel');
+    await Promise.resolve(); await s.chain;
+  }
+  service.rememberCloudFolder(work,{folderToken:'Root'});
+  work.publication={target:'feishu',status:'published',url:'https://fixture.feishu.cn/docx/Doc'};
+  work.status='ready';
+  if (scenario!=='unverified') store.saveSetting(topicDocumentKey(work),{url:work.publication.url});
+  store.save(work);
+  if (scenario==='switch') service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Other'});
+  if (scenario==='account') account='changed';
+  if (scenario==='manual') await s.save(id,{time:'11:00',research:input});
+  if (scenario==='automatic') {
+    service.save(work);
+    await Promise.resolve(); await s.chain;
+    assert.equal(creates,1);
+  }
+  await Promise.all([s.recoverPendingPlans(),s.reportReady(work),s.reportReady(work)]);
+  const restarted=new TopicSchedules(service,host);
+  await restarted.recoverPendingPlans();
+  assert.equal(creates,['ready','automatic','uncertain','manual'].includes(scenario)?1:0);
+  assert.equal(s.get(id).enabled,['ready','automatic','manual'].includes(scenario));
+  if (scenario==='ready') assert.equal(s.autoDailyResult(work).status,'enabled');
+  if (scenario==='manual') assert.equal(s.get(id).time,'11:00');
+  if (scenario==='stop') assert.equal(s.autoDailyResult(work),undefined);
+  assert.deepEqual(store.setting('topic-plan-awaiting-root'),{});
 });
