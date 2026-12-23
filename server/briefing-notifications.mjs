@@ -1,3 +1,4 @@
+import { englishRange } from './report-language.mjs';
 import { deliverPrimary } from './feishu-delivery.mjs';
 import { isNewReport } from './new-reports.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
@@ -6,7 +7,14 @@ import { assertTopicAvailable } from './topics.mjs';
 export const isStandaloneReport = task => !task.topicDigest && Boolean(task.analysis || (task.topic && !task.topic.window));
 export const hasReportNotification = task => !task.topicDigest && Boolean(task.briefing || task.topic || task.analysis);
 
-function reportNotificationText(task) {
+export function reportNotificationText(task) {
+  if (task.reportLanguage === 'en') {
+    const {publication, topic, briefing} = task;
+    const name = topic ? (topic.window ? 'Daily topic report' : 'Initial topic report') + ' · ' + topic.question
+      : task.analysis ? 'Competitor analysis' : briefing.kind === 'daily' ? 'Daily company report' : 'Weekly company report';
+    return [name + (publication.noUpdates ? ' — No updates' : ' is ready'),
+      englishRange((topic ?? briefing)?.window?.display), publication.url].filter(Boolean).join('\n');
+  }
   if (isStandaloneReport(task)) {
     const name = task.analysis ? '友商分析' : `主题初始总报 · ${task.topic.question}`;
     return `${name}已完成\n${task.publication.url}`;

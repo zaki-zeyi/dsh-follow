@@ -200,12 +200,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app);
     res.json(companyLibraryCards(service.store, root, app, index));
   } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
+  const reportLanguage = req => req.get('X-Workbench-Language') === 'en' ? 'en' : 'zh';
   app.post('/api/industry/tasks',track('company'), async (req, res, next) => { try {
     const key = req.headers['idempotency-key'];
     if (key) z.string().min(1).max(100).parse(key);
     let created = false;
     const task = await service.createAuthorized(companyTaskInput(req.body), key, {
-      replayGeneratedFeature:'industry', onCreated: () => { created = true; },
+      reportLanguage:reportLanguage(req), replayGeneratedFeature:'industry', onCreated: () => { created = true; },
     });
     note(res,{task});
     // Only the interactive Start action opts in; existing API callers and
@@ -285,7 +286,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     try {
       const {scope} = z.object({scope:z.string().min(1).max(4000)}).strict().parse(req.body);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中生成专题日报汇总');
-      const result = await service.topicDigest.startManual(scope);
+      const result = await service.topicDigest.startManual(scope, reportLanguage(req));
       res.status(result.existing ? 200 : 202).json(result);
     } catch (error) { next(error); }
   });
@@ -296,7 +297,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         requirements:z.string().trim().max(2000),
       }).strict().parse(req.body);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中设置日报汇总');
-      res.json(await service.topicDigest.setRequirements(scope, requirements));
+      res.json(await service.topicDigest.setRequirements(scope, requirements, reportLanguage(req)));
     } catch (error) { next(error); }
   });
   app.post('/api/topics/digest', async (req, res, next) => {
@@ -304,7 +305,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const {scope,prompt} = z.object({scope:z.string().min(1).max(4000),prompt:z.string().trim().min(10).max(14000).optional()}).strict().parse(req.body);
       if (!service.topicDigest) throw new ServiceError(409, '请在宿主 DSH 中生成专题日报汇总');
       const remote = prompt === undefined ? null : await cloudPublications(service, 'topic');
-      const result = await service.topicDigest.generate(scope, prompt, remote?.digest);
+      const result = await service.topicDigest.generate(scope, prompt, remote?.digest, reportLanguage(req));
       res.status(result.status === 'sent' ? 200 : 202).json(result);
     } catch (error) { next(error); }
   });
@@ -331,7 +332,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         if(!task.topic||input.topicId&&input.topicId!==task.topic.topicId)throw new ServiceError(409,'该请求标识已用于其他任务');
         // Compare against the era in which this idempotency key was first used.
         const placement={rootName:topicRootName(task.topic),flat:task.topic.workflowVersion!==468,replay:!task.topic.storageRoot};
-        const replay=await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key,{replayGeneratedFeature:'topic'});
+        const replay=await service.createAuthorized(topicTask({...input,topicId:task.topic.topicId},undefined,undefined,placement),key,{reportLanguage:reportLanguage(req), replayGeneratedFeature:'topic'});
         return startDaily?{...replay,autoDaily:schedules.autoDailyResult(replay)}:replay;
       }
       const question=input.question.normalize('NFC');
@@ -385,7 +386,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       progress.stage='authorizing';
       let created=false;
       const task=await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{
-        replayGeneratedFeature:'topic',
+        reportLanguage:reportLanguage(req), replayGeneratedFeature:'topic',
         onAuthorized:identity=>{
           if (verifiedScope && scope()!==verifiedScope) throw changed();
           bound ??= identity;
@@ -497,7 +498,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.status(result.status==='pending'?202:200).json(result);
   }catch(e){next(e);}});
   app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
-  app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body));}catch(e){next(e);}});
+  app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body,reportLanguage(req)));}catch(e){next(e);}});
   app.delete('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope)));}catch(e){next(e);}});
   app.post('/api/topics/trigger/:id', async (req,res,next) => {
     try {
@@ -529,7 +530,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>cardTask(service.store,t)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,repairAction:t.repairAction,reportRetry:t.reportRetry,dailySave:dailySaveProgress(service.store,t),publication:t.publication,notification:t.notification}));
     res.json({items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
   }catch(error){next(libraryReadError(error));} });
-  app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
+  app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{reportLanguage:reportLanguage(req), replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
   app.post('/api/briefings/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);if(!t.briefing||t.status!=='ready')throw new ServiceError(409,'报告尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});
   app.get('/api/internal-materials', async (req, res, next) => { try {
     const account = service.binding?.applicationSnapshot?.();
@@ -552,7 +553,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const key = req.headers['idempotency-key'];
       if (key) z.string().min(1).max(100).parse(key);
       const input = prepareInternalMaterial({ directoryName: internalDirectory(), ...req.body });
-      const task = await service.createAuthorized(input, key);
+      const task = await service.createAuthorized(input, key, { reportLanguage:reportLanguage(req), customPrompt:Boolean(req.body.prompt) });
       service.store.saveSetting('internal-directory-name', input.internal.directoryName);
       res.status(202).json(task);
     } catch (error) {
@@ -571,11 +572,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
   });
   app.get('/api/briefings/schedule',(req,res,next)=>{try{const kind=req.query.kind?z.enum(['daily','weekly']).parse(req.query.kind):undefined;res.json(service.briefingSchedules?.get(kind)??{available:false});}catch(e){next(e);}});
-  app.put('/api/briefings/schedule',track('company_plan'),async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body));}catch(e){next(e);}});
+  app.put('/api/briefings/schedule',track('company_plan'),async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body,reportLanguage(req)));}catch(e){next(e);}});
   app.delete('/api/briefings/schedule',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.query.kind);res.json(await service.briefingSchedules.stop(kind));}catch(e){next(e);}});
   app.post('/api/briefings/trigger/:kind',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.params.kind);res.status(202).json(await service.briefingSchedules.trigger(kind));}catch(e){next(e);}});
   app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await indexSync.run(analysisKey(root,app),{},()=>analysisLibrary(service.store,root,app),()=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'analysis' }, 'error'); next(safe); } });
-  app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key, { replayGeneratedFeature:'analysis' })); } catch (e) { next(e); } });
+  app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key, { reportLanguage:reportLanguage(req), replayGeneratedFeature:'analysis' })); } catch (e) { next(e); } });
   app.get('/api/ai-settings', (_req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); res.setHeader('Cache-Control', 'no-store'); res.json(service.aiSettings.get()); });
   app.put('/api/ai-settings', (req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); try { const input = z.object({ agent: z.enum(['codex', 'dsh']) }).strict().parse(req.body); res.json(service.aiSettings.save(input)); } catch (error) { res.status(400).json({ error: error instanceof z.ZodError ? 'AI 配置字段无效' : error.message }); } });
   app.get('/api/feishu-monitor/logs', (req, res, next) => { try {

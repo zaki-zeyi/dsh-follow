@@ -148,6 +148,14 @@ ${uploadRule}
 }
 
 export function internalNotificationText(task) {
+  if (task.reportLanguage === 'en') {
+    const {url, minutesUrl, sourceMaterialUrl} = task.publication;
+    const transcript = isNewReport(task, url), minutes = !minutesUrl || isNewReport(task, minutesUrl);
+    return ['Materials processed', task.internal.sourceLabel,
+      transcript && 'Transcript — ' + url,
+      minutes && (minutesUrl ? 'Meeting notes — ' + minutesUrl : transcript && 'Meeting notes unavailable'),
+      transcript && minutes && 'Source — ' + (sourceMaterialUrl || task.internal.source)].filter(Boolean).join('\n');
+  }
   if (task.newReportUrls && (!isNewReport(task, task.publication.url) || (task.publication.minutesUrl && !isNewReport(task, task.publication.minutesUrl)))) {
     return ['其他资料解析完成', task.internal.sourceLabel,
       ...[['逐字稿', task.publication.url], ['会议纪要', task.publication.minutesUrl]]

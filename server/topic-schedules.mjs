@@ -106,7 +106,7 @@ export class TopicSchedules {
       this.service.store.saveSetting(key, unconfirmed);
       if (!task.feishuRoot.folderToken || verifiedScope !== scope || scope !== this.scope()) return unconfirmed;
       try {
-        const plan = await this.commit(id,{time:DEFAULT_TOPIC_DAILY_TIME,research:{question,sources,requirements}},scope,{newOnly:true,expectedBinding});
+        const plan = await this.commit(id,{time:DEFAULT_TOPIC_DAILY_TIME,research:{question,sources,requirements}},scope,{newOnly:true,expectedBinding,reportLanguage:task.reportLanguage});
         if (plan.enabled) return this.service.store.saveSetting(key,{status:'enabled',time:plan.time});
       } catch (error) {
         this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id,code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');
@@ -114,8 +114,8 @@ export class TopicSchedules {
       return unconfirmed;
     });
   }
-  save(id,input){const scope=this.scope();return this.#enqueue(()=>this.commit(id,input,scope));}
-  async commit(id,input,scope,{newOnly=false,expectedBinding}={}){
+  save(id,input,reportLanguage){const scope=this.scope();return this.#enqueue(()=>this.commit(id,input,scope,{reportLanguage}));}
+  async commit(id,input,scope,{newOnly=false,expectedBinding,reportLanguage}={}){
     z.string().uuid().parse(id);const v=topicScheduleInput.parse(input);
     const placement=topicStoragePlacement(this.service,id)??this.get(id).storage;
     const documentTask={topic:{topicId:id},feishuRoot:this.service.feishuSettings(),feishuApp:this.service.binding?.applicationSnapshot?.()};
@@ -136,6 +136,7 @@ export class TopicSchedules {
     assertTopicAvailable(this.service,{topicId:id});
 
     const plan={...v,topicId:id,scope,sessionId,storage,enabled:false};
+    if ((old.topicId ? old.reportLanguage : reportLanguage) === 'en') plan.reportLanguage = 'en';
     if (bound?.appId && bound.openId && !bound.verifyDeferred && documentTask.feishuRoot.folderToken) {
       plan.bindingIdentity = { appId: bound.appId, openId: bound.openId, rootToken: documentTask.feishuRoot.folderToken };
       plan.topicReference = topicScheduleReference(this.service.store, documentTask);
@@ -148,7 +149,7 @@ export class TopicSchedules {
       const schedule = this.schedule;
       if (newOnly) this.#assertScope(scope);
       try {
-        plan.record=await saveHostSchedule(schedule,sessionId,{title:'专题日报 · '+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);
+        plan.record=await saveHostSchedule(schedule,sessionId,{title:(plan.reportLanguage==='en'?'Daily topic report · ':'专题日报 · ')+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);
         if (newOnly && scope !== this.scope()) {
           // The old-scope callback cannot trigger a report. Remove its host
           // record if possible rather than activating it under a new scope.
@@ -329,6 +330,7 @@ export class TopicSchedules {
       // but an existing submission in the old binding must not run twice.
       if (this.#previousRequest(plan,day)) throw Object.assign(new ServiceError(409,'原绑定已提交本期日报，请核对当前目录'),{dispatchReason:'prior_binding'});
       const task = await this.service.createAuthorized(input,key,{
+        reportLanguage:plan.reportLanguage,
         scheduled:{kind:'topic',scheduledFor:new Date(scheduledFor).toISOString()},topicScheduleScope:scope,verifyPlan:current,
       });
       this.#changeFailure(scope,key,null);

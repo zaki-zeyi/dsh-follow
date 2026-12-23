@@ -44,7 +44,9 @@ export function validateSavePayload(task, input) {
   const research = companyResearch(task);
   if (payload.noUpdates && (payload.partial || payload.facts.length || payload.insufficient.length || payload.insufficientReasons?.length)) throw new ServiceError(400, '有事实增量或资料缺口时不能标记为无更新');
   if (payload.noUpdates && (task.briefing || task.topic?.window) && !payload.report) {
-    payload.report = task.briefing?.kind === 'weekly' ? '本周无更新' : '本日无更新';
+    const weekly = task.briefing?.kind === 'weekly';
+    payload.report = task.reportLanguage === 'en' ? (weekly ? 'No updates this week.' : 'No updates today.')
+      : weekly ? '本周无更新' : '本日无更新';
   }
   if (!task.industry && (!task.topic || task.topic.window) && !payload.report) throw new ServiceError(400, '缺少报告正文');
   if (task.industry && !payload.facts.length && !payload.noUpdates && !payload.partial) throw new ServiceError(400, '请提交公司事实或明确报告资料状态');

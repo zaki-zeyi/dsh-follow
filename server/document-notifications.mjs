@@ -68,7 +68,7 @@ export class DocumentNotifications {
       text() {
         const {doc} = resolve();
         const title = doc.title.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim().slice(0,300);
-        return (task.industry ? '公司档案已收录 · ' : '') + title + '\n' + link;
+        return (task.industry ? (task.reportLanguage === 'en' ? 'Company profile saved · ' : '公司档案已收录 · ') : '') + title + '\n' + link;
       },
     });
     return ok ? {ok} : {ok,error:this.record(id,link).error};

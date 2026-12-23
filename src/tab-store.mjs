@@ -1,3 +1,4 @@
+import { tr } from './locale.mjs';
 // Per-scope tab data with cache-first reads.
 //
 // A scope key identifies one tab for the current application, account and
@@ -69,7 +70,7 @@ export function createTabStore({ freshMs = FRESH_MS, retryMs = RETRY_MS, now = (
       const value = await loaders.cached();
       applyCached(key, epoch, value);
     } catch (cause) {
-      if (read(key).epoch === epoch) write(key, { error: cause?.message ?? '读取失败', status: 'ready' });
+      if (read(key).epoch === epoch) write(key, { error: cause?.message ?? tr('读取失败'), status: 'ready' });
     }
   }
 
@@ -99,7 +100,7 @@ export function createTabStore({ freshMs = FRESH_MS, retryMs = RETRY_MS, now = (
         });
         else write(key, { syncError: '', status: 'ready', error: '' });
       } catch (cause) {
-        if (read(key).epoch === epoch) write(key, { syncError: cause?.message ?? '同步失败', status: 'ready' });
+        if (read(key).epoch === epoch) write(key, { syncError: cause?.message ?? tr('同步失败'), status: 'ready' });
       }
     })();
     write(key, { syncing: task });

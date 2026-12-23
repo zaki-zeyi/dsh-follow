@@ -1,3 +1,4 @@
+import { tr } from './locale.mjs';
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { hostOrigin } from './host-origin.mjs';
@@ -21,9 +22,9 @@ export function RegistryUpdateNotice() {
     return () => window.removeEventListener('message', receive);
   }, [origin]);
   if (!version) return null;
-  const label = `有新版本 v${version}`;
+  const label = tr`有新版本 v${version}`;
   return <div className="industry-registry-notice" role="status">
-    <button type="button" aria-label={`${label}，查看插件详情`} onClick={event => {
+    <button type="button" aria-label={tr`${label}，查看插件详情`} onClick={event => {
       if (event.nativeEvent.isTrusted) window.parent.postMessage({ type: 'industry-research:open-update-details', version }, origin);
     }}>
       <span className="industry-registry-dot" aria-hidden="true"/>

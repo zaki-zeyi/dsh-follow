@@ -88,7 +88,18 @@ export class BriefingSchedules {
     const all={...saved,daily:plans.daily.time,weekly:plans.weekly.time,weekday:plans.weekly.weekday,enabled:plans.daily.enabled||plans.weekly.enabled,research:saved.research??(saved.enabled?legacyResearch:research),plans,available:Boolean(this.schedule)};
     return kind?{...plans[kind],available:all.available}:all;
   }
-  save(input) {const job=this.chain.then(async()=>{if(input.kind)return this.commitOne(singleScheduleInput.parse(input));const v=scheduleInput.parse(input);for(const kind of ['daily','weekly'])await this.commitOne({kind,time:v[kind],weekday:v.weekday,enabled:v.enabled,research:v.research});return this.get();});this.chain=job.catch(()=>{});return job;}
+  save(input, reportLanguage) {
+    const job = this.chain.then(async () => {
+      if (input.kind) return this.commitOne(singleScheduleInput.parse(input), undefined, reportLanguage);
+      const v = scheduleInput.parse(input);
+      for (const kind of ['daily','weekly']) {
+        await this.commitOne({kind,time:v[kind],weekday:v.weekday,enabled:v.enabled,research:v.research}, undefined, reportLanguage);
+      }
+      return this.get();
+    });
+    this.chain = job.catch(()=>{});
+    return job;
+  }
   stop(kind) {
     const job = this.chain.then(async () => {
       const saved = this.service.store.setting('briefing-schedule') ?? {};
@@ -131,7 +142,7 @@ export class BriefingSchedules {
           continue;
         }
         try {
-          await this.commitOne({kind,time:defaultTime,weekday:5,enabled:true,research}, assertCurrent);
+          await this.commitOne({kind,time:defaultTime,weekday:5,enabled:true,research}, assertCurrent, task.reportLanguage);
           outcome[kind] = 'enabled';
         } catch (error) {
           this.service.store.runtimeLog('briefing.schedule.auto_enable.failed',{kind,taskId:task.id, code:error.code??'BRIEFING_SCHEDULE_FAILED'},'warn');
@@ -143,7 +154,7 @@ export class BriefingSchedules {
     this.chain = job.catch(() => {});
     return job;
   }
-  async commitOne(v, assertCurrent) {
+  async commitOne(v, assertCurrent, reportLanguage) {
     const schedule=this.schedule;
     if(!schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
     if(v.enabled&&this.service.cloudOnly)await this.service.binding.requireBound();
@@ -156,11 +167,12 @@ export class BriefingSchedules {
     const persist=()=>this.service.store.saveSetting('briefing-schedule',{...saved,sessionId,plans,records});
     if(records[v.kind]){await removeHostSchedule(schedule,sessionId,records[v.kind].id);delete records[v.kind];}
     const previousPlan=plans[v.kind];
+    if ((previousPlan ? previousPlan.reportLanguage : reportLanguage) === 'en') v.reportLanguage = 'en';
     const activationChanged=!previousPlan?.activatedAt||previousPlan.time!==v.time||previousPlan.weekday!==v.weekday||(!previousPlan.enabled&&v.enabled);
     plans[v.kind]={...v,enabled:false};persist();
     if(v.enabled){
       const prompt=`使用终端 Node.js 读取 ${this.endpointFile} 的 url 字段，向该 url 加 /api/briefings/trigger/${v.kind} 发起 POST，Content-Type application/json，body {}。这会创建独立调研会话。不要自行调研。失败在此会话说明原因；成功后保持安静，报告会话及飞书机器人通知用户。`;
-      records[v.kind]=await saveHostSchedule(schedule,sessionId,{title:'行研'+labelFor(v.kind),prompt,[v.kind]:{time:v.time+':00',time_zone:'Asia/Shanghai',...(v.kind==='weekly'?{weekdays:[v.weekday]}:{})}});
+      records[v.kind]=await saveHostSchedule(schedule,sessionId,{title:v.reportLanguage==='en'?(v.kind==='daily'?'Daily company report':'Weekly company report'):'行研'+labelFor(v.kind),prompt,[v.kind]:{time:v.time+':00',time_zone:'Asia/Shanghai',...(v.kind==='weekly'?{weekdays:[v.weekday]}:{})}});
       try { assertCurrent?.(); }
       catch (error) {
         // Never activate against a user who switched binding during host save.
@@ -199,6 +211,7 @@ export class BriefingSchedules {
     };
     const input = pending && pending.activation === plan.activatedAt ? pending.input : briefingTask({...plan.research,kind},when);
     const work = this.service.createAuthorized(input,key,{
+      reportLanguage:plan.reportLanguage,
       scheduled:{kind,scheduledFor:when.toISOString()},verifyPlan,
     }).catch(error => {
       if (error.status === 428 && !this.service.closed && !this.service.store.request(key)) {

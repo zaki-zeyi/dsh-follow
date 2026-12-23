@@ -1,3 +1,4 @@
+import { tr } from './locale.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import qqGroup from '../docs/qq-group.jpg';
 import wechatSupport from '../docs/wechat-support.jpg';
@@ -15,18 +16,18 @@ function VersionSettings({ feedbackRef }) {
     return () => controller.abort();
   }, []);
   return <>
-    <section className="settings-card" aria-label="版本信息">
-      <div className="settings-card-heading"><div><h2>版本信息</h2><p>当前运行的资讯追踪平台版本</p></div><ShieldCheck size={22}/></div>
+    <section className="settings-card" aria-label={tr("版本信息")}>
+      <div className="settings-card-heading"><div><h2>{tr("版本信息")}</h2><p>{tr("当前运行的资讯追踪平台版本")}</p></div><ShieldCheck size={22}/></div>
       <div className="settings-version-number">{version ?? '—'}</div>
-      <p>通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。</p>
+      <p>{tr("通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。")}</p>
     </section>
     <section ref={feedbackRef} tabIndex={-1} className="settings-card settings-feedback" aria-labelledby="feedback-heading">
       <div className="settings-card-heading">
-        <div><h2 id="feedback-heading">问题反馈与交流</h2><p>加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。</p></div>
+        <div><h2 id="feedback-heading">{tr("问题反馈与交流")}</h2><p>{tr("加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。")}</p></div>
       </div>
       <div className="feedback-channels">
-        <figure><figcaption>QQ 群</figcaption><img src={qqGroup} alt="资讯追踪平台交流 QQ 群二维码"/></figure>
-        <figure><figcaption>客服微信</figcaption><img src={wechatSupport} alt="资讯追踪平台客服微信 DSH buddy 二维码"/></figure>
+        <figure><figcaption>{tr("QQ 群")}</figcaption><img src={qqGroup} alt={tr("资讯追踪平台交流 QQ 群二维码")}/></figure>
+        <figure><figcaption>{tr("客服微信")}</figcaption><img src={wechatSupport} alt={tr("资讯追踪平台客服微信 DSH buddy 二维码")}/></figure>
       </div>
     </section>
   </>;
@@ -40,9 +41,9 @@ export function Settings({ restricted, requireFeishu, initialIntent, focusFeedba
     feedbackRef.current.scrollIntoView({ block:'start' });
   }, [focusFeedback]);
   const [tab, setTab] = useState(!focusFeedback && initialIntent === 'settings-logs' ? 'logs' : 'version');
-  const tabs = [['version', '版本信息'], ['logs', '平台日志']];
+  const tabs = [['version', tr('版本信息')], ['logs', tr('平台日志')]];
   return <section className="industry-content settings-page">
-    <div className="industry-library-tabs" role="tablist" aria-label="工作台设置" onKeyDown={event => {
+    <div className="industry-library-tabs" role="tablist" aria-label={tr("工作台设置")} onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 'version' : event.key === 'End' ? 'logs' : tab === 'version' ? 'logs' : 'version';
