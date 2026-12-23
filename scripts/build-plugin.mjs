@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, posix } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { packageReadme } from './npm-readme.mjs';
 import { npmCommand } from './npm-command.mjs';
 import { createDesktopZip } from './desktop-archive.mjs';
 import { installationManifest } from './plugin-manifest.mjs';
@@ -22,6 +23,21 @@ try {
   cpSync(resolve(root, 'docs'), resolve(stage, 'docs'), { recursive: true, filter: path => !path.includes('/screenshots') });
   cpSync(resolve(root, 'docs/plugin-install.md'), resolve(stage, 'README.md'));
   cpSync(resolve(root, 'README.md'), resolve(stage, 'docs/github-readme.md'));
+  // Keep the original README snapshots and offline installer instructions intact.
+  // DSH falls back to en before the package README, so declare both detail pages.
+  const sourceCommit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  for (const language of ['zh', 'en']) {
+    const localeFile = resolve(stage, 'locale', language + '.json');
+    const locale = JSON.parse(readFileSync(localeFile, 'utf8'));
+    const path = locale.meta.detail;
+    const text = packageReadme(readFileSync(resolve(root, path), 'utf8'), sourceCommit, {
+      directory: posix.dirname(path),
+      omitHistory: true,
+    });
+    locale.meta.detail = 'docs/detail-' + language + '.md';
+    writeFileSync(resolve(stage, locale.meta.detail), text);
+    writeFileSync(localeFile, JSON.stringify(locale, null, 2) + '\n');
+  }
   const source = JSON.parse(readFileSync(resolve(root, 'package.json')));
   const manifest = installationManifest(source);
   writeFileSync(resolve(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -51,7 +67,7 @@ try {
   const packed = result[0];
   const archive = resolve(root, 'artifacts', packed.filename);
   const files = packed.files.map(file => file.path);
-  for (const required of ['docs/github-readme.md', 'docs/README.en.md', 'dist/index.html', 'plugin/index.mjs', 'plugin/payload.mjs', 'locale/en.json', 'locale/zh.json', 'node_modules/node-pty/lib/index.js', 'node_modules/express/index.js']) if (!files.includes(required)) throw new Error(`安装包缺少 ${required}`);
+  for (const required of ['docs/github-readme.md', 'docs/README.en.md', 'docs/detail-zh.md', 'docs/detail-en.md', 'dist/index.html', 'plugin/index.mjs', 'plugin/payload.mjs', 'locale/en.json', 'locale/zh.json', 'node_modules/node-pty/lib/index.js', 'node_modules/express/index.js']) if (!files.includes(required)) throw new Error(`安装包缺少 ${required}`);
   for (const platform of ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64']) {
     const native = platform.startsWith('win32') ? 'conpty.node' : 'pty.node';
     if (!files.includes(`node_modules/node-pty/prebuilds/${platform}/${native}`)) throw new Error(`缺少 ${platform} 原生终端文件`);
@@ -69,6 +85,6 @@ try {
   const zipSha256 = createHash('sha256').update(readFileSync(resolve(root, 'artifacts', zipFilename))).digest('hex');
   writeFileSync(resolve(root, 'artifacts', `${zipFilename}.sha256`), `${zipSha256}  ${zipFilename}\n`);
   writeFileSync(resolve(root, 'artifacts', 'desktop-install-path.txt'), `${directoryPath}\n`);
-  writeFileSync(resolve(root, 'artifacts/plugin-release.json'), JSON.stringify({ name: manifest.name, version: manifest.version, filename: packed.filename, size: packed.size, sha256, bundled: packed.bundled, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), prdRevision: 4896, prdSnapshot: 'docs/prd-baseline-2026-11-16-revision-4896.md', prdUrl: 'https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc', analysisPrdRevision: 449, targets: ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64'], directory, zipFilename, zipSha256 }, null, 2));
+  writeFileSync(resolve(root, 'artifacts/plugin-release.json'), JSON.stringify({ name: manifest.name, version: manifest.version, filename: packed.filename, size: packed.size, sha256, bundled: packed.bundled, sourceCommit, prdRevision: 4896, prdSnapshot: 'docs/prd-baseline-2026-11-16-revision-4896.md', prdUrl: 'https://zcnnosk3k1j9.feishu.cn/wiki/DClUwzIndiJ5i3kFWgmcECkQnYc', analysisPrdRevision: 449, targets: ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64'], directory, zipFilename, zipSha256 }, null, 2));
   console.log(`桌面弹窗填写：${directoryPath}\n桌面解压包：${zipFilename}\n安装包：${archive}\nSHA256：${sha256}`);
 } finally { rmSync(stage, { recursive: true, force: true }); }
