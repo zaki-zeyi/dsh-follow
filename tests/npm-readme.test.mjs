@@ -85,9 +85,7 @@ test('npm keeps the entire current README including framed images, except for hi
   const { version, name } = JSON.parse(readFileSync('package.json', 'utf8'));
   const text = npmReadme(snapshot(t, readme), version, commit, name);
   const expected = readme.split(/^## 历史版本$/m)[0].trimEnd()
-    .replace('<h1 align="center">dsh-follow · 资讯追踪平台</h1>', '# dsh-follow · 资讯追踪平台')
     .replace('<p align="center"><strong>中文</strong> · <a href="docs/README.en.md">English</a></p>', '**中文** · [English](docs/README.en.md)')
-    .replace('<p align="center"><strong>你关注的，才是重要的！</strong></p>', '**你关注的，才是重要的！**')
     .replace(/<img [^>]+>/g, tag => '![' + tag.match(/alt="([^"]+)"/)[1] + '](' + tag.match(/src="([^"]+)"/)[1] + ')');
   assert.equal(text.replaceAll('https://raw.githubusercontent.com/zaki-zeyi/dsh-follow/' + commit + '/', '')
     .replaceAll('https://github.com/zaki-zeyi/dsh-follow/blob/' + commit + '/', '').trimEnd(), expected);
@@ -97,6 +95,9 @@ test('npm keeps the entire current README including framed images, except for hi
 test('English and Chinese READMEs link back to one another and share the framed screenshots', () => {
   const zh = readFileSync('README.md','utf8').split('## 历史版本')[0];
   const en = readFileSync('docs/README.en.md','utf8');
+  const intro = zh.replaceAll('\r\n', '\n').split('\n');
+  assert.equal(intro[0], '# 你关注的，才是重要的！');
+  assert.match(intro[4], /^# dsh-follow：基于AI Agent的全网资讯追踪平台/);
   assert.match(zh, /<p align="center"><strong>中文<\/strong> · <a href="docs\/README\.en\.md">English<\/a><\/p>/);
   assert.match(en, /<p align="center"><a href="\.\.\/README\.md">中文<\/a> · <strong>English<\/strong><\/p>/);
   assert.equal(JSON.parse(readFileSync('locale/zh.json')).meta.detail, 'README.md');
