@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { newerVersion } from './release-validation.mjs';
 
 // The release archive also carries a separate README for offline installation.
@@ -13,16 +13,22 @@ export function npmReadme(dir, sourceVersion, sourceCommit, name) {
   }
   const readme = readFileSync(resolve(dir, 'docs/github-readme.md'), 'utf8');
   assert.ok(readme.includes('## 最新版本 · v' + sourceVersion), 'README version does not match the release');
+  // Preserve previously published package contents when repacking older releases.
+  return packageReadme(readme, sourceCommit, { omitHistory: newerVersion(sourceVersion, '0.13.170') });
+}
+
+// DSH renders Markdown, including images, but treats raw HTML as text.
+// Resolve links from the source document, even when it lives under docs/.
+export function packageReadme(readme, sourceCommit, { directory = '', omitHistory = false } = {}) {
   assert.match(sourceCommit, /^[0-9a-f]{40}$/);
   const repo = 'zaki-zeyi/dsh-follow';
   function destination(path, image) {
     if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(path)) return path;
     const base = image ? 'https://raw.githubusercontent.com/' + repo : 'https://github.com/' + repo + '/blob';
-    return base + '/' + sourceCommit + '/' + path.replace(/^\.?\//, '');
+    const target = directory ? posix.join(directory, path) : path.replace(/^\.?\//, '');
+    return base + '/' + sourceCommit + '/' + target;
   }
 
-  // Preserve previously published package contents when repacking older releases.
-  const omitHistory = newerVersion(sourceVersion, '0.13.170');
   const lines = [];
   let fence, inHistory = false;
   for (const line of readme.split(/\r?\n/)) {
@@ -40,8 +46,11 @@ export function npmReadme(dir, sourceVersion, sourceCommit, name) {
       inHistory = /^ {0,3}##[ \t]+历史版本(?:[ \t]+#+)?[ \t]*$/.test(line);
     }
     if (inHistory) continue;
-    // DSH renders Markdown images but treats raw HTML as text.
     lines.push(line
+      .replace(/^<h1 align="center">(.+)<\/h1>$/, '# $1')
+      .replace(/^<p align="center">(.+)<\/p>$/, '$1')
+      .replace(/<strong>([^<]+)<\/strong>/g, '**$1**')
+      .replace(/<a href="([^"]+)">([^<]+)<\/a>/g, '[$2]($1)')
       .replace(/^\s*<\/?details>\s*$/i, '')
       .replace(/^\s*<summary>(.*?)<\/summary>\s*$/i, '**$1**')
       .replace(/<img\b[^>]*>/gi, tag => {
