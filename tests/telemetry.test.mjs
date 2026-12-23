@@ -1048,3 +1048,55 @@ test('恢复事件、初始化、配置漏斗和调度分类限定在安全字�
   assert.equal(events('error_summary').at(-1).dispatch_reason,'period_conflict');
   assert.doesNotMatch(JSON.stringify(events('%')),/private/);
 });
+
+test('配置与调度埋点可关联，恢复仅取实际调用，隐去账号、链接和私有字段',t=>{
+  const {store,start,advance}=setup(t), q=start();
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  const report={id:'private-task',topic:{question:'private-question'},cloudOnly:true};
+  q.created(report);
+  q.action('topic_plan')(202,{task:report,phase:'initial',plan:'waiting_root',reason:'root_pending',rootReady:false,hostCalled:false});
+  q.rootCheck('receipt','ready',report);
+  q.action('topic_plan')(200,{task:report,phase:'after_root',plan:'enabled',reason:'confirmed',waitMs:3100,rootReady:true,hostCalled:true});
+  const [first,last]=events('setup_action').filter(row=>row.result!=='started');
+  assert.equal(first.plan_result,'waiting_root');
+  assert.equal(first.result,'pending');
+  assert.equal(first.report_id,events('report_progress')[0].report_id);
+  assert.equal(last.report_id,events('root_check')[0].report_id);
+  assert.equal(last.root_wait_ms,3100);
+  assert.equal(last.host_called,true);
+  assert.equal(last.http_status,undefined);
+  q.due('topic_daily','private-key',Date.parse('2026-12-14T15:59:00Z'));
+  for(const state of ['offline','offline','private-state','attempt','started'])q.dispatch('private-key',state);
+  assert.deepEqual(events('report_dispatch').map(x=>x.dispatch_state),['offline','attempt','started']);
+  assert.ok(events('report_dispatch').every(x=>x.report_id===events('report_due')[0].report_id));
+  for(const action of ['shown','private-name','skipped','activated'])q.wechatGuide('private-account',action,200);
+  assert.deepEqual(events('wechat_guide').map(x=>x.result),['shown','skipped','activated']);
+  assert.equal(new Set(events('wechat_guide').map(x=>x.guide_id)).size,1);
+  q.push('wechat',false,'private-key',report,{ackState:'missing_code',result:'unknown'});
+  assert.equal(events('service_result')[0].wechat_ack,'missing_code');
+  q.modelSelection(false);
+  q.modelTurn('error',{status:402,message:'private-model'});
+  q.modelSelection(true);
+  advance(3200);
+  q.modelTurn('cancelled');
+  assert.equal(events('model_recovery').length,0);
+  q.modelTurn('completed'); q.modelTurn('completed');
+  assert.equal(events('model_recovery').length,1);
+  const recovered=events('model_recovery')[0];
+  assert.equal(recovered.selection_id,events('model_first_call')[0].selection_id);
+  assert.deepEqual([recovered.model_code,recovered.recovery_ms,recovered.switched],['QUOTA_EXCEEDED',3200,true]);
+  q.cliSetup({downloadRetries:1,rechecked:true,firstFailure:{phase:'body',timeout:'deadline',status:200,url:'private-url'}});
+  q.cliSetup({downloadFailure:{phase:'private-phase',timeout:'private-cause',status:12345}},Error('private-text'));
+  const [ok,fail]=events('feishu_cli_setup');
+  assert.deepEqual([ok.download_phase,ok.download_timeout,ok.download_http_status,ok.download_recovered],['body','deadline',200,true]);
+  assert.equal(fail.download_http_status,undefined);
+  assert.doesNotMatch(JSON.stringify(events('%')),/private-/);
+});
+
+test('进程变化仅表示未确认退出，有未捕获错误或非零退出才按 P0 处理',t=>{
+  const {store,start}=setup(t), q=start();
+  for (const extra of [{pid:-1,processStart:1},{uncaught:'exception'},{exitCode:3}])
+    q.previousSession({status:'running',phase:'ready',...extra});
+  const values=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
+  assert.deepEqual(values.map(v=>[v.exit_class,v.severity]),[['process_changed','P2'],['uncaught_error','P0'],['nonzero_exit','P0']]);
+});

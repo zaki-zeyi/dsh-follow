@@ -93,7 +93,9 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const status=service.wechatBinding?.status() ?? { state:'unavailable' };
     let delivery;
     try { delivery=service.wechatNotifications?.pendingSummary?.(); } catch { /* Keep binding available. */ }
-    res.json({...status,delivery});
+    let guide;
+    try { guide=service.wechatNotifications?.showGuide?.(); } catch { /* Optional guidance. */ }
+    res.json({...status,delivery,...(guide?{guide:true}:{})});
   });
   function wechatMutation(method, path, schema, action) {
     app[method](path, async (req, res, next) => { try {
@@ -104,6 +106,14 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   }
   const empty = z.object({}).strict(), flowId = z.object({ id: z.uuid() }).strict();
   const link = z.string().max(1400);
+  app.post('/api/wechat/guide', (req,res,next)=>{
+    try {
+      if (!req.is('application/json')) throw new ServiceError(415,'微信操作必须使用 JSON');
+      const {action}=z.object({action:z.enum(['shown','skipped'])}).strict().parse(req.body);
+      service.wechatNotifications?.guide?.(action);
+      res.json({ok:true});
+    } catch(error) {next(error);}
+  });
   app.post('/api/wechat/deliveries', (req,res,next) => {
     try {
       const { urls } = z.object({urls:z.array(link).max(20)}).strict().parse(req.body);
@@ -498,8 +508,17 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.status(result.status==='pending'?202:200).json(result);
   }catch(e){next(e);}});
   app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
-  app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{res.json(await service.topicSchedules.save(req.params.id,req.body,reportLanguage(req)));}catch(e){next(e);}});
-  app.delete('/api/topics/:id/schedule',async(req,res,next)=>{try{res.json(await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope)));}catch(e){next(e);}});
+  app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{
+    note(res,{phase:'manual',task:service.topicSchedules.planTask?.(req.params.id)});
+    const plan=await service.topicSchedules.save(req.params.id,req.body,reportLanguage(req));
+    note(res,{plan:plan.enabled?'enabled':'disabled',enabled:plan.enabled});
+    res.json(plan);
+  }catch(e){next(e);}});
+  app.delete('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{
+    note(res,{phase:'manual',task:service.topicSchedules.planTask?.(req.params.id),enabled:false});
+    const plan=await service.topicSchedules.stop(req.params.id,z.string().min(1).parse(req.query.scope));
+    note(res,{plan:'disabled'});
+    res.json(plan);}catch(e){next(e);}});
   app.post('/api/topics/trigger/:id', async (req,res,next) => {
     try {
       const id = z.uuid().parse(req.params.id);
@@ -612,7 +631,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/feishu-binding/complete', async (req, res, next) => { try { const { flowId } = z.object({ flowId: z.string().uuid() }).strict().parse(req.body); if (service.topicDigest?.active) requireIdleBinding(service); res.json(await service.binding.complete(flowId)); service.binding.onNotificationReady?.(); void service.scheduledRecovery?.tick(); void service.topicSchedules?.recoverMissed(); } catch(e) { next(e); } });
   app.get('/api/feishu-binding/qr/:id', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.type('png').send(service.binding.qr(req.params.id)); } catch(e) { next(e); } });
   app.get('/api/feishu-settings', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(service.feishuSettings()); });
-  app.put('/api/feishu-settings',track('root'), (req, res, next) => { try { res.json(service.setFeishuSettings(req.body)); } catch (e) { next(e); } });
+  app.put('/api/feishu-settings',track('root'), (req, res, next) => { try {
+    const before=service.feishuSettings(), after=service.setFeishuSettings(req.body);
+    note(res,{changed:before.rootName!==after.rootName || before.folderUrl!==after.folderUrl});
+    res.json(after);
+  } catch (e) { next(e); } });
   app.post('/api/feishu-settings/import',track('root_import'), async (req, res, next) => {
     let settings;
     const before=service.feishuSettings();

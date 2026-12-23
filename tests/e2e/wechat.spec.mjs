@@ -110,3 +110,26 @@ test('微信绑定仅在长回复中断时展示补发进度，送达不明时�
   pendingReply = undefined;
   await expect(progress).toHaveCount(0);
 });
+
+test('微信私聊引导可跳过，被拒绝后告知可用原账号私聊恢复',async ({page})=>{
+  let status={state:'waiting_message',userName:'测试',guide:true};
+  const events=[];
+  await page.route('**/api/wechat',route=>route.fulfill({json:status}));
+  await page.route('**/api/wechat/guide',route=>{
+    events.push(route.request().postDataJSON().action);
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.goto('/');
+  const entry=page.getByRole('button',{name:'已绑定微信',exact:true});
+  await entry.click();
+  const dialog=page.getByRole('dialog',{name:'绑定微信'});
+  await expect(dialog.getByText(/跳过后仍会尝试推送/)).toBeVisible();
+  await expect.poll(()=>events).toEqual(['shown']);
+  await dialog.getByRole('button',{name:'暂时跳过'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(()=>events).toEqual(['shown','skipped']);
+  status={...status,guide:false,delivery:{pending:2,waitingReply:2}};
+  await entry.click();
+  await expect(dialog.getByText(/待发送的报告将自动补发/)).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'暂时跳过'})).toHaveCount(0);
+});

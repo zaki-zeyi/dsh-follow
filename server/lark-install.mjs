@@ -33,12 +33,14 @@ export function larkRelease(platform = process.platform, arch = process.arch) {
   return { url: `https://${registryHost}/-/binary/lark-cli/v${LARK_VERSION}/${name}`, sha256: hashes[key], binary: platform === 'win32' ? 'lark-cli.exe' : 'lark-cli' };
 }
 
-async function download(asset, file, fetchImpl) {
+async function download(asset, file, fetchImpl, signal, progress) {
   let url = new URL(asset.url);
-  const signal = AbortSignal.timeout(90000);
   for (let hop = 0; hop <= 3; hop++) {
     if (url.protocol !== 'https:' || !assetHosts.has(url.hostname) || url.username || url.password || url.port) throw Error('untrusted release redirect');
+    progress.phase=hop ? "redirect" : "headers";
+    delete progress.status;
     const response = await fetchImpl(url, { signal, redirect: 'manual', credentials: 'omit' });
+    progress.status=response.status;
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
       const location = response.headers.get('location'); if (!location) throw Error('invalid release redirect');
@@ -50,21 +52,37 @@ async function download(asset, file, fetchImpl) {
       size += chunk.length; if (size > 32 * 1024 * 1024) return done(Error('release archive too large'));
       hash.update(chunk); done(null, chunk);
     } });
+    progress.phase="body";
     await pipeline(response.body, verify, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal });
+    progress.phase="integrity";
     if (hash.digest('hex') !== asset.sha256) throw Object.assign(Error('release integrity mismatch'),{code:'INTEGRITY_MISMATCH'});
     return;
   }
   throw Error('too many release redirects');
 }
-async function downloadWithRetry(asset,file,fetchImpl) {
+async function downloadWithRetry(asset,file,fetchImpl,timeoutMs) {
+  let firstFailure;
   for (let attempt=0;;attempt++) {
-    try { await download(asset,file,fetchImpl); return attempt; }
-    catch (error) {
-      const transient=error.name==='TimeoutError' || error.name==='AbortError' ||
-        [408,429,500,502,503,504].includes(error.status) ||
-        ['ECONNRESET','ECONNREFUSED','ENETUNREACH','EAI_AGAIN','ETIMEDOUT','UND_ERR_SOCKET',
-          'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(error.cause?.code ?? error.code);
-      if (!transient || attempt>=2) throw Object.assign(error,{downloadRetries:attempt});
+    const signal=AbortSignal.timeout(timeoutMs), progress={};
+    try {
+      await download(asset,file,fetchImpl,signal,progress);
+      return {retries:attempt,firstFailure};
+    } catch (cause) {
+      // Fetch and pipeline can wrap the deadline in different kinds of errors.
+      const code=cause?.cause?.code ?? cause?.code;
+      const timeout=signal.aborted ? 'deadline' :
+        ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code) ||
+          cause?.name==='TimeoutError' || cause?.cause?.name==='TimeoutError' ? 'transport' : 'none';
+      const failure={...progress,timeout};
+      firstFailure ??= failure;
+      const transient=progress.phase!=='integrity' && (timeout!=='none' || cause?.name==='AbortError' ||
+        [408,429,500,502,503,504].includes(cause?.status) ||
+        ['ECONNRESET','ECONNREFUSED','ENETUNREACH','EAI_AGAIN','UND_ERR_SOCKET'].includes(code));
+      if (!transient || attempt>=2) {
+        const error=timeout!=='none' ? Object.assign(new Error('release download timed out',{cause}),{name:'TimeoutError',code:'ETIMEDOUT'}) :
+          cause instanceof Error ? cause : Error('release download failed');
+        throw Object.assign(error,{downloadRetries:attempt,downloadFailure:failure,firstFailure});
+      }
       await rm(file,{force:true});
       await wait(attempt ? 1200 : 300);
     }
@@ -107,7 +125,7 @@ const pending = new Map();
 export function pendingLarkInstall() {
   return pending.get(managedLarkPath());
 }
-export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch } = {}) {
+export function installLarkCli({ home = homedir(), platform = process.platform, arch = process.arch, fetchImpl = fetch, downloadTimeoutMs = 90000 } = {}) {
   const asset = larkRelease(platform, arch); if (!asset) throw Error('unsupported platform');
   const parts = managedLarkDirectory({platform, arch});
   const key = managedLarkPath({home, platform, arch});
@@ -124,14 +142,14 @@ export function installLarkCli({ home = homedir(), platform = process.platform, 
       const stage = await mkdtemp(join(bin, '.lark-install-'));
       try {
         step = 'download';
-        const file = join(stage, 'release.archive'); const retries=await downloadWithRetry(asset, file, fetchImpl);
+        const file = join(stage, 'release.archive'); const downloadResult=await downloadWithRetry(asset, file, fetchImpl, downloadTimeoutMs);
         step = 'install';
         await publishVerifiedLarkArchive(stage, bin, platform);
         step = 'verify';
         const entry=await lstat(target);
         if (!entry.isFile() || !entry.size) throw Object.assign(Error('invalid published CLI'),{code:'INTEGRITY_MISMATCH'});
         step = 'cleanup';
-        return {retries};
+        return downloadResult;
       } finally { await rm(stage, { recursive: true, force: true }); }
     } catch (error) {
       if (error instanceof Error) error.installStep=step;
