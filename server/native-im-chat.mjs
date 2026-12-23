@@ -89,7 +89,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     return agent;
   }
 
-  async function ask(text, { scope, isCurrent, signal, context, resolveCommand }) {
+  async function ask(text, { scope, isCurrent, signal, context, resolveCommand, onAnswer }) {
     signal = AbortSignal.any([signal, lifecycle.signal]);
     const current = () => !signal.aborted && scope === activeScope() && isCurrent();
     const agent = await open(scope, current, signal);
@@ -97,7 +97,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] };
     const revoke = preset.markInput(agent, input, { isCurrent: valid, context, resolveCommand });
     try {
-      const answer = await followNativeImTurn(host, agent, input, signal);
+      const answer = await followNativeImTurn(host, agent, input, signal, onAnswer);
       if (!valid()) throw new Error(`${label} session binding changed`);
       return answer;
     } finally { revoke(); }
@@ -117,9 +117,9 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
 
 // Only the answer for the bridge's admitted input goes back to its messenger.
 // Do not send an adjacent desktop turn, mixed input or an interrupted response.
-export async function followNativeImTurn(host, agent, input, signal) {
+export async function followNativeImTurn(host, agent, input, signal, onAnswer) {
   signal.throwIfAborted();
-  let turn, ownTurn, admitted = false, failedCompression = false, executed = false, userCount, answer, off, offClaim, abort;
+  let turn, ownTurn, admitted = false, failedCompression = false, executed = false, userCount, answer, answerSeq, off, offClaim, abort;
   try {
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason);
@@ -127,7 +127,7 @@ export async function followNativeImTurn(host, agent, input, signal) {
       offClaim = agent.ctx.on('agent/inbox/claimed', ({ agent: owner, message, turn: claimedTurn }) => {
         if (owner === agent && message.id === input.id) ownTurn = claimedTurn;
       });
-      off = host.on('session/event', (session, { type, data }) => {
+      off = host.on('session/event', (session, { type, data, seq }) => {
         if (session !== agent.session) return;
         if (type === 'turn/start') { turn = data.turn; userCount = 0; }
         if (type === 'user/message' && (!data.source || data.source.kind === 'user')) {
@@ -139,10 +139,13 @@ export async function followNativeImTurn(host, agent, input, signal) {
         if (data.turn !== ownTurn) return;
         if (type === 'compaction/end') failedCompression = Boolean(data.error);
         if (type === 'assistant/message' && admitted && !data.interrupted) {
+          answerSeq = seq;
           answer = data.message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
         } else if (type === 'turn/end') {
-          if (data.reason.kind === 'completed' && admitted && answer && userCount === 1) resolve(answer);
-          else if (((admitted && userCount === 1) || userCount === 0) && isContextFailure(data.reason, failedCompression)) {
+          if (data.reason.kind === 'completed' && admitted && answer && userCount === 1) {
+            if (Number.isSafeInteger(answerSeq)) onAnswer?.({sessionId:agent.id,seq:answerSeq},answer);
+            resolve(answer);
+          } else if (((admitted && userCount === 1) || userCount === 0) && isContextFailure(data.reason, failedCompression)) {
             reject(Object.assign(new Error('Native IM context overflow'), { code: overflowCode, executed }));
           } else reject(new Error('Native IM turn did not finish in isolation'));
         }

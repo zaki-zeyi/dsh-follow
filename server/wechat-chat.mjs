@@ -1,3 +1,4 @@
+import { WeChatReplies } from './wechat-replies.mjs';
 import { runPrivateAgentTurn } from './private-agent-turn.mjs';
 import { workbenchActionPrompt } from './im-workbench-actions.mjs';
 
@@ -22,9 +23,9 @@ export class WeChatChat {
   #tail = Promise.resolve();
   #history = [];
 
-  constructor(ask, reply, signal) {
+  constructor(ask, reply, signal, recovery) {
     this.ask = ask;
-    this.reply = reply;
+    this.replies = new WeChatReplies(reply, signal, recovery);
     this.signal = signal;
   }
 
@@ -42,14 +43,17 @@ export class WeChatChat {
     this.#pending++;
     this.#tail = this.#tail.then(async () => {
       if (this.signal.aborted) return;
-      let answer;
+      const resume = /^补发剩余(?:\s+(\d+))?$/.exec(text);
+      if (resume) return this.replies.resume(context, resume[1]);
+      let answer, source;
       try {
-        answer = (await this.ask(text, { history: [...this.#history], signal: this.signal, messageId: key })).trim();
+        answer = (await this.ask(text, { history: [...this.#history], signal: this.signal, messageId: key,
+          onAnswer: (reference,original) => { source = {reference,original}; } })).trim();
       } catch { /* Don't send model or runtime diagnostics to the phone. */ }
       if (this.signal.aborted) return;
-      // Keep text within the iLink limit and don't split a UTF-16 surrogate pair.
-      const reply = answer?.slice(0, 1800).replace(/[\uD800-\uDBFF]$/, '') || 'Agent 暂时没有回复，请稍后再试。';
-      if (await this.reply(context, reply) && answer && !/确认\s*\d{6}/.test(text + '\n' + reply)) {
+      const reply = answer || 'Agent 暂时没有回复，请稍后再试。';
+      const sent = await this.replies.send(context,reply,source?.original === reply ? source.reference : undefined);
+      if (sent && answer && !/确认\s*\d{6}/.test(text + '\n' + reply)) {
         this.#history = [...this.#history.slice(-2), { user: text, reply }];
       }
     }).catch(() => {}).finally(() => { this.#pending--; });

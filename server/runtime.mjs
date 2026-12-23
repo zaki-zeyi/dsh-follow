@@ -168,7 +168,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       // workspace and admission guards before accepting a WeChat message.
       const askWeChat = wechatChat?.ask ?? ((text, options) => askWeChatAgent(host, text, { ...options, route: workbenchModels.selectedRoute() }));
       startup.step='wechat_binding';
-      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, binding: service.store.telemetry?.binding,
+      service.wechatBinding = new WeChatBinding(dataDir, { api: wechatApi, replyRecovery:wechatChat?.replyRecovery, binding: service.store.telemetry?.binding,
         record: details => {
           store.runtimeLog('wechat.chat.connection', details);
           store.telemetry?.connection?.(details,service.wechatNotifications?.pendingSummary()?.pending);

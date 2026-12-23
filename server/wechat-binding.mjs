@@ -56,15 +56,17 @@ export class WeChatBinding {
   #state = 'unbound';
   #flow;
   #listener;
+  #chat;
   #closed = false;
   #jobs = new Set();
   #lastDelivery;
   #health;
 
-  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose, record, binding } = {}) {
+  constructor(dataDir, { api = createWeChatApi(), askAgent, diagnose, record, binding, replyRecovery } = {}) {
     this.path = resolve(dataDir, 'wechat-binding.json');
     this.api = api;
     this.askAgent = askAgent;
+    this.replyRecovery = replyRecovery;
     this.diagnose = diagnose;
     this.binding = binding;
     this.record = record;
@@ -89,10 +91,12 @@ export class WeChatBinding {
 
   status() {
     const flow = this.#flow;
+    const pendingReply = this.#chat?.replies.status;
     if (flow?.phase === 'verification' && Date.now() >= flow.deadline) this.#endFlow(flow, 'expired');
     return {
       state: this.#state,
       ...(this.#account ? { connection: this.#health?.snapshot ?? { state: 'authorization' }, userName: this.#account.userName || '当前用户' } : {}),
+      ...(pendingReply && {pendingReply}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
       ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.phase === 'waiting' ? { qr: flow.qr, modules: flow.modules } : {}) } } : {}),
     };
@@ -250,7 +254,9 @@ export class WeChatBinding {
     this.#state = 'offline';
     const ask = this.askAgent && ((text, options) => this.askAgent(text, { ...options, generation: account.id,
       isCurrent: () => this.#account === account && !signal.aborted }));
-    const chat = new WeChatChat(ask, (context, text) => this.#send(account, context, text, signal, false), signal);
+    const chat = new WeChatChat(ask, (context, text, onFailure) =>
+      this.#send(account, context, text, signal, false, onFailure), signal, this.replyRecovery);
+    this.#chat = chat;
     this.#track(this.#listen(account, signal, chat).finally(async () => {
       controller.abort();
       await chat.settle();
@@ -363,6 +369,7 @@ export class WeChatBinding {
     rmSync(this.path, { force: true });
     this.#listener?.abort();
     this.#account = undefined;
+    this.#chat = undefined;
     this.#lastDelivery = undefined;
     this.#state = 'unbound';
     if (this.#flow) this.cancel(this.#flow.id);
