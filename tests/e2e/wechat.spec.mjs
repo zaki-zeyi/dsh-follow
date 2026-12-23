@@ -94,3 +94,19 @@ test('工作台提示当前微信待补发和等待回复数量，更新状态�
   await expect(page.getByRole('button',{name:'已绑定微信',exact:true})).toBeVisible();
   await expect(hint).toHaveCount(0);
 });
+
+test('微信绑定仅在长回复中断时展示补发进度，送达不明时先让用户核对段号', async ({ page }) => {
+  let pendingReply = { sent: 1, total: 3, uncertain: false };
+  await page.route('**/api/wechat', route => route.fulfill({ json: { state: 'ready', userName: '测试', pendingReply } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '已绑定微信', exact: true }).click();
+  const progress = page.getByRole('dialog', { name: '绑定微信' }).getByText('微信长回复共 3 段');
+  await expect(progress).toContainText('第 2 段未发出');
+  await expect(progress).toContainText('回复「补发剩余」');
+  pendingReply.uncertain = true;
+  await expect(progress).toContainText('第 2 段送达情况不确定');
+  await expect(progress).toContainText('补发剩余 1');
+  await expect(progress).toContainText('补发剩余 2');
+  pendingReply = undefined;
+  await expect(progress).toHaveCount(0);
+});

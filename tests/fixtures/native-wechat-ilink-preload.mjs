@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 
 const configPath = process.env.DSH_NATIVE_WECHAT_FIXTURE;
 assert.ok(configPath, 'native WeChat fixture requires an explicit configuration file');
-const { queueFile, sendsFile } = JSON.parse(readFileSync(configPath, 'utf8'));
+const { queueFile, sendsFile, resumeGeneration } = JSON.parse(readFileSync(configPath, 'utf8'));
 const provider = 'https://ilinkai.weixin.qq.com';
 const ticket = 'native-acceptance-ticket';
 const owner = 'native-acceptance-owner';
@@ -13,7 +13,7 @@ const token = () => `native-acceptance-token-${logins}`;
 const context = index => `native-acceptance-context-${index}`;
 const json = (body, status = 200) => Response.json(body, { status });
 const originalFetch = globalThis.fetch;
-let logins = 0;
+let logins = resumeGeneration ?? 0;
 
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
@@ -59,6 +59,7 @@ globalThis.fetch = async (input, init) => {
       const turns = JSON.parse(readFileSync(queueFile, 'utf8'));
       assert.ok(turns.some(({ index, generation }) => generation === logins && route === context(index)),
         'reply must use the inbound message context');
+      if (!resumeGeneration && items[0].text_item.text.startsWith('（2/3）')) return json({errcode:-2});
       return json({});
     }
     default:

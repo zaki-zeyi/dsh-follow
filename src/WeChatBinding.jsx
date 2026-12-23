@@ -139,7 +139,7 @@ function WeChatDialog({ onClose, setName }) {
     }
   }
 
-  const state = snapshot?.state, flow = snapshot?.flow;
+  const state = snapshot?.state, flow = snapshot?.flow, pending = snapshot?.pendingReply;
   const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id }, close);
   return <BindingDialog title="绑定微信" Icon={MessageCircle} closeLabel="关闭微信绑定" busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。</p>
@@ -158,6 +158,11 @@ function WeChatDialog({ onClose, setName }) {
       <button type="submit" className="primary" disabled={busy}>提交验证码</button>
     </form>}
     {snapshot?.connection && <ChatConnection value={readFailed ? { state: 'unknown' } : snapshot.connection}/>}
+    {pending && !active(flow) && <p role="status">
+      微信长回复共 {pending.total} 段，{pending.uncertain
+        ? <>第 {pending.sent + 1} 段送达情况不确定。请核对微信聊天记录。如果没收到这一段，请回复「补发剩余 {pending.sent}」。如果已收到，请回复「补发剩余 {pending.sent + 1}」。</>
+        : <>第 {pending.sent + 1} 段未发出。在微信私聊中回复「补发剩余」即可从该段继续。</>}
+    </p>}
     {snapshot?.lastDelivery === 'sent' && <p>最近一次推送：已发送。</p>}
     {snapshot?.lastDelivery === 'failed' && <p>最近一次推送未确认送达。请在报告卡片查看重试状态或核对收件。</p>}
     <div className="modal-footer">
