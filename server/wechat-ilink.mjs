@@ -45,21 +45,21 @@ export function createWeChatApi(fetchImpl = fetch) {
       throw Object.assign(new Error('WeChat network unavailable'), { transient: true, notConnected, cause: error });
     });
     const result = await response.json().catch(error => {
-      if (response.ok) throw Object.assign(error, { httpStatus: response.status });
+      if (response.ok) throw Object.assign(error, { httpStatus: response.status,ackState:'invalid_json' });
     });
     const numeric = value => /^-?\d{1,10}$/.test(String(value)) && ['number','string'].includes(typeof value) ? Number(value) : undefined;
     const codes = { httpStatus:response.status, ret:numeric(result?.ret), errcode:numeric(result?.errcode) };
     if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { ...codes,
       expired: [401, 403].includes(response.status), transient: response.status >= 500,
       rejected: [400,401,403,404,405,413,415,422,429].includes(response.status) });
-    if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), { httpStatus:response.status });
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), { httpStatus:response.status,ackState:'invalid_body' });
     if (['ret','errcode'].some(key => key in result && codes[key] === undefined))
-      throw Object.assign(new Error('Invalid WeChat response code'), { httpStatus:response.status });
+      throw Object.assign(new Error('Invalid WeChat response code'), { httpStatus:response.status,ackState:'invalid_code' });
     if (codes.ret || codes.errcode) throw Object.assign(new Error('WeChat rejected the request'), {
       ...codes, expired: [codes.ret,codes.errcode].includes(-14), rejected: true });
     // An empty response does not confirm a context-free first delivery.
     if (path === 'sendmessage' && !body.msg.context_token && codes.ret !== 0 && codes.errcode !== 0)
-      throw Object.assign(new Error('Unconfirmed WeChat send'), {httpStatus:response.status});
+      throw Object.assign(new Error('Unconfirmed WeChat send'), {httpStatus:response.status,ackState:'missing_code'});
     return result;
   }
   return {

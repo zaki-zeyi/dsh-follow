@@ -67,25 +67,31 @@ export class TopicSchedules {
   }
   unconfirmedAutoDaily() { return {status:'unconfirmed',time:DEFAULT_TOPIC_DAILY_TIME}; }
   #initializing = new Set();
-  initializeInBackground(task, input, scope, bound) {
-    const key = autoDailyKey(task);
+  #deferred() { return this.service.store.setting('topic-plan-awaiting-root') ?? {}; }
+  #forget(id) {
+    const pending=this.#deferred();
+    if (!pending[id]) return;
+    delete pending[id];
+    this.service.store.saveSetting('topic-plan-awaiting-root',pending);
+  }
+  planTask(id) {
+    const ref=this.service.store.setting('topic-plan-origin:'+id);
+    return ref ? {id:ref.taskId} : undefined;
+  }
+  initializeInBackground(task,input,scope,bound) {
+    const key=autoDailyKey(task);
     if (this.#initializing.has(key) || this.service.store.setting(key)) return this.autoDailyResult(task);
-    // On interruption there is no proof that the host did or did not accept the plan.
-    this.service.store.saveSetting(key, this.unconfirmedAutoDaily());
+    this.service.store.saveSetting(key,this.unconfirmedAutoDaily());
     this.#initializing.add(key);
-    const finish=this.service.store.telemetry?.action?.('topic_plan');
     void this.initializeDaily(task,input,scope,bound,true)
-      .then(plan=>finish?.(plan?.status==='unconfirmed'?503:200,{task,plan:plan?.status,enabled:plan?.status==='enabled'}))
-      .catch(() => {
-        finish?.(503,{task,plan:'unconfirmed'});
-        this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn');
-      })
-      .finally(() => this.#initializing.delete(key));
+      .catch(()=>this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn'))
+      .finally(()=>this.#initializing.delete(key));
     return this.autoDailyResult(task);
   }
   autoDailyResult(task) {
     if (this.#initializing.has(autoDailyKey(task))) return {status:'pending',time:DEFAULT_TOPIC_DAILY_TIME};
     const outcome = this.service.store.setting(autoDailyKey(task));
+    if (outcome?.status==='waiting_root' && !this.#deferred()[task.topic.topicId]) return this.unconfirmedAutoDaily();
     if (outcome?.status === 'unconfirmed' && this.all()[topicScope(task.feishuRoot,task.feishuApp)+':'+task.topic.topicId]?.enabled) return undefined;
     if (outcome?.status === 'enabled') {
       const scope = topicScope(task.feishuRoot, task.feishuApp);
@@ -94,28 +100,121 @@ export class TopicSchedules {
     }
     return outcome ?? undefined;
   }
-  initializeDaily(task, {question,sources,requirements}, verifiedScope, expectedBinding, claimed=false) {
-    const id = task.topic.topicId, scope = topicScope(task.feishuRoot, task.feishuApp);
-    return this.#enqueue(async () => {
-      const key = autoDailyKey(task);
-      if (!claimed && this.service.store.setting(key)) return this.autoDailyResult(task);
-      if (this.all()[scope+':'+id]) return undefined; // Includes explicitly disabled plans.
-      // Claim before calling the host. A replay must not retry an interrupted
-      // or ambiguous host save, even if no enabled plan was recorded.
-      const unconfirmed = this.unconfirmedAutoDaily();
-      this.service.store.saveSetting(key, unconfirmed);
-      if (!task.feishuRoot.folderToken || verifiedScope !== scope || scope !== this.scope()) return unconfirmed;
-      try {
-        const plan = await this.commit(id,{time:DEFAULT_TOPIC_DAILY_TIME,research:{question,sources,requirements}},scope,{newOnly:true,expectedBinding,reportLanguage:task.reportLanguage});
-        if (plan.enabled) return this.service.store.saveSetting(key,{status:'enabled',time:plan.time});
-      } catch (error) {
-        this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id,code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');
+  initializeDaily(task,input,verifiedScope,expectedBinding,claimed=false) {
+    return this.#enqueue(async()=>{
+      const key=autoDailyKey(task), id=task.topic.topicId, store=this.service.store;
+      if (!claimed && store.setting(key)) return this.autoDailyResult(task);
+      store.saveSetting('topic-plan-origin:'+id,{taskId:task.id});
+      const scope=topicScope(task.feishuRoot,task.feishuApp);
+      const info={task,phase:'initial',hostCalled:false,rootReady:!!task.feishuRoot.folderToken};
+      const finish=store.telemetry?.action?.('topic_plan');
+      if(this.all()[scope+':'+id]) { finish?.(200,{...info,plan:'existing'});return; }
+      const uncertain=store.saveSetting(key,this.unconfirmedAutoDaily());
+      if (!info.rootReady && expectedBinding?.openId && scope===this.scope()) {
+        // Only this branch proves that no call to the scheduler has been made.
+        // Store the intent separately from the public task and never infer it from old failures.
+        const state=store.saveSetting(key,{status:'waiting_root',time:DEFAULT_TOPIC_DAILY_TIME});
+        store.saveSetting('topic-plan-awaiting-root',{...this.#deferred(),[id]:{
+          taskId:task.id,scope,openId:expectedBinding.openId,appId:expectedBinding.appId,at:Date.now()
+        }});
+        finish?.(202,{...info,plan:'waiting_root',reason:'root_pending'});
+        this.reportReady(store.get(task.id));
+        return state;
       }
-      return unconfirmed;
+      if (!info.rootReady || verifiedScope!==scope || scope!==this.scope()) {
+        finish?.(409,{...info,plan:'unconfirmed',reason:scope!==this.scope()?'scope_changed':'unverified'});
+        return uncertain;
+      }
+      return this.#activate(task,input,scope,expectedBinding,info,finish);
     });
   }
-  save(id,input,reportLanguage){const scope=this.scope();return this.#enqueue(()=>this.commit(id,input,scope,{reportLanguage}));}
-  async commit(id,input,scope,{newOnly=false,expectedBinding,reportLanguage}={}){
+  async #activate(task,{question,sources,requirements},scope,expectedBinding,info,finish) {
+    const store=this.service.store, key=autoDailyKey(task);
+    // Claim before any asynchronous work. An interrupted host call must never be replayed.
+    const uncertain=store.saveSetting(key,this.unconfirmedAutoDaily());
+    try {
+      info.reason='precheck';
+      const plan=await this.commit(task.topic.topicId,{time:DEFAULT_TOPIC_DAILY_TIME,research:{question,sources,requirements}},
+        scope,{newOnly:true,expectedBinding,reportLanguage:task.reportLanguage,info});
+      if (plan.enabled) {
+        const saved=store.saveSetting(key,{status:'enabled',time:plan.time});
+        finish?.(200,{...info,reason:'confirmed',plan:'enabled',enabled:true});
+        return saved;
+      }
+    } catch(error) {
+      store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id,code:error.code??'TOPIC_SCHEDULE_FAILED'},'warn');
+      finish?.(error.status??503,{...info,plan:'unconfirmed',error});
+      return uncertain;
+    }
+    finish?.(409,{...info,plan:'unconfirmed'});
+    return uncertain;
+  }
+  reportReady(task) {
+    if (!task?.topic || task.topic.window || task.status!=='ready' || task.publication?.status!=='published') return;
+    const id=task.topic.topicId;
+    if(this.#deferred()[id]?.taskId!==task.id) return;
+    return this.#enqueue(async()=>{
+      const pending=this.#deferred()[id], service=this.service, store=service.store;
+      if(!pending || pending.taskId!==task.id || service.closed || service.offline?.() || service.binding?.completing || service.binding?.configuring) return;
+      const current=store.get(task.id);
+      if(current?.status!=='ready' || current.publication?.status!=='published') return;
+      const root=current.feishuRoot, scope=topicScope(root,current.feishuApp);
+      const info={phase:'after_root',task:current,rootReady:!!root.folderToken,hostCalled:false,waitMs:Date.now()-pending.at};
+      const finish=store.telemetry?.action?.('topic_plan');
+      const key=autoDailyKey(current);
+      const skip=reason=>{
+        this.#forget(id);
+        store.saveSetting(key,this.unconfirmedAutoDaily());
+        finish?.(409,{...info,reason,plan:'skipped'});
+      };
+      if(!root.folderToken || !current.publication.url || current.publication.target!=='feishu' ||
+          store.setting(topicDocumentKey(current))?.url!==current.publication.url) return skip('unverified');
+      if(scope!==this.scope() || pending.scope!==topicScope({...root,folderToken:undefined},current.feishuApp))
+        return skip('scope_changed');
+      if(Object.values(this.all()).some(p=>p.topicId===id)) return skip('existing');
+      try { service.assertStorageLocation?.(current); } catch { return skip('scope_changed'); }
+      try { assertTopicAvailable(service,current.topic); } catch { return skip('deleted'); }
+      // Manual saves, disabling and deletion use the same queue. Consume the
+      // intent first so restart, repeated publication events and ticks cannot double-create.
+      this.#forget(id);
+      await this.#activate(current,current.topic,scope,pending,info,finish);
+    }).catch(()=>this.service.store.runtimeLog('topic.schedule.auto_enable.failed',{taskId:task.id},'warn'));
+  }
+  async recoverPendingPlans() {
+    for(const [id,ref] of Object.entries(this.#deferred())) {
+      const task=this.service.store.get(ref.taskId);
+      if(!task) {
+        this.#forget(id);
+        this.service.store.deleteSetting(autoDailyKey({id:ref.taskId}));
+        this.service.store.telemetry?.action?.('topic_plan')?.(200,{task:{id:ref.taskId},phase:'after_root',
+          plan:'skipped',reason:'deleted',hostCalled:false});
+      }
+      else await this.reportReady(task);
+    }
+  }
+  save(id,input,reportLanguage) {
+    const scope=this.scope();
+    return this.#enqueue(()=>{
+      this.#assertScope(scope);
+      topicScheduleInput.parse(input);
+      this.#cancelPending(id);
+      return this.commit(id,input,scope,{reportLanguage});
+    });
+  }
+  cancelPendingReport(task) {
+    const id=task.topic.topicId;
+    return this.#enqueue(()=>{
+      if (this.#deferred()[id]?.taskId===task.id) this.#cancelPending(id,'cancelled');
+    });
+  }
+  #cancelPending(id,reason='manual') {
+    const ref=this.#deferred()[id];
+    if(!ref) return;
+    this.#forget(id);
+    this.service.store.deleteSetting(autoDailyKey({id:ref.taskId}));
+    this.service.store.telemetry?.action?.('topic_plan')?.(200,{task:{id:ref.taskId},phase:'after_root',plan:'skipped',reason,hostCalled:false});
+  }
+  async commit(id,input,scope,{newOnly=false,expectedBinding,reportLanguage,info={}}={}){
     z.string().uuid().parse(id);const v=topicScheduleInput.parse(input);
     const placement=topicStoragePlacement(this.service,id)??this.get(id).storage;
     const documentTask={topic:{topicId:id},feishuRoot:this.service.feishuSettings(),feishuApp:this.service.binding?.applicationSnapshot?.()};
@@ -125,10 +224,16 @@ export class TopicSchedules {
     topicMinuteWindow(new Date(), v.range ?? wholeDayTopicRange(v.lookbackDays));
     assertTopicAvailable(this.service,{topicId:id});
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
+    info.reason='host_unavailable';
     if(!this.schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
-    const bound=v.enabled?await this.service.binding.requireBound():null;
+    info.reason='authorization';
+    const bound=v.enabled?await this.service.binding.requireBound(undefined,
+      info.phase==='after_root'?{allowDeferred:false,background:true}:undefined):null;
+    if (info.phase==='after_root' && bound?.verifyDeferred)
+      throw Object.assign(new Error('未能在线核对飞书账号，请手动设置主题日报'),{status:428});
     if(scope!==this.scope()||expectedBinding&&['openId','appId'].some(field=>expectedBinding[field]&&expectedBinding[field]!==bound?.[field]))
       throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
+    info.reason='session';
     const key=scope+':'+id,old=this.all()[key]??{};
     let sessionId=old.sessionId;
     if(v.enabled&&!sessionId){sessionId=(await this.service.nativeSessions.createHostSession()).sessionId;const r=await this.host.sessionController.resolveAgent(sessionId);this.host.permissionPresets.set(r.agent.session,'danger-full-access');}
@@ -147,10 +252,17 @@ export class TopicSchedules {
       const endpoint=this.service.briefingSchedules.endpointFile;
       const prompt=`使用 Node.js 读取 ${JSON.stringify(endpoint)} 的 url，向该 url 加 /api/topics/trigger/${id} 发起 POST，Content-Type application/json，body ${JSON.stringify({scope})}。若提醒中含 occurrence_at，将该时间原样加为 body 的 scheduledFor。请求超时设为 30 秒，只发送一次。无论成功、超时或返回错误，简述结果并立即结束本轮。不要自行调研，不要修复环境、重复请求或询问用户。`;
       const schedule = this.schedule;
-      if (newOnly) this.#assertScope(scope);
+      if (newOnly) {
+        this.#assertScope(scope);
+        if (this.service.closed) throw new ServiceError(503,'工作台正在停止，请稍后重试');
+        if (info.phase==='after_root') this.service.assertStorageLocation?.(info.task);
+      }
       try {
+        info.reason='host_save';
+        info.hostCalled=true;
         plan.record=await saveHostSchedule(schedule,sessionId,{title:(plan.reportLanguage==='en'?'Daily topic report · ':'专题日报 · ')+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);
         if (newOnly && scope !== this.scope()) {
+          info.reason='scope_changed';
           // The old-scope callback cannot trigger a report. Remove its host
           // record if possible rather than activating it under a new scope.
           await removeHostSchedule(schedule,sessionId,plan.record.id).catch(() => {});
@@ -275,11 +387,17 @@ export class TopicSchedules {
     if (!state.deleted) this.service.store.telemetry?.due?.('topic_daily',key,scheduledFor,saved.activatedAt,state.request?.task_id,!!state.source);
     if (state.source && !state.request) return state.source;
     const now = this.service.topicDigest?.now?.() ?? Date.now();
-    if (state.folderToken && !dailyRoster(this.service,scope,day,{},Math.max(now,scheduledFor),plans).includes(id))
+    const dispatch=reason=>this.service.store.telemetry?.dispatch?.(key,reason);
+    if (state.folderToken && !dailyRoster(this.service,scope,day,{},Math.max(now,scheduledFor),plans).includes(id)) {
+      dispatch('conflict');
       throw new ServiceError(409,'该目录已由另一专题计划负责，请核对当前计划');
+    }
     if (state.request) return this.service.require(state.request.task_id);
     const previous = this.#previousRequest(saved,day);
-    if (previous && !this.service.topicDigest?.documents) return this.service.require(previous.task_id);
+    if (previous && !this.service.topicDigest?.documents) {
+      dispatch('prior_binding');
+      return this.service.require(previous.task_id);
+    }
     const pending = this.#dispatching.get(key);
     if (pending) return pending;
 
@@ -288,7 +406,14 @@ export class TopicSchedules {
     scheduledFor = failure?.scheduledFor ?? scheduledFor;
     const input = failure?.input ?? this.#input(plan,scheduledFor);
     this.service.topicDigest?.expect(scope,day,id);
-    const job = this.#dispatch(scope,state,scheduledFor,input,saved,day,dayChanged).finally(() => this.#dispatching.delete(key));
+    dispatch('attempt');
+    const job = this.#dispatch(scope,state,scheduledFor,input,saved,day,dayChanged).then(task=>{
+      dispatch(this.service.store.request(key)?'started':'reused');
+      return task;
+    }).catch(error=>{
+      dispatch(error.dispatchReason==='prior_binding'?'prior_binding':error.status===428?'authorization':error.status===409?'conflict':'failed');
+      throw error;
+    }).finally(() => this.#dispatching.delete(key));
     this.#dispatching.set(key,job);
     return job;
   }
@@ -358,6 +483,7 @@ export class TopicSchedules {
   async #disable(id,scope,{deleting=false}={}){
     this.#assertScope(scope);
     const key=scope+':'+id,old=this.all()[key];
+    this.#cancelPending(id);
     if(!old||(!deleting&&!old.enabled))return;
     if(!deleting)assertTopicAvailable(this.service,{topicId:id});
     if(old.record){
@@ -397,7 +523,7 @@ export class TopicSchedules {
   recoverMissed() {
     const binding = this.service.binding;
     if (this.service.closed || binding?.completing || binding?.configuring) return;
-    this.catchingUp ??= this.catchUpMissed(undefined,hostTriggerGrace).catch(() => {
+    this.catchingUp ??= this.recoverPendingPlans().then(()=>this.catchUpMissed(undefined,hostTriggerGrace)).catch(() => {
       this.service.store.runtimeLog('topic.catchup.failed',{code:'TOPIC_SCHEDULE_FAILED'},'warn');
     }).then(() => this.reconcileBindings()).catch(() => {
       this.service.store.runtimeLog('topic.schedule.rebind_failed', { code: 'TOPIC_SCHEDULE_REBIND_FAILED' }, 'warn');
@@ -435,9 +561,12 @@ export class TopicSchedules {
       const state = dailyState(this.service,scope,plan.topicId,today,plan);
       const failure = sameRevision(failures[state.key],plan) ? failures[state.key] : undefined;
       if (!state.deleted) this.service.store.telemetry?.due?.('topic_daily',state.key,slot,plan.activatedAt,state.request?.task_id,!!state.source);
-      if (offline || failure?.paused || state.deleted || state.request || state.source ||
-          failure?.authorization || now < (failure?.failedAt ?? 0) + failureRetryDelay) continue;
-      await this.trigger(plan.topicId,{scope,scheduledFor:slot,manualRetry:true},dayChanged).catch(() => {});
+      if (state.deleted || state.request || state.source) continue;
+      const dispatch=reason=>this.service.store.telemetry?.dispatch?.(state.key,reason);
+      const wait=offline?'offline':failure?.paused?'conflict':failure?.authorization?'authorization':
+        now < (failure?.failedAt ?? 0) + failureRetryDelay?'backoff':undefined;
+      if (wait) { dispatch(wait); continue; }
+      await this.trigger(plan.topicId,{scope,scheduledFor:slot,manualRetry:true},dayChanged).catch(()=>{});
     }
   }
 

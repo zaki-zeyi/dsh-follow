@@ -222,3 +222,20 @@ test('只有确认可用且路由改变的模型选择才触发恢复',async t=>
   await models.save({provider:'test',model:'pro'});
   assert.equal(changes,2);
 });
+
+test('额度、鉴权和限流来自实际轮次，切换模型和真实成功清除提示',async t=>{
+  const {models,bus,start,agent}=setup(t), a=agent('own');
+  const end=(turn,reason)=>bus.emit('session/event',a.session,{type:'turn/end',data:{turn,reason}});
+  await models.save(flash);
+  start(a,1); end(1,{kind:'error',error:{status:402,message:'private'}});
+  assert.equal(models.status().issue,'QUOTA_EXCEEDED');
+  assert.doesNotMatch(JSON.stringify(models.status()),/private/);
+  start(a,2); await models.save(pro);
+  end(2,{kind:'error',error:{status:401}});
+  assert.equal(models.status().issue,undefined);
+  start(a,3);end(3,{kind:'error',error:{status:429}});
+  assert.equal(models.status().issue,'RATE_LIMIT');
+  assert.ok(!models.status().blocked);
+  start(a,4);end(4,{kind:'completed'});
+  assert.equal(models.status().issue,undefined);
+});

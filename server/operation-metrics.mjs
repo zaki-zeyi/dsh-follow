@@ -27,8 +27,8 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       // Upgrading after an old task ran must not introduce a fictitious missed slot.
       const existing=taskId && state(reportKey(taskId));
       if (taskId && !existing) return;
-      due={id:existing?.id ?? randomUUID(),at};
-      event('report_due',{report_id:due.id,report_kind:kind,due_at_ms:at});
+      due={id:existing?.id ?? randomUUID(),at,kind};
+      event('report_due',{report_id:due.id,report_kind:kind,due_at_ms:at,observed_lag_ms:Math.max(0,now()-at)});
       save(dueKey(key),due);
     }
     if (verified && !taskId && !due.verified) {
@@ -73,25 +73,46 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       const ok=status>=200 && status<300;
       if (ok && ['root','root_import'].includes(action) && details.changed) save('root-revision',{id});
       const check=details.read;
-      event('setup_action',{action,action_id:id,result:ok ? 'success' : 'failed',
-        elapsed_ms:Math.max(0,now()-start),http_status:Number.isInteger(status) && status>=100 && status<600 ? status : undefined,
+      const auto=['initial','after_root'].includes(details.phase);
+      const result=auto && details.plan==='waiting_root'?'pending':auto && details.plan==='skipped'?'skipped':ok?'success':'failed';
+      event('setup_action',{action,action_id:id,result,
+        plan_phase:auto || details.phase==='manual' ? details.phase : undefined,
+        plan_reason:['root_pending','unverified','scope_changed','existing','deleted','manual','cancelled','precheck',
+          'host_unavailable','authorization','session','host_save','confirmed'].includes(details.reason) ? details.reason : undefined,
+        host_called:flag(details.hostCalled),root_ready:flag(details.rootReady),
+        root_wait_ms:Number.isSafeInteger(details.waitMs) && details.waitMs>=0 ? details.waitMs : undefined,
+        elapsed_ms:Math.max(0,now()-start),http_status:!auto && Number.isInteger(status) && status>=100 && status<600 ? status : undefined,
         failure_reason:ok && check!==false ? undefined : reason(status,details.error),
         read_access:check===true ? 'verified' :
           check===false ? 'failed' : undefined,root_changed:flag(details.changed),
         enabled:flag(details.enabled),model_available:flag(details.available),
-        plan_result:['enabled','failed','unconfirmed','existing','unchanged','skipped','pending','disabled'].includes(details.plan) ? details.plan : undefined,
+        plan_result:['enabled','failed','unconfirmed','existing','unchanged','skipped','pending','disabled','waiting_root'].includes(details.plan) ? details.plan : undefined,
         report_id:lookup(details.task)});
     });
   }
   function modelSelection(switched) {
-    save('model-revision',{id:randomUUID(),switched:!!switched,pending:true});
+    const failure=state('model-revision')?.failure;
+    save('model-revision',{id:randomUUID(),switched:!!switched,pending:true,at:now(),
+      failure:failure && {...failure,switched:failure.switched || !!switched}});
   }
   function modelTurn(end,error) {
     const selection=state('model-revision');
-    if (!selection?.pending || !['completed','error'].includes(end)) return;
-    event('model_first_call',{result:end==='completed'?'success':'failed',switched:selection.switched,
-      model_code:end==='error'?modelCategory(error):undefined});
-    save('model-revision',{...selection,pending:false});
+    if (!selection || !['completed','error'].includes(end)) return;
+    const success=end==='completed', code=success?undefined:modelCategory(error);
+    let failure=selection.failure;
+    if (selection.pending) {
+      event('model_first_call',{result:success?'success':'failed',switched:selection.switched,
+        selection_id:selection.id,model_code:code,
+        elapsed_ms:Number.isSafeInteger(selection.at)?Math.max(0,now()-selection.at):undefined});
+      // A sequence of failed selections is one outage, resolved by an actual completed turn.
+      if (!success) failure ??= {id:selection.id,at:now(),code,switched:false};
+    } else if (!failure || !success) return;
+    if (success && failure) {
+      event('model_recovery',{selection_id:failure.id,model_code:failure.code,switched:failure.switched,
+        recovery_ms:Math.max(0,now()-failure.at)});
+      failure=undefined;
+    }
+    save('model-revision',{...selection,pending:false,failure});
   }
   // Count readiness on evidence only. A completed model turn also covers host defaults.
   function ready(step) {
@@ -108,6 +129,25 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     event('wechat_connection',{result:details.status,pending_count:count,
       outage_ms:Number.isSafeInteger(details.durationMs) && details.durationMs>=0 ? details.durationMs : undefined});
   }
-  return {due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
+  function rootCheck(source,result,task) {
+    if (!['receipt','discovery'].includes(source) || !['ready','missing','failed'].includes(result)) return;
+    if (!task && state('root-discovery')?.result===result) return;
+    if (!task) save('root-discovery',{result});
+    event('root_check',{source,result,report_id:lookup(task)});
+  }
+  function dispatch(key,reason) {
+    const row=state(dueKey(key));
+    if (!row || row.reason===reason || (reason==='attempt' && row.attempted) ||
+        !['offline','conflict','authorization','backoff','attempt','failed','started','reused','prior_binding'].includes(reason)) return;
+    event('report_dispatch',{report_id:row.id,report_kind:row.kind,dispatch_state:reason,elapsed_ms:Math.max(0,now()-row.at)});
+    save(dueKey(key),{...row,reason,attempted:row.attempted || reason==='attempt'});
+  }
+  function wechatGuide(generation,result,elapsed) {
+    if (!generation || !['shown','skipped','activated'].includes(result)) return;
+    const key='wechat-guide:'+hash(generation), id=state(key)?.id ?? randomUUID();
+    save(key,{id});
+    event('wechat_guide',{guide_id:id,result,elapsed_ms:Number.isSafeInteger(elapsed)&&elapsed>=0?elapsed:undefined});
+  }
+  return {wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
     action:guard(action),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
 }

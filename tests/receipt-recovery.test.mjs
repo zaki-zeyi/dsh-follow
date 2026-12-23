@@ -89,3 +89,29 @@ test('双重编码只解开一层，仍校验原请求及目录，格式错误�
   assert.equal(invalid.meta.receiptTrace.invalidField,'url');
   assert.ok(invalid.prompts.every(p=>p.includes('核对字段 url')&&!p.includes('untrusted')));
 });
+
+test('只规范化完整飞书链接的单层包装，强制回读且不重新调研',async t=>{
+  for(const wrap of [s=>'[打开报告]('+s+')',s=>'<'+s+'>',s=>'`'+s+'`',s=>' '+s+' ']) {
+    const f=fixture(t);
+    f.write({...f.receipt,url:wrap(f.receipt.url)});
+    const result=await f.run();
+    assert.equal(result.requireReadback,true);
+    assert.equal(result.cloudDelivery.url,f.receipt.url);
+    assert.equal(f.meta.receiptTrace.urlNormalized,true);
+    assert.equal(f.prompts.length,0);
+  }
+});
+
+test('回执 URL 不从正文猜测，不接受其他主机、目录、混合链接或凭据',async t=>{
+  for(const [url,kind] of [
+    ['[文档](https://private.invalid/docx/id)','host'], ['https://private@a.feishu.cn/docx/b','host'],
+    ['https://a.feishu.cn/drive/folder/private','path'],['报告 https://a.feishu.cn/docx/private','syntax'],
+    ['[A](https://a.feishu.cn/docx/a)[B](https://a.feishu.cn/docx/b)','syntax'],[{},'type']
+  ]) {
+    const f=fixture(t);f.write({...f.receipt,url});
+    await assert.rejects(f.run());
+    assert.equal(f.meta.receiptTrace.urlIssue,kind);
+    assert.ok(f.prompts.every(p=>p.includes('完整 HTTPS 链接')&&!p.includes('private')));
+    assert.doesNotMatch(JSON.stringify(f.meta.receiptTrace),/private/);
+  }
+});

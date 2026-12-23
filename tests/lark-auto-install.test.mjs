@@ -253,3 +253,37 @@ test('专用版本目录异常时不改用其他版本，也不覆盖已有文�
   assert.equal(state.expectedVersion,LARK_VERSION);
   assert.equal(state.code,'CLI_INVALID_RESPONSE');
 });
+
+test('下载截止信号被包装为普通错误时仍有限重试，校验失败立即停止',async t=>{
+  const home=await temp(t);
+  let calls=0;
+  await assert.rejects(installLarkCli({home,platform:'linux',arch:'x64',downloadTimeoutMs:500,fetchImpl:async(_, {signal})=>{
+    if(++calls===1) return new Promise((_,reject)=>{
+      const timer=setTimeout(()=>reject(Error('test deadline')),2000);
+      signal.addEventListener('abort',()=>{ clearTimeout(timer); reject(Error('wrapped')); },{once:true});
+    });
+    return new Response('corrupt');
+  }}),error=>{
+    assert.deepEqual(error.firstFailure,{phase:'headers',timeout:'deadline'});
+    assert.deepEqual(error.downloadFailure,{phase:'integrity',status:200,timeout:'none'});
+    assert.equal(error.downloadRetries,1);
+    assert.equal(error.code,'INTEGRITY_MISMATCH');
+    return true;
+  });
+  assert.equal(calls,2);
+});
+
+test('镜像重定向后正文读取超时记录 HTTP 状态，最多尝试三次',async t=>{
+  const home=await temp(t);
+  let calls=0;
+  await assert.rejects(installLarkCli({home,platform:'linux',arch:'x64',fetchImpl:async()=>{
+    if(++calls%2) return new Response(null,{status:302,headers:{location:'https://cdn.npmmirror.com/file'}});
+    return new Response(new ReadableStream({start(c){c.error(Object.assign(Error('read'),{cause:{code:'UND_ERR_BODY_TIMEOUT'}}));}}));
+  }}),error=>{
+    assert.equal(error.name,'TimeoutError');
+    assert.deepEqual(error.downloadFailure,{phase:'body',status:200,timeout:'transport'});
+    assert.equal(error.downloadRetries,2);
+    return true;
+  });
+  assert.equal(calls,6);
+});

@@ -46,9 +46,29 @@ export class WeChatNotifications {
 
   start() {
     const check = () => { void this.recover().catch(() => {}); };
-    this.binding.onReady = check;
+    this.binding.onReady = () => { try { this.guide('activated'); } catch { /* Optional guidance. */ } check(); };
     this.timer = setInterval(check, 15_000).unref();
     check();
+  }
+
+  showGuide() {
+    const id=this.binding.generation;
+    const last=this.service.store.setting?.('wechat-private-guide');
+    return !!id && this.binding.status?.().state==='waiting_message' && !this.awaitingReply(id) &&
+      !(last?.id===id && last.skipped);
+  }
+
+  guide(action) {
+    const id=this.binding.generation;
+    if (!id || this.service.closed) return;
+    const store=this.service.store, old=store.setting('wechat-private-guide');
+    const row=old?.id===id?old:{id,at:this.now()};
+    if (row[action]) return;
+    if (action==='activated') {
+      if (!row.shown || !this.binding.hasContext) return;
+    } else if (!this.showGuide()) return;
+    store.saveSetting('wechat-private-guide',{...row,[action]:true});
+    store.telemetry?.wechatGuide?.(id,action,this.now()-row.at);
   }
 
   async close() {
@@ -173,6 +193,8 @@ export class WeChatNotifications {
         status === 'retrying' ? 'waiting' : 'exhausted',row.attempt);
       store.telemetry?.push?.('wechat',sent,key,source,{hasContext, result:status,
         ret:ack?.ret ?? details.ret,errcode:ack?.errcode ?? details.errcode,
+        ackState:sent ? (ack?.ret!=null || ack?.errcode!=null?'confirmed':'implicit') :
+          error?.ackState ?? (error?.rejected?'rejected':error?.name==='TimeoutError'?'timeout':'unconfirmed'),
         afterReply:needsReply(previous?.row) || previous?.row?.paused==='reply'});
       store.runtimeLog(sent ? 'wechat.notification.sent' : 'wechat.notification.failed',
         { ...details, deliveryKey:key, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');

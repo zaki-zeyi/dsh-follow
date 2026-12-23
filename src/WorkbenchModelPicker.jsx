@@ -85,6 +85,14 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
   useEffect(() => { onState?.(state); }, [state, onState]);
   if (!state?.available) return null;
   const current = state.selection;
+  const missing = current && !loading && !partial && !error && !findModel(groups,routeKey(current.provider,current.model));
+  const warning = ({
+    QUOTA_EXCEEDED:tr('当前模型额度不足，请补充额度或切换模型。'),
+    AUTHENTICATION_ERROR:tr('模型鉴权失败，请在 DSH 检查密钥或重新登录。'),
+    PERMISSION_DENIED:tr('模型访问被拒绝，请检查权限或切换模型。'),
+    MODEL_NOT_FOUND:tr('当前模型已不在可用列表，请重新选择。'),
+    RATE_LIMIT:tr('模型服务正在限流，请稍后重试或切换模型。'),
+  })[missing?'MODEL_NOT_FOUND':state.issue];
   return <>
     <button ref={buttonRef} type="button" className="workbench-model-button industry-top-compact" aria-label={tr("选择模型")} aria-haspopup="dialog" title={current ? tr`当前工作台模型：${current.name}` : tr('请选择模型')} onClick={() => {
       dialog.current.showModal();
@@ -95,6 +103,8 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
         <h2 id="workbench-model-title">{tr("选择模型")}</h2>
         <p>{tr("工作台会话及其上下文压缩均使用所选模型和推理等级。进行中的轮次沿用启动时的设置。")}</p>
         <p>{tr("切换模型后，今天因模型配置或额度问题暂停、且尚未保存的报告会自动重试一次。")}</p>
+        <p>{tr('保存设置只确认模型在列表中。首次实际调用时才能确认授权和额度。')}</p>
+        {!loading && warning && <p role="alert" className="form-error">{warning}</p>}
         {current && <p>{tr("当前工作台模型：")}<strong>{current.name}</strong></p>}
         {loading ? <p role="status">{tr("正在读取 DSH 模型列表…")}</p> : <>
           {partial && <p role="status">{tr("部分模型服务暂不可用，仍可选择已加载的模型。")}</p>}
