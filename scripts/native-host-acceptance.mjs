@@ -115,6 +115,9 @@ export function apply(ctx) {
 }
 const wechatEvidence = resolve(process.env.WECHAT_WORKSPACE_EVIDENCE ?? resolve(root, 'artifacts/wechat-native-workspace'));
 const wechatInputs = [], wechatQueue = [];
+const longQuery = '验证微信长回复断点补发';
+const longSections = ['甲','乙','丙'].map((v,i)=>v.repeat(1200)+(i===2 ? '' : '\n\n'));
+let verifyWeChatResume;
 const wechatFixture = resolve(dir, 'wechat-fixture.json');
 const queueFile = resolve(dir, 'wechat-inbound.json'), sendsFile = resolve(dir, 'wechat-outbound.jsonl');
 const phoneFirst = { user: '请记住，读书会定在周六上午。', assistant: '记下了：读书会定在周六上午。' };
@@ -311,6 +314,7 @@ const model = createServer(async (req, res) => {
   const resultText = typeof observation?.content === 'string' ? observation.content
     : observation?.content?.map(block => block.text).join('');
   let final;
+  if (query === longQuery) final = longSections.join('');
   if (query === '测试修复会话首轮消息') final = '已收到修复会话首轮消息';
   if (workbenchAction || observation) {
     assert.ok(body.tools?.some(item => item.name === 'workbench'));
@@ -427,15 +431,19 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
   };
   const sends = () => readFileSync(sendsFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const expectedSends = [];
-  const sendPhone = async (turn, generation = 1) => {
+  const queuePhone = (user, generation) => {
     const index = wechatQueue.length;
-    wechatQueue.push({ index, generation, user: turn.user });
+    wechatQueue.push({ index, generation, user });
     writeFileSync(`${queueFile}.tmp`, JSON.stringify(wechatQueue));
     renameSync(`${queueFile}.tmp`, queueFile);
+    return `native-acceptance-context-${index}`;
+  };
+  const sendPhone = async (turn, generation = 1) => {
+    const route = queuePhone(turn.user,generation);
     await until(() => sends().length > expectedSends.length, 70_000);
     const actual = sends()[expectedSends.length];
     if (turn.assistant instanceof RegExp) assert.match(actual.text, turn.assistant);
-    expectedSends.push({ generation, route: `native-acceptance-context-${index}`,
+    expectedSends.push({ generation, route,
       text: turn.assistant instanceof RegExp ? actual.text : turn.assistant });
     assert.deepEqual(sends(), expectedSends, 'every reply must target the originating phone message');
     assert.equal((await binding()).state, 'ready');
@@ -564,6 +572,19 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     assert.deepEqual(sends(), expectedSends);
     assert.ok((await sendPhone(taskQuery, 2)).includes(id));
     console.log('PASS: WeChat started a real workbench research task and received its task ID');
+    const initialRoute = queuePhone(longQuery,2);
+    const segment = (index,route) => ({generation:2,route,text:`（${index+1}/3）\n${longSections[index]}`});
+    await until(async () => (await binding()).pendingReply?.sent === 1);
+    expectedSends.push(segment(0,initialRoute),segment(1,initialRoute));
+    assert.deepEqual(sends(),expectedSends,'stop when second part is rejected');
+    verifyWeChatResume = async () => {
+      const before = modelCalls;
+      const route = queuePhone('补发剩余',2);
+      await until(() => sends().length >= expectedSends.length + 2);
+      assert.deepEqual(sends(),[...expectedSends,segment(1,route),segment(2,route)]);
+      assert.equal(modelCalls,before);
+      console.log('PASS: 微信长回复在宿主重启后从第 2 段继续，未重发首段或调用模型');
+    };
     overflowHistory = true;
     const prior = await wechatIds();
     await sendPhone({ user: phoneFirst.user, assistant: /^微信会话压缩失败，已保留原会话。/ }, 2);
@@ -614,6 +635,7 @@ try {
     await stopped;
     overflowHistory = false;
     log = '';
+    if (verifyWeChatResume) writeFileSync(wechatFixture, JSON.stringify({queueFile,sendsFile,resumeGeneration:2}));
     child = startHost();
     child.stdout.on('data', x => { log = (log + x).slice(-12000); });
     child.stderr.on('data', x => { log = (log + x).slice(-12000); });
@@ -626,6 +648,7 @@ try {
     const db = new Store(resolve(dir, 'workbench/research.sqlite'));
     try { assert.equal(db.setting(preservedChat.setting)?.id, preservedChat.id); } finally { db.close(); }
     console.log('PASS: the original private chat binding and history survived a host restart');
+    await verifyWeChatResume?.();
   }
 } catch (error) {
   if (page) {

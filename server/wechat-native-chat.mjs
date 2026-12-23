@@ -1,3 +1,4 @@
+import { nativeReplyRecovery } from './wechat-replies.mjs';
 import { workspacePrompt } from './im-workspace.mjs';
 import { createNativeImChat } from './native-im-chat.mjs';
 import { defineNativeImPreset } from './native-im-preset.mjs';
@@ -16,9 +17,10 @@ export async function createWeChatNativeChat(host, service, url) {
     activeScope: () => service.wechatBinding?.generation });
   return {
     ownsSession: native.ownsSession,
+    replyRecovery: nativeReplyRecovery(host,store,native.ownsSession),
     pinCurrent: native.pinCurrent,
-    ask(text, { signal, generation, isCurrent, date, resolveCommand }) {
-      return native.ask(text, { signal, scope: generation, isCurrent, resolveCommand, context: date });
+    ask(text, { signal, generation, isCurrent, date, resolveCommand, onAnswer }) {
+      return native.ask(text, { signal, scope: generation, isCurrent, resolveCommand, onAnswer, context: date });
     },
     close: native.close,
   };
