@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "News tracking platform",
-    "description": "Global News Tracker / Research Workspace: Set a topic in one sentence and track updates across the web daily. Get automatic WeChat and Feishu notifications and organize findings into topic and company libraries."
+    "description": "Global News Tracker / Research Workspace: Set a topic in one sentence and track updates across the web daily. Get automatic WeChat and Feishu notifications and organize findings into topic and company libraries.",
+    "detail": "docs/README.en.md"
   }
 }

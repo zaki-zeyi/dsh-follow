@@ -8,7 +8,8 @@ import { isNewReport } from './new-reports.mjs';
 export function documentsFor(task, manualLinks) {
   const p = task.publication;
   if (task.topicDigest || task.status !== 'ready' || p?.target !== 'feishu' || p.status !== 'published') return [];
-  const total = task.topic?.workflowVersion === 468
+  const en = task.reportLanguage === 'en';
+  const total = en && task.topic ? 'Initial topic report · ' + task.topic.question : task.topic?.workflowVersion === 468
     ? task.topicLibrary?.totalTitle ?? topicTotalTitle(task.topic.question) : undefined;
   const docs = new Map();
   function add(title, url, separate = false) {
@@ -19,10 +20,14 @@ export function documentsFor(task, manualLinks) {
     if (!docs.has(link)) docs.set(link,{title,url,separate,...(manualOnly && {manualOnly:true})});
   }
   if (!task.industry) {
-    add(task.analysisReport?.title ?? (!task.topic?.window ? total : undefined) ?? task.report?.title ?? task.direction,
+    const fallback = en && (task.topic ? 'Daily topic report · ' + task.topic.question
+      : task.briefing ? (task.briefing.kind === 'daily' ? 'Daily company report' : 'Weekly company report')
+      : task.internal ? 'Transcript · ' + (p.sourceTitle || task.internal.sourceLabel)
+      : task.analysis ? 'Competitor analysis' : null);
+    add(task.analysisReport?.title ?? (!task.topic?.window ? total : undefined) ?? (fallback || task.report?.title || task.direction),
       p.url, !(task.analysis || task.topic || task.briefing || task.internal));
   }
-  if (task.internal) add('会议纪要 · '+(p.sourceTitle || task.direction),p.minutesUrl);
+  if (task.internal) add((en ? 'Meeting notes · ' : '会议纪要 · ')+(p.sourceTitle || task.direction),p.minutesUrl);
   if (task.topic) add(total ?? task.direction,p.topicTotalUrl,true);
   for (const company of p.companies ?? []) add(company.name,company.url,true);
   return [...docs.values()];

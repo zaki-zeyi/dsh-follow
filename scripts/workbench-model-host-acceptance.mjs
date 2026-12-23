@@ -375,7 +375,7 @@ try {
   // already retain the conversation and could mask a missing embedded subscription.
   const browser = await chromium.launch({ headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' });
     await page.goto(launchURL);
     const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true });
     if (await preview.waitFor({ timeout: 5000 }).then(() => true, () => false)) await preview.click();

@@ -61,8 +61,8 @@ function fixture(t) {
       },
     },
     require: id => store.get(id),
-    async createAuthorized(input, key, { scheduled }) {
-      const task = { ...input, id: key, createdAt: scheduled.scheduledFor, scheduled, notificationRecipient: APP.ownerOpenId,
+    async createAuthorized(input, key, { scheduled, reportLanguage }) {
+      const task = { ...input, reportLanguage, id: key, createdAt: scheduled.scheduledFor, scheduled, notificationRecipient: APP.ownerOpenId,
         notificationApp: APP, feishuRoot: control.root, feishuApp: control.app, status: 'queued', publication: { status: 'pending' } };
       store.save(task);
       store.saveRequest(key, '', task.id);
@@ -97,8 +97,8 @@ function nativeDigest({ service, store, control }) {
   service.queuedSaves = { readDraft: async task => task.queuedSave.payload, scheduleDraftCleanup() {} };
   service.save = task => store.save(task);
   service.event = () => {};
-  service.createAuthorized = async (input, _key, { topicDigest }) => {
-    const task = { ...input, topicDigest, id:'native-digest', createdAt:new Date(control.now).toISOString(),
+  service.createAuthorized = async (input, _key, { topicDigest, reportLanguage }) => {
+    const task = { ...input, topicDigest, reportLanguage, id:'native-digest', createdAt:new Date(control.now).toISOString(),
       status:'queued', runs:[], notificationRecipient:APP.ownerOpenId, notificationApp:APP, feishuApp:APP };
     service.topicDigest.claim(task);
     store.save(task);
@@ -1058,4 +1058,40 @@ test('更换日报子目录后，原任务不会冒充新目录的日报，读�
   assert.equal(control.creates.length,1);
   assert.match(control.creates[0].content,/新内容/);
   assert.doesNotMatch(control.creates[0].content,/旧内容/);
+});
+
+test('English topic digest reads English and legacy summaries, preserves original links and sends English notices', async t => {
+  const f = fixture(t);
+  f.record(await f.trigger(0), 'First', '## Executive Summary\n- Market demand grew.\n## Sources\nOmit this.');
+  f.record(await f.trigger(1), 'Second', '## 摘要\n历史摘要原文。');
+  const digest = nativeDigest(f);
+  await digest.setRequirements(f.scope,'Include supply risks.', 'en');
+  await digest.tick();
+  const task = f.store.get(digest.manualStatus(f.scope).taskId);
+  assert.equal(task.reportLanguage,'en');
+  assert.match(task.prompt,/Include supply risks/);
+  assert.match(nativePrompt(task),/Use English/);
+  const payload = digest.validateSubmission({report:'Two reports.\nRisks fell.\nCosts rose.'}, task);
+  f.store.save({...task,status:'running',queuedSave:{payload}});
+  await digest.tick();
+  const {content} = f.control.creates[0];
+  assert.match(content, /<h1>Summary<\/h1><p>Two reports\.<\/p><h1>Topic 1/);
+  assert.match(content, /Market demand grew/);
+  assert.match(content, /历史摘要原文/);
+  assert.doesNotMatch(content, /Omit this/);
+  assert.ok(content.includes(reportUrl('First')+'">Source report</a>'));
+  assert.match(f.control.notices[0].at(-3), /Daily topic digest .* is ready/);
+});
+
+test('automatic topic reports and their digest inherit English from their plans without a connected UI', async t => {
+  const f = fixture(t), plans = f.store.setting('topic-schedules');
+  for (const id of IDs) plans[f.scope + ':' + id].reportLanguage = 'en';
+  f.store.saveSetting('topic-schedules',plans);
+  const first = await f.trigger(0);
+  assert.equal(first.reportLanguage,'en');
+  f.record(first,'First','## Summary\nA.');
+  f.record(await f.trigger(1),'Second','## Summary\nB.');
+  const digest = nativeDigest(f);
+  await digest.tick();
+  assert.equal(f.store.get(digest.manualStatus(f.scope).taskId).reportLanguage,'en');
 });

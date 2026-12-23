@@ -516,7 +516,9 @@ export class QueuedSaves {
     const app = task.feishuApp;
     if (job.role === 'company' || job.role === 'topicTotal') {
       const facts = payload.facts.filter(fact => job.role === 'company' ? fact.company === job.name : !fact.company);
-      const initial = job.role === 'topicTotal' && !facts.length ? '<p>' + (payload.partial ? '本次资料不足，仍待核对。' : '本期暂无已核验更新。') + '</p>' : undefined;
+      const emptyMessage = task.reportLanguage === 'en' ? (payload.partial ? 'Insufficient evidence. Further verification is needed.' : 'No verified updates for this period.')
+        : payload.partial ? '本次资料不足，仍待核对。' : '本期暂无已核验更新。';
+      const initial = job.role === 'topicTotal' && !facts.length ? '<p>' + emptyMessage + '</p>' : undefined;
       const url = await this.ensure(job, task, initial);
       this.check(job, task, url);
       const result = await mergeQueuedFacts({ documents: this.documents, store: this.store, task, url, facts,
