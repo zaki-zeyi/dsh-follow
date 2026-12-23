@@ -310,3 +310,40 @@ test('日报正文已交付，缺少公司增量信息也通过平台验收',asy
    assert.equal(f.service.require(t.id).publication.status,'published');
  } finally {await f.close();}
 });
+
+test('English report defaults persist across retries, language changes and scheduled dispatch', async () => {
+  const f = await setup();
+  try {
+    // Inspect persisted work before the native agent runs.
+    f.service.enqueue = () => {};
+    const post = async (lang, key, body) => {
+      const response = await fetch(f.url + '/api/briefings', {method:'POST', headers:{
+        'Content-Type':'application/json', 'X-Workbench-Language':lang, 'Idempotency-Key':key,
+      }, body:JSON.stringify(body)});
+      assert.equal(response.status, 202);
+      return response.json();
+    };
+    const research = {companies:['Acme'], dimensions:['技术路线'], sources:['全网'], requirements:'保留原文 {x}'};
+    const task = await post('en', 'english', {kind:'daily',...research});
+    assert.equal(task.reportLanguage, 'en');
+    assert.match(task.prompt,/Write in English/);
+    assert.match(task.prompt,/All websites/);
+    assert.match(task.prompt,/Technology strategy/);
+    assert.match(task.prompt,/保留原文 \{x\}/);
+    assert.deepEqual(task.briefing.dimensions, ['技术路线']);
+    assert.equal((await post('zh', 'english', {kind:'daily',...research})).prompt, task.prompt);
+    const prompt = 'Use my own instructions. 请保留这些要求。';
+    assert.equal((await post('en','custom',{kind:'weekly',...research,prompt})).prompt,prompt);
+
+    const schedules = f.service.briefingSchedules;
+    const plan = {kind:'daily',time:'08:30',enabled:true,research};
+    await schedules.save(plan, 'en');
+    await schedules.save({...plan,time:'10:00'}, 'zh');
+    assert.equal(schedules.get('daily').reportLanguage,'en');
+    assert.equal([...f.records.values()][0].title, 'Daily company report');
+    const scheduled = await schedules.trigger('daily');
+    assert.equal(scheduled.reportLanguage,'en');
+    assert.match(scheduled.prompt, /Beijing time/);
+    assert.equal(scheduled.briefing.requirements, research.requirements);
+  } finally { await f.close(); }
+});

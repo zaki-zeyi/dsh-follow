@@ -496,7 +496,7 @@ async function verifyWeChatWorkspace(launchURL, workbenchURL) {
     await sendPhone(phoneCross);
     await visible(phoneCross.assistant);
     assert.deepEqual(await wechatIds(), [id]);
-    assert.equal(await page.locator('iframe[title="资讯追踪平台"]').count(), 0, 'conversation must use DSH’s native chat');
+    assert.equal(await page.locator('iframe[title="资讯追踪平台"], iframe[title="News Tracker"]').count(), 0, 'conversation must use DSH’s native chat');
     await screenshot('conversation');
 
     assert.equal((await binding('DELETE')).state, 'unbound');
@@ -854,7 +854,7 @@ async function verifyStandardHost(launchURL, status, headers) {
   assert.equal(parallelSeen.size,3);console.log('PASS: PRD815 三个真实宿主原生会话同时进入模型，增量均持久化并按文档完成交付');
 
   if (process.argv.includes('--browser')) {
-    browser = await chromium.launch({ headless: true }); page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    browser = await chromium.launch({ headless: true }); page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' });
     let blockStartup = true; await page.route('**/industry-research/status', route => blockStartup ? new Promise(() => {}) : route.continue());
     await page.goto(launchURL);
     const preview = page.getByRole('button', { name: /^(Continue|继续)$/, exact: true }); try { await preview.waitFor({ state: 'visible', timeout: 5000 }); await preview.click(); } catch {}
@@ -896,6 +896,15 @@ async function verifyStandardHost(launchURL, status, headers) {
     const after = (await (await fetch(`${status.url}/api/tasks/${task.id}`)).json()).task;
     assert.equal(after.nativeSessionId, task.nativeSessionId); assert.equal(after.runs.length, 1); assert.equal(after.report, null);
     assert.ok(readdirSync(bindingMeta.cwd).every(name => !name.startsWith('report-')));
+
+    const englishPage = await browser.newPage({ locale:'en-US', viewport:{width:1200,height:860} });
+    await englishPage.goto(launchURL);
+    const consent = englishPage.getByRole('button', {name:/^(Continue|继续)$/});
+    if (await consent.waitFor({timeout:5000}).then(()=>true,()=>false)) await consent.click();
+    await englishPage.getByRole('button', {name:'News Tracker', exact:true}).click({timeout:25000});
+    await englishPage.frameLocator('iframe[title="News Tracker"]').getByRole('button', {name:'Track a topic',exact:true}).waitFor();
+    await englishPage.close();
+    console.log('PASS: DSH English sidebar and embedded workbench');
     console.log('PASS: 真实 DSH 工作台内嵌原生消息与输入框、绑定前置检查、飞书报告卡片、无本地报告/详情页、会话追问和返回首页通过');
   }
   console.log('PASS: 真实 DSH 宿主插件 → Session Controller → 本机模拟模型 → 飞书链接回执 → 原生会话绑定；未启动 TUI/PTY，未调用外部模型');

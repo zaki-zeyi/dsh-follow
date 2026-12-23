@@ -1,3 +1,4 @@
+import { tr } from './locale.mjs';
 export function newConnectionTrace(action = 'bind') {
   // randomUUID is unavailable in some HTTP-hosted workbench iframes; tracing
   // must not prevent the first-run screen from rendering there.
@@ -28,7 +29,7 @@ export async function tracedConnectionRequest(path, body, method, trace) {
   try {
     const response=await fetch(`/api${path}`,{ method:body===undefined?'GET':method,headers:{'Content-Type':'application/json','X-Feishu-Trace-Id':trace.traceId,'X-Feishu-Attempt':String(trace.attempt),'X-Feishu-Action':trace.action},...(body===undefined?{}:{body:JSON.stringify(body)}) });
     const value=await response.json();
-    if(!response.ok)throw Object.assign(new Error(value.error??'请求失败'),{code:value.code,...(value.code==='FEISHU_TASKS_BUSY'&&Array.isArray(value.blockers)?{blockers:value.blockers}:{})});
+    if(!response.ok)throw Object.assign(new Error(value.error??tr('请求失败')),{code:value.code,...(value.code==='FEISHU_TASKS_BUSY'&&Array.isArray(value.blockers)?{blockers:value.blockers}:{})});
     return value;
   } catch(error) { connectionEvent(trace,'request_failed',phase,{status:'failed'}); throw error; }
 }

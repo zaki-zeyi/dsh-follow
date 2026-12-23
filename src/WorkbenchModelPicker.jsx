@@ -1,3 +1,4 @@
+import { displayError, tr } from './locale.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import './workbench-model-picker.css';
@@ -12,7 +13,7 @@ function findModel(groups, key) {
 async function readModel(path, options) {
   const response = await fetch(endpoint + path, options);
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error || '暂时无法读取模型设置');
+  if (!response.ok) throw new Error(body.error || tr('暂时无法读取模型设置'));
   return body;
 }
 
@@ -85,35 +86,35 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
   if (!state?.available) return null;
   const current = state.selection;
   return <>
-    <button ref={buttonRef} type="button" className="workbench-model-button industry-top-compact" aria-label="选择模型" aria-haspopup="dialog" title={current ? `当前工作台模型：${current.name}` : '请选择模型'} onClick={() => {
+    <button ref={buttonRef} type="button" className="workbench-model-button industry-top-compact" aria-label={tr("选择模型")} aria-haspopup="dialog" title={current ? tr`当前工作台模型：${current.name}` : tr('请选择模型')} onClick={() => {
       dialog.current.showModal();
       void loadChoices();
-    }}><Cpu size={14} aria-hidden="true"/><span className="industry-top-label">{current ? current.name : '请选择模型'}</span></button>
+    }}><Cpu size={14} aria-hidden="true"/><span className="industry-top-label">{current ? current.name : tr('请选择模型')}</span></button>
     <dialog ref={dialog} className="workbench-model-dialog" aria-labelledby="workbench-model-title" onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => pendingLoad.current?.abort()}>
       <form onSubmit={save}>
-        <h2 id="workbench-model-title">选择模型</h2>
-        <p>工作台会话及其上下文压缩均使用所选模型和推理等级。进行中的轮次沿用启动时的设置。</p>
-        <p>切换模型后，今天因模型配置或额度问题暂停、且尚未保存的报告会自动重试一次。</p>
-        {current && <p>当前工作台模型：<strong>{current.name}</strong></p>}
-        {loading ? <p role="status">正在读取 DSH 模型列表…</p> : <>
-          {partial && <p role="status">部分模型服务暂不可用，仍可选择已加载的模型。</p>}
-          {groups.length > 0 ? <label>模型<select value={choice} onChange={event => {
+        <h2 id="workbench-model-title">{tr("选择模型")}</h2>
+        <p>{tr("工作台会话及其上下文压缩均使用所选模型和推理等级。进行中的轮次沿用启动时的设置。")}</p>
+        <p>{tr("切换模型后，今天因模型配置或额度问题暂停、且尚未保存的报告会自动重试一次。")}</p>
+        {current && <p>{tr("当前工作台模型：")}<strong>{current.name}</strong></p>}
+        {loading ? <p role="status">{tr("正在读取 DSH 模型列表…")}</p> : <>
+          {partial && <p role="status">{tr("部分模型服务暂不可用，仍可选择已加载的模型。")}</p>}
+          {groups.length > 0 ? <label>{tr("模型")}<select value={choice} onChange={event => {
             setChoice(event.target.value);
             setEffort('');
           }} disabled={saving}>
-            <option value="" disabled>请选择模型</option>
+            <option value="" disabled>{tr("请选择模型")}</option>
             {groups.map(group => <optgroup key={group.id} label={group.name}>{group.models.map(model => <option key={model.id} value={routeKey(group.id, model.id)}>{model.name}</option>)}</optgroup>)}
-          </select></label> : !error && <p>没有可用模型，请先在 DSH 的模型设置中配置。</p>}
-          {efforts.length > 0 && <label>推理等级<select value={effort} onChange={event => setEffort(event.target.value)} disabled={saving}>
-            <option value="">模型默认</option>
+          </select></label> : !error && <p>{tr("没有可用模型，请先在 DSH 的模型设置中配置。")}</p>}
+          {efforts.length > 0 && <label>{tr("推理等级")}<select value={effort} onChange={event => setEffort(event.target.value)} disabled={saving}>
+            <option value="">{tr("模型默认")}</option>
             {efforts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select></label>}
         </>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{displayError(error)}</p>}
         <div className="workbench-model-actions">
-          {(partial || error || !groups.length) && !loading && <button type="button" onClick={loadChoices} disabled={saving}>重新加载</button>}
-          <button type="button" onClick={() => dialog.current.close()} disabled={saving}>取消</button>
-          <button type="submit" className="workbench-model-apply" disabled={!choice || loading || saving}>{saving ? '正在应用…' : '应用模型'}</button>
+          {(partial || error || !groups.length) && !loading && <button type="button" onClick={loadChoices} disabled={saving}>{tr("重新加载")}</button>}
+          <button type="button" onClick={() => dialog.current.close()} disabled={saving}>{tr("取消")}</button>
+          <button type="submit" className="workbench-model-apply" disabled={!choice || loading || saving}>{saving ? tr('正在应用…') : tr('应用模型')}</button>
         </div>
       </form>
     </dialog>

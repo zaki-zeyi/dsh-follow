@@ -1,3 +1,4 @@
+import { englishPrompt } from './report-language.mjs';
 import { missedCompanyLinks } from './company-notification-recovery.mjs';
 import { legacyGapReceipt } from './gap-recovery.mjs';
 import { freshContinuation, isNativeRetry } from './native-progress.mjs';
@@ -153,6 +154,11 @@ export class ResearchService {
       if (missing.length) throw new ServiceError(409, `以下公司尚无公司档案报告：${missing.join('、')}，请先更新公司档案`);
     }
     const task = { id, topic: data.topic, industry: data.industry, analysis: data.analysis, analysisSources: sourceLibrary, analysisIndex: data.analysis ? analysisLibrary(this.store, root, application) : undefined, briefing: data.briefing, internal: data.internal, ...(metadata.topicDigest ? { topicDigest: metadata.topicDigest } : {}), ...(metadata.scheduled ? { scheduled: metadata.scheduled } : {}), feishuApp: application, cloudOnly: Boolean(this.cloudOnly), feishuRoot: root, autoUpload: this.researcher.transport === 'dsh-native' && this.publisher.kind === 'agent', ai: this.researcher.transport === 'dsh-native' ? { agent: 'dsh-native', configuration: 'host' } : this.aiSettings?.snapshot() ?? { agent: 'codex' }, direction: data.direction, sources: data.sources, prompt: data.prompt ?? promptFor(data.direction, data.sources, root.rootName, root.folderUrl), mode: this.mode, terminalMode: this.researcher.transport === 'pty', nativeSession: this.researcher.transport === 'dsh-native', status: 'queued', stage: 'queued', createdAt: now, updatedAt: now, runs: [], reports: [], report: null, draft: '', error: null, publication: { ...(this.publisher.kind === 'agent' ? { owner: 'agent' } : {}), target: this.publisher.kind === 'agent' ? 'feishu' : this.publisher.kind ?? (this.mode === 'demo' ? 'demo' : 'feishu'), status: 'pending', documentId: null, url: null, writtenBlocks: 0 } };
+    if (metadata.reportLanguage === 'en') {
+      task.reportLanguage = 'en';
+      const feature = task.industry ?? task.analysis ?? task.topic ?? task.briefing ?? task.internal;
+      if (feature && !feature.prompt && !metadata.customPrompt) task.prompt = englishPrompt(task);
+    }
     // Do not redirect an existing task to a WeChat account bound later.
     const wechatGeneration = this.wechatBinding?.generation;
     if (wechatGeneration) task.wechatGeneration = wechatGeneration;

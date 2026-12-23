@@ -1,3 +1,4 @@
+import { displayError, tr } from './locale.mjs';
 import React, { createContext, useContext, useRef, useState } from 'react';
 import { recoveryAction, repairTarget, repairableReport } from '../server/repair-routing.mjs';
 import { Wrench } from 'lucide-react';
@@ -26,9 +27,9 @@ function openRepair(origin, payload) {
       const result = event.data;
       if (event.source !== window.parent || event.origin !== origin ||
         result?.type !== 'industry-research:session-result' || result.requestId !== requestId) return;
-      done(result.ok ? null : result.error || '无法打开修复会话，请稍后重试。',result.action);
+      done(result.ok ? null : result.error || tr('无法打开修复会话，请稍后重试。'),result.action);
     }
-    const timeout = setTimeout(() => done('连接超时，请在 DSH 工作区核对原生会话。'), 30000);
+    const timeout = setTimeout(() => done(tr('连接超时，请在 DSH 工作区核对原生会话。')), 30000);
     window.addEventListener('message', receive);
     window.parent.postMessage({ type:'industry-research:repair', taskId:requestId, requestId,
       ...payload }, origin);
@@ -37,8 +38,8 @@ function openRepair(origin, payload) {
 
 export const RepairActions = createContext(null);
 
-export function retryLabel(task, fallback = '重试') {
-  return recoveryAction(task) === 'retry' ? '重新尝试' : fallback;
+export function retryLabel(task, fallback = tr('重试')) {
+  return recoveryAction(task) === 'retry' ? tr('重新尝试') : fallback;
 }
 
 export function RepairButton({area, message, task, hasRetry = false, launcher = false}) {
@@ -58,20 +59,20 @@ export function RepairButton({area, message, task, hasRetry = false, launcher = 
     event.stopPropagation();
     if (lock.current) return;
     const origin = hostOrigin(document.referrer, query.get('hostOrigin'));
-    if (!origin) return setError('请从 DSH 重新打开工作台。');
+    if (!origin) return setError(tr('请从 DSH 重新打开工作台。'));
     const payload = launcher ? {openOnly:true} : {
       area, ...(reportTaskId && {reportTaskId}),
-      message:((typeof message === 'string' && message) || alertText(event.currentTarget) || '工作台操作失败').slice(0,1200),
+      message:((typeof message === 'string' && message) || alertText(event.currentTarget) || tr('工作台操作失败')).slice(0,1200),
     };
     lock.current = true;
     setBusy(true); setError('');
     try {
       const next = action || await openRepair(origin,payload);
       if (next === 'settings') {
-        if (!actions?.openModel()) setError('请在 DSH 的模型设置中检查可用模型、密钥和额度。');
+        if (!actions?.openModel()) setError(tr('请在 DSH 的模型设置中检查可用模型、密钥和额度。'));
       } else if (next === 'retry') {
         if (reportTaskId && actions) await actions.retry({id:reportTaskId});
-        else setError('请返回原任务重新尝试。');
+        else setError(tr('请返回原任务重新尝试。'));
       }
     }
     catch (cause) { setError(cause.message); }
@@ -80,8 +81,8 @@ export function RepairButton({area, message, task, hasRetry = false, launcher = 
   return <span data-repair="" className={launcher ? 'repair-launcher' : undefined}>
     <button type="button" disabled={busy} aria-busy={busy} onClick={send}>
       {!action && <Wrench size={launcher ? 15 : 13} aria-hidden="true"/>}
-      {busy ? '正在连接…' : launcher ? '让AI修复问题' : action === 'settings' ? '检查模型设置' : action === 'retry' ? '重新尝试' : '让AI修复'}
+      {busy ? tr('正在连接…') : launcher ? tr('让AI修复问题') : action === 'settings' ? tr('检查模型设置') : action === 'retry' ? tr('重新尝试') : tr('让AI修复')}
     </button>
-    {error && <span role="status">{error}</span>}
+    {error && <span role="status">{displayError(error)}</span>}
   </span>;
 }

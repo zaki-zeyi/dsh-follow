@@ -1,3 +1,4 @@
+import { displayError, tr } from './locale.mjs';
 import { RepairButton } from './RepairButton.jsx';
 import { FeishuConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
@@ -32,13 +33,13 @@ function useExpiredAuthorization(state, error) {
 }
 
 function ExpiredAuthorization() {
-  return <p role="status">当前二维码已失效，请重新获取个人授权二维码。</p>;
+  return <p role="status">{tr("当前二维码已失效，请重新获取个人授权二维码。")}</p>;
 }
 
 function ConfirmAuthorization({ busy, error, onConfirm }) {
   const retry = ['FEISHU_CONFIRM_TIMEOUT','FEISHU_CONFIRM_PENDING','FEISHU_CONFIRM_RECHECK'].includes(error?.code);
-  return <>{busy && <span role="status">正在核验，请稍候…</span>}
-    <button className="primary" disabled={busy} onClick={onConfirm}>{retry ? '再次确认授权' : '我已授权'}</button>
+  return <>{busy && <span role="status">{tr("正在核验，请稍候…")}</span>}
+    <button className="primary" disabled={busy} onClick={onConfirm}>{retry ? tr('再次确认授权') : tr('我已授权')}</button>
   </>;
 }
 
@@ -90,22 +91,22 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
       else if (repair) { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); if (value.bound && onRepaired) await onRepaired(value); }
       else { setState({ appId: application.appId }); await authorize(); }
     }}/>;
-  if (state?.code === policyCode || error?.code === policyCode) return <Dialog title="绑定飞书" onClose={onClose} busy={busy}>
+  if (state?.code === policyCode || error?.code === policyCode) return <Dialog title={tr("绑定飞书")} onClose={onClose} busy={busy}>
     <PolicyAlert/>
-    <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>切换账号重新绑定</button></div>
+    <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>{tr("切换账号重新绑定")}</button></div>
   </Dialog>;
-  return <Dialog title={state?.bound ? '飞书绑定' : '绑定飞书'} onClose={onClose} busy={busy}>
-    {!state?.bound && <p className="modal-intro">先扫码选择或创建飞书应用，再完成个人文档授权。</p>}
-    <section className="binding-application" aria-label="授权应用"><div><strong>当前应用</strong><p>{state?.appName || state?.appId || '尚未绑定应用'}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>更换飞书应用</button></section>
-    {state?.bound ? <p role="status">已绑定：{state.userName || '当前账号'} - {state.appName || state.appId || '飞书应用'}</p> : expired ? <ExpiredAuthorization/> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{state?.error ?? '正在检查飞书授权…'}</p>}
+  return <Dialog title={state?.bound ? tr('飞书绑定') : tr('绑定飞书')} onClose={onClose} busy={busy}>
+    {!state?.bound && <p className="modal-intro">{tr("先扫码选择或创建飞书应用，再完成个人文档授权。")}</p>}
+    <section className="binding-application" aria-label={tr("授权应用")}><div><strong>{tr("当前应用")}</strong><p>{state?.appName || state?.appId || tr('尚未绑定应用')}</p>{state?.appName && state?.appId && <small>{state.appId}</small>}</div><button className="secondary" disabled={busy || !state} onClick={() => openRegistration('replace')}>{tr("更换飞书应用")}</button></section>
+    {state?.bound ? <p role="status">{tr("已绑定：")}{state.userName || tr('当前账号')} - {state.appName || state.appId || tr('飞书应用')}</p> : expired ? <ExpiredAuthorization/> : state?.authorizationUrl ? <PersonalQr state={state} trace={trace.current}/> : <p>{displayError(state?.error ?? tr('正在检查飞书授权…'))}</p>}
     {state?.bound && state.canRepairPrivateChat && <FeishuConnection key={state.appId}
       disconnected={state.privateChatDisconnected} missing={state.privateChatPermissionMissing && !privateRepairSubmitted}/>}
-    {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label="Agent 私聊"><div><strong>Agent 私聊</strong><p>当前应用缺少单聊消息接收权限，请扫码补充授权。</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>补充私聊权限</button></section>}
-    {privateRepairSubmitted && <p role="status">已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。</p>}
+    {state?.canRepairPrivateChat && state.privateChatPermissionMissing && !privateRepairSubmitted && <section className="binding-application" aria-label={tr("Agent 私聊")}><div><strong>{tr("Agent 私聊")}</strong><p>{tr("当前应用缺少单聊消息接收权限，请扫码补充授权。")}</p></div><button className="secondary" disabled={busy} onClick={() => openRegistration('repair-private-chat')}>{tr("补充私聊权限")}</button></section>}
+    {privateRepairSubmitted && <p role="status">{tr("已提交私聊权限更新。如飞书要求发布，发布后再私聊机器人。")}</p>}
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
     {(error || state?.available === false) && <DiagnosticsToggle/>}
     {['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(state?.code) && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
-    <div className="modal-footer"><span>个人身份 · 报告仅存飞书</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>重新绑定飞书</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>完成</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? '重新获取个人授权二维码' : '扫码登录并选择应用'}</button>{state?.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => authorize(true)}/>}</>}</div>
+    <div className="modal-footer"><span>{tr("个人身份 · 报告仅存飞书")}</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>{tr("重新绑定飞书")}</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>{tr("完成")}</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? tr('重新获取个人授权二维码') : tr('扫码登录并选择应用')}</button>{state?.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => authorize(true)}/>}</>}</div>
   </Dialog>;
 }
 
@@ -126,7 +127,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     if (!live.current) return false;
     if (current.bound === true) { onBound(current); return false; }
     const canReplace = allowRebind && canRebind(current.code);
-    if (current.bound !== false || (current.available === false && !canReplace)) throw Object.assign(new Error(current.error ?? '无法确认飞书绑定状态'), { code: current.code });
+    if (current.bound !== false || (current.available === false && !canReplace)) throw Object.assign(new Error(current.error ?? tr('无法确认飞书绑定状态')), { code: current.code });
     return true;
   }
   async function personal(action = 'resume') {
@@ -137,7 +138,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
       const next = action === 'complete' ? await api('/feishu-binding/complete', { flowId: state.flowId }) : await api('/feishu-binding', action === 'refresh' ? { rebind: true } : {});
       if (!live.current) return;
       if (next.bound === true) { onBound(next); return; }
-      if (!next.flowId || !next.authorizationUrl) throw new Error(next.error ?? '未能获取个人授权二维码，请重试');
+      if (!next.flowId || !next.authorizationUrl) throw new Error(next.error ?? tr('未能获取个人授权二维码，请重试'));
       setState(next);
     } catch (e) {
       if (live.current) {
@@ -166,32 +167,32 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     setState({ appId: application.appId }); setStep('personal');
   }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowRebind: true })}/>;
   const policyBlocked = binding.code === policyCode || error?.code === policyCode;
-  if (step === 'mismatch') return <Dialog title="需要确认飞书应用" onClose={onClose}>
+  if (step === 'mismatch') return <Dialog title={tr("需要确认飞书应用")} onClose={onClose}>
     {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
-      <p role="alert">{binding.error || '当前应用配置与绑定记录不一致。'}<RepairButton area="feishu"/></p>}
-    {!policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。</p>}
-    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button><button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? '切换账号重新绑定' : binding.code==='AUTH_EXPIRED' ? '重新绑定飞书' : '更换应用'}</button></div>
+      <p role="alert">{displayError(binding.error || tr('当前应用配置与绑定记录不一致。'))}<RepairButton area="feishu"/></p>}
+    {!policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">{tr("修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。")}</p>}
+    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button><button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? tr('切换账号重新绑定') : binding.code==='AUTH_EXPIRED' ? tr('重新绑定飞书') : tr('更换应用')}</button></div>
   </Dialog>;
-  return <Dialog title="完成个人文档授权" onClose={onClose}>
-    <p className="modal-intro">使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。</p>
-    <section className="binding-application"><div><strong>当前应用</strong><p>{state.appName || state.appId || '已选择的飞书应用'}</p></div><button className="secondary" disabled={busy} onClick={replaceApplication}>更换应用</button></section>
-    {expired ? <ExpiredAuthorization/> : state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">正在生成个人授权二维码…</p>}
+  return <Dialog title={tr("完成个人文档授权")} onClose={onClose}>
+    <p className="modal-intro">{tr("使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。")}</p>
+    <section className="binding-application"><div><strong>{tr("当前应用")}</strong><p>{state.appName || state.appId || tr('已选择的飞书应用')}</p></div><button className="secondary" disabled={busy} onClick={replaceApplication}>{tr("更换应用")}</button></section>
+    {expired ? <ExpiredAuthorization/> : state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">{tr("正在生成个人授权二维码…")}</p>}
     {error && !expired && <><BindingError error={error}/><DiagnosticsToggle/></>}
-    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button>
-      <button className="secondary" disabled={busy} onClick={() => personal(state.flowId ? 'refresh' : 'resume')}>重新获取个人授权二维码</button>
+    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>
+      <button className="secondary" disabled={busy} onClick={() => personal(state.flowId ? 'refresh' : 'resume')}>{tr("重新获取个人授权二维码")}</button>
       {state.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => personal('complete')}/>}</div>
   </Dialog>;
 }
 
 function PersonalQr({ state, trace }) {
-  return <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">打开飞书授权页</a><QrImage phase="binding" state={state} trace={trace} alt="绑定飞书授权二维码"/><p>扫码完成个人授权后，点击“我已授权”检查结果。</p></div>;
+  return <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">{tr("打开飞书授权页")}</a><QrImage phase="binding" state={state} trace={trace} alt={tr("绑定飞书授权二维码")}/><p>{tr("扫码完成个人授权后，点击“我已授权”检查结果。")}</p></div>;
 }
 
 function QrImage({ phase, state, trace, alt }) {
   const [failed, setFailed] = useState(null), [attempt, setAttempt] = useState(0);
   const url = `/api/feishu-${phase}/qr/${state.flowId}${attempt ? '?retry=' + attempt : ''}`;
   return <><img src={url} alt={alt} onError={() => { setFailed(url); connectionEvent(trace, 'qr_error', phase, { status: 'failed' }); }}/>
-    {failed === url && <div role="alert">二维码未能加载。<button className="secondary" onClick={() => setAttempt(n => n + 1)}>重试加载二维码</button><RepairButton area="feishu"/></div>}</>;
+    {failed === url && <div role="alert">{tr("二维码未能加载。")}<button className="secondary" onClick={() => setAttempt(n => n + 1)}>{tr("重试加载二维码")}</button><RepairButton area="feishu"/></div>}</>;
 }
 
 function Registration({ action, onClose, onSaved, trace, repairBot = false, repairPrivateReports = false, onLocateTask, onOpenTask, initialState, onRetry, beforeRefresh }) {
@@ -242,33 +243,33 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
     }, 1000);
     return () => { live.current = false; clearInterval(timer); };
   }, []);
-  return <Dialog title={repairPrivateReports ? '补充 Agent 私聊权限' : repairBot ? '确认应用权限更新' : '扫码登录并绑定应用'} onClose={close} busy={busy || state?.status === 'saving'}>
-    {repairPrivateReports ? <p className="modal-intro">用原绑定账号扫码，确认当前应用的单聊接收权限。此操作不更换应用，也不需要重新进行个人授权。</p>
-      : repairBot ? <p className="modal-intro">在飞书确认当前应用的机器人发送消息权限并发布。此操作不更换应用或个人账号。</p>
-      : action === 'replace' ? <p className="modal-intro">请用当前飞书账号扫码，选择或创建要更换的应用，再完成个人文档授权。</p>
-      : action === 'rebind' ? <p className="modal-intro">请用要绑定的飞书账号扫码，选择该账号的应用，再用同一账号完成个人文档授权。</p>
-      : <p className="modal-intro">1. 扫码登录要使用的飞书账号。<br/>2. 在飞书页面选择已有应用或创建新应用并确认。<br/>3. 返回工作台，继续个人文档授权。</p>}
-    {state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">打开飞书应用绑定页</a><QrImage phase="registration" state={state} trace={trace} alt="飞书账号登录与应用绑定二维码"/></div>}
-    {!error && (!state || state.status === 'initializing') && <p role="status">正在生成应用绑定二维码…</p>}{state?.status === 'saving' && <p role="status">正在保存应用配置…</p>}
+  return <Dialog title={repairPrivateReports ? tr('补充 Agent 私聊权限') : repairBot ? tr('确认应用权限更新') : tr('扫码登录并绑定应用')} onClose={close} busy={busy || state?.status === 'saving'}>
+    {repairPrivateReports ? <p className="modal-intro">{tr("用原绑定账号扫码，确认当前应用的单聊接收权限。此操作不更换应用，也不需要重新进行个人授权。")}</p>
+      : repairBot ? <p className="modal-intro">{tr("在飞书确认当前应用的机器人发送消息权限并发布。此操作不更换应用或个人账号。")}</p>
+      : action === 'replace' ? <p className="modal-intro">{tr("请用当前飞书账号扫码，选择或创建要更换的应用，再完成个人文档授权。")}</p>
+      : action === 'rebind' ? <p className="modal-intro">{tr("请用要绑定的飞书账号扫码，选择该账号的应用，再用同一账号完成个人文档授权。")}</p>
+      : <p className="modal-intro">{tr("1. 扫码登录要使用的飞书账号。")}<br/>{tr("2. 在飞书页面选择已有应用或创建新应用并确认。")}<br/>{tr("3. 返回工作台，继续个人文档授权。")}</p>}
+    {state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">{tr("打开飞书应用绑定页")}</a><QrImage phase="registration" state={state} trace={trace} alt={tr("飞书账号登录与应用绑定二维码")}/></div>}
+    {!error && (!state || state.status === 'initializing') && <p role="status">{tr("正在生成应用绑定二维码…")}</p>}{state?.status === 'saving' && <p role="status">{tr("正在保存应用配置…")}</p>}
     {(error || state?.error) && <BindingError error={error || state.error} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
-    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>取消</button>{onRetry && <button className="secondary" disabled={busy} onClick={onRetry}>重新检查绑定</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>重新获取应用绑定二维码</button></div>
+    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>{tr("取消")}</button>{onRetry && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>{tr("重新获取应用绑定二维码")}</button></div>
   </Dialog>;
 }
 
 function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
   if (error?.code === policyCode || error === policyMessage || error?.message === policyMessage) return <PolicyAlert/>;
-  const reasons={queued:'排队中',researching:'调研中',waiting_save:'等待保存',uploading:'上传中',upload_pending:'上传待确认',finishing:'正在收尾'};
+  const reasons={queued:tr('排队中'),researching:tr('调研中'),waiting_save:tr('等待保存'),uploading:tr('上传中'),upload_pending:tr('上传待确认'),finishing:tr('正在收尾')};
   const blockers=(onLocateTask || onOpenTask) && error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
-  return <div className="form-error binding-task-error" role="alert"><p>{typeof error==='string'?error:error.message}</p>
+  return <div className="form-error binding-task-error" role="alert"><p>{displayError(typeof error==='string'?error:error.message)}</p>
     {cliHelp && (['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(error?.code) || /(?:Lark|lark|飞书)\s*CLI/.test(error?.message ?? error ?? '')) && <LarkCliSetup/>}
-    {blockers.length>0 && <ul aria-label="阻塞绑定的任务">{blockers.map(item=><li key={item.id}><div><strong>{item.title}</strong><span>{reasons[item.reason]??'执行中'}</span></div><div className="binding-task-actions">
-      {onLocateTask && <button className="secondary" onClick={()=>onLocateTask(item)}>定位卡片</button>}
-      {item.canOpenSession && onOpenTask && <button className="secondary" onClick={()=>onOpenTask(item)}>打开会话</button>}
+    {blockers.length>0 && <ul aria-label={tr("阻塞绑定的任务")}>{blockers.map(item=><li key={item.id}><div><strong>{item.title}</strong><span>{reasons[item.reason]??tr('执行中')}</span></div><div className="binding-task-actions">
+      {onLocateTask && <button className="secondary" onClick={()=>onLocateTask(item)}>{tr("定位卡片")}</button>}
+      {item.canOpenSession && onOpenTask && <button className="secondary" onClick={()=>onOpenTask(item)}>{tr("打开会话")}</button>}
     </div></li>)}</ul>}
   <RepairButton area="feishu" message={typeof error==="string" ? error : error.message}/></div>;
 }
 
-function Dialog({ title, children, onClose, busy, closeLabel = '关闭飞书绑定', Icon = Library }) {
+function Dialog({ title, children, onClose, busy, closeLabel = tr('关闭飞书绑定'), Icon = Library }) {
   const container = useRef(null), first = useRef(null);
   useEffect(() => { const previous = document.activeElement; first.current?.focus(); return () => previous?.focus(); }, []);
   useEffect(() => {

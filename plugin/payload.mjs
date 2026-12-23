@@ -1,3 +1,4 @@
+import { englishTitle, optionLabel } from '../server/report-language.mjs';
 import { createRepairAgent } from '../server/repair-agent.mjs';
 import { ServiceError } from '../server/service-error.mjs';
 import { canContinue, isNativeRetry } from '../server/native-progress.mjs';
@@ -78,7 +79,11 @@ export function apply(ctx, config = {}) {
     const progress = sessionProgress(task, meta);
     const issue = progress.status === 'failed' && meta && modelIssue(store, task, meta);
     const modelError = issue && task.error === issue.message ? issue.message : undefined;
-    return { taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction, cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources };
+    return { taskId: id, modelError, sessionId: task.nativeSessionId, direction: task.direction,
+      englishDirection: englishTitle(task),
+      englishSources: task.analysis ? 'Company profiles' : task.internal ? (task.internal.sourceType === 'local' ? 'Local file' : 'Online source')
+        : (task.industry ?? task.briefing ?? task.topic)?.sources?.map(optionLabel).join(', '),
+      cloudOnly: Boolean(runtime.service.cloudOnly), publicationUrl: task.publication.target === 'feishu' && task.publication.status === 'published' ? task.publication.url : null, reportReady: Boolean(task.report), publicationStatus: task.publication.status, ...progress, createdAt: task.createdAt, sources: task.sources };
   }
   registerAuthenticatedRoute('/industry-research/session', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');

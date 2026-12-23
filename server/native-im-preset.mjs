@@ -160,7 +160,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
         const prompt = owner === agent && claim?.mark && claim.count === 1 && claim.mark.isCurrent()
           ? `${basePrompt}\n${bridgePrompt(claim.mark.context)}` : localPrompt;
         if (!enabled || canChat(agent.id) !== true) return '';
-        return `${prompt}\n${workspacePrompt()}`;
+        return `${prompt}\nReply in the language of the latest user message unless asked otherwise. Keep required commands, confirmation codes and tool arguments verbatim.\n${workspacePrompt()}`;
       },
     }));
     dispose.push(scope.on('session/event', (session, event) => {

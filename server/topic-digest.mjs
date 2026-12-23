@@ -1,3 +1,4 @@
+import { englishPrompt } from './report-language.mjs';
 import { dailyRoster, dailyState } from './topic-daily-state.mjs';
 import { cardTask } from './native-progress.mjs';
 import { createHash } from 'node:crypto';
@@ -14,6 +15,7 @@ import { z } from 'zod';
 import { TOPIC_DIGEST_FOLDER, TOPIC_FOLDER, topicScheduleDate, topicScope } from './topics.mjs';
 
 const titleFor = date => `${TOPIC_DIGEST_FOLDER} · ${date}`;
+const notificationTitle = (date, task) => task?.reportLanguage === 'en' ? 'Daily topic digest · ' + date : titleFor(date);
 const delay = 15_000;
 const startIssues = {
   DIGEST_BINDING_CHANGED:'日报与当前飞书账号不匹配，请恢复生成日报时的飞书绑定。',
@@ -87,13 +89,15 @@ function missingReadbackBlocks(content, expected, linked = {}) {
   }
   return expected.filter(hash => !present.has(hash) && !rendered.has(linked[hash]));
 }
-const deliveryFor = task => ({ notificationRecipient:task.notificationRecipient ?? task.feishuApp?.ownerOpenId,
+const deliveryFor = (task, language = task.reportLanguage) => ({
+  ...(language === 'en' && { reportLanguage:'en' }),
+  notificationRecipient:task.notificationRecipient ?? task.feishuApp?.ownerOpenId,
   notificationApp:task.notificationApp ?? task.feishuApp });
 
-function summaryLines(markdown) {
+function summaryLines(markdown, english) {
   const lines = markdown.split(/\r?\n/);
   const heading = /^(#{1,6})\s+/;
-  const summary = /^(#{1,6})\s+(?:日报摘要|内容摘要|更新摘要|执行摘要|核心摘要|摘要)(?:[：:]\s*|\s*$)(.*)$/;
+  const summary = /^(#{1,6})\s+(?:日报摘要|内容摘要|更新摘要|执行摘要|核心摘要|摘要|(?:daily |executive |update |report )?summary|highlights)(?:[：:]\s*|\s*$)(.*)$/i;
   const start = lines.findIndex(line => summary.test(line));
   const clean = line => line.replace(/<\/?(?:title|p|b|strong|em|br|a|span)(?:\s+[^>]*)?\s*\/?>/gi, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -111,7 +115,7 @@ function summaryLines(markdown) {
   }
   // Older or customized reports may not have a dedicated section. Use their
   // opening prose as an attributed excerpt instead of inventing an abstract.
-  return ['原日报未单列摘要，以下为正文摘录：', ...lines.filter(line => !heading.test(line))
+  return [english ? 'Excerpt from the source report' : '原日报未单列摘要，以下为正文摘录：', ...lines.filter(line => !heading.test(line))
     .map(clean).filter(line => line && !/^\||^[-=:]{3,}$/.test(line)).slice(0, 3)];
 }
 
@@ -231,12 +235,12 @@ export class TopicDigest {
     return { prompt:digestPromptForRequirements(requirements), requirements };
   }
 
-  async setRequirements(scope, requirements) {
+  async setRequirements(scope, requirements, reportLanguage) {
     const context = this.context();
     if (context.scope !== scope || !context.root.folderToken) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     await this.service.binding.requireBound(context.app,{background:true});
     this.assertCurrent(scope);
-    this.store.saveSetting('topic-digest-prompt:' + scope, {requirements});
+    this.store.saveSetting('topic-digest-prompt:' + scope, {requirements, ...(reportLanguage && {reportLanguage})});
     return this.settings(scope);
   }
 
@@ -274,7 +278,7 @@ export class TopicDigest {
     return Boolean(this.readyTasks(scope, date, this.roster(scope, date, day)));
   }
 
-  async startManual(scope) {
+  async startManual(scope, reportLanguage) {
     const {scope:current} = this.context();
     if (scope !== current) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     const date = this.date(), day = this.days(scope)[date];
@@ -294,11 +298,11 @@ export class TopicDigest {
         return { date, status:existing.status, task:existing, existing:true };
       }
     }
-    return this.startSession(scope, undefined, null);
+    return this.startSession(scope, undefined, null, {reportLanguage});
   }
 
-  async generate(scope, prompt, remote) {
-    if (prompt !== undefined) return this.startSession(scope, prompt, remote);
+  async generate(scope, prompt, remote, reportLanguage) {
+    if (prompt !== undefined) return this.startSession(scope, prompt, remote, {reportLanguage});
     return this.generateLegacy(scope);
   }
 
@@ -326,7 +330,7 @@ export class TopicDigest {
     return { date, status: 'queued' };
   }
 
-  async startSession(scope, prompt, remote, { date = this.date(), automatic = false } = {}) {
+  async startSession(scope, prompt, remote, { date = this.date(), automatic = false, reportLanguage } = {}) {
     const context = this.context(), key = scope + ':' + date;
     if (context.scope !== scope || !context.root.folderToken) throw new ServiceError(409, '飞书账号或存储位置已变化，请刷新专题列表后再试');
     if (!this.service.nativeSessions || !this.service.queuedSaves) throw new ServiceError(409, '请在宿主 DSH 中启动汇总会话');
@@ -370,8 +374,12 @@ export class TopicDigest {
         const settings = this.settings(scope);
         // One-off prompts from the legacy endpoint keep the free-form layout.
         const layout = prompt == null ? { readable:true, numberedHeadings:true, layoutVersion:2 } : {};
-        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? settings.prompt }, undefined,
-          { digestOwner, topicDigest: { scope, date, automatic, sources:sourceList(tasks), ...layout } });
+        const preference = this.store.setting('topic-digest-prompt:' + scope)?.reportLanguage;
+        const language = reportLanguage ?? preference ?? (tasks.every(t => t.reportLanguage === 'en') ? 'en' : 'zh');
+        const defaultPrompt = language === 'en' ? englishPrompt({topicDigest:settings}) : settings.prompt;
+        task = await this.service.createAuthorized({ direction: '专题日报汇总 · ' + date, prompt:prompt ?? defaultPrompt }, undefined,
+          { digestOwner, reportLanguage:language, topicDigest: { scope, date, automatic, sources:sourceList(tasks),
+            ...(language === 'en' && {reportLanguage:language}), ...layout } });
       }
       return { date, status:'queued', task };
     } catch (error) {
@@ -575,7 +583,7 @@ export class TopicDigest {
           continue;
         }
       }
-      const destination = snapshot ?? deliveryFor(tasks[0]);
+      const destination = snapshot ?? deliveryFor(tasks[0],task ? task.reportLanguage ?? 'zh' : tasks[0].reportLanguage);
       let url = day.url;
       if (!task && !url && !day.intent && !day.creating && this.service.nativeSessions && this.service.queuedSaves) {
         try { await this.startSession(scope, undefined, null, { date, automatic:true }); }
@@ -622,7 +630,7 @@ export class TopicDigest {
           this.save(scope, date, { url, destination, wechatGeneration, creating:undefined, intent:undefined });
         }
         if (task && task.status !== 'ready') this.completeSession(task.id, url);
-        if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, titleFor(date), url,
+        if (!existingUrl) void this.service.wechatNotifications?.send(wechatGeneration, `digest:${key}`, notificationTitle(date, destination), url,
           () => this.assertCurrent(scope),task).catch(() => {});
         const ok = await this.notify(context, date, url, destination, day);
         if (!this.days(scope)[date]?.notification?.paused)
@@ -651,7 +659,7 @@ export class TopicDigest {
   notifyAgentResult(task) {
     const {scope,date} = task.topicDigest;
     void this.service.wechatNotifications?.send(task.wechatGeneration, 'digest:'+scope+':'+date,
-      titleFor(date), task.publication.url, () => this.assertCurrent(scope),task).catch(() => {});
+      notificationTitle(date, task), task.publication.url, () => this.assertCurrent(scope),task).catch(() => {});
     void this.tick();
   }
 
@@ -690,7 +698,8 @@ export class TopicDigest {
     return { openId: bound.openId, appId: bound.appId };
   }
 
-  async publish(context, date, day, tasks, synthesis, { readable, numberedHeadings, layoutVersion } = {}) {
+  async publish(context, date, day, tasks, synthesis, { readable, numberedHeadings, layoutVersion, reportLanguage } = {}) {
+    const english = reportLanguage === 'en';
     const { app, root, scope } = context, { directories } = this.service;
     await this.requireSourceOwner(context, tasks);
     if (!day.creating) {
@@ -722,7 +731,7 @@ export class TopicDigest {
       const source = task.publication.url;
       const { content } = await this.documents.read(app, source, 'markdown');
       if (!content.trim()) throw new Error('专题日报正文未读回');
-      const paragraphs = summaryLines(content).join('\n').slice(0, 3000).split('\n').filter(Boolean);
+      const paragraphs = summaryLines(content, english).join('\n').slice(0, 3000).split('\n').filter(Boolean);
       sections.push({ title: task.topic.question, paragraphs, source });
     }
     const blocks = [], texts = [];
@@ -733,30 +742,30 @@ export class TopicDigest {
     const useNumberedHeadings = readable && numberedHeadings;
     const prdLayout = useNumberedHeadings && layoutVersion === 2;
     if (readable) {
-      if (useNumberedHeadings) add('h1', '总摘要');
-      else add('h2', '总体摘要');
+      if (useNumberedHeadings) add('h1', english ? 'Summary' : '总摘要');
+      else add('h2', english ? 'Summary' : '总体摘要');
       add('p', synthesisLines[0]);
     } else for (const line of synthesisLines) add('p', line);
     for (const [index, {title, paragraphs, source}] of sections.entries()) {
       if (useNumberedHeadings) {
-        add('h1', prdLayout ? `主题${index + 1}: ${title}` : `专题 ${index + 1}：${title}`);
+        add('h1', english ? 'Topic ' + (index + 1) + ': ' + title : prdLayout ? `主题${index + 1}: ${title}` : `专题 ${index + 1}：${title}`);
         add('p', synthesisLines[index + 1]);
       } else {
         add('h2', title);
         if (readable) {
-          add('p', '一句话要点：' + synthesisLines[index + 1]);
-          add('h3', '详细摘要');
+          add('p', (english ? 'Takeaway — ' : '一句话要点：') + synthesisLines[index + 1]);
+          add('h3', english ? 'Details' : '详细摘要');
         }
       }
       for (const line of paragraphs) add('p', line);
-      const label = prdLayout ? '主题原文链接' : reportCitationLabel(useNumberedHeadings ? '专题原文链接' : '专题日报', date);
+      const label = english ? 'Source report' : prdLayout ? '主题原文链接' : reportCitationLabel(useNumberedHeadings ? '专题原文链接' : '专题日报', date);
       blocks.push(`<p><a href="${escapeXml(source)}">${label}</a></p>`);
     }
     if (!url) {
       const content = blocks.join('');
       await this.requireSourceOwner(context, tasks);
       const expected = this.verifyRoster(scope, date, tasks);
-      const intent = { folder, destination:deliveryFor(tasks[0]), links:sections.map(section => section.source),
+      const intent = { folder, destination:deliveryFor(tasks[0],reportLanguage ?? 'zh'), links:sections.map(section => section.source),
         hashes:texts.map(textHash), linkedHashes:linkedReadbackHashes(texts) };
       this.save(scope, date, { expected, creating:true, intent });
       try { url = await this.documents.create(app, folder, title, content); }
@@ -812,7 +821,7 @@ export class TopicDigest {
     },{
       previous, key:id, links:[url], now:this.now, automatic:!day.retryRequested,
       validate:()=>this.assertCurrent(scope),
-      text:()=>`${titleFor(date)}已完成\n${url}`,
+      text:()=>task.reportLanguage === 'en' ? notificationTitle(date, task) + ' is ready\n' + url : `${titleFor(date)}已完成\n${url}`,
       save:notification=>this.save(scope,date,{notification,retryAt:notification.retryAt}),
     });
   }
