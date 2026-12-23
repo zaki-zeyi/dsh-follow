@@ -1,11 +1,8 @@
-<h1 align="center">dsh-follow · 资讯追踪平台</h1>
+# 你关注的，才是重要的！
 
 <p align="center"><strong>中文</strong> · <a href="docs/README.en.md">English</a></p>
 
-<p align="center"><strong>你关注的，才是重要的！</strong></p>
-
-**基于AI Agent的全网资讯追踪平台/调研行研工作台（目前资讯调研行研类下载量第一）**
-
+# dsh-follow：基于AI Agent的全网资讯追踪平台/调研行研工作台（目前资讯调研行研类下载量第一）
 **一句话设定主题，每日追踪全网动态。微信飞书操控Agent和自动推送，结构化聚合情报库（主题库、公司库）。长期沉淀调研产物，长期沉淀标准好prompt！！**
 
 **【如：追踪股票公司信息，最新AI模型发布、找工作岗位发布、行业资讯、热门游戏短剧动漫发布、最新AI技术、热词搜索趋势等。一切皆可自定义】**
@@ -73,10 +70,9 @@
 | :---: |
 | <img width="1000" alt="工作台 AI 修复会话" src="assets/market/repair-session.png" /> |
 
-## 最新版本 · v0.13.205
+## 最新版本 · v0.13.206
 
-- README 新增居中的「中文 · English」语言切换入口，英文版补齐图文教程、使用示例和反馈渠道。
-- DSH 插件详情按语言展示对应的使用说明。[完整发布说明](docs/release-0.13.205.md)
+- 恢复中文 README 的原版标题和排版，仅在顶部增加「中文 · English」切换入口。[完整发布说明](docs/release-0.13.206.md)
 
 ## 项目 PRD 链接
 
@@ -86,6 +82,11 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.205
+
+- README 新增居中的「中文 · English」语言切换入口，英文版补齐图文教程、使用示例和反馈渠道。
+- DSH 插件详情按语言展示对应的使用说明。[完整发布说明](docs/release-0.13.205.md)
 
 ### v0.13.204
 
