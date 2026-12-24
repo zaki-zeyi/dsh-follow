@@ -13,7 +13,7 @@ import { folderName, matchingFolders, preferredFolder } from './folder-identity.
 import { actualFolders, COMPANY_TRACKING_FOLDER, companyTrackingChildren, trackingParent } from './company-tracking-folders.mjs';
 import { documentScope } from './document-deletion-state.mjs';
 import { ambiguousLibraryFolder, LIBRARY_DIRECTORY, LIBRARY_DIRECTORY_NAMES, selectLibraryFolder } from './library-directory-names.mjs';
-import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME } from './product.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME, ENGLISH_FEISHU_ROOT_NAME } from './product.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 
 const failure = (code, message) => Object.assign(new Error(message), { code, status: 409 });
@@ -56,7 +56,7 @@ export class FeishuDirectories {
   }
   // Resolve an existing root in the selected application's authorized Drive.
   async findDefaultRoot(app, configuredName) {
-    const names = configuredName ? [configuredName] : [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME];
+    const names = configuredName ? [configuredName] : [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME, ENGLISH_FEISHU_ROOT_NAME];
     const files = await this.list(app, '');
     for (const rootName of names) {
       const cached = this.store.setting(keyFor('', rootName, app));

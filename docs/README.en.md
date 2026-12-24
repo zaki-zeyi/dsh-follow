@@ -70,15 +70,6 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 | :---: |
 | <img width="1000" alt="The DSH troubleshooting conversation" src="../assets/market/repair-session.png" /> |
 
-<details>
-<summary>Language and Feishu folders</summary>
-
-The screenshots and linked guides use Chinese. News Tracker follows the DSH language and uses English for non-Chinese locales. Switching languages preserves open forms and drafts. New reports and schedules use the language selected at creation. Existing schedules, past reports and your own instructions stay intact.
-
-Switching languages keeps the same Feishu account, folders and document links. You may see the default root folder **信息追踪平台**, the older **行研工作台** folder or a **主题追踪** subfolder. You can choose a name under **Set Feishu root folder**. Changing the interface language leaves your account region unchanged. International Lark authorization and delivery have not been verified.
-
-</details>
-
 ## Latest release
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).

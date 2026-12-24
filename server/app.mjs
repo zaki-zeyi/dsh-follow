@@ -1,3 +1,4 @@
+import { defaultFeishuRootName } from './product.mjs';
 import { createHash } from 'node:crypto';
 import { cardTask } from './native-progress.mjs';
 import { changeLocation } from './storage-locations.mjs';
@@ -630,9 +631,12 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/feishu-binding', async (req, res, next) => { try { const input = z.object({ rebind: z.boolean().optional() }).strict().parse(req.body ?? {}); if (input.rebind) requireIdleBinding(service); res.setHeader('Cache-Control', 'no-store'); const flow = await service.binding.start({ rebind: input.rebind }); res.json(flow); } catch(e) { next(e); } });
   app.post('/api/feishu-binding/complete', async (req, res, next) => { try { const { flowId } = z.object({ flowId: z.string().uuid() }).strict().parse(req.body); if (service.topicDigest?.active) requireIdleBinding(service); res.json(await service.binding.complete(flowId)); service.binding.onNotificationReady?.(); void service.scheduledRecovery?.tick(); void service.topicSchedules?.recoverMissed(); } catch(e) { next(e); } });
   app.get('/api/feishu-binding/qr/:id', (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); res.type('png').send(service.binding.qr(req.params.id)); } catch(e) { next(e); } });
-  app.get('/api/feishu-settings', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(service.feishuSettings()); });
+  app.get('/api/feishu-settings', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(service.feishuSettings(undefined, { language:reportLanguage(req) }));
+  });
   app.put('/api/feishu-settings',track('root'), (req, res, next) => { try {
-    const before=service.feishuSettings(), after=service.setFeishuSettings(req.body);
+    const before=service.feishuSettings(), after=service.setFeishuSettings(req.body, reportLanguage(req));
     note(res,{changed:before.rootName!==after.rootName || before.folderUrl!==after.folderUrl});
     res.json(after);
   } catch (e) { next(e); } });
@@ -640,7 +644,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     let settings;
     const before=service.feishuSettings();
     try {
-      settings = service.setFeishuSettings(req.body);
+      settings = service.setFeishuSettings(req.body, reportLanguage(req));
       note(res,{changed:before.rootName!==settings.rootName || before.folderUrl!==settings.folderUrl});
     }
     catch (error) { next(error); return; }
@@ -692,7 +696,10 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       if (req.query.resolveRootFor !== undefined && documentScope(initialRoot, account) !== initialScope) {
         throw new ServiceError(409, '飞书账号已变化，请重新检查绑定');
       }
-      const root = service.feishuSettings(account);
+      // A translated suggestion is not a change of storage scope. Preserve the
+      // provisional scope (and open forms) until a directory is chosen or used.
+      const root = service.feishuSettings(account, { preview:true });
+      const feishuRoot = root.suggested ? { ...root, rootName:defaultFeishuRootName(reportLanguage(req)) } : root;
       if (root.folderToken && !feishuRootError) service.store?.telemetry?.ready?.('root');
       res.json({
         mode: service.mode, documentScope: documentScope(root, account),
@@ -702,8 +709,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         terminalAvailable: Boolean(service.terminals), nativeSessionAvailable: Boolean(service.nativeSessions),
         transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null,
         publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true,
-        feishuTarget: root.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${root.rootName}`,
-        feishuRoot: root, feishuRootError, internalDirectoryName: internalDirectory(),
+        feishuTarget: feishuRoot.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${feishuRoot.rootName}`,
+        feishuRoot, feishuRootError, internalDirectoryName: internalDirectory(),
         publicationScope: libraryKey(root, account) + ':' + (root.folderToken ?? ''),
       });
     } catch (error) { next(error); }
@@ -736,7 +743,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     )).digest('hex');
     res.json({ activeCompanies, retryableCompanies, cardRevision, items: page.map(({ id, direction, sources, status, stage, createdAt, updatedAt, publication, report, repairAction, reportRetry, mode, ai, briefing, internal, topic, analysis }) => ({ id, ai, repairAction, reportRetry, briefing, internal, topic, analysis: analysis ? true : undefined, direction, sources, status, stage, createdAt, updatedAt, publication, mode, summary: service.cloudOnly ? null : report?.summary ?? null })), nextCursor: tasks.length > limit ? page.at(-1).id : null });
   } catch(e) { next(e); } });
-  app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key)); } catch(e) { next(e); } });
+  app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key, { reportLanguage:reportLanguage(req) })); } catch(e) { next(e); } });
   app.get('/api/tasks/:id', (req, res, next) => { try { const t = cardTask(service.store, service.require(req.params.id)); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/write-lock',async(req,res,next)=>{try{const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);if(service.queuedSaves)throw new ServiceError(409,'保存协议已更新，请从工作台重试本任务');res.json(await service.cloudWrites.acquire(req.params.id,requestId));}catch(e){next(e);}});
   app.post('/api/tasks/:id/write-operation',(req,res,next)=>{try{const input=z.object({requestId:z.string().uuid(),terminalId:z.string().uuid(),action:z.enum(['begin','finish']),operationId:z.string().uuid().optional(),leaseId:z.string().uuid().optional()}).strict().parse(req.body);res.json(service.cloudWrites.operation(req.params.id,input));}catch(e){next(e);}});

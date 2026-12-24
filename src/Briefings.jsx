@@ -1,5 +1,5 @@
 import { englishTitle, englishRange } from '../server/report-language.mjs';
-import { displayError, isEnglish, tr, workbenchFetch } from './locale.mjs';
+import { displayError, feishuRootName, isEnglish, tr, workbenchFetch } from './locale.mjs';
 import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import React, { useEffect, useState } from 'react';
@@ -11,7 +11,6 @@ import { NotificationRetry } from './NotificationRetry.jsx';
 import { currentBriefingLink, nextBeijingReportDay, selectCurrentBriefing } from './current-briefing.mjs';
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
-import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 import './briefings.css';
 
 const reportInfo = () => ({
@@ -138,7 +137,7 @@ function BriefingHistory({ kind, config, onOpen, onRetry, onFixNotification, onR
   const refresh = () => briefingsStore.refresh(key, loaders);
   const onUpdated = value => briefingsStore.replaceItem(key, value.id, value);
   return <>
-    <StorageOverview action={<StorageLocation config={config} category={kind}/>} path={config.feishuRoot?.locations?.[kind]?.url || tr('飞书云盘 / ') + (config.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME) + tr(' / 公司追踪 / ') + name}
+    <StorageOverview action={<StorageLocation config={config} category={kind}/>} path={config.feishuRoot?.locations?.[kind]?.url || tr('飞书云盘 / ') + feishuRootName(config.feishuRoot) + tr(' / 公司追踪 / ') + name}
       description={tr('沿用已有目录 · 北京时间 · ') + (kind === 'daily' ? tr('前一个完整自然日') : tr('前七个完整自然日')) + tr(' · 按披露日归档')} syncedAt={state.syncedAt}/>
     <div className="industry-toolbar">
       <label className="industry-search"><input aria-label={tr("搜索报告")} placeholder={tr("搜索报告")} value={query} onChange={e => setQuery(e.target.value)}/></label>

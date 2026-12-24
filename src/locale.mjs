@@ -1,8 +1,11 @@
 import english from './en.json' with { type: 'json' };
 import { hostOrigin } from './host-origin.mjs';
+import { defaultFeishuRootName } from '../server/product.mjs';
 
 let active = 'zh';
 export const isEnglish = () => active === 'en';
+// Only uncommitted suggestions follow a live DSH locale change.
+export const feishuRootName = root => root?.rootName && !root.suggested ? root.rootName : defaultFeishuRootName(active);
 export const dateLocale = () => isEnglish() ? 'en-US' : 'zh-CN';
 
 // Only application strings are keys. Interpolate user data after choosing the language.

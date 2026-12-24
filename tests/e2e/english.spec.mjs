@@ -46,3 +46,40 @@ test('English company schedules show localized days, source labels and defaults'
   await expect(dialog.locator('select option').filter({hasText:'Sun'})).toHaveCount(1);
   await expect(dialog.locator('.industry-prompt')).toHaveValue(/Write in English.*weekly company report/s);
 });
+
+test('Feishu root suggestions follow DSH language until edited and preserve an existing Chinese folder', async ({page}) => {
+  let existing = false;
+  await page.route('**/root-locale-host', route => route.fulfill({contentType:'text/html',
+    body:'<iframe width="1150" height="850" src="/?embed=dsh&view=library&lang=en"></iframe>'}));
+  await page.route('**/api/config*', async route => {
+    const response = await route.fetch();
+    const config = await response.json();
+    const english = route.request().headers()['x-workbench-language'] === 'en';
+    const feishuRoot = existing ? { rootName:'行研工作台', folderToken:'ExistingRoot' }
+      : { rootName:english ? 'News Tracker' : '信息追踪平台', suggested:true };
+    await route.fulfill({response, json:{...config, feishuRoot}});
+  });
+  const frame = page.frameLocator('iframe');
+  const change = language => page.evaluate(language => document.querySelector('iframe').contentWindow
+    .postMessage({type:'industry-research:locale', language}, location.origin), language);
+  const open = () => frame.getByRole('button',{name:'Set Feishu root folder', exact:true}).click();
+  const input = frame.locator('#feishu-root');
+  const initial = page.waitForRequest(req => req.url().endsWith('/api/config'));
+  await page.goto('/root-locale-host');
+  expect((await initial).headers()['x-workbench-language']).toBe('en');
+  await expect(frame.locator('.storage-path').first()).toContainText('Feishu Drive / News Tracker');
+  await open();
+  await expect(input).toHaveValue('News Tracker');
+  await expect(frame.getByText(/^Default: “News Tracker”/)).toBeVisible();
+  await change('zh');
+  await expect(input).toHaveValue('信息追踪平台');
+  await input.fill('我的报告');
+  await change('en');
+  await expect(frame.getByText(/^Default: “News Tracker”/)).toBeVisible();
+  await expect(input).toHaveValue('我的报告');
+  existing = true;
+  await page.reload();
+  await open();
+  await expect(input).toHaveValue('行研工作台');
+  await expect(frame.getByText(/^Default: “News Tracker”/)).toBeVisible();
+});

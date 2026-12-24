@@ -1,5 +1,5 @@
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
-import { displayError, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
+import { displayError, feishuRootName, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
@@ -179,7 +179,7 @@ function TopicStorage({config, topicId, onSaved, root, detail, topicPath, synced
   const folderName = detail ? topicPath?.folderName : null;
   const path = custom ? <a href={custom.url} target="_blank" rel="noreferrer">{detail ? tr('指定主题文件夹 · ') + custom.question : tr('指定主题追踪文件夹')}</a> : rootName ? <>{tr("飞书云盘 / ")}{root?.folderUrl
         ? <a href={root.folderUrl} target="_blank" rel="noreferrer">{tr("指定文件夹")}</a>
-        : root?.rootName || tr('飞书根目录')} / {rootName}{folderName && ` / ${folderName}`}</>
+        : root ? feishuRootName(root) : tr('飞书根目录')} / {rootName}{folderName && ` / ${folderName}`}</>
         : tr('存储位置待确认');
   const action = detail
     ? topicId && <StorageLocation key={topicId} config={config} topicId={topicId} onSaved={onSaved}/>

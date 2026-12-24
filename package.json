@@ -1,6 +1,6 @@
 {
   "name": "dsh-follow",
-  "version": "0.13.209",
+  "version": "0.13.210",
   "icon": "./plugin/icon.svg",
   "private": true,
   "repository": {

@@ -100,6 +100,7 @@ test('English and Chinese READMEs link back to one another and share the framed 
   assert.match(intro[4], /^# dsh-follow：基于AI Agent的全网资讯追踪平台/);
   const englishIntro = en.replaceAll('\r\n', '\n').split('\n');
   assert.equal(englishIntro[0], '# What you follow matters most!');
+  assert.doesNotMatch(en, /Language and Feishu folders|信息追踪平台|行研工作台/);
   assert.match(englishIntro[4], /^# dsh-follow /);
   assert.match(zh, /<p align="center"><strong>中文<\/strong> · <a href="docs\/README\.en\.md">English<\/a><\/p>/);
   assert.match(en, /<p align="center"><a href="\.\.\/README\.md">中文<\/a> · <strong>English<\/strong><\/p>/);
