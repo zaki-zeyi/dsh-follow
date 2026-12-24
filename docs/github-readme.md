@@ -70,9 +70,9 @@
 | :---: |
 | <img width="1000" alt="工作台 AI 修复会话" src="assets/market/repair-session.png" /> |
 
-## 最新版本 · v0.13.212
+## 最新版本 · v0.13.213
 
-- DSH 插件页统一显示 `dsh-follow` 和工作台的鲸鱼尾巴图标，英文 README 排版与中文版对齐。[完整发布说明](docs/release-0.13.212.md)
+- 公司日报、周报和各主题卡片新增追踪勾选框，可直接开启或关闭定时追踪。[完整发布说明](docs/release-0.13.213.md)
 
 ## 项目 PRD 链接
 
@@ -82,6 +82,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.212
+
+- DSH 插件页统一显示 `dsh-follow` 和工作台的鲸鱼尾巴图标，英文 README 排版与中文版对齐。[完整发布说明](docs/release-0.13.212.md)
 
 ### v0.13.208
 

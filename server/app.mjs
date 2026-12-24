@@ -509,9 +509,17 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const result=await service.topicDeletions.remove(req.params.id,topicDeletionInput.parse(req.body));
     res.status(result.status==='pending'?202:200).json(result);
   }catch(e){next(e);}});
-  app.get('/api/topics/:id/schedule',(req,res,next)=>{try{z.string().uuid().parse(req.params.id);res.json(service.topicSchedules.get(req.params.id));}catch(e){next(e);}});
+  function checkTopicScheduleScope(req) {
+    if(req.query.scope!==undefined && req.query.scope!==service.topicSchedules.scope()) throw new ServiceError(409,'飞书目录或账号已变化，请重新核对专题');
+  }
+  app.get('/api/topics/:id/schedule',(req,res,next)=>{try{
+    z.string().uuid().parse(req.params.id);
+    checkTopicScheduleScope(req);
+    res.json(service.topicSchedules.get(req.params.id));
+  }catch(e){next(e);}});
   app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{
     note(res,{phase:'manual',task:service.topicSchedules.planTask?.(req.params.id)});
+    checkTopicScheduleScope(req);
     const plan=await service.topicSchedules.save(req.params.id,req.body,reportLanguage(req));
     note(res,{plan:plan.enabled?'enabled':'disabled',enabled:plan.enabled});
     res.json(plan);
@@ -549,7 +557,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     if(documentScope(service.feishuSettings(),service.binding?.applicationSnapshot?.())!==scope)throw new ServiceError(409,'读取期间飞书账号或存储位置已变化，请刷新');
     const remote=results.flatMap(v=>v.items).filter(t=>!documentRemoved(service.store,root,account,t.publication?.url));
     const local=service.store.list().filter(t=>t.briefing&&t.feishuRoot?.locations?.[t.briefing.kind]?.token===root.locations?.[t.briefing.kind]?.token&&(!kind||t.briefing.kind===kind)&&(!t.feishuRoot||documentScope(t.feishuRoot,t.feishuApp)===scope)&&!taskDocumentRemoved(service.store,t)&&!documentRemoved(service.store,root,account,t.publication?.url)).map(t=>cardTask(service.store,t)).map(t=>({id:t.id,direction:t.direction,status:t.status,createdAt:t.createdAt,briefing:t.briefing,stage:t.stage,repairAction:t.repairAction,reportRetry:t.reportRetry,dailySave:dailySaveProgress(service.store,t),publication:t.publication,notification:t.notification}));
-    res.json({items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
+    const scheduleEnabled = kind ? service.briefingSchedules?.get?.(kind)?.enabled : undefined;
+    res.json({scheduleEnabled,items:mergePublicationCards(local,remote),syncError:results.find(v=>v.syncError)?.syncError,syncedAt:results.map(v=>v.syncedAt).filter(Boolean).sort().at(-1)??null});
   }catch(error){next(libraryReadError(error));} });
   app.post('/api/briefings', async(req,res,next)=>{try {res.status(202).json(await service.createAuthorized(briefingTask(req.body),req.headers['idempotency-key'],{reportLanguage:reportLanguage(req), replayGeneratedFeature:'briefing'}));}catch(e){next(e);}});
   app.post('/api/briefings/:id/notify',async(req,res,next)=>{try{const t=service.require(req.params.id);if(!t.briefing||t.status!=='ready')throw new ServiceError(409,'报告尚未完成');await service.notifications.send(t.id,{currentUser:true});res.json(service.require(t.id));}catch(e){next(e);}});

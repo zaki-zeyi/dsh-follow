@@ -40,6 +40,8 @@ test('English company schedules show localized days, source labels and defaults'
   await page.goto('/?lang=en&view=library');
   await expect(page.locator('html')).toHaveAttribute('lang','en-US');
   await expect(page.getByRole('heading',{name:'Daily company report'})).toBeVisible();
+  await expect(page.getByRole('checkbox',{name:'Enable daily tracking'})).toBeVisible();
+  await expect(page.getByRole('checkbox',{name:'Enable weekly tracking'})).toBeVisible();
   await page.getByRole('button',{name:'Set up weekly tracking'}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('checkbox',{name:'All websites'})).toBeChecked();
