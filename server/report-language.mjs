@@ -1,3 +1,4 @@
+import { materialFolderName, DEFAULT_MATERIAL_DIRECTORY } from './material-directory-names.mjs';
 // Display labels never replace the keys used by existing Feishu libraries.
 const labels = new Map([
   ['全网', 'All websites'], ['其他资料', 'Other materials'],
@@ -35,7 +36,7 @@ export function englishPrompt({topic, briefing, industry, analysis, internal, to
   } else if (topicDigest) {
     instruction = 'Combine the daily topic reports into one Feishu digest. Summarize the overall findings in one or two sentences, then give one takeaway per topic in source order. The workbench will add each detailed summary and original report link.';
   } else if (internal) {
-    instruction = 'Process ' + (internal.source || '[source]') + ' for the Feishu folder “' + internal.directoryName + '”. Extract the audio from video first. Preserve the original language in a verbatim transcript with speaker names, timestamps and a link to the original. Prepare English meeting notes with links to the transcript and original. Extract relevant company facts. ' + merge;
+    instruction = 'Process ' + (internal.source || '[source]') + ' for the Feishu folder “' + materialFolderName(internal.directoryName ?? DEFAULT_MATERIAL_DIRECTORY, 'en') + '”. Extract the audio from video first. Preserve the original language in a verbatim transcript with speaker names, timestamps and a link to the original. Prepare English meeting notes with links to the transcript and original. Extract relevant company facts. ' + merge;
   } else if (analysis) {
     instruction = 'Compare ' + companies + ' across ' + dimensions + ' using only the existing Feishu company profiles. Cite the original profiles. Explain similarities and differences, highlight leading values in tables and use charts when helpful. Save the comparison in the configured competitor analysis folder.';
   } else {

@@ -1,5 +1,5 @@
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
-import { displayError, feishuRootName, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
+import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
@@ -175,7 +175,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
 }
 function TopicStorage({config, topicId, onSaved, root, detail, topicPath, syncedAt}) {
   const custom = root?.locations?.[topicId ?? 'topics'];
-  const rootName = detail ? topicPath?.rootName : TOPIC_FOLDER;
+  const rootName = detail ? topicPath?.rootName : storagePath(config, 'topics', TOPIC_FOLDER);
   const folderName = detail ? topicPath?.folderName : null;
   const path = custom ? <a href={custom.url} target="_blank" rel="noreferrer">{detail ? tr('指定主题文件夹 · ') + custom.question : tr('指定主题追踪文件夹')}</a> : rootName ? <>{tr("飞书云盘 / ")}{root?.folderUrl
         ? <a href={root.folderUrl} target="_blank" rel="noreferrer">{tr("指定文件夹")}</a>

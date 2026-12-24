@@ -1,3 +1,6 @@
+import { handoffContext } from '../server/agent-handoff.mjs';
+import { topicTask } from '../server/topics.mjs';
+import { digestArchiveFolders } from '../server/topic-digest-archive.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -428,4 +431,93 @@ test('PRD6497 新专题不复用旧根目录，旧专题重试优先复用精确
     [LEGACY_TOPIC_FOLDER,'原目录名','LegacyExact','ExactTopic','ExactDaily']);
   assert.equal(snapshot.topicDocument.url,original);assert.equal(f.store.setting(topicDocumentKey(newer)),null);
  }finally{f.close();}
+});
+
+test('英文任务在旧中文根目录下新建全部英文默认分支，中文重启后沿用', async t => {
+  const first = fixture();
+  t.after(() => first.close());
+  const topic = topicTask({question:'日报',sources:['官网']}).topic;
+  const inputs = [{topic}, {briefing:{kind:'daily'}}, {briefing:{kind:'weekly'}}, {analysis:{}}, {internal:{directoryName:'其他资料'}}];
+  const run = async (f,reportLanguage) => {
+    for (const input of inputs) await f.directories.prepare(task({reportLanguage,...input}));
+  };
+  await run(first,'en');
+  const names = (f, parent) => (f.pages.get(parent) ?? []).map(file => file.name);
+  const token = (parent,name) => first.pages.get(parent).find(file => file.name === name).token;
+  assert.deepEqual(names(first,'Root'),['Topic Tracking','Company Tracking']);
+  const company = token('Root','Company Tracking'), topics = token('Root','Topic Tracking');
+  assert.deepEqual(names(first,company),['Company Profiles','Daily Reports','Weekly Reports','Competitor Analysis','Other Materials']);
+  assert.deepEqual(names(first,token(company,'Other Materials')),['Source Files','Transcripts','Meeting Notes']);
+  assert.deepEqual(names(first,topics),['日报']);
+  assert.deepEqual(names(first,token(topics,'日报')),['Daily Reports']);
+  const second = fixture(Object.fromEntries(first.pages));
+  t.after(() => second.close());
+  await run(second,'zh');
+  assert.equal(second.creates().length,0);
+  const paths = second.directories.knownPaths(root(),app);
+  assert.equal(paths.topics,'Topic Tracking');
+  assert.equal(paths.internal,'Company Tracking / Other Materials');
+});
+
+test('英文任务兼容混合目录，按用途匹配并保留用户创建的名称', async t => {
+  const f = fixture({
+    Root:[folder('公司追踪','Group'), folder('主题追踪','Topics'), folder('我的资料','Custom')],
+    Group:[folder('公司档案','Profiles'), folder('日报','Daily'), folder('其他资料','Materials')],
+    Topics:[folder('我的主题','UserTopic'), folder('Daily Digests','Archive')],
+    UserTopic:[folder('日报','ExistingDaily')], Materials:[folder('逐字稿','Transcript')],
+  });
+  t.after(() => f.close());
+  const prepare = async input => {
+    const value = task({...input,reportLanguage:'en'});
+    await f.directories.prepare(value);
+    return value;
+  };
+  const {topicLibrary} = await prepare(topicTask({question:'我的主题',sources:['官网']}));
+  assert.equal(topicLibrary.rootName,'主题追踪');
+  assert.equal(topicLibrary.dailyFolderToken,'ExistingDaily');
+  const archives = [];
+  for await (const archive of digestArchiveFolders(token => f.directories.list(app,token),'Root')) archives.push(archive);
+  assert.deepEqual(archives,[{token:'Archive',legacy:false,files:[]}]);
+  const daily = await prepare({briefing:{kind:'daily'}});
+  assert.equal(daily.industryLibrary.folderToken,'Profiles');
+  assert.equal(daily.briefingLibrary.folderToken,'Daily');
+  const materials = await prepare({internal:{directoryName:'其他资料'}});
+  assert.equal(materials.internalFolders.transcriptFolderToken,'Transcript');
+  assert.deepEqual(f.pages.get('Materials').map(file=>file.name),['逐字稿','Source Files','Meeting Notes']);
+  assert.equal(f.creates().length,2);
+  const custom = await prepare({internal:{directoryName:'我的资料'}});
+  assert.equal(custom.internalFolders.materialFolderToken,'Custom');
+  assert.deepEqual(f.pages.get('Custom').map(file=>file.name),['Source Files','Transcripts','Meeting Notes']);
+});
+
+test('并行中英文任务共用同一默认目录，无法确定唯一目标时不创建',async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  const same = await Promise.all(['en','zh'].map(language=>f.directories.materialFolder(app,'Root','其他资料',undefined,undefined,language)));
+  assert.equal(same[0],same[1]);
+  assert.equal(f.creates().length,2);
+  const conflict = fixture({Root:[folder('主题追踪','One'),folder('Topic Tracking','Two')]});
+  t.after(() => conflict.close());
+  await assert.rejects(conflict.directories.prepare(task({...topicTask({question:'问答',sources:['官网']}),reportLanguage:'en'})),{code:'FOLDER_AMBIGUOUS'});
+  assert.deepEqual(conflict.creates(),[]);
+});
+
+test('DSH 原生任务收到英文默认路径、中英文对应关系和原有目录 ID',t=>{
+  const f = fixture();
+  t.after(() => f.close());
+  const context = input => handoffContext(task({reportLanguage:'en',...input}), {}, f.store).context;
+  const topic = topicTask({question:'公司追踪',sources:['官网']}).topic;
+  const daily = context({topic:{...topic,window:{display:'today'}}});
+  assert.deepEqual(daily.主题.存储位置,['Topic Tracking','公司追踪','Daily Reports']);
+  assert.equal(daily.飞书.同用途默认目录.日报,'Daily Reports');
+  assert.equal(context({topicDigest:{}}).汇总.存储位置,'Topic Tracking / Daily Digests');
+  const weekly = context({briefing:{kind:'weekly',window:{display:'week'}}});
+  assert.equal(weekly.公司档案.目录,'Company Tracking / Company Profiles');
+  assert.equal(weekly.报告.存储位置,'Company Tracking / Weekly Reports');
+  assert.equal(context({analysis:{}}).存储位置,'Company Tracking / Competitor Analysis');
+  const internal = context({internal:{directoryName:'其他资料'}});
+  assert.equal(internal.原始资料.目录,'Other Materials');
+  assert.deepEqual(internal.原始资料.子目录,['Source Files','Transcripts','Meeting Notes']);
+  assert.equal(context({internal:{directoryName:'公司档案'}}).原始资料.目录,'公司档案');
+  assert.equal(internal.飞书.根目录ID,'Root');
 });

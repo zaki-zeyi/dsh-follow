@@ -70,9 +70,9 @@
 | :---: |
 | <img width="1000" alt="工作台 AI 修复会话" src="assets/market/repair-session.png" /> |
 
-## 最新版本 · v0.13.210
+## 最新版本 · v0.13.211
 
-- DSH 插件页统一显示 `dsh-follow` 和工作台的鲸鱼尾巴图标，英文 README 排版与中文版对齐。[完整发布说明](docs/release-0.13.210.md)
+- DSH 插件页统一显示 `dsh-follow` 和工作台的鲸鱼尾巴图标，英文 README 排版与中文版对齐。[完整发布说明](docs/release-0.13.211.md)
 
 ## 项目 PRD 链接
 

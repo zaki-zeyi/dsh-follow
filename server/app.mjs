@@ -1,3 +1,4 @@
+import { folderVariants } from './default-folders.mjs';
 import { defaultFeishuRootName } from './product.mjs';
 import { createHash } from 'node:crypto';
 import { cardTask } from './native-progress.mjs';
@@ -354,7 +355,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       let cached=await cloudPublications(service,'topic');
       let matches=matching(cached);
       if(startDaily&&scope()!==currentScope)throw changed();
-      const reserved=question===TOPIC_DIGEST_FOLDER;
+      const reserved=folderVariants(TOPIC_DIGEST_FOLDER).includes(question);
       if(startDaily&&!input.topicId&&!matches.length&&!reserved&&!service.feishuSettings().folderToken&&service.directories?.findDefaultRoot&&!service.store.setting('feishu')){
         // Read-only discovery may confirm an existing default root. Do not
         // create a Drive folder merely to install the schedule.
@@ -389,8 +390,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       }
       if(matches.length>1)throw new ServiceError(409,'存在多个同名专题，请核对对应卡片，或使用不同的调研方向');
       const existing=matches[0];
-      if(reserved&&existing?.topic.question.normalize('NFC')!==TOPIC_DIGEST_FOLDER)
-        throw new ServiceError(409,'“汇总日报”是系统目录名称，请使用其他调研方向');
+      if(reserved&&existing?.topic.question.normalize('NFC')!==question)
+        throw new ServiceError(409,`“${question}”是系统目录名称，请使用其他调研方向`);
       const topicId=input.topicId??existing?.topic.topicId;
       const placement=topicStoragePlacement(service,topicId)??(existing?.topicPath&&{rootName:existing.topicPath.rootName,flat:!existing.topicPath.folderName});
       if(existing?.remoteOnly&&!placement)throw new ServiceError(409,'请刷新专题列表以核对原目录');
@@ -711,6 +712,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true,
         feishuTarget: feishuRoot.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${feishuRoot.rootName}`,
         feishuRoot, feishuRootError, internalDirectoryName: internalDirectory(),
+        storagePaths: service.directories?.knownPaths?.(root, account),
         publicationScope: libraryKey(root, account) + ':' + (root.folderToken ?? ''),
       });
     } catch (error) { next(error); }

@@ -67,7 +67,7 @@ test('Feishu root suggestions follow DSH language until edited and preserve an e
   const initial = page.waitForRequest(req => req.url().endsWith('/api/config'));
   await page.goto('/root-locale-host');
   expect((await initial).headers()['x-workbench-language']).toBe('en');
-  await expect(frame.locator('.storage-path').first()).toContainText('Feishu Drive / News Tracker');
+  await expect(frame.locator('.storage-path').first()).toContainText('Feishu Drive / News Tracker / Company Tracking / Company Profiles');
   await open();
   await expect(input).toHaveValue('News Tracker');
   await expect(frame.getByText(/^Default: “News Tracker”/)).toBeVisible();
@@ -82,4 +82,19 @@ test('Feishu root suggestions follow DSH language until edited and preserve an e
   await open();
   await expect(input).toHaveValue('行研工作台');
   await expect(frame.getByText(/^Default: “News Tracker”/)).toBeVisible();
+});
+
+test('English views show the expected subfolders under an existing Chinese root', async ({page}) => {
+  await page.route('**/api/config*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, json:{...await response.json(), feishuRoot:{rootName:'行研工作台',folderToken:'ExistingRoot'}, storagePaths:{}}});
+  });
+  const paths = {
+    topic:'Topic Tracking', daily:'Company Tracking / Daily Reports', weekly:'Company Tracking / Weekly Reports',
+    internal:'Company Tracking / Other Materials', analysis:'Company Tracking / Competitor Analysis',
+  };
+  for (const [view,path] of Object.entries(paths)) {
+    await page.goto('/?lang=en&view=' + view);
+    await expect(page.locator('.storage-path').first()).toContainText('Feishu Drive / 行研工作台 / ' + path);
+  }
 });

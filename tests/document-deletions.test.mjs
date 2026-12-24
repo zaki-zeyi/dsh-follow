@@ -60,7 +60,7 @@ test('PRD6771 公司回收接受新旧目录名，但只在已确认的实际目
  }finally{await f.close();}
 });
 
-test('PRD7466 混合历史发现和删除：只从实际分层目录及旧平铺目录确认资源',async()=>{
+for (const language of ['zh', 'en']) test('PRD7466 混合历史发现和删除：只从实际分层目录及旧平铺目录确认资源 '+language,async()=>{
   const f=await fixture();try{
     const nested=['Library','Materials','Analysis','Weekly'];
     f.files.Tracking=f.files.Root.filter(file=>nested.includes(file.token));
@@ -68,6 +68,11 @@ test('PRD7466 混合历史发现和删除：只从实际分层目录及旧平铺
     f.files.Root.push(folder('公司追踪','Tracking'),folder('专题追踪','Topics'));
     f.files.Topics=[folder('周报','TopicWeekly')];f.files.TopicWeekly=[doc('不是公司报告','TopicReport')];
     f.files.Tracking.push(folder('日报','NestedDaily'));f.files.NestedDaily=[doc('日报 · 分层历史','NestedDay'),doc('日报 · 测试','DailyReport')];
+    if (language === 'en') {
+      const names = {Tracking:'Company Tracking',Library:'Company Profiles',Materials:'Other Materials',Analysis:'Competitor Analysis',
+        Weekly:'Weekly Reports',NestedDaily:'Daily Reports',Transcripts:'Transcripts',MinutesFolder:'Meeting Notes',Sources:'Source Files'};
+      for (const file of [...f.files.Root,...f.files.Tracking,...f.files.Materials]) if (names[file.token]) file.name=names[file.token];
+    }
     const read=async kind=>(await(await fetch(f.runtime.url+'/api/briefings?kind='+kind+'&refresh=true&force=true')).json()).items;
     const daily=await read('daily');assert.deepEqual(daily.map(t=>t.publication.url.split('/').at(-1)).sort(),['DailyReport','NestedDay','OtherDaily']);
     const week=(await read('weekly'))[0];assert.equal(week.publication.url.split('/').at(-1),'WeeklyReport');
@@ -85,7 +90,7 @@ test('PRD7466 混合历史发现和删除：只从实际分层目录及旧平铺
     await assert.rejects(f.preview('company',companyUrl),e=>e.status===409);
     await assert.rejects(f.preview('analysis',analysis.analysisReport.url),e=>e.status===409);
     assert.equal(f.calls.length,0);
-    f.files.Root.push(folder('公司追踪','Tracking'));
+    f.files.Root.push(folder(language==='en'?'Company Tracking':'公司追踪','Tracking'));
     assert.equal((await f.s.documentDeletions.remove('weekly',f.body(weeklyPlan))).status,'deleted');
     assert.deepEqual(f.calls.map(args=>args[args.indexOf('--file-token')+1]),['WeeklyReport']);
     assert.ok(f.files.TopicWeekly.some(file=>file.token==='TopicReport'));

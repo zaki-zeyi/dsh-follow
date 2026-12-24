@@ -1,4 +1,5 @@
-import { TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
+import { defaultFolderName, folderVariants } from './default-folders.mjs';
+import { TOPIC_FOLDERS, LEGACY_TRACKING_FOLDER, topicFolderKey, topicRootKey, topicDocumentKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
 import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
 import { createHash } from 'node:crypto';
 import { runLark } from './lark-cli.mjs';
@@ -9,7 +10,7 @@ import { briefingKey, labelFor } from './briefings.mjs';
 import { internalFolderKey } from './internal-materials.mjs';
 import { recordTrace } from './connection-trace.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
-import { folderName, matchingFolders, preferredFolder } from './folder-identity.mjs';
+import { folderName, matchingFolders, matchingDefaultFolders, preferredFolder } from './folder-identity.mjs';
 import { actualFolders, COMPANY_TRACKING_FOLDER, companyTrackingChildren, trackingParent } from './company-tracking-folders.mjs';
 import { documentScope } from './document-deletion-state.mjs';
 import { ambiguousLibraryFolder, LIBRARY_DIRECTORY, LIBRARY_DIRECTORY_NAMES, selectLibraryFolder } from './library-directory-names.mjs';
@@ -69,15 +70,17 @@ export class FeishuDirectories {
   async folder(app, parent, name, signal, provenToken, acceptedNames = [name], selectExisting, verifyCached = false) {
     const key = keyFor(parent, name, app);
     signal?.throwIfAborted();
-    const prior = this.pending.get(key);
+    // Requests in two UI languages share a lock, but cache the actual name.
+    const lock = keyFor(parent, acceptedNames[0], app);
+    const prior = this.pending.get(lock);
     if (prior) {
       await prior.catch(() => {});
       return this.folder(app, parent, name, signal, provenToken, acceptedNames, selectExisting, verifyCached);
     }
     const job = this.resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames, selectExisting, verifyCached);
-    this.pending.set(key, job);
+    this.pending.set(lock, job);
     try { return await job; }
-    finally { this.pending.delete(key); }
+    finally { this.pending.delete(lock); }
   }
   async resolveFolder(key, app, parent, name, signal, provenToken, acceptedNames, selectExisting, verifyCached) {
     const candidates = acceptedNames.map(label => ({ label, cached: this.store.setting(keyFor(parent, label, app)) }));
@@ -87,7 +90,10 @@ export class FeishuDirectories {
     if (provenToken && candidates.length > 1) return provenToken;
     // Only these parent-scoped records may bypass lookup, under either name.
     const confirmed = candidates.filter(candidate => candidate.cached?.token);
-    if (selectExisting && new Set(confirmed.map(candidate => candidate.cached.token)).size > 1) throw ambiguousLibraryFolder();
+    if (new Set(confirmed.map(candidate => candidate.cached.token)).size > 1) {
+      if (acceptedNames.includes(LIBRARY_DIRECTORY)) throw ambiguousLibraryFolder();
+      throw failure('FOLDER_AMBIGUOUS', `【${name}】已有多个已记录目录，请核对后重试`);
+    }
     if (confirmed.length && !verifyCached) return confirmed[0].cached.token;
     if (provenToken) { this.store.saveSetting(key, { token: provenToken }); return provenToken; }
     const files = await this.list(app, parent);
@@ -97,8 +103,11 @@ export class FeishuDirectories {
       existing = selectExisting(files);
       if (existing) existingName = folderName(existing.name);
     } else for (const { label } of candidates) {
-      existing = uniqueFolder(files, label);
-      if (existing) { existingName = label; break; }
+      const match = uniqueFolder(files, label);
+      if (!match) continue;
+      if (existing && tokenOf(match) !== tokenOf(existing)) throw failure('FOLDER_AMBIGUOUS', `【${name}】存在多个中英文目录，请核对后重试`);
+      existingName = label;
+      existing = match;
     }
     if (existing) {
       const token = tokenOf(existing);
@@ -125,15 +134,44 @@ export class FeishuDirectories {
     signal?.throwIfAborted();
     return token;
   }
-  async companyFolder(app, root, name, signal, provenToken, acceptedNames = [name]) {
+  // The overview can display resolved mixed-language paths without a Drive
+  // request. Unresolved segments are suggestions in the current UI language.
+  knownPaths(root, app) {
+    if (!root?.folderToken) return;
+    const known = (parent, names) => {
+      for (const name of names) {
+        const token = this.store.setting(keyFor(parent, name, app))?.token;
+        if (token) return {name, token};
+      }
+    };
+    const paths = {topics:known(root.folderToken, TOPIC_FOLDERS)?.name};
+    const group = known(root.folderToken, folderVariants(COMPANY_TRACKING_FOLDER));
+    paths.company = group?.name;
+    for (const [key, names] of Object.entries({
+      library:LIBRARY_DIRECTORY_NAMES, analysis:folderVariants('友商分析'),
+      daily:folderVariants('日报'), weekly:folderVariants('周报'),
+      internal:materialDirectoryNames(DEFAULT_MATERIAL_DIRECTORY),
+    })) {
+      const flat = known(root.folderToken, names);
+      const child = group && known(group.token, names);
+      if (flat) paths[key] = flat.name;
+      else if (child) paths[key] = group.name + ' / ' + child.name;
+    }
+    return paths;
+  }
+  async companyFolder(app, root, name, signal, provenToken, acceptedNames = folderVariants(name), language) {
     signal?.throwIfAborted();
     if (provenToken) return provenToken;
     const legacy = acceptedNames.map(label => [label, this.store.setting(keyFor(root, label, app))]);
     const confirmed = [...new Set(legacy.map(([, value]) => value?.token).filter(Boolean))];
-    if (name === LIBRARY_DIRECTORY && confirmed.length > 1) throw ambiguousLibraryFolder();
+    if (confirmed.length > 1) {
+      if (name === LIBRARY_DIRECTORY) throw ambiguousLibraryFolder();
+      throw failure('FOLDER_AMBIGUOUS', `【${name}】已有多个已记录目录，请核对后重试`);
+    }
     if (confirmed.length) return confirmed[0];
     const { flat, nested, parent } = await companyTrackingChildren(token => this.list(app, token), root);
     signal?.throwIfAborted();
+    if (parent) this.store.saveSetting(keyFor(root, folderName(parent.name), app), { token:tokenOf(parent) });
     const newChild = files => {
       const actual = actualFolders(files);
       let existing;
@@ -148,7 +186,10 @@ export class FeishuDirectories {
     };
     // Keep existing flat-layout policies, but don't choose between two layouts
     // if each has a candidate and neither has been proven for this feature.
-    const flatChild = name === LIBRARY_DIRECTORY ? selectLibraryFolder(flat) : acceptedNames.map(label => uniqueFolder(flat, label)).find(Boolean);
+    const flatMatches = acceptedNames.map(label => uniqueFolder(flat, label)).filter(Boolean);
+    if (name !== LIBRARY_DIRECTORY && new Set(flatMatches.filter(file => folderName(file.name) !== LEGACY_MATERIAL_DIRECTORY).map(tokenOf)).size > 1)
+      throw failure('FOLDER_AMBIGUOUS', `旧位置存在多个【${name}】目录，请核对后重试`);
+    const flatChild = name === LIBRARY_DIRECTORY ? selectLibraryFolder(flat) : flatMatches[0];
     const nestedChild = newChild(nested);
     if (flatChild && nestedChild && tokenOf(flatChild) !== tokenOf(nestedChild)) {
       if (name === LIBRARY_DIRECTORY) throw ambiguousLibraryFolder();
@@ -164,17 +205,17 @@ export class FeishuDirectories {
       this.store.saveSetting(keyFor(flatChild ? root : tokenOf(parent), folderName(existing.name), app), { token });
       return token;
     }
-    const groupToken = parent ? tokenOf(parent) : await this.folder(app, root, COMPANY_TRACKING_FOLDER, signal, undefined,
-      [COMPANY_TRACKING_FOLDER], files => {
+    const groupToken = parent ? tokenOf(parent) : await this.folder(app, root, defaultFolderName(COMPANY_TRACKING_FOLDER, language), signal, undefined,
+      folderVariants(COMPANY_TRACKING_FOLDER), files => {
         const actual = trackingParent(files);
-        if (!actual && matchingFolders(files, COMPANY_TRACKING_FOLDER).length) throw failure('FOLDER_CHANGED', '【公司追踪】是快捷方式，不能用于建立新的公司追踪目录');
+        if (!actual && matchingDefaultFolders(files, COMPANY_TRACKING_FOLDER).length) throw failure('FOLDER_CHANGED', '【公司追踪】是快捷方式，不能用于建立新的公司追踪目录');
         return actual;
       }, true);
-    return this.folder(app, groupToken, name, signal, undefined, acceptedNames, newChild, true);
+    return this.folder(app, groupToken, defaultFolderName(name, language), signal, undefined, acceptedNames, newChild, true);
   }
-  async materialFolder(app, parent, name, signal, provenToken) {
+  async materialFolder(app, parent, name, signal, provenToken, language) {
     if (!isDefaultMaterialDirectory(name)) return this.folder(app, parent, name, signal, provenToken);
-    return this.companyFolder(app, parent, DEFAULT_MATERIAL_DIRECTORY, signal, provenToken, materialDirectoryNames(name));
+    return this.companyFolder(app, parent, DEFAULT_MATERIAL_DIRECTORY, signal, provenToken, materialDirectoryNames(DEFAULT_MATERIAL_DIRECTORY), language);
   }
   async index(app, folderToken, name) {
     const matches = (await this.list(app, folderToken)).filter(f => ['doc', 'docx', 'wiki'].includes(typeOf(f)) && String(f.name).replace(/\.(docx?|md)$/i, '') === name);
@@ -202,7 +243,9 @@ export class FeishuDirectories {
     root.folderToken ??= await this.folder(app, '', root.rootName, signal);
     delete root.creationUncertain;
     if (!root.folderUrl) store.saveSetting(folderCacheKey(root), { folderToken: root.folderToken });
-    const get = (parent, name, provenToken) => this.folder(app, parent, name, signal, provenToken);
+    const language = task.reportLanguage;
+    const get = (parent, name) => this.folder(app, parent, name, signal);
+    const builtin = (parent, name, proven) => this.folder(app, parent, defaultFolderName(name, language), signal, proven, folderVariants(name));
     const proven = (record, field, receiptField, accepts) => record?.[field] && (
       record.rootFolderToken === root.folderToken || !record.rootFolderToken && (store.list?.() ?? []).some(old =>
         old.feishuRoot?.folderToken === root.folderToken && documentScope(old.feishuRoot, old.feishuApp) === documentScope(root, app) &&
@@ -212,7 +255,7 @@ export class FeishuDirectories {
       const current = library(store, root, app);
       // library() only returns an index proven to this actual root token.
       const token = root.locations?.library?.token ?? await this.companyFolder(app, root.folderToken, LIBRARY_DIRECTORY, signal,
-        current.folderToken, LIBRARY_DIRECTORY_NAMES);
+        current.folderToken, LIBRARY_DIRECTORY_NAMES, language);
       if (current.folderToken !== token || !current.manifestUrl) {
         await importLibrary(store, root, app, this.run, { command: this.command, rediscover: true, libraryFolderToken: token });
       }
@@ -220,12 +263,12 @@ export class FeishuDirectories {
     }
     if (task.briefing) {
       const previous = store.setting(briefingKey(task));
-      const folderToken = root.locations?.[task.briefing.kind]?.token ?? await this.companyFolder(app, root.folderToken, labelFor(task.briefing.kind), signal, proven(previous, 'folderToken', 'reportFolderToken', old => !old.feishuRoot?.locations?.[task.briefing.kind] && old.briefing?.kind === task.briefing.kind));
+      const folderToken = root.locations?.[task.briefing.kind]?.token ?? await this.companyFolder(app, root.folderToken, labelFor(task.briefing.kind), signal, proven(previous, 'folderToken', 'reportFolderToken', old => !old.feishuRoot?.locations?.[task.briefing.kind] && old.briefing?.kind === task.briefing.kind), undefined, language);
       task.briefingLibrary = store.saveSetting(briefingKey(task), { rootFolderToken: root.folderToken, folderToken });
     }
     if (task.analysis) {
       const current = analysisLibrary(store, root, app);
-      const folderToken = root.locations?.analysis?.token ?? await this.companyFolder(app, root.folderToken, '友商分析', signal, proven(current, 'folderToken', 'analysisFolderToken', old => !old.feishuRoot?.locations?.analysis && Boolean(old.analysis)));
+      const folderToken = root.locations?.analysis?.token ?? await this.companyFolder(app, root.folderToken, '友商分析', signal, proven(current, 'folderToken', 'analysisFolderToken', old => !old.feishuRoot?.locations?.analysis && Boolean(old.analysis)), undefined, language);
       const manifestUrl = current.folderToken === folderToken && current.manifestUrl || await this.index(app, folderToken, '分析报告索引');
       const latest = analysisLibrary(store, root, app);
       const same = latest.folderToken === folderToken;
@@ -233,7 +276,7 @@ export class FeishuDirectories {
     }
     if(task.topic){
       const key=topicFolderKey(task), previous=topicFolderRecord(store,task);
-      const {rootName}=previous;
+      let {rootName}=previous;
       if(task.topic.workflowVersion!==468){
         const folderToken=root.locations?.topics?.token??previous.folderToken??await get(root.folderToken,rootName);
         const record={...store.setting(key),rootFolderToken:root.folderToken,flatFolderToken:folderToken,flatRootName:rootName};
@@ -244,14 +287,18 @@ export class FeishuDirectories {
         // Never let a same-name folder or the current default supersede an
         // already confirmed path for this topic, even across a restart.
         const topicsFolderToken=root.locations?.topics?.token??previous.topicsFolderToken??previous.flatFolderToken??(parent?.rootFolderToken===root.folderToken?parent.folderToken:undefined)
-          ??await get(root.folderToken,rootName);
-        if(!previous.topicsFolderToken)store.saveSetting(parentKey,{rootFolderToken:root.folderToken,folderToken:topicsFolderToken});
+          ??await builtin(root.folderToken,rootName);
+        if (TOPIC_FOLDERS.includes(rootName) && !root.locations?.topics) {
+          rootName = TOPIC_FOLDERS.find(label => store.setting(keyFor(root.folderToken, label, app))?.token === topicsFolderToken)
+            ?? (parent?.folderToken === topicsFolderToken ? parent.rootName : undefined) ?? rootName;
+        }
+        if(!previous.topicsFolderToken)store.saveSetting(parentKey,{rootFolderToken:root.folderToken,folderToken:topicsFolderToken,rootName});
         const folderToken=previous.folderToken??await get(topicsFolderToken,previous.name);
-        const dailyFolderToken=previous.dailyFolderToken??await get(folderToken,'日报');
-        task.topicLibrary=store.saveSetting(key,{...previous,rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken});
+        const dailyFolderToken=previous.dailyFolderToken??await builtin(folderToken,'日报');
+        task.topicLibrary=store.saveSetting(key,{...previous,rootName,rootFolderToken:root.folderToken,topicsFolderToken,folderToken,dailyFolderToken});
         if(!task.topic.window&&!topicTotalDocument(store,task).url){
           let url;
-          if(rootName===TOPIC_FOLDER||rootName===LEGACY_TRACKING_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question))??await this.index(app,folderToken,legacyTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
+          if(TOPIC_FOLDERS.includes(rootName)||rootName===LEGACY_TRACKING_FOLDER) url=await this.index(app,folderToken,topicTotalTitle(task.topic.question))??await this.index(app,folderToken,legacyTotalTitle(task.topic.question,rootName))??await this.index(app,folderToken,'总报');
           else {
             const totals=(await this.list(app,folderToken)).filter(f=>['doc','docx','wiki'].includes(typeOf(f)));
             if(totals.length>1)throw failure('TOPIC_TOTAL_AMBIGUOUS','专题目录存在多份总报，请核对文档；未新建总报');
@@ -265,11 +312,11 @@ export class FeishuDirectories {
     if (task.internal) {
       const name = task.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY, previous = store.setting(internalFolderKey(task));
       const oldMaterial = proven(previous, 'materialFolderToken', 'materialFolderToken', old => !old.feishuRoot?.locations?.internal && old.internal && (old.internal.directoryName ?? LEGACY_MATERIAL_DIRECTORY) === name);
-      const materialFolderToken = root.locations?.internal?.token ?? await this.materialFolder(app, root.folderToken, name, signal, oldMaterial);
+      const materialFolderToken = root.locations?.internal?.token ?? await this.materialFolder(app, root.folderToken, name, signal, oldMaterial, language);
       const trustedChildren = oldMaterial === materialFolderToken;
-      const sourceFolderToken = await get(materialFolderToken, '原始资料', trustedChildren && previous?.sourceFolderToken || undefined);
-      const transcriptFolderToken = await get(materialFolderToken, '逐字稿', trustedChildren && previous?.transcriptFolderToken || undefined);
-      const minutesFolderToken = await get(materialFolderToken, '会议纪要', trustedChildren && previous?.minutesFolderToken || undefined);
+      const sourceFolderToken = await builtin(materialFolderToken, '原始资料', trustedChildren && previous?.sourceFolderToken || undefined);
+      const transcriptFolderToken = await builtin(materialFolderToken, '逐字稿', trustedChildren && previous?.transcriptFolderToken || undefined);
+      const minutesFolderToken = await builtin(materialFolderToken, '会议纪要', trustedChildren && previous?.minutesFolderToken || undefined);
       task.internalFolders = store.saveSetting(internalFolderKey(task), { rootFolderToken: root.folderToken, materialFolderToken, sourceFolderToken, transcriptFolderToken, minutesFolderToken });
     }
     signal?.throwIfAborted();

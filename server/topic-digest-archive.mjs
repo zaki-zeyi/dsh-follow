@@ -1,4 +1,5 @@
-import { driveToken, driveType, folderName, matchingFolders, listInBatches } from './folder-identity.mjs';
+import { folderVariants } from './default-folders.mjs';
+import { driveToken, driveType, folderName, matchingFolders, matchingDefaultFolders, listInBatches } from './folder-identity.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
 import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
@@ -6,9 +7,10 @@ import { LEGACY_TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, NESTED_TOPIC_FOLDERS, TOPI
 
 const isDocument = file => ['docx', 'doc', 'wiki'].includes(driveType(file));
 const dateInTitle = /^汇总日报 · (\d{4}-\d{2}-\d{2})(?:\.docx?)?$/i;
-const legacyTitles = new Set([topicTotalTitle(TOPIC_DIGEST_FOLDER), legacyTotalTitle(TOPIC_DIGEST_FOLDER), legacyTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TOPIC_FOLDER),
-  legacyTotalTitle(TOPIC_DIGEST_FOLDER, LEGACY_TRACKING_FOLDER), '总报',
-  '专题总报 · ' + TOPIC_DIGEST_FOLDER, '专题调研 · ' + TOPIC_DIGEST_FOLDER, TOPIC_DIGEST_FOLDER]);
+const legacyTitles = new Set(folderVariants(TOPIC_DIGEST_FOLDER).flatMap(name => [
+  topicTotalTitle(name), legacyTotalTitle(name), legacyTotalTitle(name, LEGACY_TOPIC_FOLDER),
+  legacyTotalTitle(name, LEGACY_TRACKING_FOLDER), '总报', '专题总报 · ' + name, '专题调研 · ' + name, name,
+]));
 
 export function isDigestDate(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
@@ -32,7 +34,7 @@ export function ownsLegacyDigestTopic(store, root, app, token, files, tasks = st
   const scope = topicScope(root, app);
   return Boolean(token && tasks.some(task => task.topic && task.feishuRoot && !task.remoteOnly && topicScope(task.feishuRoot, task.feishuApp) === scope &&
     [task.topicLibrary?.folderToken, task.publication?.topicFolderToken, store.setting(topicFolderKey(task))?.folderToken].includes(token))) ||
-    files.some(file => (driveType(file) === 'folder' && folderName(file.name) === '日报') ||
+    files.some(file => (driveType(file) === 'folder' && folderVariants('日报').includes(folderName(file.name))) ||
       (isDocument(file) && legacyTitles.has(folderName(file.name).replace(/\.docx?$/i, ''))));
 }
 
@@ -58,7 +60,7 @@ export function uniqueDigestDocument(files, date) {
 // Resolve shortcuts once per target without ensuring/creating any folder.
 export async function* digestArchiveFolders(list, rootToken, selected, {parallel = false} = {}) {
   const roots = selected ? [] : await list(rootToken);
-  const current = new Set(matchingFolders(roots, TOPIC_FOLDER).map(driveToken));
+  const current = new Set(matchingDefaultFolders(roots, TOPIC_FOLDER).map(driveToken));
   const parents = new Set(NESTED_TOPIC_FOLDERS.flatMap(name => matchingFolders(roots, name).map(driveToken)));
   if (selected) { current.add(selected); parents.add(selected); }
   const contents = new Map();
@@ -68,7 +70,7 @@ export async function* digestArchiveFolders(list, rootToken, selected, {parallel
     return contents.get(token);
   };
   for await (const [parent, entries] of listInBatches([...parents], list, batchSize)) {
-    const tokens = matchingFolders(entries, TOPIC_DIGEST_FOLDER).map(driveToken);
+    const tokens = matchingDefaultFolders(entries, TOPIC_DIGEST_FOLDER).map(driveToken);
     for await (const [token, files] of listInBatches(tokens, read, batchSize)) {
       yield {token, legacy:!current.has(parent), files};
     }
