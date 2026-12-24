@@ -8,24 +8,48 @@ const aliases = {
   library_folder_token:'libraryFolderToken', analysis_folder_token:'analysisFolderToken',
 };
 
-// Only strip a single wrapper enclosing the entire field. A repaired link still
-// needs the original schema, account, folder and remote document checks.
+// Repair only presentation errors around one complete, unambiguous link. The
+// raw authority and path are inspected before URL can normalize dot segments,
+// backslashes, escape sequences or Unicode lookalikes.
 function inspectUrl(raw) {
   if (typeof raw!=='string') return {urlIssue:'type'};
   if (raw.length>2000) return {urlIssue:'length'};
   const text=raw.trim();
-  const match=/^\[[^\[\]\r\n]*\]\((https:\/\/[^\s()<>]+)\)$/.exec(text) ??
-    /^<(https:\/\/[^\s<>]+)>$/.exec(text) ?? /^`(https:\/\/[^\s`]+)`$/.exec(text);
-  const link=match?.[1] ?? text;
-  if (/[\s\\<>`\x00-\x1f\x7f]/.test(link) || !/^https:\/\//i.test(link)) return {urlIssue:'syntax'};
-  let url;
-  try { url=new URL(link); } catch { return {urlIssue:'syntax'}; }
-  if (url.username || url.password || url.port || !/(^|\.)(feishu\.cn|larksuite\.com)$/.test(url.hostname))
-    return {urlIssue:'host'};
-  if (!feishuUrl(link) || !/^https:\/\/[^/?#]+\/(docx|docs|wiki)\/[a-z0-9_-]+\/?(?:[?#]|$)/i.test(link))
-    return {urlIssue:'path'};
-  if (link!==raw) return {urlIssue:match?'wrapper':'whitespace',link};
+  const wrap=/^\[(?![^\]]*https?:)[^\[\]\r\n]*\]\((https:\/\/[^\s()<>]+)\)$/i.exec(text) ??
+    /^<(https:\/\/[^\s<>]+)>$/i.exec(text) ?? /^\x60(https:\/\/[^\s\x60]+)\x60$/i.exec(text) ??
+    /^"(https:\/\/[^\s"]+)"$/i.exec(text) ?? /^“(https:\/\/[^\s“”]+)”$/i.exec(text);
+  let link=wrap?.[1] ?? text;
+  const parts=/^https:\/\/([^/?#]+)([^?#]*)([?#].*)?$/i.exec(link);
+  if (!parts || /[\s\\<>"\x60\x00-\x1f\x7f]/.test(link) || /https?:\/\//i.test(link.slice(8)))
+    return {urlIssue:'syntax'};
+  const [,authority,path,tail='']=parts;
+  if (authority.includes('@')) return {urlIssue:'host',urlDetail:'credentials'};
+  if (authority.replace(/:443$/,'').includes(':')) return {urlIssue:'host',urlDetail:'port'};
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?:feishu\.cn|larksuite\.com)\.?(?::443)?$/i.test(authority))
+    return {urlIssue:'host',urlDetail:'domain'};
+  const host=authority.replace(/\.(?=:443$|$)/,'');
+  const doc=/^\/{1,2}(docx|docs|wiki)\/{1,2}([a-zA-Z0-9_-]+)(\/{0,2})([。，、；,.]?)$/.exec(path);
+  if (!doc || (doc[4] && tail)) {
+    const urlDetail=/^\/(?:drive\/)?folder(?:\/|$)/i.test(path) ? 'folder' :
+      /^\/(?:share|drive\/share)(?:\/|$)/i.test(path) ? 'share' :
+      /^\/(?:docx|docs|wiki)\/?$/.test(path) ? 'no_token' : 'unsupported_path';
+    return {urlIssue:'path',urlDetail};
+  }
+  const normalized='/'+doc[1]+'/'+doc[2]+(doc[3]?'/':'');
+  link=link.slice(0,8)+host+normalized+tail;
+  if (!feishuUrl(link)) return {urlIssue:'syntax'};
+  if (host!==authority) return {urlIssue:'host',urlDetail:'trailing_dot',link};
+  if (path!==normalized) return {urlIssue:'path',urlDetail:doc[4]?'punctuation':'extra_slash',link};
+  if (link!==raw) return {urlIssue:wrap?'wrapper':'whitespace',link};
   return {};
+}
+
+function urlAdvice(result) {
+  if (!result.urlIssue) return '';
+  const hint=result.urlIssue==='host' ? '请从已生成文档的返回结果复制飞书或 Lark 原始地址，不要拼接域名或包含登录信息。' :
+    result.urlDetail==='folder' ? '当前链接指向目录，请核对目录内已生成的报告。' :
+    result.urlIssue==='path' ? '请提供含 /docx/、/docs/ 或 /wiki/ 和文档标识的原始文档地址，不使用分享跳转页。' : '';
+  return hint+'url 只填写真实飞书文档的完整 HTTPS 链接，不要使用 Markdown、代码块或其他文字。';
 }
 
 function inspect(meta, task, readback) {
@@ -65,9 +89,22 @@ function inspect(meta, task, readback) {
     return {error:'agent_failed',stop:true,agent:value.requestId ? value : undefined,message:value.requestId && typeof value.error === 'string' && value.error.slice(0,500)};
   const missing=['requestId','folderToken','url'].find(key=>!value[key]);
   if (missing) return {error:'missing_field',missing,...(missing==='url'?{urlIssue:'missing'}:{})};
-  const {urlIssue,link}=inspectUrl(value.url);
-  if (link) { value.url=link; repaired=true; }
-  else if (urlIssue) return {error:'invalid_format',format:'schema',field:'url',urlIssue};
+  // These URLs participate in verifyHandoff's folder and content checks.
+  const fields=[[value,'url']];
+  if (task.analysis && value.report?.url != null) fields.push([value.report,'report']);
+  if (task.industry && Array.isArray(value.companies) && value.companies.length<=60)
+    for (const company of value.companies) if (company?.url != null) fields.push([company,'companies']);
+  let correction;
+  for (const [owner,field] of fields) {
+    const {urlIssue,urlDetail,link}=inspectUrl(owner.url);
+    if (link) {
+      owner.url=link;
+      correction ??= {urlIssue,urlDetail};
+      repaired=true;
+    } else if (urlIssue) return {error:'invalid_format',format:'schema',field,urlIssue,urlDetail};
+  }
+  if (task.analysis && value.report?.url && value.report.url!==value.url)
+    return {error:'field_conflict',field:'report',stop:true};
   // Only a missing status can be inferred, and only behind mandatory remote verification.
   const candidate = !Object.hasOwn(value,'status') && !value.error;
   if (candidate && readback) value.status = 'published';
@@ -79,7 +116,7 @@ function inspect(meta, task, readback) {
     if (task.topicDigest && !receipt.reportFolderToken) return {error:'missing_field',missing:'reportFolderToken'};
     if (task.industry && !receipt.libraryFolderToken) return {error:'missing_field',missing:'libraryFolderToken'};
     if (task.industry && !receipt.companies?.some(c=>c.url===receipt.url)) return {error:'missing_field',missing:'companies'};
-    return {receipt, repaired, candidate:candidate || !!link,urlIssue};
+    return {receipt, repaired, candidate:candidate || !!correction,...correction};
   } catch (error) {
     const issue=error.issues?.[0];
     const field=issue?.path?.[0];
@@ -122,7 +159,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         current(state.turnSequence);
         const elapsed = now() - start;
         const result = inspect(meta,task,trace.count === 2 && elapsed >= 5000);
-        if (result.urlIssue) trace.urlIssue=result.urlIssue;
+        if (result.urlIssue) { trace.urlIssue=result.urlIssue; trace.urlDetail=result.urlDetail; }
         if (result.receipt) {
           if (result.urlIssue) trace.urlNormalized=true;
           trace.method = result.candidate ? 'feishu_readback' : trace.count ? 'ai_resubmit' :
@@ -158,7 +195,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
             JSON.stringify(meta.deliveryPath)+'，requestId 固定为 '+meta.deliveryRequestId+
             '。请先核对已生成的文档。提交单个 JSON 对象，不使用数组或双重编码。'+
             (result.missing ? '缺少字段 '+result.missing+'。' : result.field && result.field!=='other' ? '请核对字段 '+result.field+'。' : '')+
-            (result.urlIssue ? 'url 只填写真实飞书文档的完整 HTTPS 链接，不要使用 Markdown、代码块或其他文字。' : '')+
+            urlAdvice(result)+
             '禁止重新检索、调研、创建或修改飞书文档、发送通知。已生成报告则填写真实目录和链接，未生成或不能确认则返回 failed 和 error，不猜测。');
           break;
         }

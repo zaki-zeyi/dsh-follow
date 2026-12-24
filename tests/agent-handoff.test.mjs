@@ -235,3 +235,74 @@ test('模型切换不重跑已出现写入、已过期或账号不符的任务',
   }
   assert.equal(f.messages.length,1);
 });
+
+test('默认模型连续鉴权失败阻止新建和重试，确认后只先放行一个实际任务',async t=>{
+  const f=await setup(t);
+  const {service,host}=f;
+  const fail=async id=>{
+    host.emit(id,'turn/end',{kind:'error',error:{status:401}});
+    await until(()=>!service.active.size);
+  };
+  await fail(f.meta.sessionId);
+  assert.equal(service.workbenchModels.status().pause,undefined);
+  const second=await service.createAuthorized(f.input,'repeat');
+  await until(()=>f.messages.length===2);
+  await fail(service.require(second.id).nativeSessionId);
+  const guard=service.workbenchModels.status().pause;
+  assert.equal(guard.reason,'authentication');
+  assert.equal((await service.createAuthorized(f.input,'repeat')).id,second.id);
+  await assert.rejects(service.createAuthorized(f.input,'blocked'),{code:'MODEL_AUTH_PAUSED'});
+  assert.ok(!service.store.request('blocked'));
+  assert.throws(()=>service.retry(second.id,'research'),{code:'MODEL_AUTH_PAUSED'});
+  assert.equal(f.messages.length,2);
+  service.workbenchModels.confirmAuth(guard.id);
+  await until(()=>f.messages.length===3);
+  assert.equal(service.active.size,1);
+  assert.equal(service.queue.length,0);
+  await service.scheduledRecovery.tick();
+  assert.equal(f.messages.length,3);
+  const [active]=service.active.keys();
+  await fail(service.require(active).nativeSessionId);
+  assert.equal(service.workbenchModels.status().pause.reason,'authentication');
+  assert.equal(f.messages.length,3);
+});
+
+test('共享退避挡住已到重试时间的另一份报告，等待不占尝试次数',async t=>{
+  const f=await setup(t), {service,host}=f;
+  const guard=service.workbenchModels.guard;
+  let now=Date.now();
+  guard.now=()=>now;
+  service.scheduledRecovery.now=()=>now;
+  host.emit(f.meta.sessionId,'turn/end',{kind:'error',error:{status:502}});
+  await until(()=>!service.active.size);
+  const due=f.current().reportRetry.nextAt;
+  now=due-5000;
+  const second=await service.createAuthorized(f.input,'rate-limited');
+  await until(()=>f.messages.length===2);
+  host.emit(service.require(second.id).nativeSessionId,'turn/end',{kind:'error',error:{status:429}});
+  await until(()=>!service.active.size);
+  now=due+1000;
+  await service.scheduledRecovery.tick();
+  assert.equal(f.messages.length,2);
+  assert.equal(f.current().reportRetry.attempts,0);
+  await assert.rejects(service.createAuthorized(f.input,'too-soon'),{code:'MODEL_RATE_PAUSED'});
+  now=service.workbenchModels.status().pause.retryAt+1;
+  await service.scheduledRecovery.tick();
+  await until(()=>f.messages.length===3);
+  assert.equal(service.active.size,1);
+  assert.equal(service.queue.length,0);
+  assert.equal(f.current().dailyRecovery.attempts,1);
+  host.emit(f.current().nativeSessionId,'turn/end',{kind:'error',error:{status:429}});
+  await until(()=>!service.active.size);
+  assert.equal(service.workbenchModels.status().pause.retryAt,now+15*60_000);
+});
+
+test('格式纠正后的链接也必须命中报告目录，未核验不通知',async t=>{
+  const f=await setup(t,{wrongParent:true});
+  f.write({url:url+'。'}); f.end();
+  await until(()=>!f.service.active.size);
+  assert.equal(f.current().status,'failed');
+  assert.equal(f.service.store.terminal(f.meta.id).receiptTrace.urlNormalized,true);
+  assert.ok(f.calls.some(([kind])=>kind==='list'));
+  assert.deepEqual(f.notices,[]);
+});

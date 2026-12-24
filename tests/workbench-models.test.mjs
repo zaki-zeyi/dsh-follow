@@ -239,3 +239,81 @@ test('额度、鉴权和限流来自实际轮次，切换模型和真实成功�
   start(a,4);end(4,{kind:'completed'});
   assert.equal(models.status().issue,undefined);
 });
+
+test('鉴权只按当前工作台模型的连续真实失败计数，过期确认不能解锁下一次暂停', async t=>{
+  const {models,store,bus,agent,start}=setup(t), a=agent('own'), other=agent('ordinary');
+  const reported=[], resumed=[];
+  store.telemetry={modelGuard:(...event)=>reported.push(event)};
+  const finish=(owner,turn,status)=>{
+    start(owner,turn);
+    const reason=status?{kind:'error',error:{status,message:'private data'}}:{kind:'completed'};
+    bus.emit('session/event',{id:owner.session.id},{type:'turn/end',data:{turn,reason}});
+  };
+  await models.save(flash);
+  finish(a,1,401);
+  finish(other,2,401);
+  finish(a,3,502);
+  finish(a,4,401);
+  assert.equal(models.status().pause,undefined);
+  finish(a,5,401);
+  const {id}=models.status().pause;
+  assert.throws(()=>models.guard.assertReady(),{code:'MODEL_AUTH_PAUSED'});
+  await models.save(flash);
+  assert.equal(models.status().pause.id,id);
+  await models.save(pro);
+  models.guard.assertReady();
+  assert.throws(()=>models.confirmAuth(id),{status:409});
+  await models.save(flash);
+  models.onRouteChanged=reason=>resumed.push(reason);
+  const older=agent('earlier-session');
+  start(older,23);
+  models.confirmAuth(id);
+  bus.emit('session/event',older.session,{type:'turn/end',data:{turn:23,reason:{kind:'error',error:{status:401}}}});
+  assert.equal(models.status().pause,undefined);
+  assert.deepEqual(resumed,['model_auth']);
+  assert.equal(models.guard.state().single,true);
+  finish(a,6,401);
+  assert.notEqual(models.status().pause.id,id);
+  assert.throws(()=>models.confirmAuth(id),{status:409});
+  models.confirmAuth(models.status().pause.id);
+  finish(a,7);
+  assert.equal(models.guard.state().single,false);
+  assert.deepEqual(reported,[['authentication'],['confirmed'],['authentication'],['confirmed']]);
+});
+
+test('共享限流按模型跨会话与重启生效，并发失败只升一级，迟到的成功不缩短窗口',async t=>{
+  const {models,store,host,bus,agent,start}=setup(t), a=agent('a'), b=agent('b');
+  let now=1_000_000;
+  models.guard.now=()=>now;
+  const end=(owner,turn,status)=>bus.emit('session/event',owner.session,{type:'turn/end',data:{turn,
+    reason:status?{kind:'error',error:{status}}:{kind:'completed'}}});
+  await models.save(flash);
+  start(a,1);start(b,1);end(a,1,429);
+  const until=now+300000;
+  assert.deepEqual(models.status().pause,{reason:'rate_limit',retryAt:until});
+  now+=100;
+  end(b,1,429);
+  start(a,2);end(a,2);
+  assert.equal(models.status().pause.retryAt,until);
+  await models.save(pro);
+  assert.equal(models.status().pause,undefined);
+  await models.save(flash);
+  const second=new WorkbenchModels(store,host,()=>false,true);
+  second.guard.now=()=>now;
+  assert.equal(second.status().pause.retryAt,until);
+  second.close();
+  assert.throws(()=>models.guard.assertReady(),{status:429,code:'MODEL_RATE_PAUSED'});
+  now=until;
+  for (const minutes of [15,30,30]) {
+    models.guard.assertReady();
+    assert.equal(models.guard.state().single,true);
+    start(b,now);end(b,now,429);
+    assert.equal(models.status().pause.retryAt,now+minutes*60000);
+    now+=minutes*60000;
+    assert.equal(models.status().pause,undefined);
+  }
+  start(b,4);end(b,4);
+  assert.equal(models.guard.state().single,false);
+  start(a,5);end(a,5,429);
+  assert.equal(models.status().pause.retryAt,now+300000);
+});

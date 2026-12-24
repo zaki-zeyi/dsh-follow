@@ -290,3 +290,50 @@ function Dialog({ title, children, onClose, busy, closeLabel = tr('关闭飞书�
 }
 
 export { Dialog as BindingDialog };
+
+// Authorize the current application in place. The underlying form (including
+// its idempotency key) stays mounted and only the user can submit it again.
+export function DriveAuthorization({ onClose, onVerified }) {
+  const dialog=useRef(null), trace=useRef(null), lock=useRef(false);
+  const [flow,setFlow]=useState(null), [busy,setBusy]=useState(false), [error,setError]=useState(null);
+  const expired=useExpiredAuthorization(flow,error);
+  async function authorize(complete=false) {
+    if (lock.current) return;
+    lock.current=true;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!complete) {
+        setFlow(null);
+        trace.current=newConnectionTrace('rebind');
+        connectionEvent(trace.current,'clicked','binding',{status:'started'});
+      }
+      const value=await tracedConnectionRequest(complete?'/feishu-binding/complete':'/feishu-binding',
+        complete?{flowId:flow.flowId}:{rebind:true},'POST',trace.current);
+      connectionEvent(trace.current,'response','binding',{...value,status:value.bound?'bound':'waiting'});
+      if (!value.bound && value.flowId) setFlow(value);
+      else {
+        setFlow(null);
+        if (!await onVerified(value)) setError(new Error(tr('仍缺少云盘目录读取权限，请确认当前飞书应用已开通该权限后再授权。')));
+      }
+    } catch (cause) { setError(cause); }
+    finally { lock.current=false; setBusy(false); }
+  }
+  useEffect(()=>{
+    dialog.current.showModal();
+    void authorize();
+  },[]);
+  return <dialog ref={dialog} className="workbench-model-dialog drive-authorization" aria-labelledby="drive-authorization-title"
+      onKeyDown={event=>event.stopPropagation()} onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
+    <h2 id="drive-authorization-title">{tr('补充飞书目录权限')}</h2>
+    <p>{tr('请用当前飞书账号扫码，允许读取云盘目录。返回后请核对内容并再次提交。')}</p>
+    {expired ? <ExpiredAuthorization/> : flow?.authorizationUrl && <PersonalQr state={flow} trace={trace.current}/>}
+    {busy && <p role="status">{flow ? tr('正在核验，请稍候…') : tr('正在生成个人授权二维码…')}</p>}
+    {error && !expired && <p role="alert" className="form-error">{displayError(error.message)}</p>}
+    <div className="workbench-model-actions">
+      <button type="button" disabled={busy} onClick={onClose}>{tr('取消')}</button>
+      {flow && !expired ? <ConfirmAuthorization busy={busy} error={error} onConfirm={()=>authorize(true)}/> :
+        !busy && <button type="button" onClick={()=>authorize()}>{tr('重新获取个人授权二维码')}</button>}
+    </div>
+  </dialog>;
+}

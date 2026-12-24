@@ -778,3 +778,44 @@ for (const scenario of ['ready','stop','switch','unverified','uncertain','accoun
   if (scenario==='stop') assert.equal(s.autoDailyResult(work),undefined);
   assert.deepEqual(store.setting('topic-plan-awaiting-root'),{});
 });
+
+test('仅在需要读取默认目录或远端查重时要求云盘权限，补权后原请求可重提',async t=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'topic-drive-scope-')),host=mockHost({noReport:true});
+  let importReady=false, discoveries=0, lookups=0, denied=false;
+  const binding={requireBound:async()=>({openId:'ou_test',appId:'cli_test',importReady}),applicationSnapshot:()=>({mode:'default'}),close(){}};
+  const directories={async findDefaultRoot(){discoveries++;return {rootName:'信息追踪平台',folderToken:'Root'};}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host,binding,directories,
+    publicationRun:async()=>{
+      lookups++;
+      if (denied) throw Object.assign(Error('failed'),{stderr:'missing_scope space:document:retrieve PRIVATE'});
+      return {stdout:JSON.stringify({ok:true,data:{files:[],has_more:false}})};
+    }});
+  const {service}=runtime;
+  t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
+  const post=(key,daily=true)=>fetch(runtime.url+'/api/topics',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,'X-Start-Topic-Daily':String(daily)},body:JSON.stringify(input)});
+  const missing=async response=>{
+    assert.equal(response.status,428);
+    const body=await response.json();
+    assert.equal(body.code,'FEISHU_DRIVE_SCOPE_REQUIRED');
+    assert.doesNotMatch(JSON.stringify(body),/PRIVATE/);
+    assert.ok(!service.store.request('drive'));
+  };
+  const config=await (await fetch(runtime.url+'/api/config')).json();
+  const resolved=await (await fetch(runtime.url+'/api/config?resolveRootFor='+encodeURIComponent(config.documentScope))).json();
+  assert.equal(resolved.feishuRootErrorCode,'FEISHU_DRIVE_SCOPE_REQUIRED');
+  await missing(await post('drive'));
+  assert.equal(discoveries,0);
+  service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/Root'});
+  await missing(await post('drive'));
+  assert.equal(lookups,0);
+  importReady=true;denied=true;
+  await missing(await post('drive'));
+  assert.ok(lookups>0);
+  denied=false;
+  const accepted=await post('drive');
+  assert.equal(accepted.status,202);
+  importReady=false;
+  assert.equal((await post('drive')).status,202);
+  assert.equal((await post('known',false)).status,202);
+  assert.equal(discoveries,0);
+});

@@ -161,19 +161,19 @@ export class ScheduledRecovery {
   // Each explicit model switch can unlock only failures already present at
   // that moment. Keep the turn/run snapshot local and consume it before retry.
   modelResumes = new Map();
-  modelChanged() {
+  modelChanged(onlyReason) {
     this.modelResumes.clear();
     for (const id of this.pending) {
       const t = this.service.store.get(id);
       if (!t || !failedReport(t) || !this.inRetryWindow(t) || this.attempts(t)>=retryLimit) continue;
       const meta = t.terminalId && this.service.store.terminal(t.terminalId);
       const reason = modelPause(t,meta);
-      if (reason && t.reportRetry?.state===reason && this.matches(t,this.service.binding.applicationSnapshot(),true))
+      if (reason && (!onlyReason || reason===onlyReason) && t.reportRetry?.state===reason && this.matches(t,this.service.binding.applicationSnapshot(),{modelChange:true,snapshot:true}))
         this.modelResumes.set(id,{terminal:t.terminalId,turn:meta.turnSequence,run:t.runs.at(-1)?.id,reason});
     }
     if (this.modelResumes.size) return this.tick();
   }
-  matches(t, app, modelChange=false) {
+  matches(t, app, {modelChange=false, snapshot=false}={}) {
     const s = this.service;
     if (!app || !t.feishuApp || s.closed || s.binding.completing || s.binding.configuring) return false;
     if (['mode','profile','appId','ownerOpenId'].some(k => t.feishuApp[k] !== app[k])) return false;
@@ -181,6 +181,9 @@ export class ScheduledRecovery {
     if (t.feishuRoot?.folderToken !== root.folderToken ||
         (!root.folderToken && (t.feishuRoot?.folderUrl ?? t.feishuRoot?.rootName) !== (root.folderUrl ?? root.rootName))) return false;
     if (needsNotice(t)) return true;
+    // Snapshot eligible failures at confirmation even when the first fresh
+    // report is already running. Revalidate admission on dispatch and retry.
+    if (!snapshot && !t.queuedSave && this.attempts(t) < retryLimit && s.researchWaiting?.()) return false;
     if (t.terminalId && modelPause(t,s.store.terminal(t.terminalId)) && !modelChange) return false;
     if (!this.inRetryWindow(t)) return false;
     if (s.gapChecks?.has(t.id) || s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;
@@ -322,7 +325,7 @@ export class ScheduledRecovery {
         if (!resume && this.deadlines.get(id)?.at > this.now()) continue;
         if (offline) { this.pause(t,'network'); continue; }
         const app = s.binding.applicationSnapshot();
-        if (!this.matches(t, app, Boolean(resume))) continue;
+        if (!this.matches(t, app, {modelChange:Boolean(resume)})) continue;
         if (failedReport(t) && this.attempts(t) >= retryLimit) {
           if (!t.dailyRecovery?.key) {
             t.dailyRecovery = {...t.dailyRecovery, attempts:this.attempts(t), key:randomUUID()};
@@ -342,7 +345,7 @@ export class ScheduledRecovery {
               meta?.turnSequence!==resume.turn || modelPause(latest,meta)!==resume.reason ||
               latest.reportRetry?.state!==resume.reason) continue;
         }
-        if (!this.matches(latest, s.binding.applicationSnapshot(), Boolean(resume))) continue;
+        if (!this.matches(latest, s.binding.applicationSnapshot(), {modelChange:Boolean(resume)})) continue;
         if (!owner || identity.verifyDeferred || owner !== identity.openId || (app.appId && identity.appId !== app.appId)) {
           this.pause(latest,identity.verifyDeferred ? 'network' : 'authorization');
           continue;

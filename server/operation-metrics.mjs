@@ -90,6 +90,10 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
         report_id:lookup(details.task)});
     });
   }
+  function modelGuard(result, delay) {
+    if (!['authentication','rate_limit','confirmed'].includes(result)) return;
+    event('model_guard',{result,backoff_ms:result==='rate_limit' && [300000,900000,1800000].includes(delay) ? delay : undefined});
+  }
   function modelSelection(switched) {
     const failure=state('model-revision')?.failure;
     save('model-revision',{id:randomUUID(),switched:!!switched,pending:true,at:now(),
@@ -130,7 +134,7 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       outage_ms:Number.isSafeInteger(details.durationMs) && details.durationMs>=0 ? details.durationMs : undefined});
   }
   function rootCheck(source,result,task) {
-    if (!['receipt','discovery'].includes(source) || !['ready','missing','failed'].includes(result)) return;
+    if (!['receipt','discovery'].includes(source) || !['ready','missing','failed','scope_required'].includes(result)) return;
     if (!task && state('root-discovery')?.result===result) return;
     if (!task) save('root-discovery',{result});
     event('root_check',{source,result,report_id:lookup(task)});
@@ -149,5 +153,5 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     event('wechat_guide',{guide_id:id,result,elapsed_ms:Number.isSafeInteger(elapsed)&&elapsed>=0?elapsed:undefined});
   }
   return {wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
-    action:guard(action),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
+    action:guard(action),modelGuard:guard(modelGuard),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
 }
