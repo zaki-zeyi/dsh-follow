@@ -175,6 +175,7 @@ if (privateChat) {
 }
 const agentCommands = new Map();
 const cloudDir = resolve(dir, 'fake-cloud');
+const denyDrive = resolve(cloudDir, 'missing-drive-scope');
 mkdirSync(cloudDir);
 writeFileSync(fakeLark, `#!/usr/bin/env node
 const fs=require('fs'),file=${JSON.stringify(resolve(dir,'fake-lark-profiles.json'))};let profiles={};try{profiles=JSON.parse(fs.readFileSync(file,'utf8'));}catch{}
@@ -225,7 +226,8 @@ if(args.includes('consume')){
   console.log(JSON.stringify({ok:true,data:{message_id:'om_fixture'}}));
 }else{
  const profile=args[0]==='--profile'?args[1]:null;
-  console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
+ const driveScope=fs.existsSync(path.join(cloud,'missing-drive-scope'))?'':'space:document:retrieve ';
+  console.log(JSON.stringify({appId:profile?profiles[profile]:'cli_default123',identities:{bot:{status:'ready',available:true,verified:true},user:{available:true,verified:true,openId:'ou_nativefixture',userName:'验收用户',scope:'auth:user.id:read contact:user.basic_profile:readonly docx:document:create docx:document:write_only docx:document:readonly docs:document:import docs:document.media:upload docs:document.media:download drive:drive.metadata:readonly '+driveScope+'space:document:delete drive:file:upload drive:file:download space:folder:create offline_access'}}}));
 }
 `); chmodSync(fakeLark, 0o700);
 let overflowHistory = false, rejectedSummaries = 0, preservedChat;
@@ -800,7 +802,20 @@ async function verifyStandardHost(launchURL, status, headers) {
     }
   }
   const configured = await fetch(`${status.url}/api/feishu-application`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'custom', appId: 'cli_nativeCustom123', appSecret: 'fake-acceptance-secret' }) }); assert.equal(configured.status, 200); assert.ok(!(await configured.text()).includes('fake-acceptance-secret'));
-  const response = await fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) }); assert.equal(response.status, 202); const created = await response.json();
+  const submitCompany = () => fetch(`${status.url}/api/industry/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'native-drive-authorization' }, body: JSON.stringify({ companies: ['后摩智能'], dimensions: ['技术路线'], sources: ['芯东西'], requirements: '真实宿主原生会话验收' }) });
+  if (extraContext) {
+    // Model an already bound account missing only the optional folder-list
+    // scope, then grant it and submit the exact same request key.
+    writeFileSync(denyDrive,'');
+    const denied=await submitCompany();
+    assert.equal(denied.status,428);
+    assert.equal((await denied.json()).code,'FEISHU_DRIVE_SCOPE_REQUIRED');
+    unlinkSync(denyDrive);
+    console.log('PASS: missing Feishu Drive scope blocked research before task creation');
+  }
+  const response=await submitCompany();
+  assert.equal(response.status,202);
+  const created=await response.json();
   const task = await until(async () => { const t = (await (await fetch(`${status.url}/api/tasks/${created.id}`)).json()).task; if (t.status === 'failed') throw new Error(t.error); return t.status === 'ready' && t.publication.status === 'published' && t; });
   const db = new DatabaseSync(resolve(dir, 'workbench/research.sqlite'), { readOnly: true }); const bindingMeta = JSON.parse(db.prepare('SELECT body FROM terminals WHERE id=?').get(task.terminalId).body); db.close(); assert.equal(bindingMeta.agentPreset, 'standard', '宿主默认其他模式时，新调研仍明确采用标准模式');
   assert.equal(task.feishuApp.appId, 'cli_nativeCustom123'); assert.match(task.feishuApp.profile, /^research-/); assert.ok(agentCommands.get(bindingMeta.deliveryRequestId).includes('--profile '+task.feishuApp.profile)); assert.equal(bindingMeta.promptPath,undefined); assert.equal(bindingMeta.agentHandoff,true); assert.ok(!JSON.stringify(task).includes('fake-acceptance-secret'));

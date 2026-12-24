@@ -257,7 +257,7 @@ GROUP BY route
 | 文档回执 | `task_completed`、`error_summary` 的 `receipt_url_issue` 区分缺失、类型、长度、语法、域名、路径、单层包装和空白。格式规范化看 `receipt_url_normalized`，是否通过文档核验另看 `document_verified`。 |
 | 退出 | `service_result` 的 `metric=shutdown` 保留原分母。`exit_class` 与 `exit_evidence` 区分未捕获异常、非零退出、关闭中断、系统重启迹象和进程变化等。仅未捕获异常和非零退出按 P0 记录，其他未确认关闭按 P2 记录。 |
 
-## v0.13.214 模型保护和飞书权限
+## v0.13.215 模型保护和飞书权限
 
 - `model_guard` 的 `result` 为 `authentication` 时表示同一模型连续两次鉴权失败，`confirmed` 表示用户已确认检查配置。确认本身不代表模型已成功调用。限流事件为 `rate_limit`，`backoff_ms` 依次为 300000、900000、1800000。同一等待窗口的并发失败不会重复升级。模型标识仅在本机用于区分等待窗口。
 - 启动被暂停的调研时，`setup_action.failure_reason` 区分 `MODEL_AUTH_PAUSED` 与 `MODEL_RATE_PAUSED`。定时调度等待看 `report_dispatch.dispatch_state=backoff`。已启动任务仍按原任务记录统计。
