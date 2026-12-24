@@ -15,6 +15,7 @@ import { digestPromptForRequirements } from '../server/topic-digest-prompt.mjs';
 import { DEFAULT_RESEARCH_SOURCE } from '../server/industry-defaults.mjs';
 import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { topicRangeError, wholeDayTopicRange } from '../server/topic-window.mjs';
+import { TrackingCheckbox } from './TrackingCheckbox.jsx';
 import { createTabStore } from './tab-store.mjs';
 import { useTabCount, useTabEntry, useTabPolling } from './use-tab-store.js';
 import { NotificationRetry } from './NotificationRetry.jsx';
@@ -88,6 +89,28 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  const editDaily = group => setModal({
    key, scheduled: true, task: { ...group, topic: { ...group.topic, prompt: undefined } },
  });
+ function scheduleChanged(id, plan) {
+   const current=store.get(key).items.find(item=>item.topic.topicId===id);
+   if(current)store.replaceItem(key,current.id,{id:current.id,schedule:plan,autoDaily:undefined});
+   if(currentKey.current===key)setAutoDailyNotice(null);
+   return store.reload(key,loaders,{supersede:true});
+ }
+ async function toggleDaily(group, enabled) {
+   const {topicId,question,sources,requirements}=group.topic;
+   const path='/topics/'+topicId+'/schedule?'+new URLSearchParams({scope:config.topicScope});
+   let plan;
+   if (enabled) {
+     const saved=await api(path);
+     if(currentKey.current!==key)return;
+     const research=saved.research ?? {question,sources:sources?.length?sources:[DEFAULT_RESEARCH_SOURCE],requirements};
+     plan=saved.enabled?saved:await api(path,{method:'PUT',body:JSON.stringify({
+       time:saved.time??DEFAULT_TOPIC_DAILY_TIME,range:saved.range??wholeDayTopicRange(saved.lookbackDays),research,enabled:true,
+     })});
+   } else {
+     plan=await api(path,{method:'DELETE'});
+   }
+   await scheduleChanged(topicId,plan);
+ }
  const refresh=()=>restricted ? requireFeishu('read') : store.refresh(key,loaders);
  const total=topic?.totalReport;
  const deliveryDate = state.extra?.digestDate;
@@ -152,19 +175,14 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  {restricted && restrictedFailures > 0 && <p role="alert" className="industry-error">{tr("今天有 ")}{restrictedFailures}{tr(" 期主题日报启动失败。连接飞书后可查看详情并重试。")}</p>}
  {batch?.error&&<p role="alert" className="industry-error">{displayError(batch.error)}</p>}
  {batch?.accepted!==undefined&&<TopicBatchResult result={batch}/>}
- {!selected?<><div className="industry-cards">{byLaunchTime(items.filter(t=>t.topic.question.includes(query))).map(t=><TopicCard key={t.topic.topicId} task={t} deliveryDate={deliveryDate} onOpen={onOpen} onSelect={()=>select(t.topic.topicId)} onDaily={editDaily} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{restricted ? tr('绑定飞书后可查看已追踪的主题') : state.status!=='ready'||state.syncing?tr('正在读取主题追踪…'):tr('暂无追踪主题')}</h2><p>{tr("启动主题追踪后，可在这里查看每个主题的初始总报与日报。")}</p></div>}</>:topic?<><h2 className="topic-section-heading">{tr("主题初始总报")}</h2><div className="industry-cards">{total?<TopicReportCard task={total} title={tr("初始总报")} onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>{tr("暂无主题初始总报")}</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>{tr("生成主题初始总报")}</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">{tr("主题日报 · 每天 ")}{topic.schedule.time}{tr("（北京时间）")}</p>}<h2 className="topic-section-heading">{tr("主题日报 ")}<small>{topic.dailyReports.length}{tr(" 份")}</small></h2><div className="industry-cards">{(topic.dailyDispatchFailures??[]).map(failure=><DailyDispatchFailure
+ {!selected?<><div className="industry-cards">{byLaunchTime(items.filter(t=>t.topic.question.includes(query))).map(t=><TopicCard key={key+t.topic.topicId} task={t} onToggle={config?.topicScope?toggleDaily:null} deliveryDate={deliveryDate} onOpen={onOpen} onSelect={()=>select(t.topic.topicId)} onDaily={editDaily} onDelete={()=>setDeleting(t)}/>)}</div>{!items.length&&<div className="industry-empty"><h2>{restricted ? tr('绑定飞书后可查看已追踪的主题') : state.status!=='ready'||state.syncing?tr('正在读取主题追踪…'):tr('暂无追踪主题')}</h2><p>{tr("启动主题追踪后，可在这里查看每个主题的初始总报与日报。")}</p></div>}</>:topic?<><h2 className="topic-section-heading">{tr("主题初始总报")}</h2><div className="industry-cards">{total?<TopicReportCard task={total} title={tr("初始总报")} onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>:<div className="industry-empty"><h3>{tr("暂无主题初始总报")}</h3><button className="secondary" onClick={()=>setModal({key,task:topic,scheduled:false})}>{tr("生成主题初始总报")}</button></div>}</div>{topic.schedule?.enabled&&<p className="card-meta">{tr("主题日报 · 每天 ")}{topic.schedule.time}{tr("（北京时间）")}</p>}<h2 className="topic-section-heading">{tr("主题日报 ")}<small>{topic.dailyReports.length}{tr(" 份")}</small></h2><div className="industry-cards">{(topic.dailyDispatchFailures??[]).map(failure=><DailyDispatchFailure
    key={failure.date} failure={failure} pending={Boolean(batch?.pending)}
    onRetry={() => requireFeishu('topic-daily-retry', () => retryFailedDailies(failure))}/>)}{topic.dailyReports.map(t=><TopicReportCard key={t.id} task={t} title={(isEnglish()?englishRange(t.topic.window?.display):t.topic.window?.display)??t.direction} daily onOpen={onOpen} onRetry={onRetry} onFixNotification={onFixNotification} onUpdated={()=>store.reload(key,loaders)}/>)}</div>{!topic.dailyReports.length&&!topic.dailyDispatchFailures?.length&&<div className="industry-empty"><h3>{tr("暂无主题日报")}</h3><p>{tr("设置主题日报后，每期报告都会独立保留在这里。")}</p></div>}</>:<div className="industry-empty">{state.status==='ready'?tr('当前目录没有此主题，请返回主题列表。'):tr('正在读取主题…')}</div>}
  {deleting&&<TopicDeleteModal task={deleting} scope={config?.topicScope} onRebind={()=>{setDeleting(null);onRebind?.();}} onClose={()=>setDeleting(null)} onDeleted={async()=>{setDeleting(null);store.removeItem(key,deleting.id);await store.reload(key,loaders);}}/>}
  {modal?.key===key&&<TopicModal task={modal.task} scheduled={modal.scheduled} scope={config?.topicScope} onClose={()=>setModal(null)} onSaved={t=>{
    setModal(null);
-   if(modal.scheduled){
-     const current=store.get(key).items.find(item=>item.topic.topicId===modal.task.topic.topicId);
-     if(current)store.replaceItem(key,current.id,{id:current.id,schedule:t,autoDaily:undefined});
-     setAutoDailyNotice(null);
-   }
+   if(modal.scheduled)return scheduleChanged(modal.task.topic.topicId,t);
    store.reload(key,loaders,{supersede:true});
-   if(modal.scheduled)return;
     select(t.topic.topicId);
     if(t.autoDaily?.status==='unconfirmed'){
       setAutoDailyNotice({scope:selectionKey,topicId:t.topic.topicId});
@@ -457,7 +475,7 @@ function TopicDigestModal({scope, initialRequirements, onClose, onSaved}) {
   </section></div>;
 }
 
-function TopicCard({task, deliveryDate, onOpen, onSelect, onDaily, onDelete}) {
+function TopicCard({task, onToggle, deliveryDate, onOpen, onSelect, onDaily, onDelete}) {
   const {question} = task.topic;
   const dailyReports = task.dailyReports ?? [];
   const totalUrl = task.totalReport?.publication?.url;
@@ -481,6 +499,9 @@ function TopicCard({task, deliveryDate, onOpen, onSelect, onDaily, onDelete}) {
     {task.deletion&&<span className="topic-deletion-note">{tr("删除未完成，请继续核对")}</span>}
     {task.deletion ? <RepairButton area="storage" message={tr("删除主题未完成")}/> :
       <RepairButton area="topic" task={task} message={task.error || tr('主题调研未完成')}/>}
+    <TrackingCheckbox checked={Boolean(task.schedule?.enabled || task.autoDaily?.status==='waiting_root')}
+      disabled={!onToggle || Boolean(task.deletion) || task.autoDaily?.status==='pending'}
+      onChange={enabled=>onToggle(task,enabled)}/>
     <footer className="topic-card-footer">
       {shortcuts.map(({label,url}) => url
         ? <a key={label} className="topic-report-shortcut" href={url} target="_blank" rel="noreferrer"

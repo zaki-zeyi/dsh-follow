@@ -28,6 +28,8 @@
   "推送状态或绑定已变化，请刷新后核对": "Delivery status or account changed. Refresh to check.",
   "日报": "Daily report",
   "当日日报": "Today's report",
+  "开启每日追踪": "Enable daily tracking",
+  "开启每周追踪": "Enable weekly tracking",
   "设置每日追踪": "Set up daily tracking",
   "周报": "Weekly report",
   "当周周报": "This week's report",

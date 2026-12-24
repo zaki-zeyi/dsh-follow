@@ -92,7 +92,20 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   expect(stopped.enabled).toBe(false);
   expect(stopped.time).toBe('09:15');
   expect(stopped.research.companies).toEqual(['后摩智能']);
-  await button(daily,'设置每日追踪').click();
+  const weeklyToggle=weekly.getByRole('checkbox',{name:'开启每周追踪'});
+  const dailyToggle=daily.getByRole('checkbox',{name:'开启每日追踪'});
+  await expect(weeklyToggle).not.toBeChecked();
+  await weeklyToggle.click();
+  await expect(weeklyToggle).toBeChecked();
+  await expect(dailyToggle).not.toBeChecked();
+  expect(await (await request.get('/api/briefings/schedule?kind=weekly')).json()).toMatchObject({
+    enabled:true,time:savedWeekly.time,weekday:savedWeekly.weekday,research:savedWeekly.research,
+  });
+  await weeklyToggle.click();
+  await expect(weeklyToggle).not.toBeChecked();
+  // No companies yet. Opening settings must not activate an empty plan.
+  await dailyToggle.click();
+  await expect(dailyToggle).not.toBeChecked();
   const dailySettings=page.getByRole('dialog',{name:'设置每日追踪',exact:true});
   await expect(dailySettings.getByLabel('发送时间（北京时间）')).toHaveValue('10:00');
   await expect(dailySettings.getByRole('checkbox',{name:'后摩智能',exact:true})).not.toBeChecked();
@@ -103,8 +116,15 @@ test('公司日报周报：顶部卡片展示当期状态，历史独立且支�
   await button(dailySettings,'保存').click();
   await expect(dailySettings).toHaveCount(0);
   await button(daily,'设置每日追踪').click();
+  await expect(dailyToggle).toBeChecked();
   await button(dailySettings,'关闭每日追踪').click();
   await expect(dailySettings).toHaveCount(0);
+  await expect(dailyToggle).not.toBeChecked();
+  await dailyToggle.click();
+  await expect(dailyToggle).toBeChecked();
+  await expect(weeklyToggle).not.toBeChecked();
+  await dailyToggle.click();
+  await expect(dailyToggle).not.toBeChecked();
   expect((await(await request.get('/api/briefings/schedule?kind=daily')).json()).enabled).toBe(false);
   await button(daily,'历史日报').click();
   await expect(page.getByRole('link',{name:'打开飞书日报'})).toBeVisible();

@@ -2,13 +2,14 @@ import { englishTitle, englishRange } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, workbenchFetch } from './locale.mjs';
 import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowUpRight, CalendarDays, CalendarRange, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { StorageLocation } from './StorageLocation.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
 import { DocumentDeleteModal } from './DocumentDeleteModal.jsx';
 import { NotificationRetry } from './NotificationRetry.jsx';
 import { currentBriefingLink, nextBeijingReportDay, selectCurrentBriefing } from './current-briefing.mjs';
+import { TrackingCheckbox } from './TrackingCheckbox.jsx';
 import { createTabStore } from './tab-store.mjs';
 import { useTabEntry, useTabPolling } from './use-tab-store.js';
 import './briefings.css';
@@ -19,8 +20,8 @@ const reportInfo = () => ({
 });
 export function briefingActionLabel(kind) { return reportInfo()[kind].schedule; }
 
-async function api(path) {
-  const response = await workbenchFetch('/api/briefings' + path, { cache: 'no-store' });
+async function api(path, options) {
+  const response = await workbenchFetch('/api/briefings' + path, { cache: 'no-store', ...options });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error ?? tr('无法读取报告记录'));
   return value;
@@ -35,13 +36,17 @@ const isRetryable = task => task?.status === 'failed' || task?.status === 'inter
 
 // Share each scoped list with its history tab. The overview only needs local
 // runtime records: opening it should not start a Feishu directory scan.
-export const briefingsStore = createTabStore();
+export const briefingsStore = createTabStore({ selectExtra: value => value?.scheduleEnabled });
 const overviewStore = { ...briefingsStore, open: briefingsStore.reload };
 const scopeKey = (kind, config) => 'briefings:' + JSON.stringify([kind, config?.cacheSession, config?.publicationScope, config?.documentScope]);
 const loadersFor = Object.fromEntries(Object.keys(reportInfo()).map(kind => [kind, {
   cached: () => api('?kind=' + kind),
   sync: ({ force }) => api('?kind=' + kind + '&refresh=true' + (force ? '&force=true' : '')),
 }]));
+
+export function refreshBriefing(kind, config) {
+  return briefingsStore.reload(scopeKey(kind, config), loadersFor[kind], { supersede: true });
+}
 
 function useReportClock() {
   const [now, setNow] = useState(() => new Date());
@@ -75,10 +80,32 @@ function CurrentBriefing({ kind, config, now, ...actions }) {
   const state = useTabEntry(overviewStore, key, loaders);
   const task = selectCurrentBriefing(state.items, kind, now);
   useTabPolling(overviewStore, key, loaders, task && isActive(task) ? 4000 : 30000);
-  return <CurrentBriefingCard kind={kind} task={task} loading={state.status !== 'ready'} error={state.error} {...actions}/>;
+  // Do not open a settings dialog or submit an old plan after leaving this scope.
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  async function toggle(enabled) {
+    const path = '/schedule?kind=' + kind;
+    if (enabled) {
+      const plan = await api(path);
+      if (!active.current) return;
+      if (!plan.research?.companies?.length) return actions.onSchedule(kind);
+      const { time, weekday, research } = plan;
+      if (!plan.enabled) await api('/schedule', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, time, weekday, research, enabled: true }),
+      });
+    } else {
+      await api(path, { method: 'DELETE' });
+    }
+    await refreshBriefing(kind, config);
+  }
+  return <CurrentBriefingCard kind={kind} enabled={state.extra} onToggle={toggle} task={task} loading={state.status !== 'ready'} error={state.error} {...actions}/>;
 }
 
-function CurrentBriefingCard({ kind, onOpen, task, loading, error, restricted, onHistory, onSchedule, onRetry }) {
+function CurrentBriefingCard({ kind, enabled, onToggle, onOpen, task, loading, error, restricted, onHistory, onSchedule, onRetry }) {
   const { name, current, icon: Icon } = reportInfo()[kind];
   const url = currentBriefingLink(task);
   const label = task ? statusLabel(task) : loading ? tr('正在读取…') : error ? tr('读取失败') : restricted ? tr('未读取') : tr('暂无任务');
@@ -99,6 +126,8 @@ function CurrentBriefingCard({ kind, onOpen, task, loading, error, restricted, o
     {(error || isRetryable(task)) && <RepairButton area={error ? 'workbench' : 'briefing'} task={error ? null : task} hasRetry={!error} message={error || task?.error || task?.dailySave?.detail || name+tr('生成失败')}/>}
     <ReportRetry task={task}/>
     <ReportDelivery url={url} notification={task?.notification}/>
+    <TrackingCheckbox weekly={kind === 'weekly'} checked={enabled === true}
+      disabled={!onToggle || typeof enabled !== 'boolean'} onChange={onToggle}/>
     <div className="briefing-report-actions">
       <button className="secondary" type="button" onClick={() => onHistory(kind)}>{kind === 'daily' ? tr('历史日报') : tr('历史周报')}</button>
       <button className="primary" type="button" disabled={!onSchedule} onClick={() => onSchedule(kind)}>{briefingActionLabel(kind)}</button>

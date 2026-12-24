@@ -1058,3 +1058,50 @@ test('启动主题追踪展示服务端查重进度，调研会话先于日报�
   task.autoDaily.status='unconfirmed';
   await expect(page.getByRole('alert').filter({hasText:'未能确认启用主题日报'})).toBeVisible();
 });
+
+test('PRD11506 主题卡片独立启停日报，失败保留状态，重新开启沿用原配置', async ({page, request})=>{
+  const topicId='11506000-0000-4000-8000-000000000001';
+  const topic={topicId,question:'芯片供需追踪',sources:['全网'],requirements:'核实日期'};
+  const path='/api/topics/'+topicId+'/schedule';
+  const read=async()=> (await request.get(path)).json();
+  const scope=(await (await request.get('/api/config')).json()).topicScope;
+  const data={time:'23:58',range:{startDaysAgo:2,startTime:'16:15',endDaysAgo:0,endTime:'08:00'},
+    research:{question:topic.question,sources:['企业官网'],requirements:'按公司归类'},enabled:true};
+  expect((await request.get(path+'?scope=wrong')).status()).toBe(409);
+  expect((await request.put(path+'?scope=wrong',{data})).status()).toBe(409);
+  await expect(await request.put(path,{data})).toBeOK();
+  await page.route(/\/api\/topics(?:\?.*)?$/,async route=>route.fulfill({json:{items:[
+    {id:'total-11506',topic,status:'ready',dailyReports:[],schedule:await read()},
+  ]}}));
+  let stops=0;
+  await page.route(url=>url.pathname===path,async route=>{
+    const req=route.request();
+    if(req.method()!=='GET')expect(new URL(req.url()).searchParams.get('scope')).toBe(scope);
+    if(req.method()==='DELETE' && ++stops===1)return route.fulfill({status:503,json:{error:'关闭失败，请重试'}});
+    return route.continue();
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button',{name:'主题追踪',exact:true}).click();
+    const card=page.locator('.topic-card-wrap').filter({hasText:topic.question});
+    const toggle=card.getByRole('checkbox',{name:'开启每日追踪'});
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(card.getByRole('alert')).toContainText('关闭失败');
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    await expect(card.getByRole('button',{name:/设置日报/})).toBeVisible();
+    expect(await read()).toMatchObject({...data,enabled:false});
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    expect(await read()).toMatchObject(data);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.reload();
+    await expect(toggle).toBeChecked();
+    expect(stops).toBe(2);
+  } finally {
+    await request.delete(path,{params:{scope}});
+  }
+});
