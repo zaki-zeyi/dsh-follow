@@ -44,7 +44,7 @@ if (process.argv[2] === 'verify') {
     assert.ok(client.split(/\r?\n/).includes(`  id: '${name}',`), 'The client must register the installed npm package ID');
     // Manual verification also accepts immutable releases with their original display names.
     const titles = ['zh', 'en'].map(locale => requireInstalled(name + '/locale/' + locale + '.json').meta.title);
-    if (newerVersion(sourceVersion, '0.13.207')) {
+    if (!newerVersion('0.13.212', sourceVersion)) {
       assert.deepEqual(titles, [name, name]);
       assert.equal(manifest.icon, './plugin/icon.svg');
       const icon = readFileSync(resolve(installed, manifest.icon), 'utf8');
