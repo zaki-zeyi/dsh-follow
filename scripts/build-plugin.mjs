@@ -20,8 +20,6 @@ const stage = resolve(root, 'artifacts/package-stage');
 rmSync(stage, { recursive: true, force: true }); mkdirSync(stage, { recursive: true });
 try {
   for (const path of ['server', 'plugin', 'dist', 'locale', 'scripts/prepare-pty.mjs', 'scripts/terminal-turn-notify.mjs', 'scripts/repair-legacy-schedule-reference.mjs']) cpSync(resolve(root, path), resolve(stage, path), { recursive: true });
-  const source = JSON.parse(readFileSync(resolve(root, 'package.json')));
-  cpSync(resolve(root, source.icon), resolve(stage, source.icon));
   cpSync(resolve(root, 'docs'), resolve(stage, 'docs'), { recursive: true, filter: path => !path.includes('/screenshots') });
   cpSync(resolve(root, 'docs/plugin-install.md'), resolve(stage, 'README.md'));
   cpSync(resolve(root, 'README.md'), resolve(stage, 'docs/github-readme.md'));
@@ -40,6 +38,7 @@ try {
     writeFileSync(resolve(stage, locale.meta.detail), text);
     writeFileSync(localeFile, JSON.stringify(locale, null, 2) + '\n');
   }
+  const source = JSON.parse(readFileSync(resolve(root, 'package.json')));
   const manifest = installationManifest(source);
   writeFileSync(resolve(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   // Copy the complete production dependency tree, including nested versions.

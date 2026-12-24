@@ -46,9 +46,10 @@ if (process.argv[2] === 'verify') {
     const titles = ['zh', 'en'].map(locale => requireInstalled(name + '/locale/' + locale + '.json').meta.title);
     if (newerVersion(sourceVersion, '0.13.207')) {
       assert.deepEqual(titles, [name, name]);
-      assert.equal(manifest.icon, './src/assets/workbench-logo.png');
-      const icon = readFileSync(resolve(installed, manifest.icon));
-      assert.ok(icon.length <= 256 * 1024 && icon.toString('ascii', 1, 4) === 'PNG', 'Missing or invalid DSH plugin icon');
+      assert.equal(manifest.icon, './plugin/icon.svg');
+      const icon = readFileSync(resolve(installed, manifest.icon), 'utf8');
+      assert.ok(Buffer.byteLength(icon) <= 256 * 1024 && icon.startsWith('<svg ') && icon.includes('data:image/png;base64,'),
+        'Missing or invalid DSH plugin icon');
     } else {
       assert.deepEqual(titles, newerVersion('0.13.68', sourceVersion)
         ? ['信息追踪平台', 'Information tracking platform'] : ['资讯追踪平台', 'News tracking platform']);

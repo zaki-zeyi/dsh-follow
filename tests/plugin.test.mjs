@@ -200,11 +200,13 @@ test('DSH 插件页统一显示包名和工作台鲸鱼图标，介绍仍按语�
   assert.equal(manifest.name, 'dsh-follow');
   assert.equal(zh.title, manifest.name);
   assert.equal(en.title, manifest.name);
-  assert.equal(manifest.icon, './src/assets/workbench-logo.png');
-  assert.ok(manifest.files.includes(manifest.icon.slice(2)));
-  const icon = readFileSync(new URL('../' + manifest.icon, import.meta.url));
-  assert.equal(icon.toString('ascii', 1, 4), 'PNG');
-  assert.ok(icon.length <= 256 * 1024);
+  assert.equal(manifest.icon, './plugin/icon.svg');
+  const icon = readFileSync(new URL('../' + manifest.icon, import.meta.url), 'utf8');
+  const logo = readFileSync(new URL('../src/assets/workbench-logo.png', import.meta.url));
+  // DSH displays the icon at 36px. Zoom in on the artwork without changing the original PNG.
+  assert.ok(icon.includes('viewBox="270 270 714 714"'));
+  assert.ok(icon.includes('href="data:image/png;base64,' + logo.toString('base64') + '"'));
+  assert.ok(Buffer.byteLength(icon) <= 256 * 1024);
   assert.equal(zh.description, manifest.description);
   assert.match(zh.description, /微信飞书自动推送/);
   assert.match(en.description, /automatic WeChat and Feishu notifications/);
