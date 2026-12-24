@@ -1,6 +1,7 @@
 {
   "name": "dsh-follow",
-  "version": "0.13.207",
+  "version": "0.13.208",
+  "icon": "./src/assets/workbench-logo.png",
   "private": true,
   "repository": {
     "type": "git",
@@ -82,6 +83,7 @@
     "server",
     "dist",
     "locale/*.json",
+    "src/assets/workbench-logo.png",
     "scripts/prepare-pty.mjs",
     "scripts/terminal-turn-notify.mjs",
     "scripts/repair-legacy-schedule-reference.mjs",
