@@ -1,7 +1,8 @@
 import { englishTitle, englishPrompt, optionLabel } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { taskArea } from '../server/repair-routing.mjs';
-import { RepairButton, RepairActions, retryLabel } from './RepairButton.jsx';
+import { DriveAuthorization } from './ReleaseFeishuBinding.jsx';
+import { SubmissionError, RepairButton, RepairActions, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
@@ -12,7 +13,7 @@ import { ChoiceGroup } from './ChoiceGroup.jsx';
 import { Topics, useTopicCount } from './Topics.jsx';
 import { Settings } from './Settings.jsx';
 import { RegistryUpdateNotice } from './RegistryUpdateNotice.jsx';
-import { WorkbenchModelPicker } from './WorkbenchModelPicker.jsx';
+import { WorkbenchModelPicker, ModelPause } from './WorkbenchModelPicker.jsx';
 import { WeChatBindingButton } from './WeChatBinding.jsx';
 import { LarkCliSetup } from './LarkCliSetup.jsx';
 import { pickHostFile } from './host-file-picker.mjs';
@@ -31,7 +32,7 @@ import workbenchLogo from './assets/workbench-logo.png';
 import './industry.css';
 import './industry-binding.css';
 import './analysis.css';
-async function api(path, options = {}) { const r = await workbenchFetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const value = await r.json(); if (!r.ok) throw new Error(value.error ?? tr('请求失败')); return value; }
+async function api(path, options = {}) { const r = await workbenchFetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const value = await r.json(); if (!r.ok) throw Object.assign(new Error(value.error ?? tr('请求失败')),{code:value.code}); return value; }
 const time = value => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(value));
 const status = t => t.status === 'running' && t.stage === 'dispatch' ? tr('等待发送重试 Prompt') :
   t.status === 'running' && t.stage === 'waiting_save' ? tr('等待保存') :
@@ -103,6 +104,29 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const [wechatBound, setWechatBound] = useState(false);
   const [wechatDelivery,setWechatDelivery] = useState(null);
   const [modelState, setModelState] = useState(null);
+  const [driveHelp,setDriveHelp]=useState(null);
+  const [driveImportIssue,setDriveImportIssue]=useState(false);
+  function authorizeDrive(clear) {
+    setDriveHelp({clear,scope:config.documentScope});
+  }
+  async function verifyDrive(next) {
+    const sameAccount=next.bound && !next.verifyDeferred && next.openId && ['appId','openId'].every(k=>next[k]===initialBinding?.[k]);
+    const current=sameAccount && await api('/config');
+    if (!sameAccount || current.documentScope!==driveHelp.scope) {
+      setDriveHelp(null);
+      void onCheck();
+      return true;
+    }
+    if (!next.importReady) return false;
+    setBinding(next);
+    setDriveHelp(null);
+    driveHelp.clear?.();
+    if (config.feishuRootErrorCode==='FEISHU_DRIVE_SCOPE_REQUIRED') {
+      setConfig(previous=>({...previous,feishuRootError:undefined,feishuRootErrorCode:undefined}));
+    }
+    if (driveImportIssue) { setDriveImportIssue(false); setSyncError(''); }
+    return true;
+  }
   const setup = {
     bound: binding?.bound,
     bind: () => restricted ? requireFeishu('bind') : setModal('binding-bind'),
@@ -260,7 +284,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     if (syncLock.current) return tr('索引正在读取，请稍后重试');
     syncLock.current = true; const revision=++libraryRevision.current; setRefreshing(true);
     try { const l = await api('/industry/library?refresh=true'); if(revision!==libraryRevision.current)return tr('目录设置已变化，请重试'); hasLibraryResult.current = true; setCompanies(l.companies); setSyncedAt(l.syncedAt ?? null); setSyncError(''); return ''; }
-    catch (e) { if(revision===libraryRevision.current)setSyncError(e.message); return e.message; }
+    catch (e) { if(revision===libraryRevision.current){setDriveImportIssue(e.code==='FEISHU_DRIVE_SCOPE_REQUIRED');setSyncError(e.message);} return e.message; }
     finally { syncLock.current = false; setRefreshing(false); }
   }
   async function refreshReports() {
@@ -375,7 +399,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const primaryLabel = tab === 'analysis' ? tr('新建友商分析') : START_COMPANY_TRACKING();
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   const repairActions = {
-    retry, blocked:modelState?.blocked,
+    retry, authorizeDrive, blocked:modelState?.blocked,
     openModel() {
       if (!modelButton.current) return false;
       modelButton.current.click();
@@ -383,6 +407,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     },
   };
   return <RepairActions.Provider value={repairActions}><div className="industry-shell">
+    {driveHelp && <DriveAuthorization onClose={()=>setDriveHelp(null)} onVerified={verifyDrive}/>}
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
         <img src={workbenchLogo} alt="" width={34} height={34}/>
@@ -436,17 +461,21 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
         <button className="industry-settings-button" aria-label={tr("设置")} title={tr("设置")} onClick={() => { back(); setTab('settings'); }}><SettingsIcon size={17} aria-hidden="true"/><span className="industry-top-label">{tr("设置")}</span></button>
       </div>
     </header>
+    {modelState?.pause && <ModelPause state={modelState} onChoose={()=>modelButton.current?.click()}
+      onResume={modelState.available ? undefined : ()=>modelButton.current?.click()}/>}
     {wechatDelivery?.pending>0 && <div className="industry-demo" role="status">{tr("微信有 ")}{wechatDelivery.pending}{tr(" 条报告通知待补发。")}{wechatDelivery.waitingReply>0 ? tr`请在微信私聊中给机器人发一条消息，收到回复后会自动尝试补发其中 ${wechatDelivery.waitingReply} 条。` : tr('连接可用时会自动重试。')}
     </div>}
     {restricted && <p className="industry-preview-note">{tr("无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。")}</p>}
     {notice && <div className="industry-demo" role="status">{notice}</div>}
-    {config.feishuRootError && <div className="industry-demo" role="alert">{tr("读取飞书根目录失败。")}{displayError(config.feishuRootError)} <button className="secondary" onClick={() => onCheck({ previousView: { tab, query, filter } })}>{tr("重新读取目录")}</button><RepairButton area="storage"/></div>}
+    {config.feishuRootError && <div className="industry-demo" role="alert">{tr("读取飞书根目录失败。")}{displayError(config.feishuRootError)}
+      {config.feishuRootErrorCode==='FEISHU_DRIVE_SCOPE_REQUIRED' && <button className="secondary" onClick={()=>authorizeDrive(()=>onCheck({previousView:{tab,query,filter}}))}>{tr('补充飞书目录权限')}</button>}
+      <button className="secondary" onClick={() => onCheck({ previousView: { tab, query, filter } })}>{tr("重新读取目录")}</button><RepairButton area="storage"/></div>}
     {binding?.verifyDeferred && <div className="industry-demo" role="status">{binding.notice}</div>}
     {startupError && <div className="industry-error" role="alert">{displayError(startupError)}<button onClick={onCheck}>{tr("重新检查绑定")}</button><RepairButton area="feishu"/></div>}
     {restricted && taskIdPattern.test(linkedTask) && <div className="industry-demo">{tr("此链接指向工作台中的 AI 会话。")}<button onClick={() => requireFeishu('task-link')}>{tr("查看 AI 会话")}</button></div>}
     {briefingNotice && <div className="industry-demo" role="status">{briefingNotice} <button className="industry-icon" aria-label={tr("关闭定时追踪提示")} onClick={() => setBriefingNotice('')}><X size={16}/></button></div>}
     {binding?.operation?.status==='failed' && <div className="industry-error" role="alert">{tr("所选应用已保留，但个人授权尚未完成。")}{displayError(binding.operation.error)}<RepairButton area="feishu"/></div>}
-    {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{displayError(syncError || reportSyncError || error)}<button onClick={() => setModal('cli-setup')}>{tr("检查飞书环境")}</button><button aria-label={tr("关闭错误")} onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button>{(syncError || reportSyncError) && <RepairButton area="storage"/>}</div>}
+    {(syncError || reportSyncError || error) && <div className="industry-error" role="alert"><AlertCircle size={17}/>{displayError(syncError || reportSyncError || error)}{syncError && driveImportIssue && <button onClick={()=>authorizeDrive(()=>void refreshCompanies())}>{tr('补充飞书目录权限')}</button>}<button onClick={() => setModal('cli-setup')}>{tr("检查飞书环境")}</button><button aria-label={tr("关闭错误")} onClick={() => { setError(''); setSyncError(''); setReportSyncError(''); }}><X size={16}/></button>{(syncError || reportSyncError) && <RepairButton area="storage"/>}</div>}
     {syncNotice && <div className="industry-success" role="status"><Check size={17}/>{syncNotice}<button aria-label={tr("关闭提示")} onClick={() => setSyncNotice('')}><X size={16}/></button></div>}
     {selected ? <section className="industry-content"><button className="secondary" onClick={back}>{tr("← 返回工作台")}</button><div className="industry-heading"><div><p className="industry-eyebrow">RESEARCH SESSION</p><h1>{isEnglish() ? englishTitle(selected) : selected.direction}</h1><p>{status(selected)} · {time(selected.createdAt)}</p></div>{['failed', 'interrupted'].includes(selected.status) && <button className="primary" onClick={() => retry(selected)}>{retryLabel(selected,tr('重试任务'))}</button>}</div>{selected.autoDaily?.status==='pending'&&<p role="status">{tr("正在后台设置每日 ")}{selected.autoDaily.time}{tr(" 的主题日报…")}</p>}{selected.autoDaily?.status==='enabled'&&<p className="card-meta">{tr("主题日报已启用 · 每天 ")}{selected.autoDaily.time}{tr("（北京时间）")}</p>}{selected.autoDaily?.status==='unconfirmed'&&<p className="industry-error" role="alert">{tr("调研已提交，未能确认启用主题日报。请返回工作台，在「设置日报」中核对。")}</p>}{selected.error && <div role="alert" className="industry-error">{displayError(selected.error)}<RepairButton task={selected} area={taskArea(selected)} hasRetry/></div>}{selected.nativeSession ? <Conversation task={selected}/> : <div className="industry-empty"><Sparkles/><h2>{config?.mode === 'demo' ? tr('离线流程演示') : tr('请从 DSH 打开原生会话')}</h2><p>{tr("当前任务状态：")}{status(selected)}{tr("。演示不会检索真实资料或上传飞书。")}</p></div>}</section> : tab === 'topic' ? <Topics setup={setup} onLocationChange={loadConfig} restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry} config={scopedConfig} onRebind={()=>setModal('binding-rebind')} onOpen={open} onRetry={retry} onFixNotification={repairNotification}/> : tab === 'settings' ? <Settings key={feedbackRequest} focusFeedback={feedbackRequest > 0} restricted={restricted} requireFeishu={requireFeishu} initialIntent={entry}/> : isBriefingView(tab) ? <Briefings restricted={restricted} onRead={() => requireFeishu('read')} key={tab} focusRequest={cardTarget} kind={tab} config={briefingConfig} onBack={() => navigate('library')} onOpen={open} onRetry={retry} onFixNotification={repairNotification} onRebind={()=>setModal('binding-rebind')} notificationRevision={notificationRevision}/> : tab === 'internal' ? <InternalMaterials restricted={restricted} requireFeishu={requireFeishu} onRebind={()=>setModal('binding-rebind')} focusRequest={cardTarget} config={scopedConfig} onCreate={beginInternal} onOpen={open} onRetry={retry} retrying={retrying} onFixNotification={repairNotification} notificationRevision={notificationRevision}/> : <section className="industry-content"><p className="industry-eyebrow">INDUSTRY INTELLIGENCE / {tab === 'analysis' ? '02' : '01'}</p><div className="industry-heading"><div><h1>{pageName}</h1><p>{pageIntro}</p></div><button className="primary" disabled={primaryDisabled} title={primaryDisabled && tab === 'analysis' ? tr('至少需要 2 家已有公司档案报告的公司') : undefined} onClick={tab === 'analysis' ? beginAnalysis : begin}>{tab === 'analysis' ? <GitCompare size={17}/> : <Plus size={17}/>} {primaryLabel}</button></div>
     {tab === 'library' && <BriefingReportCards onOpen={open} restricted={restricted} config={briefingConfig} onHistory={kind => restricted ? requireFeishu('history-' + kind, () => navigate(kind)) : navigate(kind)} onSchedule={schedule} onRetry={retry}/>}
@@ -471,7 +500,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {restricted ? <div className="industry-empty"><Folder size={32}/><h2>{tr("绑定飞书后可查看")}{tab === 'analysis' ? tr('分析报告') : tr('历史任务')}</h2><button className="secondary" onClick={() => requireFeishu('read')}>{tr("查看")}{tab === 'analysis' ? tr('分析报告') : tr('历史任务')}</button></div> : loading ? <div className="industry-empty"><LoaderCircle className="spin"/>{tr("正在读取工作台…")}</div> : tab === 'library' ? visible.length ? <div className="industry-cards">{visible.map((c,i) => <CompanyCard key={c.name} company={c} index={i} onDelete={setDeletingCompany} onRetry={retry} retrying={retrying.has(c.taskId)}/>)}</div> : <div className="industry-empty"><Building2 size={32}/><h2>{query ? tr('没有匹配的公司') : tr('从第一轮调研开始积累')}</h2><p>{query ? tr('试试其他公司名称。') : tr('可选择已有公司或新增公司。启动调研后，可在这里查看进度和已保存的档案。')}</p>{!query && <button className="secondary" onClick={begin}><Plus size={16}/>{START_COMPANY_TRACKING()}</button>}</div> : tab === 'analysis' ? visibleAnalysis.length ? <div className="industry-cards">{visibleAnalysis.map((r,i) => <article className="industry-company analysis-report" key={r.url ?? r.taskId ?? r.title}><div className="company-top"><span className={'company-monogram color-' + i % 4}><GitCompare size={18}/></span><span className={'company-state ' + (r.status ?? 'published')}>{cardStatus(r)}</span></div>{r.url ? <a className="company-title" href={r.url} target="_blank" rel="noreferrer">{r.title}<ArrowUpRight size={18}/></a> : <div className="company-title">{r.title}</div>}<p className="analysis-companies">{(r.companies ?? []).join(' × ')}</p><div className="company-dimensions">{(r.dimensions ?? []).slice(0,3).map(d => <span key={d}>{isEnglish() ? optionLabel(d) : d}</span>)}{(r.dimensions ?? []).length > 3 && <span>+{(r.dimensions ?? []).length - 3}</span>}</div>{r.error && <div className="company-conflict"><AlertCircle size={14}/>{displayError(r.error)}<RepairButton area="company" task={r} hasRetry message={r.error}/></div>}{!r.error && ['failed','interrupted'].includes(r.status) && <RepairButton area="company" task={r} hasRetry message={tr("友商分析未完成")}/>}<ReportRetry task={r}/><ReportDelivery url={r.url}/><footer className="document-card-footer"><span>{time(r.updatedAt ?? r.createdAt)}</span><button type="button" className="document-delete" aria-label={tr('删除友商分析：')+r.title} title={tr("删除友商分析")} onClick={()=>setDeletingAnalysis(r)}><Trash2 size={15}/></button>{r.taskId && ['failed','interrupted'].includes(r.status) && <button type="button" disabled={retrying.has(r.taskId)} onClick={()=>retry({id:r.taskId})}>{retrying.has(r.taskId) ? tr('提交中…') : retryLabel(r)}</button>}<button disabled={!r.taskId} onClick={() => { if(r.taskId) location.hash=r.taskId; }}>{tr("AI 会话 ↗")}</button></footer></article>)}</div> : <div className="industry-empty"><GitCompare size={34}/><h2>{query ? tr('没有匹配的分析报告') : tr('从已有公司资料开始对比')}</h2><p>{query ? tr('试试其他报告标题、公司或维度。') : sourceCompanies.length >= 2 ? tr('选择至少两家已收录公司，生成只引用公司档案的友商分析报告。') : tr('公司档案中至少需要两家已收录公司，才能开始友商分析。')}</p>{!query && (sourceCompanies.length >= 2 ? <button className="secondary" onClick={beginAnalysis}><GitCompare size={16}/>{tr("新建友商分析")}</button> : <button className="secondary" onClick={() => { setTab('library'); refreshCompanies(); }}><Library size={16}/>{tr("去更新公司档案")}</button>)}</div> : history.length ? <div className="industry-history">{history.map(t => <article key={t.id} id={'task-card-'+t.id} tabIndex={-1}><span className={'task-status ' + t.status}>{status(t)}</span><div><button onClick={() => open(t)}>{isEnglish() ? englishTitle(t) : t.direction}</button><p>{time(t.createdAt)} · {t.sources === 'web' ? tr('全网查询') : t.sources}</p>{['failed','interrupted'].includes(t.status) && <RepairButton area="company" task={t} hasRetry message={t.error || tr('调研任务未完成')}/>}<ReportRetry task={t}/></div>{['failed','interrupted'].includes(t.status) && <button className="secondary" onClick={() => retry(t)}>{retryLabel(t)}</button>}<button className="secondary" onClick={() => open(t)}>{tr("继续会话 ")}<ArrowUpRight size={14}/></button></article>)}{cursor && <button className="secondary" onClick={async () => { try { const page = await api('/tasks?limit=100&cursor=' + cursor); setTasks(v => [...v, ...page.items]); setCursor(page.nextCursor); } catch (e) { setError(e.message); } }}>{tr("加载更多")}</button>}</div> : <div className="industry-empty"><History size={30}/><h2>{tr("暂无")}{filter === 'all' ? '' : tr('匹配的')}{tr("任务记录")}</h2><p>{tr("启动调研后，进度与原生会话会保存在这里。")}</p></div>}
     </>}
     <footer className="industry-foot">{tr("每一条信息，都有来源。")}<span>INDUSTRY RESEARCH WORKSPACE</span></footer></div></section>}
-    </main></>}{deletingAnalysis&&<DocumentDeleteModal kind="analysis" target={deletingAnalysis.url??deletingAnalysis.taskId} title={deletingAnalysis.title} scope={config?.documentScope} onClose={()=>setDeletingAnalysis(null)} onRebind={()=>{setDeletingAnalysis(null);setModal('binding-rebind');}} onDeleted={()=>{reportRevision.current++;setReports(items=>items.filter(r=>r.url!==deletingAnalysis.url||!deletingAnalysis.url&&r.taskId!==deletingAnalysis.taskId));setAnalysisTasks(items=>items.filter(t=>t.taskId!==deletingAnalysis.taskId));setDeletingAnalysis(null);}}/>}{deletingCompany&&<DocumentDeleteModal kind="company" target={deletingCompany.url} title={deletingCompany.name} scope={config?.documentScope} onClose={()=>setDeletingCompany(null)} onRebind={()=>{setDeletingCompany(null);setModal('binding-rebind');}} onDeleted={()=>{const url=deletingCompany.url;libraryRevision.current++;hasLibraryResult.current=true;setCompanies(items=>items.filter(c=>c.url!==url));setDeletingCompany(null);}}/>}{modal === 'cli-setup' && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label={tr("飞书环境检查")}><div className="modal-heading"><h2>{tr("飞书环境检查")}</h2><button aria-label={tr("关闭飞书环境检查")} onClick={() => setModal('')}><X size={20}/></button></div><LarkCliSetup onReady={retryFailedReads}/></section></div>}{['binding','binding-bind','binding-rebind','binding-repair'].includes(modal) && <BindingModal onLocateTask={manualSuspended ? undefined : item=>navigateBlockingTask(item)} onOpenTask={manualSuspended ? undefined : item=>navigateBlockingTask(item,true)} onRepaired={notificationTarget ? notificationRepaired : undefined} repair={modal==='binding-repair'} initialAction={modal==='binding-bind' ? 'initial' : modal==='binding-rebind' ? 'rebind' : undefined} onClose={endManagement} onStatus={manualStatus} onBound={endManagement}/>} {modal === 'root' && <RootModal current={config?.feishuRoot} onClose={() => setModal('')} onSaved={result => { libraryRevision.current++; reportRevision.current++; setModal(''); if (result.settings) setConfig(current => current ? { ...current, publicationScopePending: true, feishuRoot: result.settings, feishuTarget: result.settings.folderUrl ? tr('飞书云盘 / 指定文件夹') : tr`飞书云盘 / ${result.settings.rootName}` } : current); if (result.library) { hasLibraryResult.current = true; setCompanies(result.library.companies ?? []); setSyncedAt(result.library.syncedAt ?? null); } if (result.import?.status === 'failed') { setSyncNotice(''); setSyncError(result.import.message); if (result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED') refreshBinding(); } else { setError(''); setSyncError(''); setSyncNotice(result.import?.message ?? tr('设置已保存')); } load(); }}/>} {['schedule','research'].includes(modal) && <ResearchModal key={modal === 'schedule' ? scheduleKind : 'research'} kind={modal === 'schedule' ? scheduleKind : null} companyCatalog={companyCatalog} onLoadCompanyCatalog={loadCompanyCatalog} onCompanyOptionChange={changeCompanyOption} onClose={closeResearch} onCreated={companyTracked}/>} {modal === 'internal-research' && <InternalMaterialModal directoryName={config?.internalDirectoryName} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); void reloadMaterials(scopedConfig); load(); }}/>} {modal === 'analysis' && <AnalysisModal companies={sourceCompanies} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); refreshReports(); }}/>}</div></RepairActions.Provider>;
+    </main></>}{deletingAnalysis&&<DocumentDeleteModal kind="analysis" target={deletingAnalysis.url??deletingAnalysis.taskId} title={deletingAnalysis.title} scope={config?.documentScope} onClose={()=>setDeletingAnalysis(null)} onRebind={()=>{setDeletingAnalysis(null);setModal('binding-rebind');}} onDeleted={()=>{reportRevision.current++;setReports(items=>items.filter(r=>r.url!==deletingAnalysis.url||!deletingAnalysis.url&&r.taskId!==deletingAnalysis.taskId));setAnalysisTasks(items=>items.filter(t=>t.taskId!==deletingAnalysis.taskId));setDeletingAnalysis(null);}}/>}{deletingCompany&&<DocumentDeleteModal kind="company" target={deletingCompany.url} title={deletingCompany.name} scope={config?.documentScope} onClose={()=>setDeletingCompany(null)} onRebind={()=>{setDeletingCompany(null);setModal('binding-rebind');}} onDeleted={()=>{const url=deletingCompany.url;libraryRevision.current++;hasLibraryResult.current=true;setCompanies(items=>items.filter(c=>c.url!==url));setDeletingCompany(null);}}/>}{modal === 'cli-setup' && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label={tr("飞书环境检查")}><div className="modal-heading"><h2>{tr("飞书环境检查")}</h2><button aria-label={tr("关闭飞书环境检查")} onClick={() => setModal('')}><X size={20}/></button></div><LarkCliSetup onReady={retryFailedReads}/></section></div>}{['binding','binding-bind','binding-rebind','binding-repair'].includes(modal) && <BindingModal onLocateTask={manualSuspended ? undefined : item=>navigateBlockingTask(item)} onOpenTask={manualSuspended ? undefined : item=>navigateBlockingTask(item,true)} onRepaired={notificationTarget ? notificationRepaired : undefined} repair={modal==='binding-repair'} initialAction={modal==='binding-bind' ? 'initial' : modal==='binding-rebind' ? 'rebind' : undefined} onClose={endManagement} onStatus={manualStatus} onBound={endManagement}/>} {modal === 'root' && <RootModal current={config?.feishuRoot} onClose={() => setModal('')} onSaved={result => { libraryRevision.current++; reportRevision.current++; setModal(''); if (result.settings) setConfig(current => current ? { ...current, publicationScopePending: true, feishuRoot: result.settings, feishuTarget: result.settings.folderUrl ? tr('飞书云盘 / 指定文件夹') : tr`飞书云盘 / ${result.settings.rootName}` } : current); if (result.library) { hasLibraryResult.current = true; setCompanies(result.library.companies ?? []); setSyncedAt(result.library.syncedAt ?? null); } if (result.import?.status === 'failed') { setSyncNotice(''); setSyncError(result.import.message); setDriveImportIssue(result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED'); if (result.import.code === 'FEISHU_DRIVE_SCOPE_REQUIRED') refreshBinding(); } else { setError(''); setSyncError(''); setSyncNotice(result.import?.message ?? tr('设置已保存')); } load(); }}/>} {['schedule','research'].includes(modal) && <ResearchModal key={modal === 'schedule' ? scheduleKind : 'research'} kind={modal === 'schedule' ? scheduleKind : null} companyCatalog={companyCatalog} onLoadCompanyCatalog={loadCompanyCatalog} onCompanyOptionChange={changeCompanyOption} onClose={closeResearch} onCreated={companyTracked}/>} {modal === 'internal-research' && <InternalMaterialModal directoryName={config?.internalDirectoryName} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); void reloadMaterials(scopedConfig); load(); }}/>} {modal === 'analysis' && <AnalysisModal companies={sourceCompanies} onCompanyOptionChange={changeCompanyOption} onClose={() => setModal('')} onCreated={t => { setModal(''); open(t); load(); refreshReports(); }}/>}</div></RepairActions.Provider>;
 }
 const preferenceOption = (field, name, method) => api('/industry/preference-options/' + field, { method, body: JSON.stringify({ name }) });
 function useOptionMutation(lock, setError) {
@@ -498,7 +527,7 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
    }).catch(e => { if (live) setError(e.message); });
    const previous = document.activeElement;
    dialog.current?.querySelector('button')?.focus();
-   const listener = e => { if (e.key === 'Escape' && !lock.current) onClose(); if (e.key === 'Tab') { const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')], first = els[0], last = els.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } } };
+   const listener = e => { if (document.querySelector('dialog[open]')) return; if (e.key === 'Escape' && !lock.current) onClose(); if (e.key === 'Tab') { const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')], first = els[0], last = els.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } } };
    document.addEventListener('keydown', listener);
    return () => { live = false; document.removeEventListener('keydown', listener); previous?.focus(); };
  }, []);
@@ -525,7 +554,7 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
    try {
      const task = await api('/analysis/tasks', { method: 'POST', headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ companies: selectedCompanies, dimensions, ...(extra ? { requirements: extra } : {}) }) });
      onCreated(task);
-   } catch (e) { setError(e.message); } finally { lock.current = false; setBusy(false); }
+   } catch (e) { setError(e); } finally { lock.current = false; setBusy(false); }
  }
  return <div className="industry-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !lock.current) onClose(); }}>
    <section ref={dialog} className="industry-modal" role="dialog" aria-modal="true" aria-labelledby="analysis-modal-title">
@@ -536,7 +565,7 @@ function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated })
        {prefs && <ChoiceGroup title={tr("对比维度")} values={prefs.dimensions} selected={dimensions} onChange={setDimensions} onAdd={v => changeDimension(v, 'POST')} onRemove={v => changeDimension(v, 'DELETE')}/>}
        <label className="industry-field">{tr("其他要求 ")}<small>{tr("选填")}</small><textarea maxLength={2000} placeholder={tr("如：使用框图对比公司营收增长趋势")} value={requirements} onChange={e => setRequirements(e.target.value)}/></label>
        <label className="industry-field">{tr("任务 Prompt ")}<small>{tr("预览")}</small><textarea className="industry-prompt" readOnly value={generated}/></label>
-     </fieldset>{error && <p role="alert" className="industry-error">{displayError(error)}</p>}
+     </fieldset><SubmissionError error={error} clear={()=>setError('')}/>
      <footer><span>{companyCount(selectedCompanies.length)} · {dimensionCount(dimensions.length,true)}</span><button className="primary" disabled={!canSubmit}>{busy ? <LoaderCircle className="spin" size={16}/> : <GitCompare size={16}/>}{tr("启动")}</button></footer></form>
    </section>
  </div>;
@@ -574,6 +603,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     const previous = document.activeElement;
     dialog.current?.querySelector('button')?.focus();
     const listener = e => {
+      if (document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape' && !lock.current) onClose();
       if (e.key !== 'Tab') return;
       const els = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')];
@@ -625,7 +655,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
       } else {
         onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,'X-Start-Briefing-Schedules':'true'},body:JSON.stringify(research)}));
       }
-    } catch(e) { setError(e.message); }
+    } catch(e) { setError(e); }
     finally { lock.current=false; setBusy(false); }
   }
   return <div className="industry-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!lock.current)onClose();}}>
@@ -651,7 +681,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
         </>}
         <label className="industry-field">{tr("其他要求")}<textarea maxLength={2000} placeholder={tr("例如：优先补充最近一年的融资和产品发布信息，注明原始出处")} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
         <label className="industry-field">{tr("任务 Prompt ")}<small>{tr("预览")}</small><textarea className="industry-prompt" readOnly value={generated}/></label>
-      </fieldset>{error&&<p role="alert" className="industry-error">{displayError(error)}</p>}
+      </fieldset><SubmissionError error={error} clear={()=>setError('')}/>
       <footer><span>{companyCount(companies.length)} · {dimensionCount(dimensions.length)} · {sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个信源")}</span>
         <button type="submit" className="primary" disabled={!canSubmit}>{busy?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>} {scheduled?tr('保存'):tr('启动')}</button>
       </footer></form>
@@ -679,6 +709,7 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
     const previous = document.activeElement;
     dialog.current?.querySelector('button')?.focus();
     const listener = event => {
+      if (document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape' && !lock.current) onClose();
       if (event.key === 'Tab') {
         const elements = [...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')];
@@ -720,7 +751,7 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
       });
       onCreated(task);
     } catch (cause) {
-      setError(cause.message);
+      setError(cause);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -756,7 +787,7 @@ function InternalMaterialModal({ directoryName: initialDirectoryName, onClose, o
         <textarea className="industry-prompt" readOnly value={generated}/>
       </label>
       <p className="ai-config-hint">{tr("保存原始资料、逐字稿和会议纪要；提及调研公司时自动去重更新公司档案。")}</p>
-      {error && <p className="industry-error" role="alert">{displayError(error)}</p>}
+      <SubmissionError error={error} clear={()=>setError('')}/>
     </fieldset><footer><span>{sourceType === 'local' ? tr('本地文件') : tr('网络资料')}{tr(" · 结果仅存飞书")}</span><button className="primary" disabled={busy || picking || !source.trim()}>{busy ? <LoaderCircle className="spin" size={16}/> : <FileText size={16}/>}{tr("启动")}</button></footer></form>
   </section></div>;
 }

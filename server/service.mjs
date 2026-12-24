@@ -1,3 +1,4 @@
+import { checkDriveAccess, driveScopeCode, libraryReadError } from './library-errors.mjs';
 import { englishPrompt } from './report-language.mjs';
 import { missedCompanyLinks } from './company-notification-recovery.mjs';
 import { legacyGapReceipt } from './gap-recovery.mjs';
@@ -74,15 +75,22 @@ export class ResearchService {
     return { rootName: defaultFeishuRootName(language), ...scope, ...(preview ? { suggested: true } : {}) };
   }
   setFeishuSettings(input, language) { this.store.saveSetting('feishu', folderSettings(input, language)); return this.feishuSettings(); }
-  async discoverFeishuRoot(app = this.binding?.applicationSnapshot?.()) {
+  async discoverFeishuRoot(app = this.binding?.applicationSnapshot?.(), bound) {
     if (!this.directories?.findDefaultRoot) return;
     const configured = this.store.setting('feishu');
     const selected = this.store.setting(defaultRootKey(app));
     const settings = this.feishuSettings(app);
     if (settings.folderToken || this.store.setting(folderCacheKey(settings))?.owner) return;
     let root;
-    try { root=await this.directories.findDefaultRoot(app,configured?.rootName ?? selected); }
-    catch(error) { this.store.telemetry?.rootCheck?.('discovery','failed'); throw error; }
+    try {
+      checkDriveAccess(bound ?? this.binding?.driveAccess?.(app));
+      root=await this.directories.findDefaultRoot(app,configured?.rootName ?? selected);
+    } catch(error) {
+      const safe=libraryReadError(error,{listing:true});
+      const missing=safe.code===driveScopeCode;
+      this.store.telemetry?.rootCheck?.('discovery',missing?'scope_required':'failed');
+      throw missing ? safe : error;
+    }
     const currentApp = this.binding.applicationSnapshot();
     if (['mode', 'appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field]) ||
         selected !== this.store.setting(defaultRootKey(app)) ||
@@ -114,9 +122,10 @@ export class ResearchService {
     if (!task.feishuRoot.folderUrl) this.store.saveSetting(folderCacheKey(task.feishuRoot), { folderToken: delivery.folderToken });
   }
   async createAuthorized(input, key, metadata = {}) {
+    if (this.cloudOnly && !(key && this.store.request(key))) this.workbenchModels?.guard?.assertReady();
     const reportApp = this.cloudOnly && (input.industry || isStandaloneReport(input)) ? this.binding.applicationSnapshot?.() : undefined;
     const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false,background:true} : undefined) : null;
-    if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot();
+    if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot(undefined,bound);
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
       if ((reportApp.appId && bound.appId && reportApp.appId !== bound.appId) || (reportApp.ownerOpenId && reportApp.ownerOpenId !== bound.openId)
@@ -165,6 +174,7 @@ export class ResearchService {
       }
       return this.require(prior.task_id);
     }
+    if (this.cloudOnly) this.workbenchModels?.guard?.assertReady();
     const id = newId(); const now = new Date().toISOString(); const application = this.binding?.applicationSnapshot?.() ?? { mode: 'default' };
     const root = this.feishuSettings(application, { language: metadata.reportLanguage });
     if (data.internal?.workflowVersion === 1534) data.internal.research = { companies: [...new Set([...DEFAULT_COMPANIES, ...library(this.store, root, application).companies.map(c => c.name)])], dimensions: preferences(this.store).dimensions };
@@ -207,11 +217,27 @@ export class ResearchService {
     return this.require(id);
   }
   enqueue(id, stage, repair) { if (this.closed) return; if(this.active.has(id)||this.queue.some(j=>j.id===id))return; this.queue.push({ id, stage, ...(repair && {repair}) }); queueMicrotask(() => this.drain()); }
+  researchWaiting(state = this.workbenchModels?.guard?.state()) {
+    return !!state && (!!state.pause || state.single && [...this.active.values()].some(job => job.modelKey === state.key));
+  }
   drain() {
     if(this.closed)return;
-    while(this.queue.length){
-      const {id,stage,repair}=this.queue.shift();if(this.active.has(id))continue;
-      const controller=new AbortController();this.active.set(id,{controller,promise:null});
+    clearTimeout(this.modelWake);
+    this.modelWake=undefined;
+    for (let i=0; i<this.queue.length;) {
+      const {id,stage,repair}=this.queue[i];
+      const model = stage==='research' && this.cloudOnly && this.workbenchModels?.guard?.state();
+      if (model && this.researchWaiting(model)) {
+        if (model.pause?.retryAt && !this.modelWake) {
+          this.modelWake=setTimeout(() => this.drain(), Math.max(1,model.pause.retryAt-Date.now()));
+          this.modelWake.unref();
+        }
+        i++;
+        continue;
+      }
+      this.queue.splice(i,1);
+      if(this.active.has(id))continue;
+      const controller=new AbortController();this.active.set(id,{controller,promise:null,modelKey:model?.key});
       const promise=this.execute(id,stage,controller.signal,repair).finally(()=>{this.cloudWrites.release(id);this.active.delete(id);this.drain();});
       this.active.get(id).promise=promise;
     }
@@ -389,6 +415,7 @@ export class ResearchService {
   }
   retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false, repair } = {}) {
     const t = this.require(id);
+    if (t.nativeSession && !t.queuedSave && stage !== 'publish') this.workbenchModels?.guard?.assertReady();
     if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.nativeSession && t.terminalId && isNativeRetry(t, this.store.terminal(t.terminalId)))
       throw new ServiceError(409, '原 AI 会话正在执行，请勿重复重试');
@@ -755,5 +782,5 @@ export class ResearchService {
     void this.feishuRecovery?.tick();
     for (const id of notificationsToRetry) void this.notifications?.send(id).catch(() => {});
   }
-  async close() { this.closed = true; this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([...this.gapChecks.values(), this.feishuRecovery?.close(), this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
+  async close() { this.closed = true; clearTimeout(this.modelWake); this.cloudWrites.close(); const jobs = [...this.active.values()]; for (const j of jobs) j.controller.abort(Object.assign(new Error('工作台正在关闭'), { code:'RUNTIME_STOP' })); await Promise.allSettled([...this.gapChecks.values(), this.feishuRecovery?.close(), this.scheduledRecovery?.close(), ...jobs.map(j => j.promise), this.queuedSaves?.close(), this.topicDigest?.close(), this.topicSchedules?.close?.()]); await this.wechatBinding?.close(); await this.wechatNotifications?.close?.(); await this.documentNotifications?.close(); await this.notifications?.close(); await this.internalNotifications?.close(); await this.topicDeletions?.close(); await this.internalReconciliation?.close(); await this.documentDeletions?.close(); this.bus.removeAllListeners(); }
 }

@@ -4,7 +4,7 @@ import { TOPIC_FOLDER, TOPIC_FOLDERS, NESTED_TOPIC_FOLDERS, LEGACY_FLAT_TOPIC_FO
 import { digestFileDate, digestTitleDate, ownsLegacyDigestTopic } from './topic-digest-archive.mjs';
 import { createHash } from 'node:crypto';
 import { libraryKey, listDriveFolder } from './industry.mjs';
-import { LibraryRefreshError } from './library-errors.mjs';
+import { checkDriveAccess, LibraryRefreshError } from './library-errors.mjs';
 import { matchingFolders, matchingDefaultFolders, driveToken, folderName, listInBatches } from './folder-identity.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, LEGACY_MATERIAL_DIRECTORY, configuredMaterialDirectory, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 import { companyTrackingChildren } from './company-tracking-folders.mjs';
@@ -36,7 +36,7 @@ export function publicationCacheKey(root, app, kind, directoryName = DEFAULT_MAT
 // a full archive refresh or reuse it across a storage/account change.
 export function createTopicLookup(service, run) {
   let snapshot;
-  return async (question, cached) => {
+  return async (question, cached, bound) => {
     const root = service.feishuSettings(), app = service.binding.applicationSnapshot();
     const key = publicationCacheKey(root, app, 'topic');
     const now = Date.now();
@@ -44,6 +44,7 @@ export function createTopicLookup(service, run) {
       now >= snapshot.at && now - snapshot.at < SYNC_TTL_MS ? snapshot.folders : new Map();
     const list = async (token, parent = false) => {
       if (parent && folders.has(token)) return folders.get(token);
+      checkDriveAccess(bound);
       const result = await listDriveFolder(run, app, token, { command: service.binding?.command });
       if (result.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE','专题目录过大，未能完成查重');
       if (parent) folders.set(token,result.files);
@@ -66,6 +67,7 @@ export async function cloudPublications(service, kind, { refresh = false, run, f
   const cached = service.store.setting(key) ?? (legacyCache && service.store.setting(legacyCache)) ?? { items: [] };
   if (!refresh || !service.cloudOnly || !root.folderToken) return {...cached,items:cached.items.filter(t=>!documentRemoved(service.store,root,app,t.publication?.url))};
   const list = async token => {
+    checkDriveAccess(service.binding?.driveAccess?.(app));
     const result = await listDriveFolder(run, app, token, { command: service.binding?.command });
     if (result.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '飞书目录过大，本地记录已保留；请缩小目录后刷新');
     return result.files;

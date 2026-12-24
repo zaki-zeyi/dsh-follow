@@ -210,7 +210,7 @@ test('已知公司索引时直接读取，不再要求云盘目录列表权限',
       assert.equal(args.includes('list'), false);
       return { stdout: JSON.stringify({ ok: true, data: { document: { content: JSON.stringify({ companies: [company('后摩智能'), company('光羽芯辰')] }) } } }) };
     };
-    const result = await importLibrary(f.store, root, app, run, { command: '/test/lark-cli' });
+    const result = await importLibrary(f.store, root, app, run, { command: '/test/lark-cli', driveAccess:{importReady:false} });
     assert.equal(result.status, 'completed');
     assert.equal(result.imported, 2);
     assert.equal(calls.length, 1);

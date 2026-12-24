@@ -1,3 +1,4 @@
+import { ModelGuard } from './model-guard.mjs';
 import { modelAction } from './repair-routing.mjs';
 import { modelCategory } from './health-metrics.mjs';
 import { createRequire } from 'node:module';
@@ -52,7 +53,9 @@ export async function supportsWorkbenchModels(host) {
 const publicSelection = value => value ? { ...modelRoute(value), name: value.name } : null;
 
 export class WorkbenchModels {
-  #turns = new WeakMap();
+  // Some hosts use different session wrapper objects for start/end.
+  #turns = new Map();
+  #generation = 0;
   #blocked = false;
   #issue;
   constructor(store, host, ownsSession, enabled) {
@@ -60,27 +63,31 @@ export class WorkbenchModels {
     this.ownsSession = ownsSession;
     this.readCatalog = enabled ? modelCatalogReader(host) : undefined;
     this.enabled = Boolean(this.readCatalog);
-    this.dispose = this.enabled ? [
+    this.guard = new ModelGuard(store, () => this.selectedRoute());
+    this.dispose = typeof host?.on === 'function' ? [
       host.on('session/event', (session, event) => {
         if (event.type === 'turn/start' && this.ownsSession(String(session.id))) {
           // Snapshot at the actual start, including queued and native chat turns.
-          const snapshot = { turn:event.data.turn, selection:store.setting(setting) };
-          this.#turns.set(session,snapshot);
+          const snapshot = { turn:event.data.turn, generation:this.#generation, startedAt:this.guard.now(), selection:this.enabled ? store.setting(setting) : null };
+          this.#turns.set(String(session.id),snapshot);
         } else if (event.type === 'turn/end') {
-          const start = this.#turns.get(session);
+          const start = this.#turns.get(String(session.id));
           if (!start || start.turn !== event.data.turn) return;
-          this.#turns.delete(session);
+          this.#turns.delete(String(session.id));
           // A late reply from the previous selection must not block a new model.
-          if (!this.ownsSession(String(session.id)) || start.selection?.revision !== store.setting(setting)?.revision) return;
+          if (start.generation !== this.#generation || !this.ownsSession(String(session.id)) ||
+              (this.enabled && start.selection?.revision !== store.setting(setting)?.revision)) return;
           const reason = event.data.reason;
           store.telemetry?.modelTurn?.(reason?.kind,reason?.error);
           if (reason?.kind === 'completed') {
+            this.guard.observe('completed',start.startedAt);
             this.#blocked = false;
             this.#issue = undefined;
             store.telemetry?.ready?.('model');
           }
           if (reason?.kind !== 'error') return;
           const category = modelCategory(reason.error);
+          this.guard.observe(category,start.startedAt);
           if (['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','MODEL_NOT_FOUND','RATE_LIMIT','PERMISSION_DENIED'].includes(category))
             this.#issue=category;
           const action = modelAction(category);
@@ -94,11 +101,13 @@ export class WorkbenchModels {
           } catch { /* Diagnostics are optional. */ }
         }
       }),
+    ] : [];
+    if (this.enabled) this.dispose.push(
       host.on('agent/inbox/claimed', ({ agent, turn }) => this.applyForTurn(agent, turn)),
       host.on('llm/stream', (options, next) => {
         if (options.purpose === 'compaction' && options.sessionId && this.ownsSession(String(options.sessionId))) {
           const session = host.agents.get(options.sessionId)?.session;
-          const turn = this.#turns.get(session);
+          const turn = session && this.#turns.get(String(session.id));
           const selection = turn ? turn.selection : store.setting(setting);
           if (selection) {
             // Native compaction passes a mutable auxiliary request to the
@@ -110,7 +119,7 @@ export class WorkbenchModels {
         }
         return next();
       }, { prepend: true }),
-    ] : [];
+    );
   }
 
   selectedRoute() {
@@ -119,7 +128,19 @@ export class WorkbenchModels {
   }
 
   status() {
-    return { available: this.enabled, ...(this.#issue && {issue:this.#issue}), ...(this.#blocked && {blocked:true}), selection: publicSelection(this.store.setting(setting)) };
+    const {pause} = this.guard.state();
+    const blocked=this.#blocked || pause?.reason==='authentication';
+    return { available:this.enabled, ...(pause && {pause}), ...(this.#issue && {issue:this.#issue}),
+      ...(blocked && {blocked:true}), selection:this.enabled ? publicSelection(this.store.setting(setting)) : null };
+  }
+
+  confirmAuth(id) {
+    this.guard.confirm(id);
+    // A prompt already in flight did not use the newly checked credentials.
+    this.#generation++;
+    if (this.#issue === 'AUTHENTICATION_ERROR') { this.#blocked=false; this.#issue=undefined; }
+    this.onRouteChanged?.('model_auth');
+    return this.status();
   }
 
   async catalog() {
@@ -136,6 +157,7 @@ export class WorkbenchModels {
   }
 
   async repairBlocked() {
+    if (this.guard.state().pause?.reason==='authentication') return true;
     if (!this.enabled || this.#blocked) return this.#blocked;
     // The default model is valid without a workbench override. A partial
     // catalog or a delayed catalog read is not evidence of a missing model.
@@ -172,7 +194,7 @@ export class WorkbenchModels {
   }
 
   applyForTurn(agent, turn) {
-    const start = this.#turns.get(agent.session);
+    const start = this.#turns.get(String(agent.session.id));
     if (!start || start.turn !== turn || start.claimed) return;
     start.claimed = true;
     const selection = start.selection;
@@ -191,5 +213,5 @@ export class WorkbenchModels {
     }
   }
 
-  close() { for (const dispose of this.dispose) dispose(); }
+  close() { this.#turns.clear(); for (const dispose of this.dispose) dispose(); }
 }
