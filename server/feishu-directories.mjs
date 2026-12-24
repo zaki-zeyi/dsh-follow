@@ -4,6 +4,7 @@ import { legacyTotalTitle, topicTotalTitle } from './topic-defaults.mjs';
 import { createHash } from 'node:crypto';
 import { runLark } from './lark-cli.mjs';
 import { folderCacheKey } from './feishu-folder.mjs';
+import { checkDriveAccess } from './library-errors.mjs';
 import { listDriveFolder, importLibrary, library } from './industry.mjs';
 import { analysisKey, analysisLibrary } from './analysis.mjs';
 import { briefingKey, labelFor } from './briefings.mjs';
@@ -32,7 +33,8 @@ export function uniqueFolder(files, name, knownToken) {
 }
 
 export class FeishuDirectories {
-  constructor(store, { command = 'lark-cli', run } = {}) {
+  constructor(store, { command = 'lark-cli', run, binding } = {}) {
+    this.binding = binding;
     this.store = store; this.command = command; this.run = run; this.pending = new Map();
   }
   async json(app, args) {
@@ -51,6 +53,7 @@ export class FeishuDirectories {
     return response.data ?? response;
   }
   async list(app, parent) {
+    checkDriveAccess(this.binding?.driveAccess?.(app));
     const listing = await listDriveFolder(this.run, app, parent, { command: this.command });
     if (listing.truncated) throw failure('FOLDER_LIST_INCOMPLETE', '飞书目录未读取完整，无法确认同名目录是否存在；未创建文件夹');
     return listing.files;

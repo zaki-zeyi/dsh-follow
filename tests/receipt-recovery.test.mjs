@@ -115,3 +115,47 @@ test('回执 URL 不从正文猜测，不接受其他主机、目录、混合链
     assert.doesNotMatch(JSON.stringify(f.meta.receiptTrace),/private/);
   }
 });
+
+test('只修复可确定的域名尾点、路径分隔和标点，保留原标识及查询，强制回读',async t=>{
+  for (const [url,expected,detail] of [
+    ['https://example.feishu.cn./docx/a_B-8','https://example.feishu.cn/docx/a_B-8','trailing_dot'],
+    ['https://a.larksuite.com//wiki//DocToken?from=A#sec','https://a.larksuite.com/wiki/DocToken?from=A#sec','extra_slash'],
+    ['https://example.feishu.cn/docs/AB。','https://example.feishu.cn/docs/AB','punctuation'],
+    ['“https://example.feishu.cn/docx/Test”','https://example.feishu.cn/docx/Test',undefined],
+  ]) {
+    const f=fixture(t);
+    f.write({...f.receipt,url});
+    const result=await f.run();
+    assert.equal(result.requireReadback,true);
+    assert.equal(result.cloudDelivery.url,expected);
+    assert.equal(f.meta.receiptTrace.urlDetail,detail);
+    assert.equal(f.prompts.length,0);
+  }
+  const company=fixture(t);
+  company.task.industry={companies:['A']};
+  company.write({...company.receipt,libraryFolderToken:'lib',companies:[{name:'A',url:company.receipt.url+'。',dimensions:['经营']}]});
+  const result=await company.run();
+  assert.equal(result.requireReadback,true);
+  assert.equal(result.cloudDelivery.companies[0].url,company.receipt.url);
+});
+
+test('无效链接分类只留下枚举，原会话补交不得借用其他网址或泄露内容',async t=>{
+  for (const [url,detail] of [
+    ['https://private.feishu.cn.other.example/docx/private','domain'],
+    ['https://private。feishu.cn/docx/private','domain'],
+    ['https://@a.feishu.cn/docx/private','credentials'],
+    ['https://a.feishu.cn:9000/docs/private','port'],
+    ['https://a.feishu.cn/drive/folder/private','folder'],
+    ['https://a.feishu.cn/share/base/private','share'],
+    ['https://private.feishu.cn/docx/','no_token'],
+    ['https://a.feishu.cn/drive/../docx/private','unsupported_path'],
+    ['https://a.feishu.cn/docx/private?url=https://a.feishu.cn/docx/other',undefined],
+  ]) {
+    const f=fixture(t);f.write({...f.receipt,url});
+    await assert.rejects(f.run());
+    assert.equal(f.meta.receiptTrace.urlDetail,detail);
+    assert.equal(f.prompts.length,2);
+    assert.doesNotMatch(JSON.stringify([f.meta.receiptTrace,f.prompts]),/private/);
+    if (detail==='folder') assert.match(f.prompts[0],/指向目录/);
+  }
+});

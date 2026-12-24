@@ -635,6 +635,8 @@ function receiptFields(turn,success=false) {
   return {
     ...handoffFields(turn,trace,success),
     receipt_url_issue:['wrapper','whitespace','type','length','host','syntax','path','missing'].includes(trace.urlIssue)?trace.urlIssue:undefined,
+    receipt_url_detail:['domain','credentials','port','folder','share','no_token','unsupported_path','trailing_dot',
+      'extra_slash','punctuation'].includes(trace.urlDetail)?trace.urlDetail:undefined,
     receipt_url_normalized:trace.urlNormalized===true ? true : undefined,
     receipt_format:['not_object','encoded_json','schema','validation'].includes(trace.format) ? trace.format : undefined,
     receipt_invalid_field:['url','status','requestId','folderToken','reportFolderToken','report','companies','libraryFolderToken',

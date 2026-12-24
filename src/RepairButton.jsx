@@ -86,3 +86,14 @@ export function RepairButton({area, message, task, hasRetry = false, launcher = 
     {error && <span role="status">{displayError(error)}</span>}
   </span>;
 }
+
+export function SubmissionError({ error, clear }) {
+  const actions=useContext(RepairActions);
+  if (!error) return null;
+  const model=['MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED'].includes(error.code);
+  return <div role="alert" className="industry-error">{displayError(error.message ?? error)}
+    {error.code==='FEISHU_DRIVE_SCOPE_REQUIRED' && actions?.authorizeDrive &&
+      <button type="button" className="secondary" onClick={()=>actions.authorizeDrive(clear)}>{tr('补充飞书目录权限')}</button>}
+    {model && actions?.openModel && <button type="button" className="secondary" onClick={actions.openModel}>{tr('检查模型设置')}</button>}
+  </div>;
+}

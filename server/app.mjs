@@ -13,7 +13,7 @@ import { dailySaveProgress } from './daily-save-progress.mjs';
 import { createTopicLookup, cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
-import { libraryReadError } from './library-errors.mjs';
+import { driveScopeCode, libraryReadError } from './library-errors.mjs';
 import { companyLibraryCards, activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
@@ -179,6 +179,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       } catch (error) { finish?.(error.status ?? 503,{error}); throw error; }
     } catch (error) { next(error); }
   });
+  app.post('/api/workbench-model/resume', (req,res,next) => {
+    try {
+      const {id}=z.object({id:z.string().uuid()}).strict().parse(req.body);
+      if (!service.workbenchModels) throw new ServiceError(409,'模型状态已变化，请重新检查。');
+      res.json(service.workbenchModels.confirmAuth(id));
+    } catch (error) { next(error); }
+  });
   app.put('/api/workbench-model',track('model'), async (req, res, next) => {
     try {
       if (!req.is('application/json')) throw new ServiceError(415, '请使用 JSON 选择模型');
@@ -209,7 +216,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(addPreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
-    const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { command: service.binding?.command })) : library(service.store, root, app);
+    const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { driveAccess: service.binding?.driveAccess?.(app), command: service.binding?.command })) : library(service.store, root, app);
     res.json(companyLibraryCards(service.store, root, app, index));
   } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
   const reportLanguage = req => req.get('X-Workbench-Language') === 'en' ? 'en' : 'zh';
@@ -364,8 +371,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         bound=await service.binding.requireBound();
         progress.stage='directory';
         if(scope()!==currentScope)throw changed();
-        try{await service.discoverFeishuRoot();}
-        catch{/* Normal task authorization decides whether this read can be retried. */}
+        try{await service.discoverFeishuRoot(undefined,bound);}
+        catch(error){ if (error.code===driveScopeCode) throw error; }
         if(service.store.setting('feishu')||JSON.stringify(service.binding.applicationSnapshot())!==app)throw changed();
         currentScope=scope();
         cached=await cloudPublications(service,'topic');
@@ -380,8 +387,9 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         bound??=await service.binding.requireBound();
         if(scope()!==currentScope)throw changed();
         progress.stage='matching';
-        try{matches=matching(await lookupTopic(question,cached));}
+        try{matches=matching(await lookupTopic(question,cached,bound));}
         catch(error){
+          if (error.code===driveScopeCode) throw error;
           if (error.code==='LIBRARY_CHANGED') throw changed();
           if (error.code==='TOPIC_TOTAL_AMBIGUOUS' || error.code==='TOPIC_DAILY_AMBIGUOUS') throw libraryReadError(error);
           verifiedScope=undefined;
@@ -662,7 +670,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const targetChanged=()=>libraryKey(service.feishuSettings(),service.binding?.applicationSnapshot?.())!==libraryKey(settings,application);
     res.setHeader('Cache-Control', 'no-store');
     try {
-      const summary = await importLibrary(service.store, settings, application, libraryImportRun, { command: service.binding?.command });
+      const summary = await importLibrary(service.store, settings, application, libraryImportRun, { driveAccess: service.binding?.driveAccess?.(application), command: service.binding?.command });
       if(targetChanged())return res.status(409).json({error:'同步期间飞书根目录或应用已改变，旧目录结果已保留，请刷新当前目录'});
       note(res,{read:summary.status!=='failed'});
       if (summary.status!=='failed') service.store.telemetry?.ready?.('root');
@@ -685,20 +693,22 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       const application = service.binding?.applicationSnapshot?.();
       const initialRoot = service.feishuSettings(application);
       const initialScope = documentScope(initialRoot, application);
-      let feishuRootError;
+      let feishuRootError, feishuRootErrorCode;
       if (req.query.resolveRootFor !== undefined) {
         if (req.query.resolveRootFor !== initialScope) throw new ServiceError(409, '飞书账号或根目录已变化，请重新检查绑定');
         if (service.cloudOnly && service.directories?.findDefaultRoot && !initialRoot.folderToken) {
           const currentScope = () => documentScope(service.feishuSettings(), service.binding?.applicationSnapshot?.());
           try {
             await rootSync.run(initialScope, { force: true }, () => null, async () => {
-              await service.binding.requireBound(application, { allowDeferred: false });
+              const bound=await service.binding.requireBound(application, { allowDeferred: false });
               if (currentScope() !== initialScope) throw new ServiceError(409, '飞书账号或根目录已变化，请重新检查绑定');
-              await service.discoverFeishuRoot(application);
+              await service.discoverFeishuRoot(application,bound);
             });
           } catch (error) {
             if (currentScope() !== initialScope) throw error;
-            feishuRootError = libraryReadError(error).message;
+            const safe=libraryReadError(error);
+            feishuRootError = safe.message;
+            feishuRootErrorCode = safe.code;
           }
         }
       }
@@ -720,7 +730,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         transport: service.researcher.transport ?? 'json', terminalPermissions: service.terminals?.permissions ?? null,
         publicationTarget: service.publisher.kind ?? 'demo', publicationOwner: 'agent', singleUser: true,
         feishuTarget: feishuRoot.folderUrl ? '飞书云盘 / 指定文件夹' : `飞书云盘 / ${feishuRoot.rootName}`,
-        feishuRoot, feishuRootError, internalDirectoryName: internalDirectory(),
+        feishuRoot, feishuRootError, feishuRootErrorCode, internalDirectoryName: internalDirectory(),
         storagePaths: service.directories?.knownPaths?.(root, account),
         publicationScope: libraryKey(root, account) + ':' + (root.folderToken ?? ''),
       });
@@ -803,7 +813,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     if (res.locals.feishuTrace) res.locals.feishuError=err;
     else if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
-      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_)/.test(err.code)) ? { code: err.code } : {}),
+      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_|MODEL_AUTH_PAUSED$|MODEL_RATE_PAUSED$)/.test(err.code)) ? { code: err.code } : {}),
       ...(err.recovery ? { recovery: err.recovery } : {}),
       ...(err.code==='FEISHU_TASKS_BUSY' ? {blockers:err.blockers} : {}),
       error: err instanceof z.ZodError ? err.issues.map(i => i.message).join('；') : status === 500 ? '服务内部异常，请稍后重试' : err.message,

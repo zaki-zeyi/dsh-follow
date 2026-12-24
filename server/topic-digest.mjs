@@ -385,7 +385,7 @@ export class TopicDigest {
       return { date, status:'queued', task };
     } catch (error) {
       const latest = this.days(scope)[date];
-      if (this.context().scope === scope && !latest?.taskId && !latest?.url) {
+      if (error.dispatchReason!=='backoff' && this.context().scope === scope && !latest?.taskId && !latest?.url) {
         this.save(scope, date, { startIssue:digestStartIssue(error), retryAt:this.now() + delay });
         this.store.runtimeLog('topic.digest.retry', { phase:'session_start', code:error.code ?? 'DIGEST_SESSION_FAILED' }, 'warn');
       }

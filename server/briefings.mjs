@@ -214,11 +214,13 @@ export class BriefingSchedules {
         ['mode','profile','appId','ownerOpenId'].every(k => app?.[k] === selected?.[k]);
     };
     const input = pending && pending.activation === plan.activatedAt ? pending.input : briefingTask({...plan.research,kind},when);
-    dispatch('attempt');
+    if (this.service.researchWaiting?.()) dispatch('backoff');
+    else dispatch('attempt');
     const work = this.service.createAuthorized(input,key,{
       reportLanguage:plan.reportLanguage,
       scheduled:{kind,scheduledFor:when.toISOString()},verifyPlan,
     }).then(task=>{ dispatch('started');return task; }).catch(error => {
+      if (error.dispatchReason==='backoff') { dispatch('backoff'); throw error; }
       dispatch(error.status===428?'authorization':error.status===409?'conflict':'failed');
       if (error.status === 428 && !this.service.closed && !this.service.store.request(key)) {
         const waiting = this.service.store.setting(keyName) ?? {};
@@ -288,6 +290,7 @@ export class BriefingSchedules {
         if(latest.catchUpErrors?.[kind]){delete latest.catchUpErrors[kind];this.service.store.saveSetting('briefing-schedule',latest);}
       }
       catch(error){
+        if (error.dispatchReason==='backoff') continue;
         const current=this.service.store.setting('briefing-schedule')??{};
         current.catchUpErrors={...(current.catchUpErrors??{}),[kind]:{slot,error:String(error?.message??error).slice(0,500),attemptedAt:new Date().toISOString()}};
         this.service.store.saveSetting('briefing-schedule',current);

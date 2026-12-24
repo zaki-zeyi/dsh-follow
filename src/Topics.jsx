@@ -1,6 +1,6 @@
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
-import { RepairButton, retryLabel } from './RepairButton.jsx';
+import { SubmissionError, RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { GettingStarted } from './GettingStarted.jsx';
@@ -580,6 +580,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    const previous=document.activeElement;
    dialog.current?.querySelector('button')?.focus();
    const key=e=>{
+     if(document.querySelector('dialog[open]'))return;
      if(e.key==='Escape'&&!lock.current)onClose();
      if(e.key!=='Tab'||!dialog.current)return;
      const els=[...dialog.current.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')];
@@ -611,7 +612,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    try{
      const result=await request();
      if(live.current)onSaved(result);
-   }catch(e){if(live.current)setError(e.message);}
+   }catch(e){if(live.current)setError(e);}
    finally{lock.current=false;if(live.current)setBusy(null);}
  }
  function submit(e){
@@ -647,7 +648,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
          </>}
          <label className="industry-field">{tr("任务 Prompt（预览）")}<textarea className="industry-prompt" readOnly value={generated}/></label>
        </fieldset>
-       {error&&<p className="industry-error" role="alert">{displayError(error)}</p>}
+       <SubmissionError error={error} clear={()=>setError('')}/>
        {savedPlan?.enabled&&<p>{tr("关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。")}</p>}
        <footer>
          <span>{sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个数据源")}</span>

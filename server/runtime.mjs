@@ -128,7 +128,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     if (nativeSessions) nativeSessions.larkCommand = service.binding.command;
     // Keep read-only verification and recovery for previously accepted drafts.
     // New DSH tasks are written directly by the user's Agent.
-    service.directories = directories ?? (service.cloudOnly && !binding ? new FeishuDirectories(store, { command: service.binding.command }) : undefined);
+    service.directories = directories ?? (service.cloudOnly && !binding ? new FeishuDirectories(store, { command: service.binding.command, binding:service.binding }) : undefined);
     if (nativeSessions && service.directories && (queuedDocuments || !binding)) {
       const documents = queuedDocuments ?? new QueuedSaveDocuments(service.binding.command);
       service.queuedSaves = new QueuedSaves(service, documents);
@@ -203,8 +203,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     }
     if (nativeSessions) service.offline = networkCheck();
     if (nativeSessions) service.scheduledRecovery = new ScheduledRecovery(service);
-    if (workbenchModels) workbenchModels.onRouteChanged = () => {
-      try { void service.scheduledRecovery?.modelChanged(); }
+    if (workbenchModels) workbenchModels.guard.onChange = () => queueMicrotask(() => service.drain());
+    if (workbenchModels) workbenchModels.onRouteChanged = reason => {
+      service.drain();
+      try { void service.scheduledRecovery?.modelChanged(reason); }
       catch { store.runtimeLog('schedule.recovery.deferred', {}, 'warn'); }
     };
     service.feishuRecovery = new FeishuRecovery(service);

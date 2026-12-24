@@ -411,7 +411,7 @@ export class TopicSchedules {
       dispatch(this.service.store.request(key)?'started':'reused');
       return task;
     }).catch(error=>{
-      dispatch(error.dispatchReason==='prior_binding'?'prior_binding':error.status===428?'authorization':error.status===409?'conflict':'failed');
+      dispatch(error.dispatchReason==='backoff'?'backoff':error.dispatchReason==='prior_binding'?'prior_binding':error.status===428?'authorization':error.status===409?'conflict':'failed');
       throw error;
     }).finally(() => this.#dispatching.delete(key));
     this.#dispatching.set(key,job);
@@ -461,7 +461,7 @@ export class TopicSchedules {
       this.#changeFailure(scope,key,null);
       return task;
     } catch (error) {
-      if (current() && !this.service.store.request(key)) {
+      if (error.dispatchReason!=='backoff' && current() && !this.service.store.request(key)) {
         const old = this.#failures(scope)[key];
         const reason = error.dispatchReason ?? (error.status===409 ? 'conflict' : error.status===428 ? 'authorization' : 'transient');
         const consecutive = sameRevision(old,plan) && old?.reason===reason ? (old.consecutive ?? 0)+1 : 1;
@@ -563,7 +563,7 @@ export class TopicSchedules {
       if (!state.deleted) this.service.store.telemetry?.due?.('topic_daily',state.key,slot,plan.activatedAt,state.request?.task_id,!!state.source);
       if (state.deleted || state.request || state.source) continue;
       const dispatch=reason=>this.service.store.telemetry?.dispatch?.(state.key,reason);
-      const wait=offline?'offline':failure?.paused?'conflict':failure?.authorization?'authorization':
+      const wait=offline?'offline':this.service.researchWaiting?.()?'backoff':failure?.paused?'conflict':failure?.authorization?'authorization':
         now < (failure?.failedAt ?? 0) + failureRetryDelay?'backoff':undefined;
       if (wait) { dispatch(wait); continue; }
       await this.trigger(plan.topicId,{scope,scheduledFor:slot,manualRetry:true},dayChanged).catch(()=>{});

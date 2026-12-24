@@ -21,7 +21,7 @@ async function resolveFeishuRoot(config) {
   const root = config.feishuRoot;
   if (!config.cloudOnly || !root || root.folderToken || root.folderUrl || !config.documentScope) return config;
   const resolved = await readConfig('?resolveRootFor=' + encodeURIComponent(config.documentScope));
-  return resolved.feishuRoot?.folderToken ? resolved : { ...config, feishuRootError: resolved.feishuRootError };
+  return resolved.feishuRoot?.folderToken ? resolved : { ...config, feishuRootError: resolved.feishuRootError, feishuRootErrorCode:resolved.feishuRootErrorCode };
 }
 async function readIdentity({ restoring = false } = {}) {
   // A saved application's first status may wait for its private CLI download.

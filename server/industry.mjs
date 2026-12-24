@@ -2,7 +2,7 @@ import { canonicalDocumentUrl, documentRemoved, documentDeletionState } from './
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { companyReceiptSchema } from './agent-delivery.mjs';
 import { z } from 'zod';
-import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
+import { checkDriveAccess, LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { createHash } from 'node:crypto';
 import { folderTokenFromUrl } from './feishu-folder.mjs';
 import { DEFAULT_COMPANIES, DEFAULT_DIMENSIONS, DEFAULT_RESEARCH_SOURCE, DEFAULT_SOURCES, industryPrompt } from './industry-defaults.mjs';
@@ -204,18 +204,18 @@ export function parseLibraryManifest(content) {
 const importPageSize = 200, importLimit = 1000;
 const importExcludedNames = new Set(['公司索引', '分析报告索引', '友商分析', '日报', '周报', '内部资料']);
 function cliArgs(app, args) { return [...(app?.profile ? ['--profile', app.profile] : []), ...args]; }
-async function runLarkCli(run, app, args, { command, timeout = 20000 } = {}) {
+async function runLarkCli(run, app, args, { command, timeout = 20000, listing = false } = {}) {
   try {
     const result = await runLark(command, args, { timeout, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } }, run);
     return typeof result === 'string' ? result : result?.stdout ?? '';
-  } catch (error) { throw libraryReadError(error); }
+  } catch (error) { throw libraryReadError(error,{listing}); }
 }
 function parseLarkJson(stdout) {
   try { return JSON.parse(stdout); }
   catch { throw new LibraryRefreshError('LIBRARY_INVALID_RESPONSE', 'Lark CLI 返回格式异常，请检查 CLI 后重试；本地已同步记录保留'); }
 }
 function larkData(response) { return response?.data ?? response ?? {}; }
-function throwLarkFailure(response, stdout) { if (response?.ok === false) throw libraryReadError({ stdout }); }
+function throwLarkFailure(response, stdout, listing=false) { if (response?.ok === false) throw libraryReadError({ stdout },{listing}); }
 function cleanFileName(value) { return String(value ?? '').trim().replace(/\.(docx?|md)$/i, '').trim(); }
 function fileType(file) { return String(file?.shortcut_info?.target_type ?? file?.type ?? '').toLowerCase(); }
 function isCompanyDocument(file) { return ['docx', 'doc', 'wiki'].includes(fileType(file)) && /^https:\/\//.test(String(file?.url ?? '')); }
@@ -228,8 +228,8 @@ export async function listDriveFolder(run = defaultExec, app, token, options = {
   const files = []; let pageToken; let pages = 0;
   do {
     const args = cliArgs(app, ['drive', 'files', 'list', '--folder-token', token, '--as', 'user', '--json', '--page-size', String(importPageSize), ...(pageToken ? ['--page-token', pageToken] : [])]);
-    const stdout = await runLarkCli(run, app, args, options);
-    const response = parseLarkJson(stdout); throwLarkFailure(response, stdout);
+    const stdout = await runLarkCli(run, app, args, {...options,listing:true});
+    const response = parseLarkJson(stdout); throwLarkFailure(response, stdout, true);
     const data = larkData(response);
     if(!Array.isArray(data.files))throw new LibraryRefreshError('LIBRARY_INVALID_RESPONSE','飞书目录响应缺少文件列表，当前目录缓存已保留，请重试');
     files.push(...data.files);
@@ -295,7 +295,7 @@ async function discoverLibrary(run, app, root, { command, libraryFolderToken: se
   const imported = parseLibraryManifest(await fetchDocumentContent(run, app, manifestUrl, { command }));
   return { imported, indexFound: true, manifestUrl, libraryFolderToken, listing };
 }
-export async function importLibrary(store, root, app, run = defaultExec, { command, rediscover = false, libraryFolderToken: selectedToken } = {}) {
+export async function importLibrary(store, root, app, run = defaultExec, { command, driveAccess, rediscover = false, libraryFolderToken: selectedToken } = {}) {
   selectedToken ??= root?.locations?.library?.token;
   if (!root?.folderToken && !selectedToken) return { status: 'skipped', imported: 0, total: library(store, root, app).companies.length, libraryFolderFound: false, indexFound: false, message: '设置已保存。目录将在首次调研时创建，创建后请再次点击“保存设置并导入”。' };
   const key = libraryKey(root, app), current = library(store, root, app);
@@ -319,6 +319,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
     }
   }
   if (imported === undefined) {
+    checkDriveAccess(driveAccess);
     ({ imported, indexFound, manifestUrl, libraryFolderToken, listing } = await discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken: current.folderToken }));
   }
   imported=imported.filter(c=>!documentRemoved(store,root,app,c.url));
@@ -339,11 +340,11 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
   const source = indexFound ? '公司索引' : '公司文档';
   return { status: 'completed', imported: imported.length, total: saved.companies.length, libraryFolderFound: Boolean(libraryFolderToken), indexFound, syncedAt, ...(listing ? { truncated: listing.truncated } : {}), message: `已从${source}导入 ${imported.length} 家公司${saved.companies.length > imported.length ? `，当前共收录 ${saved.companies.length} 家` : ''}。` };
 }
-export async function refreshLibrary(store, root, app, run = defaultExec, { command } = {}) {
+export async function refreshLibrary(store, root, app, run = defaultExec, { command, driveAccess } = {}) {
   const key = libraryKey(root, app), current = library(store, root, app);
   if (!current.manifestUrl) {
     if (!rootToken(root) && !root.locations?.library) return current;
-    const summary = await importLibrary(store, root, app, run, { command });
+    const summary = await importLibrary(store, root, app, run, { driveAccess, command });
     return { ...summary, ...library(store, root, app) };
   }
   const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', current.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
@@ -353,7 +354,7 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   } catch (e) {
     const error = libraryReadError(e);
     if (error.code === 'LIBRARY_DOCUMENT_DELETED' && rootToken(root)) {
-      await importLibrary(store, root, app, run, { command, rediscover: true });
+      await importLibrary(store, root, app, run, { driveAccess, command, rediscover: true });
       return library(store, root, app);
     }
     throw error;
@@ -363,7 +364,7 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   if (!response.ok) {
     const error = libraryReadError({ stdout });
     if (error.code === 'LIBRARY_DOCUMENT_DELETED' && rootToken(root)) {
-      await importLibrary(store, root, app, run, { command, rediscover: true });
+      await importLibrary(store, root, app, run, { driveAccess, command, rediscover: true });
       return library(store, root, app);
     }
     throw error;

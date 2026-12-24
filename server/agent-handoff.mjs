@@ -116,6 +116,7 @@ export function handoffPrompt(task, meta, store) {
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
     JSON.stringify(meta.deliveryPath), '本次回执示例（填写实际链接和目录 ID）', JSON.stringify(receipt),
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +
+    'url 请直接复制本次已保存文档的飞书或 Lark HTTPS 原始链接，包含 /docx/、/docs/ 或 /wiki/ 与文档标识。不要填写目录、分享跳转页或 Markdown 链接，不拼接域名。' +
     '报告已交付时使用 status="published"。搜索失败、来源不可用或资料无法核实等质量问题只在报告正文中说明，不作为任务失败原因，也不在通知中另行提示。' +
     coverage +
     '失败回执包含相同 requestId、status="failed" 和 error。另填 failureStage（generation、feishu_write、receipt、unknown）和 failureReason（model、network、permission、invalid_document、storage、unknown），如实填写 reportGenerated 布尔值。无法判断则省略 reportGenerated。'

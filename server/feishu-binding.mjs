@@ -141,6 +141,11 @@ export class FeishuBinding {
 
   #checks = new Map();
   #blocked = new Map();
+  #driveCheck;
+  driveAccess(app = this.applicationSnapshot()) {
+    const check=this.#driveCheck;
+    if (check?.scope === this.#scope(app) && check.until > Date.now()) return check;
+  }
   #scope(app) {
     return JSON.stringify([app.mode,app.profile,app.appId,app.ownerOpenId]);
   }
@@ -200,6 +205,8 @@ export class FeishuBinding {
             !application?.ownerOpenId && Boolean(this.ensureCLI) && defaultLarkAbsent()},state.available===false,state.bound);
       }
       if (this.#checks.get(key) === check) {
+        this.#driveCheck = state.bound && !state.verifyDeferred
+          ? {scope:key,importReady:state.importReady,until:Date.now()+60_000} : undefined;
         const previous = this.#blocked.get(key);
         if (state.bound && !state.verifyDeferred) {
           if (previous?.reported) this.store?.telemetry?.authorization?.(key,true);

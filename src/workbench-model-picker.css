@@ -9,3 +9,7 @@
 .workbench-model-dialog select:focus-visible{outline:2px solid var(--tracking-accent);outline-offset:2px}
 .workbench-model-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
 .workbench-model-actions .workbench-model-apply{border-color:var(--tracking-accent);background:var(--tracking-accent);color:#fff}
+
+.model-pause { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.model-pause span { flex:1 1 240px; }
+.workbench-model-dialog .model-pause { margin:12px 0; }

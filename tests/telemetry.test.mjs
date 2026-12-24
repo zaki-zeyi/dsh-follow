@@ -1100,3 +1100,21 @@ test('进程变化仅表示未确认退出，有未捕获错误或非零退出�
   const values=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
   assert.deepEqual(values.map(v=>[v.exit_class,v.severity]),[['process_changed','P2'],['uncaught_error','P0'],['nonzero_exit','P0']]);
 });
+
+test('模型保护和云盘缺权发送固定类别，不带服务商、链接或原始异常',t=>{
+  const {store,start}=setup(t), q=start();
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  q.modelGuard('authentication',123);
+  q.modelGuard('confirmed');
+  q.modelGuard('private-route');
+  q.modelGuard('rate_limit',300000);
+  q.rootCheck('discovery','scope_required');
+  q.rootCheck('discovery','scope_required');
+  for(const code of ['FEISHU_DRIVE_SCOPE_REQUIRED','MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED'])
+    q.action('topic')(428,{error:{code,message:'private-url'}});
+  assert.deepEqual(events('model_guard').map(x=>[x.result,x.backoff_ms]),[['authentication',undefined],['confirmed',undefined],['rate_limit',300000]]);
+  assert.deepEqual(events('root_check').map(x=>x.result),['scope_required']);
+  assert.deepEqual(events('setup_action').filter(x=>x.result==='failed').map(x=>x.failure_reason),
+    ['FEISHU_DRIVE_SCOPE_REQUIRED','MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED']);
+  assert.doesNotMatch(JSON.stringify(events('%')),/private-/);
+});
