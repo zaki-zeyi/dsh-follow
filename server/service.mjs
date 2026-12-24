@@ -17,7 +17,8 @@ import { analysisInputSchema, analysisLibrary, mergeAnalysisDelivery, missingAna
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { folderSettings, folderCacheKey } from './feishu-folder.mjs';
-import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from './product.mjs';
+import { documentScope } from './document-deletion-state.mjs';
+import { DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME, ENGLISH_FEISHU_ROOT_NAME, defaultFeishuRootName, RESEARCH_TIMEOUT_MINUTES } from './product.mjs';
 import { internalFolderKey, internalMaterialMetadataSchema, normalizeInternalDelivery } from './internal-materials.mjs';
 import { newId } from './store.mjs';
 import { promptFor, reportSchema } from './report.mjs';
@@ -28,6 +29,8 @@ import { ServiceError } from './service-error.mjs';
 
 export const createSchema = z.object({ direction: z.string().trim().min(2, '调研方向至少填写两个字').max(200), sources: z.string().trim().min(1).max(2000).default('web'), prompt: z.string().trim().min(10).max(14000).optional(), topic: topicMetadata.optional(), industry: industryInputSchema.optional(), analysis: analysisInputSchema.optional(), briefing: briefingInput.extend({ window: z.object({start:z.string(),end:z.string(),display:z.string()}) }).optional(), internal: internalMaterialMetadataSchema.optional() }).refine(value => [value.topic,value.industry,value.analysis,value.briefing,value.internal].filter(Boolean).length <= 1, '任务不能同时包含公司调研和友商分析配置');
 const creationPermit = Symbol('feishu-bound');
+const defaultRootKey = app => 'feishu-default-root:' + documentScope({}, app);
+const existingRootNames = [DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME, ENGLISH_FEISHU_ROOT_NAME];
 export { ServiceError } from './service-error.mjs';
 export class ResearchService {
   constructor(store, researcher, publisher, { mode = 'demo' } = {}) {
@@ -51,34 +54,38 @@ export class ResearchService {
     }
     this.event(task.id, 'state', { status: task.status, stage: task.stage, publication: task.publication.status });
   }
-  feishuSettings(application = this.binding?.applicationSnapshot?.()) {
+  feishuSettings(application = this.binding?.applicationSnapshot?.(), { language, preview = false } = {}) {
     const scope = {
       ...(application?.profile ? { applicationProfile: application.profile } : {}),
       ...(application?.ownerOpenId ? { applicationOwnerOpenId: application.ownerOpenId } : {}),
     };
     const configured = this.store.setting('feishu');
-    let settings = { ...(configured ?? { rootName: DEFAULT_FEISHU_ROOT_NAME }), ...scope };
-    let cached = !settings.folderToken && this.store.setting(folderCacheKey(settings));
-    if (!configured && !cached?.folderToken && !cached?.owner) {
-      const legacy = { rootName: LEGACY_FEISHU_ROOT_NAME, ...scope };
-      const previous = this.store.setting(folderCacheKey(legacy));
-      if (previous?.folderToken || previous?.owner) { settings = legacy; cached = previous; }
+    const selected = configured?.rootName ?? this.store.setting(defaultRootKey(application));
+    // Prefer an existing destination regardless of the UI language, including
+    // unconfirmed creates and custom locations saved before the first report.
+    for (const rootName of selected ? [selected] : existingRootNames) {
+      const settings = { ...configured, rootName, ...scope };
+      const cached = !settings.folderToken && this.store.setting(folderCacheKey(settings));
+      if (cached?.folderToken) settings.folderToken = cached.folderToken;
+      const locations = this.store.setting(locationKey(settings, application));
+      if (locations && Object.keys(locations).length) return { ...settings, locations };
+      if (selected || settings.folderToken || cached?.owner) return settings;
     }
-    if (cached?.folderToken) settings.folderToken = cached.folderToken;
-    const locations = this.store.setting(locationKey(settings, application));
-    return locations && Object.keys(locations).length ? { ...settings, locations } : settings;
+    return { rootName: defaultFeishuRootName(language), ...scope, ...(preview ? { suggested: true } : {}) };
   }
-  setFeishuSettings(input) { this.store.saveSetting('feishu', folderSettings(input)); return this.feishuSettings(); }
+  setFeishuSettings(input, language) { this.store.saveSetting('feishu', folderSettings(input, language)); return this.feishuSettings(); }
   async discoverFeishuRoot(app = this.binding?.applicationSnapshot?.()) {
     if (!this.directories?.findDefaultRoot) return;
     const configured = this.store.setting('feishu');
+    const selected = this.store.setting(defaultRootKey(app));
     const settings = this.feishuSettings(app);
     if (settings.folderToken || this.store.setting(folderCacheKey(settings))?.owner) return;
     let root;
-    try { root=await this.directories.findDefaultRoot(app,configured?.rootName); }
+    try { root=await this.directories.findDefaultRoot(app,configured?.rootName ?? selected); }
     catch(error) { this.store.telemetry?.rootCheck?.('discovery','failed'); throw error; }
     const currentApp = this.binding.applicationSnapshot();
     if (['mode', 'appId', 'profile', 'ownerOpenId'].some(field => currentApp?.[field] !== app?.[field]) ||
+        selected !== this.store.setting(defaultRootKey(app)) ||
         JSON.stringify(configured) !== JSON.stringify(this.store.setting('feishu'))) {
       throw new ServiceError(409, '飞书账号、应用或根目录已变化，请重新读取');
     }
@@ -158,8 +165,9 @@ export class ResearchService {
       }
       return this.require(prior.task_id);
     }
-    if (data.internal?.workflowVersion === 1534) data.internal.research = { companies: [...new Set([...DEFAULT_COMPANIES, ...library(this.store, this.feishuSettings(), this.binding?.applicationSnapshot?.()).companies.map(c => c.name)])], dimensions: preferences(this.store).dimensions };
-    const id = newId(); const now = new Date().toISOString(); const application = this.binding?.applicationSnapshot?.() ?? { mode: 'default' }; const root = this.feishuSettings(application);
+    const id = newId(); const now = new Date().toISOString(); const application = this.binding?.applicationSnapshot?.() ?? { mode: 'default' };
+    const root = this.feishuSettings(application, { language: metadata.reportLanguage });
+    if (data.internal?.workflowVersion === 1534) data.internal.research = { companies: [...new Set([...DEFAULT_COMPANIES, ...library(this.store, root, application).companies.map(c => c.name)])], dimensions: preferences(this.store).dimensions };
     if (data.topic && !this.cloudOnly) throw new ServiceError(409, '专题追踪需要在 DSH 原生会话中运行，并将报告保存到飞书');
     if (data.analysis && !this.cloudOnly) throw new ServiceError(409, '友商分析需要在 DSH 原生会话中运行，并将报告保存到飞书');
     const sourceLibrary = data.analysis ? library(this.store, root, application) : null;
@@ -183,6 +191,11 @@ export class ResearchService {
       task.notificationApp = { ...application, ...(appId ? { appId } : {}) };
     }
     this.store.transaction(() => {
+      // Pin the name with the first task, before the asynchronous Drive create.
+      // Simply viewing the settings must never select a destination.
+      if (this.cloudOnly && !root.folderToken && !this.store.setting('feishu') && !this.store.setting(defaultRootKey(application))) {
+        this.store.saveSetting(defaultRootKey(application), root.rootName);
+      }
       this.store.telemetry?.created?.(task,key);
       this.store.save(task);
       if (task.topicDigest) this.topicDigest.claim(task);

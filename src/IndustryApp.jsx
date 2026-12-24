@@ -1,5 +1,5 @@
 import { englishTitle, englishPrompt, optionLabel } from '../server/report-language.mjs';
-import { displayError, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
+import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { taskArea } from '../server/repair-routing.mjs';
 import { RepairButton, RepairActions, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
@@ -19,7 +19,7 @@ import { pickHostFile } from './host-file-picker.mjs';
 import { internalMaterialPrompt } from '../server/internal-material-prompt.mjs';
 import { DEFAULT_MATERIAL_DIRECTORY, materialSourceNames } from '../server/material-directory-names.mjs';
 import { BriefingReportCards, Briefings, briefingActionLabel } from './Briefings.jsx';
-import { DEFAULT_FEISHU_ROOT_NAME, RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
+import { RESEARCH_TIMEOUT_MINUTES } from '../server/product.mjs';
 import { InternalMaterials, reloadMaterials, useMaterialCount } from './InternalMaterials.jsx';
 import { briefingPrompt } from './briefing-prompt.mjs';
 import React, { useEffect, useRef, useState } from 'react';
@@ -455,11 +455,11 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     {config?.mode === 'demo' && <div className="industry-demo">{tr("离线演示 · 不执行真实检索或飞书上传；实际调研请在 DSH 中安装本插件。")}</div>}
     {restricted && tab === 'library' ? <SharedCompanyCards key={sharedCards ? 'shared' : 'checking'} enabled={sharedCards}/> : <>
     {tab === 'library' && <div className="industry-overview"><div><span>{tr("已收录公司")}</span><strong>{restricted ? '–' : companies.length}<small>{tr("家")}</small></strong></div><div><span>{tr("可选公司")}</span><strong>{companyCatalog?.length ?? '–'}<small>{tr("家")}</small></strong></div>{!restricted && <StorageOverview syncedAt={syncedAt}
-      path={config?.feishuRoot?.locations?.library ? <a href={config.feishuRoot.locations.library.url} target="_blank" rel="noreferrer">{tr("指定公司档案文件夹 ")}<ArrowUpRight size={14}/></a> : <>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">{tr("指定飞书文件夹 ")}<ArrowUpRight size={14}/></a> : tr`飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`}{tr(" / 公司追踪 / 公司档案")}</>}
+      path={config?.feishuRoot?.locations?.library ? <a href={config.feishuRoot.locations.library.url} target="_blank" rel="noreferrer">{tr("指定公司档案文件夹 ")}<ArrowUpRight size={14}/></a> : <>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">{tr("指定飞书文件夹 ")}<ArrowUpRight size={14}/></a> : tr`飞书云盘 / ${feishuRootName(config?.feishuRoot)}`} / {storagePath(config, 'library', '公司档案')}</>}
       description={tr("沿用已有目录 · 一个公司一份文档 · 按维度归档 · 来源可追溯")}
       action={<StorageLocation config={config} onSaved={async () => { libraryRevision.current++; setCompanies([]); setSyncError(''); await load(); }}/>}/>}</div>}
     {tab === 'analysis' && <div className="industry-overview"><div><span>{tr("友商报告")}</span><strong>{restricted ? '–' : reports.length}<small>{tr("份")}</small></strong></div><div><span>{tr("可对比公司")}</span><strong>{restricted ? '–' : sourceCompanies.length}<small>{tr("家")}</small></strong></div>{!restricted && <StorageOverview syncedAt={reportsSyncedAt}
-      path={config?.feishuRoot?.locations?.analysis?.url || <>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">{tr("指定飞书文件夹 ")}<ArrowUpRight size={14}/></a> : tr`飞书云盘 / ${config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME}`}{tr(" / 公司追踪 / 友商分析")}</>}
+      path={config?.feishuRoot?.locations?.analysis?.url || <>{config?.feishuRoot?.folderUrl ? <a href={config.feishuRoot.folderUrl} target="_blank" rel="noreferrer">{tr("指定飞书文件夹 ")}<ArrowUpRight size={14}/></a> : tr`飞书云盘 / ${feishuRootName(config?.feishuRoot)}`} / {storagePath(config, 'analysis', '友商分析')}</>}
       description={tr("沿用已有目录 · 严格引用公司档案 · 带原始来源 · 可回到 AI 会话")}
       action={<StorageLocation config={config} category="analysis"/>}/>}</div>}
     <div className="industry-toolbar"><h2>{tab === 'library' ? tr('公司档案') : tab === 'analysis' ? tr('分析报告') : tr('任务记录')} {!restricted && <span>{tab === 'library' ? cards.length : tab === 'analysis' ? analysisCards.length : tasks.length}</span>}</h2><div><label className="industry-search"><Search size={16}/><input aria-label={tr("搜索")} placeholder={tab === 'library' ? tr('搜索公司名称') : tab === 'analysis' ? tr('搜索报告、公司或维度') : tr('搜索任务')} value={query} onChange={e => setQuery(e.target.value)}/></label><button className="industry-icon" aria-label={tr("刷新列表")} disabled={refreshing} aria-busy={refreshing} onClick={() => restricted ? requireFeishu('read') : tab === 'analysis' ? refreshReports() : tab === 'library' ? refreshCompanies() : load()}><RefreshCw size={16} className={refreshing ? 'spin' : ''}/></button></div></div>

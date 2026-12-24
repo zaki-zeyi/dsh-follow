@@ -151,3 +151,63 @@ test('PRD1939 根目录名字与链接二选一，链接模式无需名字且Pro
     const next=f.service.create({direction:'切回名字验收'});assert.match(next.prompt,/根目录【新的名字】/);assert.ok(!next.prompt.includes('linkOnly123'));assert.equal(f.store.get(task.id).feishuRoot.folderToken,'linkOnly123');
   } finally { server.closeAllConnections(); await new Promise(r=>server.close(r)); await f.close(); }
 });
+
+test('英文默认名只用于全新根目录，首次任务锁定名称后中英文任务复用同一路径', async () => {
+  const f = defaultRootFixture([]);
+  try {
+    const first = await f.service.createAuthorized({ direction: 'English report' }, undefined, { reportLanguage:'en' });
+    assert.equal(first.feishuRoot.rootName, 'News Tracker');
+    assert.equal(f.service.feishuSettings().rootName, 'News Tracker');
+    assert.equal(f.store.setting('feishu'), null);
+    await f.service.directories.prepare(first);
+    const next = await f.service.createAuthorized({ direction:'切回中文' });
+    assert.equal(next.feishuRoot.rootName, 'News Tracker');
+    assert.equal(next.feishuRoot.folderToken, 'CreatedRoot');
+    const created = f.calls.filter(args => args[1] === '+create-folder');
+    assert.deepEqual(created.map(args => args[args.indexOf('--name') + 1]), ['News Tracker']);
+    assert.equal(f.service.feishuSettings({ profile:'other', ownerOpenId:'different' }).rootName, DEFAULT_FEISHU_ROOT_NAME);
+  } finally { await f.close(); }
+});
+
+test('切换语言时复用云盘已有的中英文根目录，无需创建或重命名', async () => {
+  for (const name of [LEGACY_FEISHU_ROOT_NAME, DEFAULT_FEISHU_ROOT_NAME, 'News Tracker']) {
+    const f = defaultRootFixture([{ name, type:'folder', token:'ExistingRoot' }]);
+    try {
+      const task = await f.service.createAuthorized({ direction:'Read existing folder' }, undefined,
+        { reportLanguage: name === 'News Tracker' ? 'zh' : 'en' });
+      assert.deepEqual(task.feishuRoot, { rootName:name, folderToken:'ExistingRoot' });
+      await f.service.directories.prepare(task);
+      assert.deepEqual(f.calls.map(args => args.slice(0, 3)), [['drive', 'files', 'list']]);
+    } finally { await f.close(); }
+  }
+});
+
+test('飞书设置和配置接口按请求语言返回建议名，查看不会改写设置，保存后不再自动切换', async () => {
+  const f = fixture();
+  const server = createApp(f.service).listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  const call = async (path, language, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, {
+      headers:{'Content-Type':'application/json', 'X-Workbench-Language':language},
+      ...(body && { method:'PUT', body:JSON.stringify(body) }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    const [en,zh] = await Promise.all([call('config','en'),call('config','zh')]);
+    assert.equal(en.feishuRoot.rootName, 'News Tracker');
+    assert.equal(en.feishuRoot.suggested, true);
+    assert.equal(zh.feishuRoot.rootName, DEFAULT_FEISHU_ROOT_NAME);
+    for (const key of ['documentScope', 'topicScope', 'publicationScope']) assert.equal(en[key], zh[key]);
+    assert.equal((await call('feishu-settings','en')).rootName, 'News Tracker');
+    assert.equal(f.store.setting('feishu'), null);
+    const selected = await call('feishu-settings','en',{folderUrl:'https://example.feishu.cn/drive/folder/Selected'});
+    assert.equal(selected.rootName, 'News Tracker');
+    assert.equal((await call('config','zh')).feishuRoot.folderToken, 'Selected');
+    for (const rootName of ['自定义目录', DEFAULT_FEISHU_ROOT_NAME, LEGACY_FEISHU_ROOT_NAME]) {
+      await call('feishu-settings','zh',{rootName});
+      assert.deepEqual((await call('config','en')).feishuRoot, {rootName});
+    }
+  } finally { server.closeAllConnections(); await new Promise(r => server.close(r)); await f.close(); }
+});

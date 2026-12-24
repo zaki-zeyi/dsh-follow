@@ -1,3 +1,4 @@
+import { defaultFolderName, folderVariants } from './default-folders.mjs';
 import { englishPrompt } from './report-language.mjs';
 import { dailyRoster, dailyState } from './topic-daily-state.mjs';
 import { cardTask } from './native-progress.mjs';
@@ -711,9 +712,10 @@ export class TopicDigest {
         return { url:archived.url, reused:true };
       }
     }
-    const parent = root.locations?.topics?.token ?? await directories.folder(app, root.folderToken, TOPIC_FOLDER);
+    const ensure = (parent, name) => directories.folder(app, parent, defaultFolderName(name, reportLanguage), undefined, undefined, folderVariants(name));
+    const parent = root.locations?.topics?.token ?? await ensure(root.folderToken, TOPIC_FOLDER);
     this.assertCurrent(scope);
-    const folder = await directories.folder(app, parent, TOPIC_DIGEST_FOLDER);
+    const folder = await ensure(parent, TOPIC_DIGEST_FOLDER);
     this.assertCurrent(scope);
     const files = await this.documents.files(app, folder);
     assertDigestArchive(this.store, root, app, folder, files);
