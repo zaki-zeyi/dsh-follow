@@ -158,3 +158,17 @@ test('PRD519 缺删除授权时先提示补充，尚未停止日报或修改飞�
   assert.equal(f.calls.length,0);assert.equal(f.s.topicSchedules.get(id).enabled,true);
  }finally{await f.close();}
 });
+
+test('英文主题目录和日报与汇总目录并存时，只选中本主题', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  f.files.Root[0].name = 'Topic Tracking';
+  f.files.Topic[1].name = 'Daily Reports';
+  f.files.Topics.push(folder('Daily Digests','Archive'));
+  f.files.Archive = [doc('汇总日报 · 2026-11-16','Digest')];
+  const plan = await f.preview();
+  assert.equal(plan.totalCount,1);
+  assert.equal(plan.dailyCount,1);
+  assert.deepEqual(plan.targets.map(target => target.token),['Topic']);
+  assert.equal(f.calls.length,0);
+});

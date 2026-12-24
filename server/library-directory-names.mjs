@@ -1,8 +1,9 @@
+import { folderVariants } from './default-folders.mjs';
 import { driveToken, matchingFolders } from './folder-identity.mjs';
 import { LibraryRefreshError } from './library-errors.mjs';
 
 export const LIBRARY_DIRECTORY = '公司档案';
-export const LIBRARY_DIRECTORY_NAMES = [LIBRARY_DIRECTORY, '全量信息', '全量信息库'];
+export const LIBRARY_DIRECTORY_NAMES = [...folderVariants(LIBRARY_DIRECTORY), '全量信息', '全量信息库'];
 
 export function matchingLibraryFolders(files) {
   return new Map(LIBRARY_DIRECTORY_NAMES.flatMap(name => matchingFolders(files, name).map(file => [driveToken(file), file])));

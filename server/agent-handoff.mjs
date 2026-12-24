@@ -1,3 +1,5 @@
+import { defaultFolderName, folderAliases } from './default-folders.mjs';
+import { materialFolderName, isDefaultMaterialDirectory, DEFAULT_MATERIAL_DIRECTORY } from './material-directory-names.mjs';
 import { outputLanguage } from './report-language.mjs';
 import { analysisGapPrompt, withIndexGaps } from './analysis-gaps.mjs';
 import { coveragePrompt } from './report-coverage.mjs';
@@ -16,6 +18,16 @@ import { ServiceError } from './service-error.mjs';
 export function handoffContext(task, meta, store) {
   const root = task.feishuRoot, locations = root.locations ?? {};
   const { topic, briefing, internal, analysis, industry, topicDigest } = task;
+  const label = name => defaultFolderName(name, task.reportLanguage);
+  const roles = [
+    ...(topic || topicDigest ? ['主题追踪'] : ['公司追踪','公司档案']),
+    ...(topic?.window || briefing?.kind === 'daily' ? ['日报'] : []),
+    ...(topicDigest ? [TOPIC_DIGEST_FOLDER] : []),
+    ...(briefing?.kind === 'weekly' ? ['周报'] : []),
+    ...(analysis ? ['友商分析'] : []),
+    ...(internal ? [DEFAULT_MATERIAL_DIRECTORY,'原始资料','逐字稿','会议纪要'] : []),
+  ];
+  const companyPath = name => [label('公司追踪'), label(name)].join(' / ');
   const selection = industry ?? briefing ?? internal?.research ?? analysis;
   const library = task.industryLibrary ?? task.analysisSources;
   const folders = internal && task.internalFolders;
@@ -30,7 +42,7 @@ export function handoffContext(task, meta, store) {
     消息通知:'工作台验收通过后自动推送微信、飞书通知，并负责补发。',
   };
   if (selection) {
-    context.公司档案 = { 目录:'公司追踪 / 公司档案', 公司:selection.companies, 维度:selection.dimensions,
+    context.公司档案 = { 目录:companyPath('公司档案'), 公司:selection.companies, 维度:selection.dimensions,
       文件夹ID:locations.library?.token ?? library?.folderToken, 公司索引:library?.manifestUrl,
       已有文档:library?.companies?.filter(c => selection.companies.includes(c.name)).map(({name,url}) => ({name,url})) };
     if (!analysis) {
@@ -43,7 +55,7 @@ export function handoffContext(task, meta, store) {
   }
   if (topic) {
     const daily = Boolean(topic.window);
-    context.主题 = { 名称:topic.question, 存储位置:[current.rootName,current.name,...(daily?['日报']:[])],
+    context.主题 = { 名称:topic.question, 存储位置:[current.rootName,current.name,...(daily?[label('日报')]:[])],
       初始总报标题:topicTotalTitle(topic.question), 初始总报:topicTotalDocument(store,task).url,
       本期日报:daily ? store.setting(topicDailyDocumentKey(task))?.url : undefined, 时间范围:topic.window?.display };
     const parent = locations.topics?.token ?? current.topicsFolderToken ?? store.setting(topicRootKey(task,current.rootName))?.folderToken;
@@ -52,7 +64,7 @@ export function handoffContext(task, meta, store) {
     context.主题.主题目录ID = folder;
     if (daily && topic.workflowVersion===468) {
       context.主题.日报目录ID = current.dailyFolderToken;
-      context.主题.目录要求 = '复用本主题下的日报子目录。reportFolderToken 与 topicDailyFolderToken 必须相同，不能填写主题目录或上级目录 ID。';
+      context.主题.目录要求 = '复用本主题下的'+label('日报')+'子目录。reportFolderToken 与 topicDailyFolderToken 必须相同，不能填写主题目录或上级目录 ID。';
     }
     if (topic.workflowVersion === 468) {
       receipt.topicRootFolderToken = parent ?? '主题追踪目录ID';
@@ -62,11 +74,14 @@ export function handoffContext(task, meta, store) {
     receipt.reportFolderToken = daily ? receipt.topicDailyFolderToken : folder ?? '本主题目录ID';
   }
   if (briefing) {
-    context.报告 = { 存储位置:'公司追踪 / '+(briefing.kind==='daily'?'日报':'周报'), 时间范围:briefing.window.display };
+    context.报告 = { 存储位置:companyPath(briefing.kind==='daily'?'日报':'周报'), 时间范围:briefing.window.display };
     receipt.reportFolderToken = locations[briefing.kind]?.token ?? task.briefingLibrary?.folderToken ?? '报告目录ID';
   }
   if (internal) {
-    context.原始资料 = { 来源:internal.source, 类型:internal.sourceType, 目录:internal.directoryName };
+    const directory = internal.directoryName ?? DEFAULT_MATERIAL_DIRECTORY;
+    context.原始资料 = { 来源:internal.source, 类型:internal.sourceType, 目录:materialFolderName(directory, task.reportLanguage),
+      默认上级目录:isDefaultMaterialDirectory(directory) && !locations.internal ? label('公司追踪') : undefined,
+      子目录:['原始资料', '逐字稿', '会议纪要'].map(label) };
     Object.assign(receipt, { materialFolderToken:locations.internal?.token ?? folders?.materialFolderToken ?? '资料目录ID',
       sourceFolderToken:folders?.sourceFolderToken ?? '原始资料目录ID', reportFolderToken:folders?.transcriptFolderToken ?? '逐字稿目录ID',
       minutesFolderToken:folders?.minutesFolderToken ?? '会议纪要目录ID', minutesUrl:'纪要链接', sourceTitle:'原始资料名' });
@@ -74,7 +89,7 @@ export function handoffContext(task, meta, store) {
     receipt.url = '逐字稿链接';
   }
   if (analysis) {
-    context.存储位置 = '公司追踪 / 友商分析';
+    context.存储位置 = companyPath('友商分析');
     receipt.analysisFolderToken = locations.analysis?.token ?? task.analysisIndex?.folderToken ?? '友商分析目录ID';
     receipt.analysisManifestUrl = task.analysisIndex?.manifestUrl ?? '分析报告索引链接';
     context.资料不足 = analysisGapPrompt + '报告索引和回执的 report 使用相同的两组字段。';
@@ -82,10 +97,12 @@ export function handoffContext(task, meta, store) {
     context.分析报告索引格式 = { reports:[receipt.report] };
   }
   if (topicDigest) {
-    context.汇总 = { 存储位置:'主题追踪 / '+TOPIC_DIGEST_FOLDER, 上级目录ID:locations.topics?.token,
+    context.汇总 = { 存储位置:label('主题追踪')+' / '+label(TOPIC_DIGEST_FOLDER), 上级目录ID:locations.topics?.token,
       日期:topicDigest.date, 日报:topicDigest.sources };
     receipt.reportFolderToken = '汇总目录ID';
   }
+  context.飞书.同用途默认目录 = Object.fromEntries(roles.map(name => [name, folderAliases[name]]));
+  context.飞书.目录规则 = '优先使用指定位置和已知目录 ID。核对当前父目录和旧位置中同用途的中英文目录，兼容公司档案的旧名全量信息、全量信息库及其他资料的旧名内部资料。已有目录原地复用，不改名、不移动。无法确认唯一位置时停止写入。缺少目录才按本次存储位置新建。用户自定名称和主题原名保持不变。';
   return { context, receipt };
 }
 
@@ -94,7 +111,8 @@ export function handoffPrompt(task, meta, store) {
   const coverage = task.briefing || task.topic?.window ? coveragePrompt :
     task.industry || task.analysis ? '已保存文档即可使用 status="published"。资料有缺口时另填 partial=true，在正文中标注资料不足。已交付的资料缺口不要写入 error 字段。复用已有报告且无更新时另填 noUpdates=true，status 仍用 "published"。' :
       '无更新可标记 noUpdates，资料缺失可标记 partial。';
-  return [task.prompt, ...outputLanguage(task), '【工作台背景】', JSON.stringify(context),
+  return [task.prompt, ...outputLanguage(task),
+    '【工作台背景】', JSON.stringify(context),
     '【完成通知】本轮结束前将默认任务的飞书交付结果通知工作台。回执状态只反映默认任务。用户额外要求由 Agent 在原对话中交付，不参与工作台验收。回执文件位置（JSON）',
     JSON.stringify(meta.deliveryPath), '本次回执示例（填写实际链接和目录 ID）', JSON.stringify(receipt),
     (task.briefing || task.internal ? '未涉及公司更新时 companies 为 []，可省略公司目录和索引。' : '') +

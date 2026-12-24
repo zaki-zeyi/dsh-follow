@@ -7,7 +7,7 @@ import { analysisReportFields } from './agent-delivery.mjs';
 import { ANALYSIS_FOLDER_NAME, analysisDefaultPrompt, cleanAnalysisTitle } from './analysis-defaults.mjs';
 import { library, listDriveFolder } from './industry.mjs';
 import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
-import { matchingFolders } from './folder-identity.mjs';
+import { matchingDefaultFolders } from './folder-identity.mjs';
 import { LibraryRefreshError, libraryReadError } from './library-errors.mjs';
 import { documentRemoved, taskDocumentRemoved, assertDocumentAvailable, documentScope } from './document-deletion-state.mjs';
 
@@ -196,7 +196,7 @@ async function discoverAnalysisIndex(root, app, run, command, knownToken) {
   };
   const selected = root.locations?.analysis?.token;
   const { flat, nested } = selected ? { flat: [], nested: [] } : await companyTrackingChildren(list, root.folderToken);
-  const folders = matchingFolders([...actualFolders(flat), ...nested], ANALYSIS_FOLDER_NAME);
+  const folders = matchingDefaultFolders([...actualFolders(flat), ...nested], ANALYSIS_FOLDER_NAME);
   const matches = selected ? [{token:selected}] : knownToken ? folders.filter(file => file.token === knownToken) : folders;
   if (knownToken && !matches.length) throw new LibraryRefreshError('LIBRARY_CHANGED', '未找到已记录的友商分析目录；本地记录保留', 409);
   if (matches.length > 1) throw new LibraryRefreshError('FOLDER_AMBIGUOUS', '飞书存储位置存在多个友商分析目录；本地记录保留', 409);

@@ -192,14 +192,21 @@ test('DSH 插件详情只添加本插件的 GitHub 链接，不增加自研更�
   assert.equal(component({subject: {kind: 'item', id: 'dsh-industry-research'}}), null);
 });
 
-test('DSH 用本地化展示名，中文介绍与包清单的回退文案一致', () => {
+test('DSH 插件页统一显示包名和工作台鲸鱼图标，介绍仍按语言展示', () => {
   const packageFile = name => JSON.parse(readFileSync(new URL(import.meta.resolve('dsh-follow/' + name)), 'utf8'));
   const manifest = packageFile('package.json');
   const zh = packageFile('locale/zh.json').meta;
   const en = packageFile('locale/en.json').meta;
   assert.equal(manifest.name, 'dsh-follow');
-  assert.equal(zh.title, '资讯追踪平台');
-  assert.equal(en.title, 'News tracking platform');
+  assert.equal(zh.title, manifest.name);
+  assert.equal(en.title, manifest.name);
+  assert.equal(manifest.icon, './plugin/icon.svg');
+  const icon = readFileSync(new URL('../' + manifest.icon, import.meta.url), 'utf8');
+  const logo = readFileSync(new URL('../src/assets/workbench-logo.png', import.meta.url));
+  // DSH displays the icon at 36px. Zoom in on the artwork without changing the original PNG.
+  assert.ok(icon.includes('viewBox="270 270 714 714"'));
+  assert.ok(icon.includes('href="data:image/png;base64,' + logo.toString('base64') + '"'));
+  assert.ok(Buffer.byteLength(icon) <= 256 * 1024);
   assert.equal(zh.description, manifest.description);
   assert.match(zh.description, /微信飞书自动推送/);
   assert.match(en.description, /automatic WeChat and Feishu notifications/);

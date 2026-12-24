@@ -4,7 +4,7 @@ import { ServiceError } from './service-error.mjs';
 import { library, libraryKey, listDriveFolder } from './industry.mjs';
 import { cloudPublications } from './cloud-publications.mjs';
 import { analysisLibrary, analysisKey, ANALYSIS_FOLDER_NAME } from './analysis.mjs';
-import { matchingFolders } from './folder-identity.mjs';
+import { matchingFolders, matchingDefaultFolders } from './folder-identity.mjs';
 import { matchingLibraryFolders } from './library-directory-names.mjs';
 import { LEGACY_MATERIAL_DIRECTORY, isDefaultMaterialDirectory, materialDirectoryNames } from './material-directory-names.mjs';
 import { actualFolders, companyTrackingChildren } from './company-tracking-folders.mjs';
@@ -75,7 +75,7 @@ export class DocumentDeletions {
       const materials=proven?roots.filter(f=>f.token===proven):materialDirectoryNames(directory).flatMap(name=>matchingFolders(roots,name));
       if(proven&&!materials.length)throw new ServiceError(409,'其他资料目录与当前根目录不一致，未执行删除');
       const roleParents={transcript:[],minutes:[],source:[]};
-      for(const material of materials){const children=actualFolders(await this.list(c,material.token));for(const [role,name] of [['transcript','逐字稿'],['minutes','会议纪要'],['source','原始资料']])roleParents[role].push(...matchingFolders(children,name).map(f=>f.token));}
+      for(const material of materials){const children=actualFolders(await this.list(c,material.token));for(const [role,name] of [['transcript','逐字稿'],['minutes','会议纪要'],['source','原始资料']])roleParents[role].push(...matchingDefaultFolders(children,name).map(f=>f.token));}
       // Older receipts used a direct root child for the transcript directory.
       const legacy=task.publication?.reportFolderToken;
       if(!proven&&legacy&&direct.some(f=>f.token===legacy))roleParents.transcript.push(legacy);
@@ -102,7 +102,7 @@ export class DocumentDeletions {
       if(url){
         if(index?.manifestUrl&&canonicalDocumentUrl(index.manifestUrl)===canonicalDocumentUrl(url))throw new ServiceError(409,'报告不能使用共享索引文档，未执行删除');
         const {flat,nested}=await companyTrackingChildren(token=>this.list(c,token),c.root.folderToken);
-        const parents=matchingFolders([...actualFolders(flat),...nested],kind==='analysis'?ANALYSIS_FOLDER_NAME:label);
+        const parents=matchingDefaultFolders([...actualFolders(flat),...nested],kind==='analysis'?ANALYSIS_FOLDER_NAME:label);
         const proven=kind==='analysis'?task?.publication?.analysisFolderToken??index?.folderToken:task?.publication?.reportFolderToken;
         if(proven&&!parents.some(f=>f.token===proven))throw new ServiceError(409,'报告目录与当前根目录不一致，未执行删除');
         const wanted={...resource(url),label};

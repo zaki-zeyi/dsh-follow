@@ -57,7 +57,7 @@ function fixture(t) {
       async list() { return []; },
       async folder(_, parent, name) {
         control.paths.push([parent, name]);
-        return name === '主题追踪' ? 'TopicsFolder' : 'DigestFolder';
+        return ['主题追踪','Topic Tracking'].includes(name) ? 'TopicsFolder' : 'DigestFolder';
       },
     },
     require: id => store.get(id),
@@ -1076,6 +1076,7 @@ test('English topic digest reads English and legacy summaries, preserves origina
   await digest.tick();
   const {content} = f.control.creates[0];
   assert.match(content, /<h1>Summary<\/h1><p>Two reports\.<\/p><h1>Topic 1/);
+  assert.deepEqual(f.control.paths.map(([,name]) => name), ['Topic Tracking','Daily Digests']);
   assert.match(content, /Market demand grew/);
   assert.match(content, /历史摘要原文/);
   assert.doesNotMatch(content, /Omit this/);

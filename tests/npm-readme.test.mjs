@@ -98,12 +98,19 @@ test('English and Chinese READMEs link back to one another and share the framed 
   const intro = zh.replaceAll('\r\n', '\n').split('\n');
   assert.equal(intro[0], '# 你关注的，才是重要的！');
   assert.match(intro[4], /^# dsh-follow：基于AI Agent的全网资讯追踪平台/);
+  const englishIntro = en.replaceAll('\r\n', '\n').split('\n');
+  assert.equal(englishIntro[0], '# What you follow matters most!');
+  assert.doesNotMatch(en, /Language and Feishu folders|信息追踪平台|行研工作台/);
+  assert.match(englishIntro[4], /^# dsh-follow /);
   assert.match(zh, /<p align="center"><strong>中文<\/strong> · <a href="docs\/README\.en\.md">English<\/a><\/p>/);
   assert.match(en, /<p align="center"><a href="\.\.\/README\.md">中文<\/a> · <strong>English<\/strong><\/p>/);
   assert.equal(JSON.parse(readFileSync('locale/zh.json')).meta.detail, 'README.md');
   assert.equal(JSON.parse(readFileSync('locale/en.json')).meta.detail, 'docs/README.en.md');
 
-  const text = packageReadme(en, commit, { directory:'docs' });
+  const text = packageReadme(en, commit, { directory:'docs', omitHistory:true });
+  assert.ok(text.startsWith('# What you follow matters most!\n\n'));
+  assert.ok(text.includes('## Project requirements'));
+  assert.doesNotMatch(text, /## Release history|View past releases/);
   const repo = 'https://github.com/zaki-zeyi/dsh-follow/blob/' + commit + '/';
   assert.ok(text.includes('[中文](' + repo + 'README.md) · **English**'));
   assert.ok(text.includes('](' + repo + 'docs/plugin-install.md)'));
@@ -113,5 +120,5 @@ test('English and Chinese READMEs link back to one another and share the framed 
     assert.ok(url.startsWith(prefix));
     return url.slice(prefix.length);
   });
-  assert.deepEqual(images.sort(), [...zh.matchAll(/<img [^>]*src="([^"]+)"/g)].map(([,file]) => file).sort());
+  assert.deepEqual(images, [...zh.matchAll(/<img [^>]*src="([^"]+)"/g)].map(([,file]) => file));
 });

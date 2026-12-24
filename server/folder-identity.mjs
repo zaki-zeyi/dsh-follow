@@ -1,3 +1,5 @@
+import { folderVariants } from './default-folders.mjs';
+
 export const driveToken = file => file.shortcut_info?.target_token ?? file.token;
 export const driveType = file => String(file.shortcut_info?.target_type ?? file.type ?? '').toLowerCase();
 export const folderName = value => String(value ?? '').normalize('NFC').trim();
@@ -26,4 +28,9 @@ export function preferredFolder(files, name, knownToken) {
   const known = matches.find(file => driveToken(file) === knownToken);
   const created = file => Number(file.created_time) > 0 ? Number(file.created_time) : Infinity;
   return known ?? matches.sort((a, b) => (created(a) - created(b) || (driveToken(a) < driveToken(b) ? -1 : driveToken(a) > driveToken(b) ? 1 : 0)))[0];
+}
+
+export function matchingDefaultFolders(files, name) {
+  const matches = folderVariants(name).flatMap(label => matchingFolders(files, label));
+  return [...new Map(matches.map(file => [driveToken(file), file])).values()];
 }

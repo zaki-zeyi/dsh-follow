@@ -1,5 +1,5 @@
 import { documentRemoved } from './document-deletion-state.mjs';
-import { driveToken, driveType, matchingFolders } from './folder-identity.mjs';
+import { driveToken, driveType, matchingFolders, matchingDefaultFolders } from './folder-identity.mjs';
 import { listDriveFolder } from './industry.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
@@ -10,8 +10,8 @@ function conflict(reason, message) {
   throw Object.assign(new ServiceError(409, message), {dispatchReason:reason});
 }
 
-function oneFolder(files, name) {
-  const matches = matchingFolders(files, name);
+function oneFolder(files, name, match = matchingFolders) {
+  const matches = match(files, name);
   if (matches.length > 1) conflict('duplicate_folder', '存在多个同名目录，请先确认专题的存储位置');
   return matches.length ? driveToken(matches[0]) : undefined;
 }
@@ -57,7 +57,7 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
   const total = topicTotalDocument(store,task).url;
   const document = documentToken(total) ?? plan.topicReference?.document;
   if (!explicit && !folderToken) {
-    parent ??= oneFolder(await list(root.folderToken), previous.rootName);
+    parent ??= oneFolder(await list(root.folderToken), previous.rootName, matchingDefaultFolders);
     if (parent) folderToken = oneFolder(await list(parent), previous.name);
   }
   if (!folderToken) {
@@ -65,7 +65,7 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
     return;
   }
   const content = await list(folderToken);
-  const dailyFolderToken = oneFolder(content,'日报');
+  const dailyFolderToken = oneFolder(content,'日报',matchingDefaultFolders);
   if (!explicit && !state.folderToken && !previous.folderToken) {
     if (document && !content.some(file => documentToken(file.url) === document))
       conflict('folder_mismatch', '同名目录与原专题文档不匹配，请核对存储位置');

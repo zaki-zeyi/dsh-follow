@@ -1,4 +1,4 @@
-import { displayError, tr, dateLocale, workbenchFetch } from './locale.mjs';
+import { displayError, feishuRootName, storagePath, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { RepairButton, retryLabel } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
@@ -11,7 +11,6 @@ import { AlertCircle, ArrowUpRight, FileText, LoaderCircle, RefreshCw, Trash2 } 
 import { createTabStore } from './tab-store.mjs';
 import { useTabCount, useTabEntry, useTabPolling } from './use-tab-store.js';
 import { DEFAULT_MATERIAL_DIRECTORY, isDefaultMaterialDirectory } from '../server/material-directory-names.mjs';
-import { DEFAULT_FEISHU_ROOT_NAME } from '../server/product.mjs';
 
 async function api(path, options = {}) {
   const response = await workbenchFetch('/api/internal-materials' + path, {
@@ -109,7 +108,7 @@ export function InternalMaterials({ restricted, requireFeishu, config, onCreate,
       <div><h1>{tr("其他资料")}</h1><p>{tr("导入现有报告、录音、会议纪要、智能聚合到【公司档案】")}</p></div>
       <button className="primary" onClick={onCreate}><FileText size={17}/>{tr("导入和解析其他资料")}</button>
     </div>
-    <StorageOverview path={restricted ? tr('绑定飞书后可查看') : config?.feishuRoot?.locations?.internal?.url || tr('飞书云盘 / ')+(config?.feishuRoot?.rootName ?? DEFAULT_FEISHU_ROOT_NAME)+(isDefaultMaterialDirectory(configuredDirectory)?tr(' / 公司追踪'):'')+' / '+configuredDirectory} description={tr("沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB")} syncedAt={state.syncedAt} action={!restricted && <StorageLocation config={config} category="internal"/>}/>
+    <StorageOverview path={restricted ? tr('绑定飞书后可查看') : config?.feishuRoot?.locations?.internal?.url || tr('飞书云盘 / ')+feishuRootName(config?.feishuRoot)+' / '+(isDefaultMaterialDirectory(configuredDirectory)?storagePath(config, 'internal', DEFAULT_MATERIAL_DIRECTORY):configuredDirectory)} description={tr("沿用已有目录 · 下设原始资料、逐字稿和会议纪要 · 本地文件上传上限 100 MB")} syncedAt={state.syncedAt} action={!restricted && <StorageLocation config={config} category="internal"/>}/>
     <div className="industry-toolbar">
       <label className="industry-search"><input aria-label={tr("搜索其他资料")} placeholder={tr("搜索其他资料")} value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button className="secondary" onClick={refresh} disabled={Boolean(state.syncing)} aria-busy={Boolean(state.syncing)}><RefreshCw size={15} className={state.syncing ? 'spin' : ''}/>{tr("刷新")}</button>

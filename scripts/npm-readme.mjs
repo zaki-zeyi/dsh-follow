@@ -43,7 +43,7 @@ export function packageReadme(readme, sourceCommit, { directory = '', omitHistor
     }
     // Only a peer or parent heading ends the section. Ignore headings in examples.
     if (omitHistory && /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)) {
-      inHistory = /^ {0,3}##[ \t]+历史版本(?:[ \t]+#+)?[ \t]*$/.test(line);
+      inHistory = /^ {0,3}##[ \t]+(?:历史版本|Release history)(?:[ \t]+#+)?[ \t]*$/.test(line);
     }
     if (inHistory) continue;
     lines.push(line

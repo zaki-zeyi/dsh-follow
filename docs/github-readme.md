@@ -70,9 +70,9 @@
 | :---: |
 | <img width="1000" alt="工作台 AI 修复会话" src="assets/market/repair-session.png" /> |
 
-## 最新版本 · v0.13.208
+## 最新版本 · v0.13.212
 
-- 主题日报汇总的中文默认 Prompt 将「【主题原文链接】」改为「【该主题日报链接】」。[完整发布说明](docs/release-0.13.208.md)
+- DSH 插件页统一显示 `dsh-follow` 和工作台的鲸鱼尾巴图标，英文 README 排版与中文版对齐。[完整发布说明](docs/release-0.13.212.md)
 
 ## 项目 PRD 链接
 
@@ -82,6 +82,10 @@
 
 <details>
 <summary>查看历史版本更新</summary>
+
+### v0.13.208
+
+- 主题日报汇总的中文默认 Prompt 将「【主题原文链接】」改为「【该主题日报链接】」。[完整发布说明](docs/release-0.13.208.md)
 
 ### v0.13.207
 

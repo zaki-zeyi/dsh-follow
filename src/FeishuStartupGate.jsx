@@ -1,4 +1,4 @@
-import { displayError, tr } from './locale.mjs';
+import { displayError, tr, workbenchFetch } from './locale.mjs';
 import { RepairButton } from './RepairButton.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { BindingDialog, OnDemandBinding, canRebind } from './ReleaseFeishuBinding.jsx';
@@ -7,7 +7,7 @@ import { DiagnosticsToggle } from './FeishuDiagnostics.jsx';
 import { feishuStatusRequestTimeout } from '../server/feishu-status-timeouts.mjs';
 
 async function request(path, options = {}) {
-  const response = await fetch(`/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(25000), ...options });
+  const response = await workbenchFetch(`/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(25000), ...options });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error ?? tr('无法检查飞书绑定'));
   return value;

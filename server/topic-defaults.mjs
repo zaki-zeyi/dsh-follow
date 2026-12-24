@@ -1,3 +1,4 @@
+import { folderVariants } from './default-folders.mjs';
 import { topicMergeRules } from './library-merge-prompt.mjs';
 import { prdLibraryMergeRules, prdReportRequirements } from './prd-prompt-blocks.mjs';
 import { isDailyForDate } from './daily-date.mjs';
@@ -11,7 +12,8 @@ export const TOPIC_FOLDER = '主题追踪';
 export const LEGACY_TRACKING_FOLDER = '专题追踪';
 export const LEGACY_TOPIC_FOLDER = '专题调研';
 export const LEGACY_FLAT_TOPIC_FOLDER = '专题调研库';
-export const NESTED_TOPIC_FOLDERS = [TOPIC_FOLDER, LEGACY_TRACKING_FOLDER, LEGACY_TOPIC_FOLDER];
+export const TOPIC_FOLDERS = folderVariants(TOPIC_FOLDER);
+export const NESTED_TOPIC_FOLDERS = [...TOPIC_FOLDERS, LEGACY_TRACKING_FOLDER, LEGACY_TOPIC_FOLDER];
 export const legacyTotalTitle = (question, rootName = TOPIC_FOLDER) => question + (rootName === LEGACY_FLAT_TOPIC_FOLDER ? LEGACY_TOPIC_FOLDER : rootName) + '总报';
 export const topicTotalTitle = question => question + '主题追踪初始总报';
 const previousCitationRule = '每个信息条目附可点击的原始来源链接和信息日期。';
