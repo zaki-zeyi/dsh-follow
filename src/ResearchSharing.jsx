@@ -23,6 +23,18 @@ export function ResearchSharing({firstOpen=false}) {
     node.showModal();
     return ()=>node.close();
   },[firstOpen,visible]);
+  // Host shortcuts may consume Escape before the native dialog cancel event.
+  useEffect(()=>{
+    if (!firstOpen || !visible) return;
+    function dismiss(event) {
+      if (event.key!=='Escape' || !dialog.current?.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) save(false);
+    }
+    window.addEventListener('keydown',dismiss,true);
+    return ()=>window.removeEventListener('keydown',dismiss,true);
+  },[firstOpen,visible,busy]);
   async function save(enabled) {
     if (busy) return;
     if (!firstOpen) setChecked(enabled);

@@ -1,4 +1,3 @@
-import { ResearchSharing } from './ResearchSharing.jsx';
 import { englishTitle, englishPrompt, optionLabel } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { taskArea } from '../server/repair-routing.mjs';
@@ -407,7 +406,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
       return true;
     },
   };
-  return <RepairActions.Provider value={repairActions}><div className="industry-shell"><ResearchSharing firstOpen/>
+  return <RepairActions.Provider value={repairActions}><div className="industry-shell">
     {driveHelp && <DriveAuthorization onClose={()=>setDriveHelp(null)} onVerified={verifyDrive}/>}
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
