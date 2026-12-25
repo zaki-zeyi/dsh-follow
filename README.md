@@ -70,8 +70,9 @@
 | :---: |
 | <img width="1000" alt="工作台 AI 修复会话" src="assets/market/repair-session.png" /> |
 
-## 最新版本 · v0.13.216
+## 最新版本 · v0.13.217
 
+- 精简工作台设置界面并调整调研默认设置。[完整发布说明](docs/release-0.13.217.md)
 
 ## 项目 PRD 链接
 
