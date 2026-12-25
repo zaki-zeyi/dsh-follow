@@ -641,3 +641,11 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
   .industry-top-actions:lang(en) { flex-wrap:wrap; justify-content:flex-end; padding-block:10px; }
   .industry-top .industry-top-actions:lang(en) > button { max-width:100%; flex-shrink:0; }
 }
+
+dialog.research-sharing{box-sizing:border-box;width:min(460px,92vw);padding:26px;border:0;border-radius:18px;color:var(--tracking-ink);background:var(--tracking-canvas,#fff)}
+dialog.research-sharing::backdrop{background:rgba(15,23,42,.38)}
+.research-sharing h2{font-size:18px;margin:0}
+.research-sharing p{font-size:14px;line-height:1.65;margin:12px 0}
+.research-sharing label,.research-sharing footer{display:flex;align-items:center;gap:9px;font-size:14px}
+.research-sharing input[type=checkbox]{margin:0;width:16px;height:16px;accent-color:var(--tracking-button)}
+.research-sharing footer{justify-content:flex-end;margin-top:24px}

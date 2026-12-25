@@ -1118,3 +1118,21 @@ test('模型保护和云盘缺权发送固定类别，不带服务商、链接�
     ['FEISHU_DRIVE_SCOPE_REQUIRED','MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED']);
   assert.doesNotMatch(JSON.stringify(events('%')),/private-/);
 });
+
+test('shared research uses a one-off identity, filters fields and never queues offline content', async t => {
+  const {store,start,sent}=setup(t);
+  const metrics=start('offline');
+  const common={sources:['公告','https://example.org/private'],prompt:'private prompt',topicId:'private-id'};
+  await metrics.shareResearch('company',{...common,companies:['示例公司'],dimensions:['营收'],requirements:'按季度'});
+  await metrics.shareResearch('topic',{...common,question:'芯片行业趋势',requirements:'email@example.org'});
+  const [company,topic]=sent.map(x=>x.event);
+  assert.deepEqual(company.properties.companies,['示例公司']);
+  assert.deepEqual(company.properties.dimensions,['营收']);
+  assert.deepEqual(company.properties.sources,['公告','[redacted]']);
+  assert.equal(company.properties.requirements,'按季度');
+  assert.equal(topic.properties.research_direction,'芯片行业趋势');
+  assert.equal(topic.properties.requirements,'[redacted]');
+  assert.notEqual(company.distinct_id,topic.distinct_id);
+  assert.doesNotMatch(JSON.stringify(sent),/private|example.org/);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM telemetry WHERE key LIKE 'tracking_request_shared:%'").get().n,0);
+});

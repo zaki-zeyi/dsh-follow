@@ -10,6 +10,7 @@ import { wholeDayTopicRange } from '../server/topic-window.mjs';
 import { queuedSavePrompt } from '../server/queued-save-prompt.mjs';
 import { mergeQueuedFacts } from '../server/queued-save-merge.mjs';
 import { cloudPrompt } from '../server/cloud-research.mjs';
+import { startTelemetry } from '../server/telemetry.mjs';
 import { startRuntime } from '../server/runtime.mjs';
 import { mockHost } from './fixtures/fake-native-host.mjs';
 import { createSchema } from '../server/service.mjs';
@@ -818,4 +819,45 @@ test('仅在需要读取默认目录或远端查重时要求云盘权限，补�
   assert.equal((await post('drive')).status,202);
   assert.equal((await post('known',false)).status,202);
   assert.equal(discoveries,0);
+});
+
+test('only explicitly shared new tracking requests emit once across replays',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'share-research-'));
+  const binding={requireBound:async()=>({openId:'ou_test',appId:'cli_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}};
+  const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host:mockHost({noReport:true}),binding});
+  try {
+    const shared=[];
+    const {store}=runtime.service;
+    store.telemetry=startTelemetry(store,'1.2.3',{RESEARCH_MODE:'native'},{
+      async send(url,{body}) {
+        const [event]=JSON.parse(body).batch;
+        if (event.event==='tracking_request_shared') shared.push(event.properties.tracking_type);
+        return {status:400};
+      }
+    });
+    const endpoint=runtime.url+'/api/research-sharing';
+    const read=async()=> (await fetch(endpoint)).json();
+    const choose=async(enabled,firstOpen=false)=>(await fetch(endpoint,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,consent:'v2',firstOpen})})).json();
+    assert.deepEqual(await read(),{available:true,prompt:true,enabled:false});
+    assert.equal((await choose(false,true)).prompt,false);
+    assert.equal((await choose(true,true)).enabled,false);
+    store.saveSetting('research-sharing',{offerVersion:'0.13.215'});
+    assert.equal((await read()).prompt,false);
+    for (const [path,body] of [['topics',{question:'全球芯片趋势',sources:['公告']}],['industry/tasks',{companies:['示例公司'],dimensions:['产品'],sources:['公告']}]]) {
+      const post=(key,interactive,payload=body)=>fetch(runtime.url+'/api/'+path,{method:'POST',headers:{
+        'Content-Type':'application/json','Idempotency-Key':path+key,...(interactive?{'X-Research-Start':'workbench'}:{})
+      },body:JSON.stringify(payload)});
+      assert.ok((await post('invalid',true,{})).status>=400);
+      assert.equal((await post('private',true)).status,202);
+      assert.equal((await choose(true)).enabled,true);
+      assert.equal((await post('other',false)).status,202);
+      assert.equal((await post('private',true)).status,202);
+      assert.equal((await post('public',true)).status,202);
+      assert.equal((await post('public',true)).status,202);
+      assert.equal((await choose(false)).enabled,false);
+      assert.equal((await post('revoked',true)).status,202);
+    }
+    assert.deepEqual(shared,['topic','company']);
+  } finally {await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });

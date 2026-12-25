@@ -622,7 +622,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    if(windowError){setError(windowError);return;}
    setStage(null);
    return mutate('save',()=>api(schedulePath??'/topics',{
-     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled?{'X-Research-Start':'workbench'}:{}),...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research),
    }));
  }

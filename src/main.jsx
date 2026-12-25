@@ -1,3 +1,4 @@
+import { ResearchSharing } from './ResearchSharing.jsx';
 import { displayError, feishuRootName, mountLocale, tr, workbenchFetch } from './locale.mjs';
 import { RepairButton } from './RepairButton.jsx';
 import { ReleaseFeishuBinding } from './ReleaseFeishuBinding.jsx';
@@ -22,7 +23,7 @@ async function api(path, options) {
   return body;
 }
 function App() {
-  return <FeishuStartupGate workspace={({ key, ...access }) => <IndustryApp key={key} {...access} BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>}/>;
+  return <><ResearchSharing firstOpen/><FeishuStartupGate workspace={({ key, ...access }) => <IndustryApp key={key} {...access} BindingModal={ReleaseFeishuBinding} RootModal={FeishuRootModal} Conversation={NativeConversation}/>}/></>;
 }
 
 function NativeConversation({ task }) {

@@ -92,3 +92,50 @@ test('PRD10605 联系我们直达反馈区，平台日志及窄屏也能键盘�
   await expect(feedback).toBeFocused();
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth',480);
 });
+
+test('新安装首次提示预选分享，明确确认、升级静默和设置关闭',async({page})=>{
+  const state={available:true,prompt:true,enabled:false};
+  const choices=[];
+  await page.route('**/api/research-sharing',async route=>{
+    if(route.request().method()==='PUT'){
+      const choice=route.request().postDataJSON();
+      choices.push(choice);
+      state.enabled=choice.enabled;
+      state.prompt=false;
+    }
+    await route.fulfill({json:state});
+  });
+  await page.goto('/');
+  const dialog=page.getByRole('dialog',{name:'调研需求分享'});
+  await expect(dialog.getByRole('checkbox')).toBeChecked();
+  await expect(dialog).toContainText('自动过滤常见敏感信息');
+  expect(choices).toEqual([]);
+  await dialog.getByRole('button',{name:'同意并开启分享'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(choices).toEqual([{enabled:true,firstOpen:true,consent:'v2'}]);
+  await page.reload();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  const share=page.getByRole('checkbox',{name:'分享今后的调研需求'});
+  await expect(share).toBeChecked();
+  await expect(dialog).toHaveCount(0);
+  await share.uncheck();
+  await expect(share).toBeEnabled();
+  await expect(share).not.toBeChecked();
+  expect(choices.at(-1)).toEqual({enabled:false,firstOpen:false,consent:'v2'});
+});
+
+test('首次打开按 Esc 拒绝分享，重新打开不再弹窗',async({page})=>{
+  let choice;
+  await page.route('**/api/research-sharing',async route=>{
+    if(route.request().method()==='PUT') choice=route.request().postDataJSON();
+    await route.fulfill({json:{available:true,prompt:!choice,enabled:false}});
+  });
+  await page.goto('/');
+  const dialog=page.getByRole('dialog',{name:'调研需求分享'});
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(choice).toEqual({enabled:false,firstOpen:true,consent:'v2'});
+  await Promise.all([page.waitForResponse('**/api/research-sharing'),page.reload()]);
+  await expect(dialog).toHaveCount(0);
+});
