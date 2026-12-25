@@ -51,6 +51,13 @@ function postEvent(url, { headers, body, signal }) {
   });
 }
 
+// Drop the whole field/list entry on common secret and contact patterns.
+function sharedText(value) {
+  const text=value.normalize('NFKC').trim();
+  return /https?:|www\.|@|(?:\d[\s()-]*){10}|(?:password|secret|token|api[ _-]?key|bearer|authorization|密码|密钥|口令|验证码)|(?:sk-|phc_|gh[pousr]_|github_pat_|-----BEGIN )|(?:[a-z]:\\|\/(?:Users|home|private|var)\/)/i.test(text)
+    ? '[redacted]' : value.trim();
+}
+
 function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion, deferred = false } = {}) {
   db.exec(`CREATE TABLE IF NOT EXISTS telemetry (
     key TEXT PRIMARY KEY, uuid TEXT, at TEXT, failure TEXT, version TEXT, attempt INTEGER DEFAULT 0
@@ -104,6 +111,18 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
   }
   prune();
   const cleanup=setInterval(()=>{ try { prune(); } catch {} },3600000).unref();
+  function transmit(event,eventVersion,attempt) {
+    const {uuid,timestamp:at}=event;
+    return send(endpoint, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+      headers: {
+        Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'dsh-follow',
+        'PostHog-Sdk-Info': 'dsh-follow/' + eventVersion, 'PostHog-Request-Id': uuid,
+        'PostHog-Attempt': String(attempt), 'PostHog-Request-Timestamp': new Date(now()).toISOString(),
+      },
+      body: JSON.stringify({ created_at: at, batch: [event] }),
+    });
+  }
   async function drain() {
     timer = undefined;
     running = true;
@@ -122,15 +141,7 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
         properties: failure ? {code,stage,plugin_version:row.version,os:process.platform,occurrences:1} : JSON.parse(row.data ?? '{}'),
       };
       db.prepare('UPDATE telemetry SET attempt=attempt+1 WHERE uuid=?').run(uuid);
-      const response = await send(endpoint, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        headers: {
-          Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': 'dsh-follow',
-          'PostHog-Sdk-Info': 'dsh-follow/' + row.version, 'PostHog-Request-Id': uuid,
-          'PostHog-Attempt': String(row.attempt + 1), 'PostHog-Request-Timestamp': new Date(now()).toISOString(),
-        },
-        body: JSON.stringify({ created_at: at, batch: [event] }),
-      });
+      const response = await transmit(event,row.version,row.attempt+1);
       if (response.status === 200) {
         const result = (await response.json()).results?.[uuid]?.result;
         if (!['ok', 'warning', 'drop'].includes(result)) return;
@@ -170,6 +181,26 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
   if (!deferred) loaded();
   return {
     ...diag, loaded,
+    // Never persist free text in the retry queue or link it to the usage profile.
+    async shareResearch(kind,input) {
+      if (controller.signal.aborted || !['topic','company'].includes(kind)) return;
+      try {
+        const properties = {
+          tracking_type:kind, research_version:version, consent_version:'v2',
+          ...(kind==='topic' ? {research_direction:sharedText(input.question)} : {
+            companies:input.companies.map(sharedText), dimensions:input.dimensions.map(sharedText),
+          }),
+          sources:input.sources.map(sharedText), requirements:sharedText(input.requirements),
+          $geoip_disable:true,
+        };
+        const uuid=randomUUID();
+        await transmit({
+          uuid, timestamp:new Date(now()).toISOString(), distinct_id:uuid,
+          event:'tracking_request_shared', properties,
+          options:{process_person_profile:false,disable_skew_correction:true},
+        },version,1);
+      } catch { /* Best effort only. Do not log the payload or block research. */ }
+    },
     repair({area,error_code,outcome,root_cause,repair_action,repair_id,route,toolCalls,started,firstReply,elapsed,stopReason}) {
       const duration=value=>Number.isSafeInteger(value) && value>=0 && value<=86400000 ? value : undefined;
       emit('workbench_repair', {...diag.env, area,error_code,outcome,root_cause,repair_action,

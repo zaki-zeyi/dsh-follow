@@ -653,7 +653,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
         await api('/briefings/schedule',{method:'PUT',body:JSON.stringify({kind,time,weekday,enabled:true,research})});
         onClose();
       } else {
-        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,'X-Start-Briefing-Schedules':'true'},body:JSON.stringify(research)}));
+        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,'X-Start-Briefing-Schedules':'true','X-Research-Start':'workbench'},body:JSON.stringify(research)}));
       }
     } catch(e) { setError(e); }
     finally { lock.current=false; setBusy(false); }
