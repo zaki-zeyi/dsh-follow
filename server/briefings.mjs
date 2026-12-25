@@ -68,7 +68,27 @@ export function previousScheduleRun(plan, now = Date.now()) {
   if (previous > now) previous -= (plan.kind === 'weekly' ? 7 : 1) * 86400000;
   return new Date(previous).toISOString();
 }
+const pendingAuthorization='briefing-pending-authorization';
+const accountScope=app=>[app?.mode,app?.profile,app?.appId,app?.ownerOpenId];
+const destination=(app,token)=>JSON.stringify([...accountScope(app),token]);
+
 export class BriefingSchedules {
+  // Bind a previously unresolved destination once, only from an online lookup
+  // of the same owner's default Drive. A manually selected folder is never adopted.
+  discoveredDefault(app,bound,token) {
+    if (!token || !app?.ownerOpenId || !app.appId || bound?.verifyDeferred ||
+        bound?.openId!==app.ownerOpenId || bound.appId!==app.appId || this.service.store.setting('feishu')) return;
+    const waiting=this.service.store.setting(pendingAuthorization);
+    const item=waiting?.['briefing:daily:'+beijingDate(new Date())];
+    if (!item?.awaitingDefault || item.scope!==destination(app,undefined)) return;
+    const plan=this.get('daily');
+    if (!plan.enabled || item.activation!==plan.activatedAt) return;
+    item.scope=destination(app,token);
+    item.discovered=true;
+    delete item.awaitingDefault;
+    this.service.store.saveSetting(pendingAuthorization,waiting);
+  }
+
   // Schedule belongs to the host's optional official bundle. Resolve it on
   // demand so installing/removing this plugin never owns that shared service.
   get schedule() { return typeof this.host?.get === 'function' ? this.host.get('schedule') : this.host?.schedule; }
@@ -197,34 +217,67 @@ export class BriefingSchedules {
     }
     if (prior) return this.service.require(prior.task_id);
     if (this.dispatching.has(key)) return this.dispatching.get(key);
-    const dispatch=state=>{ if (kind==='daily') this.service.store.telemetry?.dispatch?.(key,state); };
+    const dispatch=(state,reason)=>{ if (kind==='daily') this.service.store.telemetry?.dispatch?.(key,state,reason); };
     const app = this.service.binding?.applicationSnapshot?.();
     const root = this.service.feishuSettings?.().folderToken;
-    const keyName = 'briefing-pending-authorization';
-    const pending = this.service.store.setting(keyName)?.[key];
-    const scope = JSON.stringify([app?.mode, app?.profile, app?.appId, app?.ownerOpenId, root]);
-    if (pending && pending.activation === plan.activatedAt && scope !== pending.scope) {
-      dispatch('conflict');
+    const keyName = pendingAuthorization;
+    const saved = this.service.store.setting(keyName)?.[key];
+    const pending = saved && saved.activation===plan.activatedAt ? saved : undefined;
+    const scope = destination(app,root);
+    const awaitingDefault = kind==='daily' && !root && !this.service.store.setting('feishu') &&
+      Boolean(app?.appId && app?.ownerOpenId);
+    let conflict;
+    if (pending && scope !== pending.scope) {
+      let priorScope;
+      try { priorScope=JSON.parse(pending.scope); } catch { /* Fail closed on unknown legacy data. */ }
+      const reason=!Array.isArray(priorScope) ? 'unknown_scope' :
+        JSON.stringify(priorScope.slice(0,4))!==JSON.stringify(accountScope(app)) ? 'account_changed' :
+        priorScope[4] ? 'root_changed' : 'root_unconfirmed';
+      dispatch('conflict',reason);
       throw Object.assign(new Error('请恢复本期计划的飞书账号与目录'),{status:409});
     }
     const verifyPlan = () => {
       const latest = this.get(kind), selected = this.service.binding?.applicationSnapshot?.();
-      return latest.enabled && latest.activatedAt === plan.activatedAt &&
-        (!root || root === this.service.feishuSettings?.().folderToken) &&
-        ['mode','profile','appId','ownerOpenId'].every(k => app?.[k] === selected?.[k]);
+      if (!latest.enabled || latest.activatedAt!==plan.activatedAt) conflict='plan_changed';
+      else if (JSON.stringify(accountScope(app))!==JSON.stringify(accountScope(selected))) conflict='account_changed';
+      else if (root && root!==this.service.feishuSettings?.().folderToken) conflict='root_changed';
+      else if (awaitingDefault && this.service.store.setting('feishu')) conflict='root_changed';
+      else if (pending?.awaitingDefault) {
+        const token=this.service.feishuSettings?.().folderToken;
+        const current=this.service.store.setting(keyName)?.[key];
+        if (token && (!current?.discovered || current.scope!==destination(app,token))) conflict='root_unconfirmed';
+      }
+      return !conflict;
     };
-    const input = pending && pending.activation === plan.activatedAt ? pending.input : briefingTask({...plan.research,kind},when);
+    const input = pending ? pending.input : briefingTask({...plan.research,kind},when);
     if (this.service.researchWaiting?.()) dispatch('backoff');
     else dispatch('attempt');
     const work = this.service.createAuthorized(input,key,{
       reportLanguage:plan.reportLanguage,
       scheduled:{kind,scheduledFor:when.toISOString()},verifyPlan,
-    }).then(task=>{ dispatch('started');return task; }).catch(error => {
+      onAuthorized:identity=>{
+        if (pending && (pending.discovered || pending.awaitingDefault) &&
+            (identity?.verifyDeferred || identity?.openId!==app?.ownerOpenId || identity?.appId!==app?.appId)) {
+          conflict='account_changed';
+          throw Object.assign(new Error('请恢复本期计划的原飞书账号'),{status:409});
+        }
+      },
+    }).then(task=>{
+      const waiting=this.service.store.setting(keyName);
+      const current=waiting?.[key];
+      dispatch('started',current?.discovered?'default_discovered':pending?'authorization_restored':undefined);
+      if (current && current.activation===plan.activatedAt) {
+        delete waiting[key];
+        this.service.store.saveSetting(keyName,waiting);
+      }
+      return task;
+    }).catch(error => {
       if (error.dispatchReason==='backoff') { dispatch('backoff'); throw error; }
-      dispatch(error.status===428?'authorization':error.status===409?'conflict':'failed');
+      dispatch(error.status===428?'authorization':error.status===409?'conflict':'failed',
+        error.status===409 ? conflict ?? 'create_conflict' : undefined);
       if (error.status === 428 && !this.service.closed && !this.service.store.request(key)) {
         const waiting = this.service.store.setting(keyName) ?? {};
-        waiting[key] = {kind, scope, activation:plan.activatedAt, at:when.toISOString(), input};
+        if (!pending) waiting[key] = {kind,scope,awaitingDefault,activation:plan.activatedAt,at:when.toISOString(),input};
         this.service.store.saveSetting(keyName,waiting);
       }
       throw error;

@@ -126,10 +126,18 @@ function inspect(meta, task, readback) {
   }
 }
 
+// A matching receipt on disk is enough to prevent a duplicate write, never
+// enough to mark the task successful without normal ownership and document checks.
+export function hasTimedOutDelivery(task,meta) {
+  if (!meta?.agentHandoff || !meta.receiptTrace?.timeout || meta.id!==task.terminalId ||
+      meta.sessionId!==task.nativeSessionId || meta.taskId!==task.id || !meta.deliveryRequestId) return false;
+  return meta.receiptTrace.timeout.receipt==='candidate' || Boolean(inspect(meta,task,false).receipt);
+}
+
 export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause, beforeSupplement}) {
-  const deadline = now() + timeoutMs;
+  const started = now(), deadline = started + timeoutMs;
   const trace = {count:0, wait:0, method:'none'};
-  let originalResearch;
+  let originalResearch,observedTurn;
   function current(turn) {
     signal.throwIfAborted();
     const task = sessions.store.get(meta.taskId), state = sessions.get(meta.id);
@@ -144,6 +152,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
   try {
     while (now() < deadline) {
       const {task,state} = current();
+      observedTurn=state.turnSequence;
       if (!state.lastTurnCompletedAt) {
         await pause(150,null,{signal});
         continue;
@@ -201,9 +210,26 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         }
       }
     }
-    const {state} = current();
-    if (state.activity === 'working') sessions.cancel(meta.id);
-    throw new Error('调研超时仍未完成飞书交付，请在原会话核对后重试');
+    const {state,task} = current();
+    // A final poll can cross the deadline (e.g. after sleep). Never accept a
+    // draft from a running, cancelled or superseded turn, or issue a new prompt.
+    const result=inspect(meta,task,false);
+    if (state.turnSequence===observedTurn && state.lastTurnCompletedAt && state.lastTurnReason==='completed' && state.activity==='waiting_input' &&
+        result.receipt && JSON.stringify(result.receipt)!==state.turnInitialDeliveryKey) {
+      trace.completed=true;
+      trace.method='delayed_read';
+      if (result.urlIssue) Object.assign(trace,{urlNormalized:true,urlIssue:result.urlIssue,urlDetail:result.urlDetail});
+      return {cloudDelivery:result.receipt,requireReadback:result.candidate};
+    }
+    const at=now();
+    const research=sessions.turnTraces?.get(meta.id) ?? state.researchTrace;
+    const last=research?.progressAt;
+    trace.timeout={phase:trace.count?'supplement':state.lastTurnCompletedAt?'receipt':'turn',
+      activity:state.activity,elapsed:at-started,limit:timeoutMs,
+      idle:Number.isSafeInteger(last) && last>=started && last<=at ? at-last : undefined,
+      receipt:result.receipt?'candidate':result.error==='missing'?'missing':result.error==='read_failed'?'unreadable':'invalid'};
+    if (state.activity === 'working' && state.turnSequence===observedTurn) sessions.cancel(meta.id);
+    throw Object.assign(new Error('调研超时仍未完成飞书交付，请在原会话核对后重试'),{code:'DELIVERY_TIMEOUT'});
   } finally {
     const latest = sessions.get(meta.id);
     if (latest?.deliveryRequestId === meta.deliveryRequestId && latest.sessionId === meta.sessionId) {

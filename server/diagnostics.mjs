@@ -232,14 +232,16 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   // A stable random metric_id per report or channel delivery. Never send
   // task IDs, recipient IDs, URLs, errors or provider payloads to PostHog.
-  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext}) {
+  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason}) {
     if (!id || !['report','feishu','wechat'].includes(channel) ||
         !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
           'quota','model_auth','model_missing','exhausted','stopped','interrupted','reply'].includes(status)) return;
     const key = 'recovery:'+hash(channel+':'+id);
     const last = state(key);
     const count = number(attempts) ?? 0;
-    if (last?.status === status && last.count === count && last.manual === manual &&
+    const waitReason=channel==='wechat' && status==='reply' ?
+      ['current_rejected','prior_rejection'].includes(replyReason) ? replyReason : 'unknown' : last?.waitReason;
+    if (last?.status === status && last.count === count && last.manual === manual && last.waitReason===waitReason &&
         !(channel==='wechat' && typeof hasContext==='boolean' && last.hasContext!==hasContext)) return;
     const at = now(), start = last?.start ?? at;
     const replySince = last?.replySince ?? (status==='reply' ? at : undefined);
@@ -249,11 +251,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const first = last?.first ?? (paused ? undefined : delivered ? 'success' :
       status === 'unknown' ? 'unknown' : 'failed');
     const row = {retried:(!manual && count>0) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
-      start,status,count,first,manual,hasContext:typeof hasContext==='boolean' ? hasContext : undefined,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
+      start,status,count,first,manual,waitReason,hasContext:typeof hasContext==='boolean' ? hasContext : undefined,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
     emit('retry_status',{...env,channel,report_id:ops.reportId(t),metric_id:row.metric_id,sequence:row.sequence,
-      ...(channel==='report' ? {model_switch_retry:t?.dailyRecovery?.modelChanged===true,
+      ...(channel==='report' ? {
+        retry_stop_reason:status==='stopped' && ['delivery_unverified','directory_mismatch'].includes(t?.reportRetry?.reason) ? t.reportRetry.reason : undefined,
+        model_switch_retry:t?.dailyRecovery?.modelChanged===true,
         rate_limited:t?.reportRetry?.rateLimited===true,backoff_ms:status==='waiting'?number(t?.reportRetry?.nextAt-at):undefined} : {}),
       ...(channel==='feishu' ? {delivery_trace_id:deliveryTrace('feishu:'+id)} : {}),
       ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),
@@ -265,7 +269,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       first_result:first,was_offline:row.offline,was_unknown:row.unknown,was_exhausted:row.exhausted,
       manual,was_retried:row.retried,auto_recovered:delivered && !manual && count>0 && !row.exhausted,
       ...(channel==='wechat' && replySince!=null ? {waited_for_reply:true,
-        reply_wait_ms:replyWait,
+        reply_wait_ms:replyWait,reply_wait_reason:waitReason,
         reply_delivery_result:status} : {}),
       recovery_ms:delivered && last ? number(at-start) : undefined});
     save(key,row);
@@ -336,6 +340,11 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       }
       if (paused) metrics.retry_state='paused_'+paused;
       if (result==='success' && t.publication.partial) metrics.gap_reason=gapReason.safeParse(t.publication.gapReason).data ?? 'unknown';
+      if (metrics.search_failed>0 && ['success','no_updates'].includes(result)) {
+        metrics.search_fallback_result=metrics.post_failure_fetch_calls===0?'no_fetch':
+          !metrics.post_failure_fetch_successes?'no_fetch_success':
+          t.publication.partial?'gap_remains':'no_gap_reported';
+      }
       if (validRepairId(ctx.repairId)) {
         emit('service_result',{...env,metric:'repair',metric_id:ctx.repairId,repair_id:ctx.repairId,
           module,result,elapsed_ms:number(now()-ctx.repairStart),report_kind:times.report_kind});
@@ -408,6 +417,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         after_policy:outcome==='success' && pending ? Boolean(pending.policy) : undefined,
         qr_confirm_ms:outcome==='success' && Number.isSafeInteger(details.qrAt) ? number(now()-details.qrAt) : undefined,
         binding_phase,binding_outcome:outcome,binding_step,
+        ...(channel==='wechat' ? {
+          qr_render_result:['image','modules','failed'].includes(details.render)?details.render:'unobserved',
+          qr_scanned:details.scanned===true,
+          binding_cancel_source:['dialog_close','cancel_scan','unbind','runtime_close'].includes(details.cancelSource)
+            ? details.cancelSource : ['cancelled','interrupted'].includes(outcome)?'unknown':undefined,
+          binding_failure_step:['request','network','invalid','render','rejected','login'].includes(details.failure)?details.failure:undefined,
+        } : {}),
         qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
         setup_retried:details.retried===true,
         ...(channel==='feishu' ? { exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
@@ -631,9 +647,17 @@ const receiptErrors = new Set(['missing','read_failed','invalid_json','invalid_f
 function receiptFields(turn,success=false) {
   const trace = turn?.receiptTrace;
   if (!trace) return {};
+  const timeout=trace.timeout;
+  const ms=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
   return {
     ...handoffFields(turn,trace,success),
+    ...(timeout && {
+      delivery_timeout_phase:['turn','receipt','supplement'].includes(timeout.phase)?timeout.phase:'unknown',
+      delivery_timeout_activity:['working','waiting_input'].includes(timeout.activity)?timeout.activity:'unknown',
+      delivery_timeout_receipt:['candidate','missing','invalid','unreadable'].includes(timeout.receipt)?timeout.receipt:'unknown',
+      delivery_wait_ms:ms(timeout.elapsed),delivery_limit_ms:ms(timeout.limit),delivery_idle_ms:ms(timeout.idle),
+    }),
     receipt_url_issue:['wrapper','whitespace','type','length','host','syntax','path','missing'].includes(trace.urlIssue)?trace.urlIssue:undefined,
     receipt_url_detail:['domain','credentials','port','folder','share','no_token','unsupported_path','trailing_dot',
       'extra_slash','punctuation'].includes(trace.urlDetail)?trace.urlDetail:undefined,

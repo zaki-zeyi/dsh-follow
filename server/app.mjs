@@ -140,7 +140,10 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   }).strict(), (_, {url,version,action}) => service.wechatNotifications.review(url,version,action));
   wechatMutation('post', '/api/wechat/bind', empty.extend({ rebind: z.boolean().optional() }), (binding, { rebind }) => binding.begin(rebind));
   wechatMutation('post', '/api/wechat/verify', flowId.extend({ code: z.string().regex(/^\d{4,8}$/) }), (binding, { id, code }) => binding.verify(id, code));
-  wechatMutation('post', '/api/wechat/cancel', flowId, (binding, { id }) => binding.cancel(id));
+  wechatMutation('post', '/api/wechat/qr-render', flowId.extend({ result:z.enum(['image','modules','failed']) }),
+    (binding,{id,result})=>binding.recordQrRender(id,result));
+  wechatMutation('post', '/api/wechat/cancel', flowId.extend({source:z.enum(['dialog_close','cancel_scan']).optional()}),
+    (binding, { id,source }) => binding.cancel(id,source));
   wechatMutation('delete', '/api/wechat', empty, binding => binding.unbind());
   app.get('/api/feishu-cli', async (_req, res, next) => { try {
     res.setHeader('Cache-Control', 'no-store');

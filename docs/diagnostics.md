@@ -263,3 +263,18 @@ GROUP BY route
 - 启动被暂停的调研时，`setup_action.failure_reason` 区分 `MODEL_AUTH_PAUSED` 与 `MODEL_RATE_PAUSED`。定时调度等待看 `report_dispatch.dispatch_state=backoff`。已启动任务仍按原任务记录统计。
 - `root_check.result=scope_required` 表示发现根目录时缺少云盘读取权限，连续相同结果去重。单次提交看 `setup_action.failure_reason=FEISHU_DRIVE_SCOPE_REQUIRED`。目录读取权限与个人账号绑定分开判断。
 - `receipt_url_detail` 区分域名、凭据、端口、目录、分享页、缺失文档标识、不支持的路径，以及已识别的域名尾点、多余斜杠和标点。纠错看 `receipt_url_normalized`，核验结果看 `document_verified`。诊断字段不包含实际链接或文档标识。
+
+## v0.13.219 日报、交付和微信诊断
+
+按生产环境和发布时间筛选。以下字段从安装此版本后才有数据，旧版字段缺失应单列。新增字段仅传固定分类、布尔值和数值。二维码、账号、目录标识、查询词、网页、原始错误和调用参数均不进入这些字段。
+
+| 问题 | 到哪里查 | 如何解读 |
+| --- | --- | --- |
+| 日报资料缺失 | 在 `task_completed` 按 `report_kind`、`gap_reason`、`search_last_error` 分组 | `search_http_status` 记录最后一次失败可识别的 4xx 或 5xx，`search_rate_limited` 标记本轮是否观察到过限流。没有明确状态码时留空。搜索错误独立于模型鉴权和额度暂停。 |
+| 备用来源 | 同一轮的 `search_fallback_result`、`post_failure_fetch_http_status` | 成功或无更新且观察到搜索失败时，区分未观察到后续读取、未观察到读取成功、读取成功但仍有缺失标记、读取成功且未标缺失，分别为 no_fetch、no_fetch_success、gap_remains、no_gap_reported。只统计可观测的 web_fetch，无法从工具成功推断内容充分。 |
+| 交付超时 | `task_completed`、`error_summary` 的 `failure_reason` | DELIVERY_TIMEOUT 为交付等待超时，SUBMISSION_TIMEOUT 为排队保存的增量提交超时。原生回执模式用 `delivery_timeout_phase` 区分等待会话、回执和补交，用 `delivery_timeout_activity` 看会话状态，用 `delivery_timeout_receipt` 区分缺失、读取失败、无效、待核验。对比 `delivery_wait_ms`、`delivery_limit_ms`、`delivery_idle_ms` 观察等待、限制和距最后可见进度的时长。休眠也可能计入时长。 |
+| 自动重试停止 | `retry_status` 的 `retry_stop_reason` | delivery_unverified 表示超时后存在待核验回执，directory_mismatch 表示目录不一致。回执存在无法证明实际交付成功。 |
+| 公司日报调度 | 按安装实例与 `report_id` 串联 `report_due`、`report_dispatch`、`report_progress` | `dispatch_reason` 区分 account_changed、root_changed、root_unconfirmed、unknown_scope、plan_changed、create_conflict。started 时 default_discovered 表示首次自动发现默认目录，authorization_restored 表示原计划恢复。未记录过默认目录等待条件的旧任务维持原有范围校验。 |
+| 微信绑定 | `service_result` 筛选 `metric=binding` 和 `channel=wechat` | `qr_render_result` 区分 image、modules、failed、unobserved。后者包括关闭太快或未收到渲染事件。`qr_scanned` 表示是否观察到扫码或后续确认。`binding_step`、`binding_failure_step` 定位失败阶段，`binding_cancel_source` 区分关闭弹窗、取消扫码、解绑、运行时关闭、未知。仍按 metric_id 每次绑定取一个终态。 |
+| 微信等待回复 | `retry_status` 中 `channel=wechat`，按安装实例和 metric_id 取最大 sequence | `reply_wait_reason=current_rejected` 表示本条收到要求回复的拒绝，prior_rejection 表示沿用之前仍在生效的拒绝。恢复后的记录保留等待原因。结合 `has_chat_context`、`reply_delivery_result` 和 `delivery_trace_id` 查看实际补发。不要从 −2 推断剩余额度。 |
+| 启动失败 | `service_result` 中 `metric=startup` 或 `error_summary` 中 `code=START_FAILED` | `workspace_rejection` 区分标准码、其他码、状态码、普通异常、有类型异常或无法识别。`workspace_retry_decision` 记录最后一次判断，区分已重试、达到上限、步骤不适合重试、未知码、宿主状态、注册服务不可用等。结合原有 workspace_step、workspace_register_result、workspace_recovered 查看结果。 |

@@ -106,7 +106,8 @@ export async function waitCloudDelivery(sessions, meta, { signal, timeoutMs = RE
   }
   sessions.cancel(meta.id);
   const deadline = `调研超过 ${timeoutMs / 60_000} 分钟`;
-  throw new Error(meta.queuedSavePath ?
+  throw Object.assign(new Error(meta.queuedSavePath ?
     `${deadline}仍未提交增量；会话记录已保留，可在工作台重试` :
-    `${deadline}仍未完成飞书交付，任务失败；已完成文档和会话记录保留，可在原会话核对后重试`);
+    `${deadline}仍未完成飞书交付，任务失败；已完成文档和会话记录保留，可在原会话核对后重试`),
+    {code:meta.queuedSavePath?'SUBMISSION_TIMEOUT':'DELIVERY_TIMEOUT'});
 }

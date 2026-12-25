@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- Unified research defaults; previously saved choices no longer affect new research.
+- Daily reports can use alternative sources when search fails and resume after Feishu authorization. The workbench checks late delivery receipts and records more detail about WeChat binding and pending messages.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

@@ -162,8 +162,16 @@ export class WeChatBinding {
     return this.status();
   }
 
-  cancel(id) {
+  recordQrRender(id,result) {
+    const flow=this.#flow;
+    if (flow?.id===id && flow.phase==='waiting' && !flow.render && ['image','modules','failed'].includes(result))
+      flow.render=result;
+    return {ok:true};
+  }
+
+  cancel(id,source) {
     if (this.#flow?.id === id) {
+      this.#flow.cancelSource=source;
       this.#endFlow(this.#flow,'cancelled');
       this.#flow.controller.abort();
       this.#flow = undefined;
@@ -173,7 +181,12 @@ export class WeChatBinding {
 
   #endFlow(flow, phase) {
     clearTimeout(flow.timeout);
-    flow.finish?.(phase,phase==='success'?'confirmed':(flow.verifying || flow.phase==='verification')?'verification':flow.phase?'authorization':'qr');
+    const scanned=flow.scanned || phase==='success';
+    flow.finish?.(phase,phase==='success'?'confirmed':(flow.verifying || flow.phase==='verification')?'verification':flow.phase?'authorization':'qr',{
+      step:scanned?'login_confirm':flow.phase?'await_scan':flow.reason==='render'?'qr_render':'login_start',
+      render:flow.render,scanned,failure:flow.reason,
+      cancelSource:phase==='interrupted'?'runtime_close':flow.cancelSource,
+    });
     flow.phase = phase;
     delete flow.qr;
     delete flow.modules;
@@ -222,6 +235,7 @@ export class WeChatBinding {
           this.#startListener();
           return;
         }
+        if (['need_verifycode','scaned_but_redirect','scaned'].includes(result.status)) flow.scanned=true;
         if (result.status === 'need_verifycode') { flow.phase = 'verification'; return; }
         if (result.status === 'scaned_but_redirect' && string(result.redirect_host, 2048)) flow.base = weChatBase(result.redirect_host);
         else if (!['wait', 'scaned'].includes(result.status)) throw new Error('WeChat authorization not confirmed');
@@ -372,7 +386,7 @@ export class WeChatBinding {
     this.#chat = undefined;
     this.#lastDelivery = undefined;
     this.#state = 'unbound';
-    if (this.#flow) this.cancel(this.#flow.id);
+    if (this.#flow) this.cancel(this.#flow.id,'unbind');
     return this.status();
   }
 
