@@ -224,10 +224,12 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const key = req.headers['idempotency-key'];
     if (key) z.string().min(1).max(100).parse(key);
     let created = false;
-    const task = await service.createAuthorized(companyTaskInput(req.body), key, {
+    const input = companyTaskInput(req.body);
+    const task = await service.createAuthorized(input, key, {
       reportLanguage:reportLanguage(req), replayGeneratedFeature:'industry', onCreated: () => { created = true; },
     });
     note(res,{task});
+    if (created && req.get('X-Share-Research') === 'v1') service.store.telemetry?.shareResearch?.('company',input.industry);
     // Only the interactive Start action opts in; existing API callers and
     // idempotent replays never create schedules as a side effect.
     if (!created || !service.cloudOnly || req.get('X-Start-Briefing-Schedules') !== 'true') return res.status(202).json(task);
@@ -414,6 +416,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         },
         onCreated:()=>{created=true;},
       });
+      if (created && req.get('X-Share-Research') === 'v1') service.store.telemetry?.shareResearch?.('topic',input);
       if(!startDaily||topicId||!created)return task;
       // The total-report task is already persisted. Never turn a schedule
       // failure into a misleading total-report submission failure.

@@ -641,3 +641,7 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
   .industry-top-actions:lang(en) { flex-wrap:wrap; justify-content:flex-end; padding-block:10px; }
   .industry-top .industry-top-actions:lang(en) > button { max-width:100%; flex-shrink:0; }
 }
+
+.research-sharing{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;cursor:pointer}
+.research-sharing input[type=checkbox]{flex:none;margin:3px 0 0;width:14px;height:14px;accent-color:var(--tracking-button)}
+.research-sharing small{display:block;font-size:12px;font-weight:400;margin-top:3px;color:var(--tracking-muted, #606873)}

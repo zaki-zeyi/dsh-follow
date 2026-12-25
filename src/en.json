@@ -1,4 +1,7 @@
 {
+  "分享本次调研需求（可选）": "Share this research request (optional)",
+  "启动后将公司名称、调研维度、数据源和其他要求发送至开发者的 PostHog（美国），用于改进产品。涉及个人或商业机密时请勿勾选。": "Once started, company names, dimensions, sources and additional instructions will be sent to the developer’s PostHog project (US) to improve the product. Leave unchecked for personal or confidential information.",
+  "启动后将调研方向、数据源和其他要求发送至开发者的 PostHog（美国），用于改进产品。涉及个人或商业机密时请勿勾选。": "Once started, the topic, sources and additional instructions will be sent to the developer’s PostHog project (US) to improve the product. Leave unchecked for personal or confidential information.",
   "模型连续鉴权失败，已暂停新调研。请检查 DSH 密钥或登录状态，确认修复后恢复，或切换模型。": "New research is paused after repeated authentication failures. Check your API key or sign in to DSH again, then resume or switch models.",
   "当前模型触发限流，已暂停新调研。请在等待结束后提交，或切换模型。": "New research is paused due to the model rate limit. Submit after the wait or switch models.",
   "模型状态已变化，请重新检查。": "Model status changed. Check again.",
