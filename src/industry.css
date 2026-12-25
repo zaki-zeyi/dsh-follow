@@ -642,6 +642,10 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
   .industry-top .industry-top-actions:lang(en) > button { max-width:100%; flex-shrink:0; }
 }
 
-.research-sharing{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;cursor:pointer}
-.research-sharing input[type=checkbox]{flex:none;margin:3px 0 0;width:14px;height:14px;accent-color:var(--tracking-button)}
-.research-sharing small{display:block;font-size:12px;font-weight:400;margin-top:3px;color:var(--tracking-muted, #606873)}
+dialog.research-sharing{box-sizing:border-box;width:min(460px,92vw);padding:26px;border:0;border-radius:18px;color:var(--tracking-ink);background:var(--tracking-canvas,#fff)}
+dialog.research-sharing::backdrop{background:rgba(15,23,42,.38)}
+.research-sharing h2{font-size:18px;margin:0}
+.research-sharing p{font-size:14px;line-height:1.65;margin:12px 0}
+.research-sharing label,.research-sharing footer{display:flex;align-items:center;gap:9px;font-size:14px}
+.research-sharing input[type=checkbox]{margin:0;width:16px;height:16px;accent-color:var(--tracking-button)}
+.research-sharing footer{justify-content:flex-end;margin-top:24px}

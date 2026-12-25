@@ -1,4 +1,4 @@
-import { ResearchSharing, sharingHeaders } from './ResearchSharing.jsx';
+import { ResearchSharing } from './ResearchSharing.jsx';
 import { englishTitle, englishPrompt, optionLabel } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { taskArea } from '../server/repair-routing.mjs';
@@ -407,7 +407,7 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
       return true;
     },
   };
-  return <RepairActions.Provider value={repairActions}><div className="industry-shell">
+  return <RepairActions.Provider value={repairActions}><div className="industry-shell"><ResearchSharing firstOpen/>
     {driveHelp && <DriveAuthorization onClose={()=>setDriveHelp(null)} onVerified={verifyDrive}/>}
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
@@ -654,7 +654,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
         await api('/briefings/schedule',{method:'PUT',body:JSON.stringify({kind,time,weekday,enabled:true,research})});
         onClose();
       } else {
-        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,...sharingHeaders(e.currentTarget),'X-Start-Briefing-Schedules':'true'},body:JSON.stringify(research)}));
+        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,'X-Start-Briefing-Schedules':'true','X-Research-Start':'workbench'},body:JSON.stringify(research)}));
       }
     } catch(e) { setError(e); }
     finally { lock.current=false; setBusy(false); }
@@ -681,7 +681,6 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
           <ChoiceGroup title={tr("数据源")} values={prefs.sources} legacy={initialResearch?.sources} selected={sources} onChange={setSources} onAdd={v=>changePreference('sources',v,'POST')} onRemove={v=>changePreference('sources',v,'DELETE')}/>
         </>}
         <label className="industry-field">{tr("其他要求")}<textarea maxLength={2000} placeholder={tr("例如：优先补充最近一年的融资和产品发布信息，注明原始出处")} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
-        {!scheduled && <ResearchSharing company/>}
         <label className="industry-field">{tr("任务 Prompt ")}<small>{tr("预览")}</small><textarea className="industry-prompt" readOnly value={generated}/></label>
       </fieldset><SubmissionError error={error} clear={()=>setError('')}/>
       <footer><span>{companyCount(companies.length)} · {dimensionCount(dimensions.length)} · {sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个信源")}</span>

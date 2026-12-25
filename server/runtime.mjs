@@ -42,7 +42,7 @@ import { DemoPublisher } from './providers/publisher.mjs';
 import { startTelemetry } from './telemetry.mjs';
 import { AgentPublisher } from './agent-delivery.mjs';
 import { createServer } from 'node:http';
-import { realpathSync, mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { realpathSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { observeProcessExit, recordTrace, recordRuntimeStart, recordRuntimePhase, recordRuntimeStop } from './connection-trace.mjs';
 import { fileURLToPath } from 'node:url';
@@ -99,7 +99,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     const mode = env.RESEARCH_MODE ?? 'codex';
     if (!['demo', 'live', 'codex', 'native'].includes(mode)) throw new Error('RESEARCH_MODE 只能是 demo、live、codex 或 native');
     startup.step='database';
-    store = await retryBusy(()=>new Store(resolve(dataDir, 'research.sqlite')),startup);
+    const database=resolve(dataDir,'research.sqlite');
+    const freshInstall=!existsSync(database);
+    store = await retryBusy(()=>new Store(database),startup);
+    if (freshInstall) store.saveSetting('research-sharing',{offerVersion:version});
     if (!binding) store.telemetry = startTelemetry(store,version,env,{deferred:true,dshVersion:hostVersion(env)});
     try {
       store.telemetry?.previousSession(store.setting('monitor-runtime-state'));

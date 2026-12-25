@@ -1,4 +1,3 @@
-import { ResearchSharing, sharingHeaders } from './ResearchSharing.jsx';
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { SubmissionError, RepairButton, retryLabel } from './RepairButton.jsx';
@@ -623,7 +622,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    if(windowError){setError(windowError);return;}
    setStage(null);
    return mutate('save',()=>api(schedulePath??'/topics',{
-     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...sharingHeaders(e.currentTarget),...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled?{'X-Research-Start':'workbench'}:{}),...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research),
    }));
  }
@@ -642,7 +641,6 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
          <label className="industry-field">{tr("调研方向")}<textarea aria-label={tr("调研方向")} placeholder={tr("如：最新大模型发布、最新 AI 行业政策")} required minLength={2} maxLength={200} value={question} onChange={e=>setQuestion(e.target.value)}/></label>
          {prefs&&<ChoiceGroup title={tr("数据源")} values={prefs.sources} legacy={savedPlan?.research?.sources??task?.topic.sources??[]} selected={sources} onChange={setSources} onAdd={value=>changeSource(value,'POST')} onRemove={value=>changeSource(value,'DELETE')}/>}
          <label className="industry-field">{tr("其他要求")}<textarea aria-label={tr("其他要求")} placeholder={tr("如：用表格呈现参数量、榜单排名和发布日期")} maxLength={2000} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
-        {!scheduled && <ResearchSharing/>}
          {scheduled&&<>
            <label className="industry-field">{tr("发送时间（北京时间）")}<input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></label>
            <TopicRangeFields range={range} onChange={setRange}/>

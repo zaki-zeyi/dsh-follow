@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- When starting topic or company tracking, you can share the current request with the developer via PostHog (US) for product improvement. Sharing is off by default. Leave it unchecked for personal or confidential information.
+- On first open after a fresh install, a preselected option lets you share future research requests via PostHog (US) for product improvement. Sharing requires confirmation and can be turned off in Settings. Common sensitive details are filtered automatically. Updates do not prompt.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

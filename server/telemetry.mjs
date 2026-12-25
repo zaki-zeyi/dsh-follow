@@ -186,7 +186,7 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
       if (controller.signal.aborted || !['topic','company'].includes(kind)) return;
       try {
         const properties = {
-          tracking_type:kind, research_version:version, consent_version:'v1',
+          tracking_type:kind, research_version:version, consent_version:'v2',
           ...(kind==='topic' ? {research_direction:sharedText(input.question)} : {
             companies:input.companies.map(sharedText), dimensions:input.dimensions.map(sharedText),
           }),

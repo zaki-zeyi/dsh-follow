@@ -835,15 +835,28 @@ test('only explicitly shared new tracking requests emit once across replays',asy
         return {status:400};
       }
     });
+    const endpoint=runtime.url+'/api/research-sharing';
+    const read=async()=> (await fetch(endpoint)).json();
+    const choose=async(enabled,firstOpen=false)=>(await fetch(endpoint,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,consent:'v2',firstOpen})})).json();
+    assert.deepEqual(await read(),{available:true,prompt:true,enabled:false});
+    assert.equal((await choose(false,true)).prompt,false);
+    assert.equal((await choose(true,true)).enabled,false);
+    store.saveSetting('research-sharing',{offerVersion:'0.13.215'});
+    assert.equal((await read()).prompt,false);
     for (const [path,body] of [['topics',{question:'全球芯片趋势',sources:['公告']}],['industry/tasks',{companies:['示例公司'],dimensions:['产品'],sources:['公告']}]]) {
-      const post=(key,consent,payload=body)=>fetch(runtime.url+'/api/'+path,{method:'POST',headers:{
-        'Content-Type':'application/json','Idempotency-Key':path+key,...(consent?{'X-Share-Research':'v1'}:{})
+      const post=(key,interactive,payload=body)=>fetch(runtime.url+'/api/'+path,{method:'POST',headers:{
+        'Content-Type':'application/json','Idempotency-Key':path+key,...(interactive?{'X-Research-Start':'workbench'}:{})
       },body:JSON.stringify(payload)});
       assert.ok((await post('invalid',true,{})).status>=400);
-      assert.equal((await post('private',false)).status,202);
+      assert.equal((await post('private',true)).status,202);
+      assert.equal((await choose(true)).enabled,true);
+      assert.equal((await post('other',false)).status,202);
       assert.equal((await post('private',true)).status,202);
       assert.equal((await post('public',true)).status,202);
       assert.equal((await post('public',true)).status,202);
+      assert.equal((await choose(false)).enabled,false);
+      assert.equal((await post('revoked',true)).status,202);
     }
     assert.deepEqual(shared,['topic','company']);
   } finally {await runtime.close();rmSync(dir,{recursive:true,force:true});}

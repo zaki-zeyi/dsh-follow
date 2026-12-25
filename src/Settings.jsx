@@ -1,3 +1,4 @@
+import { ResearchSharing } from './ResearchSharing.jsx';
 import { tr } from './locale.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import qqGroup from '../docs/qq-group.jpg';
@@ -21,6 +22,7 @@ function VersionSettings({ feedbackRef }) {
       <div className="settings-version-number">{version ?? '—'}</div>
       <p>{tr("通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。")}</p>
     </section>
+    <ResearchSharing/>
     <section ref={feedbackRef} tabIndex={-1} className="settings-card settings-feedback" aria-labelledby="feedback-heading">
       <div className="settings-card-heading">
         <div><h2 id="feedback-heading">{tr("问题反馈与交流")}</h2><p>{tr("加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。")}</p></div>

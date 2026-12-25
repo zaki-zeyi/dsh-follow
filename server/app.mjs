@@ -89,6 +89,34 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     }
   });
   app.use(express.json({ limit: '32kb' }));
+
+  const sharingState = () => {
+    const choice=service.store.setting('research-sharing');
+    return {
+      available: Boolean(service.store.telemetry?.shareResearch),
+      prompt: Boolean(health.version && choice?.offerVersion===health.version),
+      enabled: choice?.consent==='v2' && choice.enabled===true,
+    };
+  };
+  app.get('/api/research-sharing', (_req,res) => res.set('Cache-Control','no-store').json(sharingState()));
+  app.put('/api/research-sharing', (req,res,next) => {
+    try {
+      const choice=z.object({enabled:z.boolean(),consent:z.literal('v2'),firstOpen:z.boolean()}).strict().parse(req.body);
+      const current=sharingState();
+      if (choice.enabled && !current.available) return res.sendStatus(409);
+      if (!choice.firstOpen || current.prompt) {
+        service.store.saveSetting('research-sharing',{enabled:choice.enabled,consent:choice.consent});
+      }
+      res.json(sharingState());
+    } catch (error) { next(error); }
+  });
+  function shareStart(req,kind,input) {
+    try {
+      if (req.get('X-Research-Start')==='workbench' && sharingState().enabled) {
+        service.store.telemetry?.shareResearch?.(kind,input);
+      }
+    } catch { /* Sharing is optional. */ }
+  }
   app.use(traceMiddleware(service.store));
   app.use('/api/wechat', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   app.get('/api/wechat', (_req, res) => {
@@ -229,7 +257,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       reportLanguage:reportLanguage(req), replayGeneratedFeature:'industry', onCreated: () => { created = true; },
     });
     note(res,{task});
-    if (created && req.get('X-Share-Research') === 'v1') service.store.telemetry?.shareResearch?.('company',input.industry);
+    if (created) shareStart(req,'company',input.industry);
     // Only the interactive Start action opts in; existing API callers and
     // idempotent replays never create schedules as a side effect.
     if (!created || !service.cloudOnly || req.get('X-Start-Briefing-Schedules') !== 'true') return res.status(202).json(task);
@@ -416,7 +444,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
         },
         onCreated:()=>{created=true;},
       });
-      if (created && req.get('X-Share-Research') === 'v1') service.store.telemetry?.shareResearch?.('topic',input);
+      if (created) shareStart(req,'topic',input);
       if(!startDaily||topicId||!created)return task;
       // The total-report task is already persisted. Never turn a schedule
       // failure into a misleading total-report submission failure.
