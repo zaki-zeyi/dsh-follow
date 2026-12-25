@@ -347,3 +347,65 @@ test('English report defaults persist across retries, language changes and sched
     assert.equal(scheduled.briefing.requirements, research.requirements);
   } finally { await f.close(); }
 });
+
+test('授权恢复后只接纳同一账号首次自动发现的默认根目录，同一期日报只创建一次',async t=>{
+  const f=await setup();t.after(()=>f.close());
+  const {service}=f, schedules=service.briefingSchedules;
+  const app={mode:'custom',profile:'default',appId:'cli_fixture',ownerOpenId:'ou_fixture'};
+  const bound={openId:app.ownerOpenId,appId:app.appId};
+  const root={rootName:service.feishuSettings().rootName,folderToken:'firstRoot'};
+  const events=[];
+  service.store.telemetry={dispatch:(key,state,reason)=>events.push([state,reason]),task(){},runtime(){},close(){}};
+  service.binding.applicationSnapshot=()=>({...app});
+  service.enqueue=()=>{};
+  const plan={kind:'daily',time:'10:00',enabled:true,activatedAt:'2026-12-23T00:00:00Z',research:input};
+  service.store.saveSetting('briefing-schedule',{plans:{daily:plan}});
+  const scheduledFor=Date.now();
+  const trigger=()=>schedules.trigger('daily',{scheduledFor});
+  service.binding.requireBound=async()=>{throw Object.assign(Error('授权失效'),{status:428});};
+  await assert.rejects(trigger,{status:428});
+  service.binding.requireBound=async()=>bound;
+  service.directories={findDefaultRoot:async()=>root};
+  // Another job resolves the root before catch-up, as in the daily/weekly race.
+  await service.discoverFeishuRoot(app,bound);
+  assert.equal(service.feishuSettings().folderToken,'firstRoot');
+  const [a,b]=await Promise.all([trigger(),trigger()]);
+  assert.equal(a.id,b.id);
+  assert.equal(a.feishuRoot.folderToken,'firstRoot');
+  assert.equal((await trigger()).id,a.id);
+  assert.deepEqual(events.at(-1),['started','default_discovered']);
+  assert.deepEqual(service.store.setting('briefing-pending-authorization'),{});
+});
+
+test('授权恢复不得跨账号、手选根目录、已绑定的旧目录或暂停后的计划',async t=>{
+  const f=await setup();t.after(()=>f.close());
+  const {service}=f, schedules=service.briefingSchedules;
+  const app={mode:'custom',profile:'default',appId:'cli_fixture',ownerOpenId:'ou_fixture'};
+  const bound={openId:app.ownerOpenId,appId:app.appId};
+  const states=[];
+  service.store.telemetry={dispatch:(_key,state,reason)=>states.push([state,reason]),runtime(){},close(){}};
+  service.binding.applicationSnapshot=()=>({...app});
+  const plan={kind:'daily',time:'10:00',enabled:true,activatedAt:'2026-12-23T00:00:00Z',research:input};
+  const savePlan=()=>service.store.saveSetting('briefing-schedule',{plans:{daily:plan}});
+  savePlan();
+  const trigger=()=>schedules.trigger('daily',{scheduledFor:'2026-12-25T02:00:00Z'});
+  const blocked=async reason=>{
+    await assert.rejects(trigger,{status:409});
+    assert.deepEqual(states.at(-1),['conflict',reason]);
+    assert.equal(service.store.request('briefing:daily:2026-12-25'),undefined);
+  };
+  service.binding.requireBound=async()=>{throw Object.assign(Error(),{status:428});};
+  await assert.rejects(trigger,{status:428});
+  app.ownerOpenId='ou_changed';
+  await blocked('account_changed');
+  app.ownerOpenId=bound.openId;
+  service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/OtherRoot'});
+  await blocked('root_unconfirmed');
+  service.store.saveSetting('briefing-pending-authorization',{});
+  await assert.rejects(trigger,{status:428});
+  service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/AnotherRoot'});
+  await blocked('root_changed');
+  service.setFeishuSettings({folderUrl:'https://example.feishu.cn/drive/folder/OtherRoot'});
+  service.binding.requireBound=async()=>{plan.enabled=false;savePlan();return bound;};
+  await blocked('plan_changed');
+});

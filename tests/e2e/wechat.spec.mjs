@@ -48,6 +48,11 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
 
 for (const mode of ['图片被拦截', '仅返回二维码方格']) test(`微信绑定${mode}时绘制相同的二维码，保留扫码会话`, async ({ page }) => {
   let starts = 0, waiting;
+  const renderEvents=[],cancelEvents=[];
+  page.on('request', request=>{
+    if (request.url().endsWith('/api/wechat/qr-render')) renderEvents.push(request.postDataJSON());
+    if (request.url().endsWith('/api/wechat/cancel')) cancelEvents.push(request.postDataJSON());
+  });
   await page.route('**/api/wechat/bind', async route => {
     starts++;
     const response = await route.fetch();
@@ -76,8 +81,10 @@ for (const mode of ['图片被拦截', '仅返回二维码方格']) test(`微信
     expect(actual).toBe(waiting.flow.modules);
     expect(actual).toContain('1');
     expect(starts).toBe(1);
+    await expect.poll(()=>renderEvents).toEqual([{id:waiting.flow.id,result:'modules'}]);
     await page.getByRole('button', { name: '取消扫码' }).click();
     await expect(qr).toHaveCount(0);
+    expect(cancelEvents).toEqual([{id:waiting.flow.id,source:'cancel_scan'}]);
   } finally {
     if (waiting) await page.request.post('/api/wechat/cancel', { data: { id: waiting.flow.id } });
   }

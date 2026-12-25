@@ -70,14 +70,24 @@ export function WeChatBindingButton({ buttonRef, onBound, onDelivery }) {
 function WeChatQr({ flow }) {
   const [failed, setFailed] = useState(false);
   const label = tr('个人微信绑定二维码');
-  if (!failed && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr)) {
-    return <img src={flow.qr} alt={label} onError={() => setFailed(true)}/>;
-  }
-
+  const imageReady = !failed && /^data:image\/(?:png|svg\+xml);base64,/.test(flow.qr);
   const bits = flow.modules;
   const size = Math.sqrt(bits?.length);
-  if (typeof bits !== 'string' || !Number.isInteger(size) || size < 21 || size > 177 ||
-      size % 4 !== 1 || /[^01]/.test(bits)) {
+  const valid = typeof bits === 'string' && Number.isInteger(size) && size >= 21 && size <= 177 &&
+    size % 4 === 1 && /^[01]+$/.test(bits);
+  const reported = useRef(false);
+  function report(result) {
+    if (reported.current) return;
+    reported.current = true;
+    void request(new AbortController().signal, '/qr-render', 'POST', { id: flow.id, result }).catch(() => {});
+  }
+  useEffect(() => {
+    if (!imageReady) report(valid ? 'modules' : 'failed');
+  }, [imageReady,valid]);
+  if (imageReady) {
+    return <img src={flow.qr} alt={label} onLoad={() => report('image')} onError={() => setFailed(true)}/>;
+  }
+  if (!valid) {
     return <div role="alert">{tr("二维码未能加载，请取消扫码后重新获取。")}<RepairButton area="wechat"/></div>;
   }
   // Draw the same ticket without another image request. Leave four quiet modules on each edge.
@@ -145,7 +155,7 @@ function WeChatDialog({ onClose, setName }) {
   }
 
   const state = snapshot?.state, flow = snapshot?.flow, pending = snapshot?.pendingReply;
-  const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id }, close);
+  const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id, source:close?'dialog_close':'cancel_scan' }, close);
   return <BindingDialog title={tr("绑定微信")} Icon={MessageCircle} closeLabel={tr("关闭微信绑定")} busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
     <p className="modal-intro">{tr("连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。")}</p>
     <p role="status">{busy ? tr('正在处理微信绑定…') : failures()[flow?.reason] ?? phases()[flow?.state] ?? labels()[state] ?? (readFailed ? tr('微信绑定状态未知。') : tr('正在读取微信绑定状态…'))}</p>

@@ -662,7 +662,7 @@ test('无私聊上下文时只投递到扫码用户，省略会话字段，空�
 });
 
 test('微信首次直发先连接，无需提前私聊，明确拒收才暂停，重启后由原账号回复补发',async t=>{
-  const path=fixture(t),store=new Store(':memory:'),sends=[];
+  const path=fixture(t),store=new Store(':memory:'),sends=[],waits=[];
   let msgs=[],unblock;
   const connected=new Promise(resolve=>{unblock=resolve;});
   const api={begin:async()=>initial,login:async()=>confirmed,connect:()=>connected,
@@ -686,8 +686,11 @@ test('微信首次直发先连接，无需提前私聊，明确拒收才暂停�
   assert.equal(binding.status().state,'waiting_message');
   assert.equal(binding.canSend(binding.generation),false);
   assert.equal(binding.canSend('different',true),false);
+  store.telemetry={retryStatus:(channel,id,task,detail)=>{if(detail.state==='reply') waits.push(detail.replyReason);},
+    runtime(){},task(){},close(){}};
   await notices.report(task(2));
   await notices.report(task(3));
+  assert.deepEqual(waits,['current_rejected','prior_rejection']);
   assert.deepEqual(sends,[['test-owner','','通知1'],['test-owner','','通知2']]);
   assert.deepEqual(notices.pendingSummary(),{pending:2,waitingReply:2});
   await binding.close();await notices.close();
@@ -722,4 +725,26 @@ test('私聊引导按绑定去重，跳过允许直发，明确拒绝后改用�
   assert.equal(notices.showGuide(),true);
   store.saveSetting('wechat-blocked-reply:next','no-context');
   assert.equal(notices.showGuide(),false);
+});
+
+test('扫码展示只关联当前流程，取消入口和扫码进度传入一次终态', async t=>{
+  let resolveLogin;
+  const outcomes=[];
+  const binding=new WeChatBinding(fixture(t),{binding:()=> (...args)=>outcomes.push(args),api:{
+    begin:async()=>initial,login:()=>new Promise(resolve=>{resolveLogin=resolve;})}});
+  try {
+    const {flow}=await binding.begin();
+    binding.recordQrRender('other','failed');
+    binding.recordQrRender(flow.id,'image');
+    binding.recordQrRender(flow.id,'failed');
+    resolveLogin({status:'scaned'});
+    await until(()=>binding.status().flow.state==='scanned');
+    binding.cancel(flow.id,'dialog_close');
+    binding.cancel(flow.id,'cancel_scan');
+    assert.equal(outcomes.length,1);
+    assert.equal(outcomes[0][0],'cancelled');
+    const [,phase,detail]=outcomes[0];
+    assert.deepEqual([phase,detail.step,detail.render,detail.scanned,detail.cancelSource],
+      ['authorization','login_confirm','image',true,'dialog_close']);
+  } finally { await binding.close(); }
 });

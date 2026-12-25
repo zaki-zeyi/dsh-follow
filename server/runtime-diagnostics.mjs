@@ -10,6 +10,15 @@ const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFIL
 const workspaceSteps = new Set(['registry','directory','register','rename','persist','attach','load_sessions']);
 const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','aborted','invalid_data','invalid_argument','unavailable','resource_limit','inconsistent','unknown']);
 
+const workspaceResponses = new Set(['plain_error','typed_error','opaque','status','known_code','other_code']);
+const workspaceDecisions = new Set(['retry_plain','retry_transient','attempt_limit','not_transient','unknown_code','host_status','unsafe_step','plain_retry_used','registry_missing']);
+function rejectionType(error) {
+  const code=error?.code ?? error?.cause?.code;
+  if (code) return codes.has(code)?'known_code':'other_code';
+  if (error?.status || error?.cause?.status) return 'status';
+  return error?.name==='Error'?'plain_error':error?.name?'typed_error':'opaque';
+}
+
 function workspaceKind(error) {
   const code = error?.code ?? error?.cause?.code;
   // DSH can reject create() with a plain Error before the registry starts.
@@ -64,6 +73,12 @@ export async function prepareWorkspace(sessions,startup) {
         !startup.workspaceHostCode && attempt===0 && error?.name==='Error' && probe.registryReady===true;
       const transient = retryUnknown || kind==='busy' ||
         (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout','unavailable'].includes(kind));
+      startup.workspaceRejection=rejectionType(error);
+      startup.workspaceRetryDecision=attempt>=2 ? 'attempt_limit' : retryUnknown ? 'retry_plain' :
+        transient ? 'retry_transient' : probe.step!=='register' ? 'unsafe_step' :
+        !probe.registryReady ? 'registry_missing' : startup.workspaceHostStatus ? 'host_status' :
+        startup.workspaceRejection==='other_code' ? 'unknown_code' :
+        attempt && startup.workspaceRejection==='plain_error' && kind==='unknown' ? 'plain_retry_used' : 'not_transient';
       if (!transient || attempt>=2) throw error;
       startup.retries++;
       startup.workspaceRetries=attempt+1;
@@ -86,6 +101,8 @@ export function startupFields(details,error) {
     registration_present:typeof details.registrationPresent==='boolean' ? details.registrationPresent : undefined,
     workspace_elapsed_ms:duration(details.workspaceMs),
     workspace_register_ms:duration(details.registerMs),
+    workspace_rejection:workspaceResponses.has(details.workspaceRejection)?details.workspaceRejection:undefined,
+    workspace_retry_decision:workspaceDecisions.has(details.workspaceRetryDecision)?details.workspaceRetryDecision:undefined,
     workspace_register_result:['registered','missing_id','empty','rejected'].includes(details.registerResult) ? details.registerResult : undefined,
     workspace_host_status:Number.isInteger(details.workspaceHostStatus) && details.workspaceHostStatus>=400 &&
       details.workspaceHostStatus<=599 ? details.workspaceHostStatus : undefined,

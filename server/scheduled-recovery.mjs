@@ -1,3 +1,4 @@
+import { hasTimedOutDelivery } from './receipt-recovery.mjs';
 import { reportDelays, waitReason } from './retry-policy.mjs';
 import { modelPause, failedModelCategory } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
@@ -304,6 +305,14 @@ export class ScheduledRecovery {
     this.service.save(t);
     this.service.store.telemetry?.retryStatus?.('report',t.id,t,t.reportRetry);
   }
+  holdUnverifiedDelivery(task) {
+    if (!failedReport(task) || task.queuedSave || !task.terminalId ||
+        !hasTimedOutDelivery(task,this.service.store.terminal(task.terminalId))) return false;
+    task.reportRetry={state:'stopped',attempts:this.attempts(task),reason:'delivery_unverified'};
+    task.error='交付超时后检测到本次报告回执，已停止自动重做。请在原会话核对飞书文档。';
+    this.service.save(task);
+    return true;
+  }
   async run() {
     const s = this.service;
     if (s.closed || s.binding.completing || s.binding.configuring) return;
@@ -323,6 +332,7 @@ export class ScheduledRecovery {
         if (resume && (t.terminalId!==resume.terminal || t.runs.at(-1)?.id!==resume.run ||
             t.reportRetry?.state!==resume.reason || !failedReport(t))) { this.modelResumes.delete(id); continue; }
         if (!resume && this.deadlines.get(id)?.at > this.now()) continue;
+        if (this.holdUnverifiedDelivery(t)) continue;
         if (offline) { this.pause(t,'network'); continue; }
         const app = s.binding.applicationSnapshot();
         if (!this.matches(t, app, {modelChange:Boolean(resume)})) continue;
@@ -345,6 +355,7 @@ export class ScheduledRecovery {
               meta?.turnSequence!==resume.turn || modelPause(latest,meta)!==resume.reason ||
               latest.reportRetry?.state!==resume.reason) continue;
         }
+        if (this.holdUnverifiedDelivery(latest)) continue;
         if (!this.matches(latest, s.binding.applicationSnapshot(), {modelChange:Boolean(resume)})) continue;
         if (!owner || identity.verifyDeferred || owner !== identity.openId || (app.appId && identity.appId !== app.appId)) {
           this.pause(latest,identity.verifyDeferred ? 'network' : 'authorization');

@@ -159,3 +159,39 @@ test('无效链接分类只留下枚举，原会话补交不得借用其他网�
     if (detail==='folder') assert.match(f.prompts[0],/指向目录/);
   }
 });
+
+test('截止时最后核对原回执，只有同一轮、同一请求且已结束的会话可进入文档验收',async t=>{
+  const f=fixture(t);
+  const result=await f.run({timeoutMs:100,tick:()=>f.write(f.receipt)});
+  assert.deepEqual(result.cloudDelivery,f.receipt);
+  assert.equal(f.meta.receiptTrace.method,'delayed_read');
+  assert.equal(f.prompts.length,0);
+  const replaced=fixture(t);
+  await assert.rejects(replaced.run({timeoutMs:100,tick:()=>{
+    replaced.write(replaced.receipt);replaced.meta.turnSequence++;
+  }}),{code:'DELIVERY_TIMEOUT'});
+  const other=fixture(t);
+  await assert.rejects(other.run({timeoutMs:100,tick:()=>other.write({...other.receipt,requestId:crypto.randomUUID()})}),
+    {code:'DELIVERY_TIMEOUT'});
+  assert.equal(other.meta.receiptTrace.timeout.receipt,'invalid');
+});
+
+test('超时后自动重试前发现同一任务的迟到回执，停止重做但不标记交付成功',async t=>{
+  const {ScheduledRecovery}=await import('../server/scheduled-recovery.mjs');
+  const f=fixture(t);
+  await assert.rejects(f.run({timeoutMs:100}),{code:'DELIVERY_TIMEOUT'});
+  const task={...f.task,id:f.meta.taskId,status:'failed',nativeSession:true,cloudOnly:true,publication:{status:'pending'},
+    reportRetry:{state:'waiting'}};
+  let saves=0;
+  const recovery=new ScheduledRecovery({store:{terminal:()=>f.meta},save:()=>saves++});
+  assert.equal(recovery.holdUnverifiedDelivery(task),false);
+  f.write({...f.receipt,requestId:crypto.randomUUID()});
+  assert.equal(recovery.holdUnverifiedDelivery(task),false);
+  f.write(f.receipt);
+  assert.equal(recovery.holdUnverifiedDelivery(task),true);
+  assert.equal(task.reportRetry.reason,'delivery_unverified');
+  assert.equal(task.publication.status,'pending');
+  assert.equal(task.status,'failed');
+  assert.equal(recovery.holdUnverifiedDelivery(task),false);
+  assert.equal(saves,1);
+});

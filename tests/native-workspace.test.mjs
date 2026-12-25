@@ -265,3 +265,21 @@ test('注册接口可用但直接拒绝时只复查一次，权限故障不重�
   }},{step:'workspace',retries:0}),{status:403});
   assert.equal(calls,1);
 });
+
+test('工作区拒绝保留未重试原因，不暴露宿主私有错误码或目录',async()=>{
+  const {prepareWorkspace,startupFields}=await import('../server/runtime-diagnostics.mjs');
+  for (const [details,kind,decision,retries] of [
+    [{code:'private-path'},'other_code','unknown_code',0],
+    [{status:403},'status','host_status',0],
+    [{},'plain_error','plain_retry_used',1],
+  ]) {
+    const startup={step:'workspace',retries:0};
+    await assert.rejects(prepareWorkspace({async reconcileWorkspace(probe){
+      Object.assign(probe,{step:'register',registryReady:true,registrationPresent:true,registerResult:'rejected'});
+      throw Object.assign(Error('private registry'),details);
+    }},startup));
+    const result=startupFields(startup);
+    assert.deepEqual([result.workspace_rejection,result.workspace_retry_decision,result.startup_retries],[kind,decision,retries]);
+    assert.doesNotMatch(JSON.stringify(result),/private/);
+  }
+});
