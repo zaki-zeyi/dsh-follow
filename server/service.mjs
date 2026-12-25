@@ -100,6 +100,7 @@ export class ResearchService {
     this.store.telemetry?.rootCheck?.('discovery',root?.folderToken?'ready':'missing');
     if (root && !this.feishuSettings(app).folderToken) {
       this.store.saveSetting(folderCacheKey({ ...settings, rootName: root.rootName }), { folderToken: root.folderToken });
+      if (!configured) this.briefingSchedules?.discoveredDefault?.(app,bound,root.folderToken);
       this.store.telemetry?.ready?.('root');
     }
   }

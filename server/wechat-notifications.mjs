@@ -114,11 +114,11 @@ export class WeChatNotifications {
     const { store } = this.service, key = attemptKey(generation, event, message.link);
     const source = task ?? (event.startsWith('digest:') ? {topicDigest:true} : undefined);
     const hasContext=this.binding.hasContext;
-    const metric = (state,attempts) => {
+    const metric = (state,attempts,replyReason) => {
       try {
         if (!store.telemetry?.retryStatus) return;
         const current=this.binding.generation===generation;
-        store.telemetry.retryStatus('wechat',key,source,{state,attempts,hasContext,manual:manual && !needsReply(previous?.row),
+        store.telemetry.retryStatus('wechat',key,source,{state,attempts,hasContext,replyReason,manual:manual && !needsReply(previous?.row),
           replyAge:current && this.binding.replyAt ? this.now()-this.binding.replyAt : undefined,
           pending:current && state==='reply' ? this.pendingSummary()?.pending : undefined});
       } catch { /* A diagnostic read cannot change delivery. */ }
@@ -149,7 +149,8 @@ export class WeChatNotifications {
           }
           const paused = this.waitingFor(generation);
           if (!old) store.saveSetting(key, { status:'pending', paused, version:randomUUID() });
-          metric(paused,old?.attempt ?? 0);
+          metric(paused,old?.attempt ?? 0,paused==='reply' ?
+            needsReply(old)?'current_rejected':'prior_rejection' : undefined);
           return;
         }
         return store.saveSetting(key, { status:'unknown', version:randomUUID(),
@@ -190,7 +191,7 @@ export class WeChatNotifications {
         queueMicrotask(() => void this.recover().catch(() => {}));
       }
       metric(sent ? 'success' : wait ? 'reply' : status === 'unknown' ? 'unknown' :
-        status === 'retrying' ? 'waiting' : 'exhausted',row.attempt);
+        status === 'retrying' ? 'waiting' : 'exhausted',row.attempt,wait?'current_rejected':undefined);
       store.telemetry?.push?.('wechat',sent,key,source,{hasContext, result:status,
         ret:ack?.ret ?? details.ret,errcode:ack?.errcode ?? details.errcode,
         ackState:sent ? (ack?.ret!=null || ack?.errcode!=null?'confirmed':'implicit') :

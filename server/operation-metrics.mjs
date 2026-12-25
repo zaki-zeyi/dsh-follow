@@ -139,12 +139,14 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     if (!task) save('root-discovery',{result});
     event('root_check',{source,result,report_id:lookup(task)});
   }
-  function dispatch(key,reason) {
+  function dispatch(key,reason,detail) {
+    const dispatch_reason=['account_changed','root_changed','root_unconfirmed','unknown_scope','plan_changed',
+      'create_conflict','default_discovered','authorization_restored'].includes(detail) ? detail : undefined;
     const row=state(dueKey(key));
-    if (!row || row.reason===reason || (reason==='attempt' && row.attempted) ||
+    if (!row || (row.reason===reason && row.dispatch_reason===dispatch_reason) || (reason==='attempt' && row.attempted) ||
         !['offline','conflict','authorization','backoff','attempt','failed','started','reused','prior_binding'].includes(reason)) return;
-    event('report_dispatch',{report_id:row.id,report_kind:row.kind,dispatch_state:reason,elapsed_ms:Math.max(0,now()-row.at)});
-    save(dueKey(key),{...row,reason,attempted:row.attempted || reason==='attempt'});
+    event('report_dispatch',{report_id:row.id,report_kind:row.kind,dispatch_state:reason,dispatch_reason,elapsed_ms:Math.max(0,now()-row.at)});
+    save(dueKey(key),{...row,reason,dispatch_reason,attempted:row.attempted || reason==='attempt'});
   }
   function wechatGuide(generation,result,elapsed) {
     if (!generation || !['shown','skipped','activated'].includes(result)) return;

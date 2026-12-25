@@ -1136,3 +1136,76 @@ test('shared research uses a one-off identity, filters fields and never queues o
   assert.doesNotMatch(JSON.stringify(sent),/private|example.org/);
   assert.equal(store.db.prepare("SELECT count(*) n FROM telemetry WHERE key LIKE 'tracking_request_shared:%'").get().n,0);
 });
+
+test('搜索工具错误按结构化状态、错误码和本地特征分类，备用读取不等同于已核实',async t=>{
+  const {observeResearch,researchFields}=await import('../server/research-trace.mjs');
+  const {store,start}=setup(t); start('offline');
+  const meta={id:'private-terminal',taskId:task.id,sessionId:'private-host'};
+  function tool(callId,name,message) {
+    observeResearch(meta,{type:'tool/call',data:{callId,name}});
+    observeResearch(meta,{type:'tool/result',data:{message:{...message,toolCallId:callId}}});
+  }
+  for (const [error,reason] of [
+    [{details:{error:{code:'ENOTFOUND',message:'private.host'}}},'NETWORK_ERROR'],
+    [{content:'web_search failed: too many requests private'},'RATE_LIMIT'],
+    [{details:{statusCode:403}},'PERMISSION_DENIED'],
+    [{content:'无法请求，鉴权失败 private'},'AUTHENTICATION_ERROR'],
+    [{content:'HTTP 504 private'},'AI_TIMEOUT'],
+    [{content:'private-url'},'OTHER'],
+  ]) {
+    observeResearch(meta,{type:'turn/start'});
+    tool('private','web_search',{isError:true,...error});
+    assert.equal(researchFields(meta).search_last_error,reason);
+    assert.doesNotMatch(JSON.stringify([meta.researchTrace,researchFields(meta)]),/private/);
+  }
+  observeResearch(meta,{type:'turn/start'});
+  tool('private-a','web_search',{content:'private',details:{response:{status:429}}});
+  tool('private-b','web_fetch',{isError:false,content:'private'});
+  tool('private-c','web_fetch',{isError:true,details:{statusCode:503}});
+  store.saveTerminal(meta);
+  store.save({...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id,
+    publication:{status:'published',partial:true,gapReason:'search_failed'}});
+  const [row]=outcomes(store);
+  assert.deepEqual([row.search_http_status,row.search_rate_limited,row.post_failure_fetch_http_status,
+    row.search_fallback_result,row.gap_reason],[429,true,503,'gap_remains','search_failed']);
+  assert.doesNotMatch(JSON.stringify([row,meta.researchTrace]),/private/);
+});
+
+test('微信等待来源、扫码与调度标签白名单，重试恢复保留等待原因',t=>{
+  const {store,start}=setup(t);const q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  q.retryStatus('wechat','private-key',task,{state:'reply',replyReason:'current_rejected'});
+  q.retryStatus('wechat','private-key',task,{state:'success'});
+  q.retryStatus('wechat','private-other',task,{state:'reply',replyReason:'prior_rejection'});
+  q.retryStatus('wechat','private-new',task,{state:'reply',replyReason:'private'});
+  assert.deepEqual(events('retry_status').map(r=>r.reply_wait_reason),['current_rejected','current_rejected','prior_rejection','unknown']);
+  q.binding('wechat',false)('cancelled','authorization',{cancelSource:'dialog_close',scanned:false,step:'await_scan',render:'modules'});
+  q.binding('wechat',true)('cancelled','authorization',{cancelSource:'private',render:'private',failure:'private'});
+  assert.deepEqual(events('service_result').map(r=>[r.binding_cancel_source,r.qr_render_result,r.qr_scanned]),
+    [['dialog_close','modules',false],['unknown','unobserved',false]]);
+  q.due('company_daily','private-slot',Date.parse('2026-12-14T15:59:00Z'));
+  for (const reason of ['root_changed','root_changed','account_changed','private']) q.dispatch('private-slot','conflict',reason);
+  assert.deepEqual(events('report_dispatch').map(r=>r.dispatch_reason),['root_changed','account_changed',undefined]);
+  assert.doesNotMatch(JSON.stringify([...events('report_dispatch'),...events('retry_status'),...events('service_result')]),/private/);
+});
+
+test('超时有独立错误类型，核对回执前不接受仍在执行的任务，记录最后进度',async t=>{
+  const {waitHandoff}=await import('../server/receipt-recovery.mjs');
+  const {store,start}=setup(t);start('offline');
+  const meta={id:'private-terminal',taskId:task.id,sessionId:'private-host',activity:'working',
+    deliveryPath:'private-missing-file',deliveryRequestId:'private-request',researchTrace:{progressAt:1010}};
+  const running={...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id,
+    status:'running',stage:'research',publication:{status:'pending'}};
+  let now=1000,cancelled=0;
+  const sessions={get:()=>meta,cancel:()=>cancelled++,store:{get:()=>running,saveTerminal:m=>store.saveTerminal(m)}};
+  const error=await waitHandoff(sessions,meta,{signal:new AbortController().signal,timeoutMs:100,now:()=>now,pause:async()=>{now+=151;}})
+    .then(()=>assert.fail('must expire'),e=>e);
+  assert.equal(cancelled,1);
+  assert.equal(error.code,'DELIVERY_TIMEOUT');
+  store.save({...running,status:'failed'},error);
+  const [row]=outcomes(store);
+  assert.equal(row.failure_reason,'DELIVERY_TIMEOUT');
+  assert.deepEqual([row.delivery_timeout_phase,row.delivery_timeout_receipt,row.delivery_timeout_activity,
+    row.delivery_idle_ms,row.delivery_limit_ms,row.delivery_wait_ms],['turn','missing','working',141,100,151]);
+  assert.doesNotMatch(JSON.stringify(row),/private/);
+});

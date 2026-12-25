@@ -1,4 +1,4 @@
-import { hostErrorCode, modelCategory } from './health-metrics.mjs';
+import { hostErrorCode, modelCategory, modelHttpStatus } from './health-metrics.mjs';
 // Only public route names and fixed tool classes may leave the runtime.
 const providers = new Set('deepseek openai anthropic google moonshot zhipu dashscope openrouter'.split(' '));
 const models = new Set(('deepseek-chat deepseek-reasoner deepseek-v4-flash deepseek-v4-pro deepseek-v3.2 ' +
@@ -12,6 +12,32 @@ const pendingSearches = new WeakMap();
 const searchReasons = new Set(['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','PERMISSION_DENIED',
   'RATE_LIMIT','AI_TIMEOUT','NETWORK_ERROR','SERVER_ERROR','INVALID_REQUEST','OTHER']);
 
+// Inspect the tool's error envelope locally. Never persist content, provider text or URLs.
+function toolFailure(message, prefix) {
+  const details=message.details;
+  const envelope=details?.error ?? message.error;
+  const explicit=modelHttpStatus(message) ?? modelHttpStatus(details) ?? modelHttpStatus(envelope);
+  const header=prefix.match(/^\s*(?:(?:[\w .-]{1,64} API error\s*[:(]?\s*)?HTTP(?:\/[\d.]+)?\s*[:=]?\s*|(?:status(?: code)?|response status)\s*[:=]\s*)([45]\d\d)\b/i);
+  const status=explicit ?? (header ? Number(header[1]) : undefined);
+  if (!status && message.isError!==true && !envelope) return;
+  const text=typeof envelope==='string' ? envelope : envelope?.message ?? details?.message;
+  const messageText=typeof text==='string' && text ? text.slice(0,1024) : prefix;
+  const error={status,code:envelope?.code ?? details?.code ?? message.code,
+    cause:envelope?.cause, name:envelope?.name, message:messageText};
+  const http=status ?? modelHttpStatus(error);
+  let reason=modelCategory(error);
+  if (!searchReasons.has(reason) || reason==='OTHER') {
+    for (const [pattern,category] of [
+      [/rate[ _-]?limit|too many requests|请求过于频繁|限流/i,'RATE_LIMIT'],
+      [/invalid api key|missing api key|unauthorized|未授权|鉴权失败/i,'AUTHENTICATION_ERROR'],
+      [/permission denied|forbidden|无权限|权限不足/i,'PERMISSION_DENIED'],
+      [/timeout|timed out|超时/i,'AI_TIMEOUT'],
+      [/fetch failed|network error|ENOTFOUND|ECONNRESET|网络错误/i,'NETWORK_ERROR'],
+    ]) if (pattern.test(messageText)) { reason=category; break; }
+  }
+  return {status:http,reason:searchReasons.has(reason) ? reason : 'OTHER'};
+}
+
 function recordSearch(trace,message) {
   const pending=pendingSearches.get(trace);
   const kind=pending?.get(message?.toolCallId);
@@ -20,11 +46,12 @@ function recordSearch(trace,message) {
   const content=message.content;
   const text=typeof content==='string' ? content : Array.isArray(content) ? content.find(c=>c?.type==='text')?.text : '';
   const prefix=typeof text==='string' ? text.slice(0,1024) : '';
-  const status=prefix.match(/^(?:[a-z0-9 ._-]{1,50} API error \(HTTP |HTTP )(\d{3})\b/i)?.[1];
-  if (message.isError===true || Number(status)>=400) {
-    trace[kind+"Failed"]++;
-    const reason=modelCategory({status,message:prefix});
-    trace[kind+'Reason']=searchReasons.has(reason) ? reason : 'OTHER';
+  const failure=toolFailure(message,prefix);
+  if (failure) {
+    trace[kind+'Failed']++;
+    trace[kind+'Reason']=failure.reason;
+    trace[kind+'Status']=failure.status;
+    if (failure.reason==='RATE_LIMIT' || failure.status===429) trace[kind+'Limited']=true;
   } else if (message.isError===false) trace[kind+'Succeeded']++;
   return true;
 }
@@ -32,10 +59,11 @@ function recordSearch(trace,message) {
 export function observeResearch(meta,event,now=Date.now()) {
   const {type,data}=event;
   if (type==='turn/start') {
-    meta.researchTrace={provider:meta.researchTrace?.provider,model:meta.researchTrace?.model,retries:0};
+    meta.researchTrace={provider:meta.researchTrace?.provider,model:meta.researchTrace?.model,retries:0,progressAt:now};
     return;
   }
   const trace=meta.researchTrace ??= {};
+  if (['step/start','tool/call','tool/result','assistant/message'].includes(type)) trace.progressAt=now;
   if (type==='request/context' || type==='request/header') {
     const route=type==='request/context' ? data : data?.header?.config;
     trace.provider=label(providers,route?.provider);
@@ -74,6 +102,9 @@ export function researchFields(terminal) {
   if (!trace) return {host_error_code};
   return { host_error_code, model_provider:label(providers,trace.provider), model_name:label(models,trace.model),
     ...(count(trace.searchCalls) ? {
+      search_http_status:modelHttpStatus({status:trace.searchStatus}),
+      search_rate_limited:trace.searchLimited===true,
+      post_failure_fetch_http_status:modelHttpStatus({status:trace.fetchStatus}),
       search_calls:trace.searchCalls, search_failed:count(trace.searchFailed), search_succeeded:count(trace.searchSucceeded),
       post_failure_fetch_calls:count(trace.fetchCalls) ?? 0,
       post_failure_fetch_successes:count(trace.fetchSucceeded) ?? 0,
