@@ -821,7 +821,7 @@ test('仅在需要读取默认目录或远端查重时要求云盘权限，补�
   assert.equal(discoveries,0);
 });
 
-test('only explicitly shared new tracking requests emit once across replays',async()=>{
+test('research sharing defaults on, honors an explicit opt-out, and emits once per created request',async()=>{
   const dir=mkdtempSync(resolve(tmpdir(),'share-research-'));
   const binding={requireBound:async()=>({openId:'ou_test',appId:'cli_test'}),applicationSnapshot:()=>({mode:'default'}),close(){}};
   const runtime=await startRuntime({port:0,dataDir:dir,env:{RESEARCH_MODE:'native'},host:mockHost({noReport:true}),binding});
@@ -837,27 +837,28 @@ test('only explicitly shared new tracking requests emit once across replays',asy
     });
     const endpoint=runtime.url+'/api/research-sharing';
     const read=async()=> (await fetch(endpoint)).json();
-    const choose=async(enabled,firstOpen=false)=>(await fetch(endpoint,{method:'PUT',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,consent:'v2',firstOpen})})).json();
-    assert.deepEqual(await read(),{available:true,prompt:true,enabled:false});
-    assert.equal((await choose(false,true)).prompt,false);
-    assert.equal((await choose(true,true)).enabled,false);
+    const choose=async enabled=>(await fetch(endpoint,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,consent:'v2'})})).json();
+    assert.deepEqual(await read(),{available:true,enabled:true});
     store.saveSetting('research-sharing',{offerVersion:'0.13.215'});
-    assert.equal((await read()).prompt,false);
+    assert.equal((await read()).enabled,true);
     for (const [path,body] of [['topics',{question:'全球芯片趋势',sources:['公告']}],['industry/tasks',{companies:['示例公司'],dimensions:['产品'],sources:['公告']}]]) {
       const post=(key,interactive,payload=body)=>fetch(runtime.url+'/api/'+path,{method:'POST',headers:{
         'Content-Type':'application/json','Idempotency-Key':path+key,...(interactive?{'X-Research-Start':'workbench'}:{})
       },body:JSON.stringify(payload)});
       assert.ok((await post('invalid',true,{})).status>=400);
-      assert.equal((await post('private',true)).status,202);
-      assert.equal((await choose(true)).enabled,true);
-      assert.equal((await post('other',false)).status,202);
-      assert.equal((await post('private',true)).status,202);
-      assert.equal((await post('public',true)).status,202);
-      assert.equal((await post('public',true)).status,202);
+      assert.equal((await post('first',true)).status,202);
+      assert.equal((await post('first',true)).status,202);
+      assert.equal((await post('background',false)).status,202);
       assert.equal((await choose(false)).enabled,false);
       assert.equal((await post('revoked',true)).status,202);
+      assert.equal((await choose(true)).enabled,true);
+      assert.equal((await post('enabled',true)).status,202);
     }
-    assert.deepEqual(shared,['topic','company']);
+    assert.deepEqual(shared,['topic','topic','company','company']);
+    store.telemetry=undefined;
+    assert.deepEqual(await read(),{available:false,enabled:false});
+    assert.equal((await fetch(endpoint,{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({enabled:true,consent:'v2'})})).status,409);
   } finally {await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });

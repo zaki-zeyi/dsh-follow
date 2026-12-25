@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- On first open after a fresh install, a preselected option lets you share future research requests via PostHog (US) for product improvement. Sharing requires confirmation and can be turned off in Settings. Common sensitive details are filtered automatically. Updates do not prompt.
+- Streamlined the workbench Settings page and updated research defaults.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

@@ -92,21 +92,19 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
 
   const sharingState = () => {
     const choice=service.store.setting('research-sharing');
+    const available=Boolean(service.store.telemetry?.shareResearch);
     return {
-      available: Boolean(service.store.telemetry?.shareResearch),
-      prompt: Boolean(health.version && choice?.offerVersion===health.version),
-      enabled: choice?.consent==='v2' && choice.enabled===true,
+      available,
+      // Sharing is on by default. Keep an explicit opt-out from earlier versions.
+      enabled: available && (choice?.consent==='v2' ? choice.enabled===true : true),
     };
   };
   app.get('/api/research-sharing', (_req,res) => res.set('Cache-Control','no-store').json(sharingState()));
   app.put('/api/research-sharing', (req,res,next) => {
     try {
-      const choice=z.object({enabled:z.boolean(),consent:z.literal('v2'),firstOpen:z.boolean()}).strict().parse(req.body);
-      const current=sharingState();
-      if (choice.enabled && !current.available) return res.sendStatus(409);
-      if (!choice.firstOpen || current.prompt) {
-        service.store.saveSetting('research-sharing',{enabled:choice.enabled,consent:choice.consent});
-      }
+      const choice=z.object({enabled:z.boolean(),consent:z.literal('v2')}).strict().parse(req.body);
+      if (choice.enabled && !sharingState().available) return res.sendStatus(409);
+      service.store.saveSetting('research-sharing',{enabled:choice.enabled,consent:choice.consent});
       res.json(sharingState());
     } catch (error) { next(error); }
   });
