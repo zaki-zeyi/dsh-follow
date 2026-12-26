@@ -1,7 +1,7 @@
 import { canContinue } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
-import { modelCategory, modelHttpStatus } from './health-metrics.mjs';
+import { modelFailure, modelHttpStatus } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -221,6 +221,9 @@ export class NativeSessions {
       meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null;
       delete meta.receiptTrace;
       delete meta.modelHttpStatus;
+      delete meta.modelErrorSource;
+      const selected=this.store.setting('workbench-model');
+      meta.routeRevision=selected?.routeRevision ?? selected?.revision ?? null;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
       meta.lastTurnStartedAt = new Date().toISOString();
       try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'), meta.agentHandoff ? this.store.get(meta.taskId) : undefined)); }
@@ -236,7 +239,9 @@ export class NativeSessions {
       // Store a fixed category even when optional telemetry is disabled.
       meta.modelHttpStatus=reason?.kind==='error' ? modelHttpStatus(reason.error) : undefined;
       meta.lastTurnErrorCode = turnErrorCode(reason);
-      meta.modelCategory = reason?.kind === 'error' ? modelCategory(reason.error) : null;
+      const failure=reason?.kind==='error' ? modelFailure(reason.error) : undefined;
+      meta.modelCategory=failure?.category ?? null;
+      meta.modelErrorSource=failure?.source;
     }
     else return;
     this.store.saveTerminal(meta);

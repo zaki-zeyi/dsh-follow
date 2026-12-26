@@ -32,6 +32,10 @@ function bindingFailure(error, status, fallback) {
 function conflict(reason,message) {
   const error = new ServiceError(409,message);
   error.conflictReason=reason;
+  if (reason==='exchange_denied') {
+    error.code='FEISHU_APP_ACCESS_DENIED';
+    error.diagnosticCause='PERMISSION_DENIED';
+  }
   if (['flow_missing','flow_replaced','expired','app_mismatch'].includes(reason))
     error.code='FEISHU_FLOW_STALE';
   return error;
@@ -316,7 +320,12 @@ export class FeishuBinding {
   }
   async start({ rebind = false } = {}) {
     if (this.registration.busy || this.configuring) throw conflict('setup_busy','飞书应用配置正在处理中，请稍后再试');
-    if (this.completing) throw conflict('confirmation_busy','授权确认正在处理中，请稍后再重新绑定');
+    if (this.completing) {
+      // Only share the pending result for the same, non-replacement request.
+      if (!rebind && this.flow && !this.flow.rebind &&
+          this.#scope(this.flow.application)===this.#scope(this.applicationSnapshot())) return this.completing;
+      throw conflict('confirmation_busy','授权确认正在处理中，请稍后再重新绑定');
+    }
     if (this.starting) {
       if (this.startingRebind !== rebind) throw conflict('qr_busy','授权二维码正在生成，请稍后再试');
       return this.starting;
@@ -330,6 +339,7 @@ export class FeishuBinding {
     const started=Date.now();
     try {
       if (this.ensureCLI) await this.ensureCLI();
+      details.cliMs=Date.now()-started;
       application = this.applicationSnapshot();
       details.step='identity_check';
       state = await this.status(application,{operation:'binding_start'});
@@ -340,9 +350,12 @@ export class FeishuBinding {
         state=await this.status(application,{allowDeferred:false,operation:'binding_start'});
       }
     } catch (error) {
+      if (details.step==='cli_check') details.cliMs=Date.now()-started;
+      else details.identityMs=Date.now()-started-details.cliMs;
       this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:error.code});
       throw error;
     }
+    details.identityMs=Date.now()-started-details.cliMs;
     if (state.bound && !rebind) return state;
     if (!state.available || state.code === 'APP_MISMATCH_OR_MISSING')
       this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:state.code});
@@ -351,6 +364,7 @@ export class FeishuBinding {
     if (!rebind && this.flow && this.flow.expires > Date.now()) return this.publicFlow();
     this.clear();
     const finish = this.store?.telemetry?.binding?.('feishu',rebind);
+    const loginAt=Date.now();
     try {
       details.step='login_start';
       const raw = await this.json(['auth', 'login', '--scope', requiredScopes.join(' '), '--no-wait', '--json'], application);
@@ -358,22 +372,27 @@ export class FeishuBinding {
       const url = data.verification_uri_complete ?? data.verification_url ?? data.verification_uri;
       if (!agentDeliverySchema.safeParse({ status: 'awaiting_authorization', authorizationUrl: url }).success || typeof data.device_code !== 'string' || !data.device_code) throw new Error('invalid flow');
       const expiresIn = Number(data.expires_in ?? 600); if (!Number.isFinite(expiresIn) || expiresIn <= 0) throw new Error('invalid expiry');
+      details.loginMs=Date.now()-loginAt;
       details.step='qr_render';
       const directory = mkdtempSync(resolve(tmpdir(), 'research-feishu-binding-')), qrPath = resolve(directory, 'qrcode.png');
       this.flow = { id: randomUUID(), deviceCode: data.device_code, url, rebind, application, appId: state.appId ?? application.appId, appName: state.appName, expires: Date.now() + Math.min(expiresIn, 1800) * 1000, directory, qrPath };
       this.flow.details = details;
       this.flow.previouslyBound = state.bound;
+      this.flow.confirmation=finish?.confirmation;
       this.flow.finish = (outcome,phase)=>finish?.(outcome,phase,details);
       observeFlow(this.store,this.flow);
       const flow = this.flow;
       details.renderer = await renderFeishuQr(this,flow,this.selectedArgs(['auth', 'qrcode', url, '--output', './qrcode.png'], application));
       details.qrAt=Date.now();
+      details.renderMs=details.qrAt-loginAt-details.loginMs;
       details.step='await_scan';
       if (finish) flow.timeout = setTimeout(() => {
         if (this.flow === flow && !this.completing) this.finishExpired(flow);
       }, Math.max(0,flow.expires-Date.now())).unref();
       return this.publicFlow();
     } catch (error) {
+      if (details.step==='qr_render') details.renderMs=Date.now()-loginAt-details.loginMs;
+      else details.loginMs=Date.now()-loginAt;
       details.reason = classifyFeishuError(error);
       finish?.('failed','qr',details);
       this.clear();
@@ -474,10 +493,16 @@ export class FeishuBinding {
     if (this.completing) return this.completing;
     if (this.flow.expires <= Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     const flow = this.flow;
+    const started=Date.now(), details=flow.details;
+    details.waitMs ??= started-details.qrAt;
+    details.checks=(details.checks ?? 0)+1;
+    const verifying=flow.verifying;
+    let proofAt;
     this.completing = (async () => {
       this.#assertCurrent(flow);
       // A successful device-code exchange is single-use. Retry online proof separately.
       const recovered = flow.verifying ? null : await this.#exchange(flow);
+      proofAt=Date.now();
       flow.details.step='identity_confirm';
       // Confirming a newly authorized identity still requires online proof.
       const state = recovered ?? await this.requireBound(flow.application, { allowDeferred:false, operation:'binding_complete' }).catch(error=>{
@@ -488,9 +513,22 @@ export class FeishuBinding {
       this.#assertCurrent(flow,state);
       this.store?.telemetry?.bindingCheck?.(this.#scope(flow.application),{},false,true,true);
       recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id});
+      details.driveReady=state.importReady;
       this.clear('success');
       return state;
-    })().finally(() => {
+    })().then(state=>{
+      flow.confirmation?.('success',details,started,proofAt,verifying);
+      return state;
+    },error=>{
+      const result=error.code===policyCode ? 'policy' :
+        error.code==='FEISHU_APP_ACCESS_DENIED' ? 'denied' :
+        error.code==='FEISHU_CONFIRM_TIMEOUT' ? 'timeout' :
+        error.code==='FEISHU_CONFIRM_PENDING' ? 'pending' :
+        error.code==='FEISHU_CONFIRM_RECHECK' ? 'recheck' :
+        error.code==='FEISHU_FLOW_STALE' ? 'stale' : 'failed';
+      flow.confirmation?.(result,details,started,proofAt,verifying);
+      throw error;
+    }).finally(() => {
       this.completing = null;
       if (flow.expires <= Date.now()) this.finishExpired(flow);
     }); return this.completing;

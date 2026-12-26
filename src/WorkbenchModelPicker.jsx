@@ -131,7 +131,8 @@ export function WorkbenchModelPicker({ buttonRef, onState }) {
     QUOTA_EXCEEDED:tr('当前模型额度不足，请补充额度或切换模型。'),
     AUTHENTICATION_ERROR:tr('模型鉴权失败，请在 DSH 检查密钥或重新登录。'),
     PERMISSION_DENIED:tr('模型访问被拒绝，请检查权限或切换模型。'),
-    MODEL_NOT_FOUND:tr('当前模型已不在可用列表，请重新选择。'),
+    MODEL_NOT_FOUND:missing ? tr('当前模型已不在可用列表，请重新选择。') :
+      tr('上次实际调用未找到模型。请核对 DSH 中的模型配置，或选择其他模型。'),
     RATE_LIMIT:tr('模型服务正在限流，请稍后重试或切换模型。'),
   })[missing?'MODEL_NOT_FOUND':state.issue];
   return <>

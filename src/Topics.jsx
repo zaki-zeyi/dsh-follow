@@ -1,6 +1,6 @@
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
-import { SubmissionError, RepairButton, retryLabel } from './RepairButton.jsx';
+import { SubmissionError, RepairButton, retryLabel, useDriveCheck } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { GettingStarted } from './GettingStarted.jsx';
@@ -547,6 +547,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
  const [requirements,setRequirements]=useState(task?.topic.requirements??'');
  const [time,setTime]=useState(DEFAULT_TOPIC_DAILY_TIME),[range,setRange]=useState(wholeDayTopicRange),[busy,setBusy]=useState(null),[error,setError]=useState('');
  const lock=useRef(false),id=useRef(crypto.randomUUID()),dialog=useRef(null),live=useRef(false);
+ const drive=useDriveCheck(scheduled?null:'topic',id,setError);
  useEffect(()=>{
    if (busy!=='save' || scheduled) return;
    const controller=new AbortController();
@@ -620,9 +621,10 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
    if(lock.current||!canSubmit)return;
    const windowError=scheduled?topicRangeError(range,time):'';
    if(windowError){setError(windowError);return;}
+   if(!drive.check(error))return;
    setStage(null);
    return mutate('save',()=>api(schedulePath??'/topics',{
-     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...(!scheduled?{'X-Research-Start':'workbench'}:{}),...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
+     method:scheduled?'PUT':'POST',headers:{'Idempotency-Key':id.current,...drive.headers,...(!scheduled?{'X-Research-Start':'workbench'}:{}),...(!scheduled&&!task?{'X-Start-Topic-Daily':'true',Prefer:'respond-async'}:{})},
      body:JSON.stringify(scheduled?{time,range,enabled:true,research}:task?{...research,topicId:task.topic.topicId}:research),
    }));
  }
@@ -648,7 +650,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
          </>}
          <label className="industry-field">{tr("任务 Prompt（预览）")}<textarea className="industry-prompt" readOnly value={generated}/></label>
        </fieldset>
-       <SubmissionError error={error} clear={()=>setError('')}/>
+       <SubmissionError error={error} drive={drive} clear={()=>setError('')}/>
        {savedPlan?.enabled&&<p>{tr("关闭每日追踪仅停止后续自动日报，保留已保存的配置、报告和进行中的任务。")}</p>}
        <footer>
          <span>{sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个数据源")}</span>

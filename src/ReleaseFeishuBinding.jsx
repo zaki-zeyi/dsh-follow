@@ -36,10 +36,14 @@ function ExpiredAuthorization() {
   return <p role="status">{tr("当前二维码已失效，请重新获取个人授权二维码。")}</p>;
 }
 
+function accessDenied(error) {
+  return error?.code==='FEISHU_APP_ACCESS_DENIED';
+}
+
 function ConfirmAuthorization({ busy, error, onConfirm }) {
   const retry = ['FEISHU_CONFIRM_TIMEOUT','FEISHU_CONFIRM_PENDING','FEISHU_CONFIRM_RECHECK'].includes(error?.code);
   return <>{busy && <span role="status">{tr("正在核验，请稍候…")}</span>}
-    <button className="primary" disabled={busy} onClick={onConfirm}>{retry ? tr('再次确认授权') : tr('我已授权')}</button>
+    <button className="primary" disabled={busy} onClick={onConfirm}>{retry ? tr('再次确认授权') : accessDenied(error) ? tr('已开通权限，再次确认') : tr('我已授权')}</button>
   </>;
 }
 
@@ -106,7 +110,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     {error && <BindingError error={error} cliHelp={state?.available !== false} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
     {(error || state?.available === false) && <DiagnosticsToggle/>}
     {['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(state?.code) && <LarkCliSetup onReady={async () => { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); }}/>}
-    <div className="modal-footer"><span>{tr("个人身份 · 报告仅存飞书")}</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>{tr("重新绑定飞书")}</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>{tr("完成")}</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{state?.appId ? tr('重新获取个人授权二维码') : tr('扫码登录并选择应用')}</button>{state?.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => authorize(true)}/>}</>}</div>
+    <div className="modal-footer"><span>{tr("个人身份 · 报告仅存飞书")}</span>{state?.bound ? <><button className="secondary" disabled={busy} onClick={() => openRegistration('rebind')}>{tr("重新绑定飞书")}</button><button className="primary" disabled={busy} onClick={() => onBound(state)}>{tr("完成")}</button></> : <><button className="primary" disabled={busy || !state} onClick={() => state?.appId ? authorize() : openRegistration('bind')}>{accessDenied(error) ? tr('换有权限的账号扫码') : state?.appId ? tr('重新获取个人授权二维码') : tr('扫码登录并选择应用')}</button>{state?.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => authorize(true)}/>}</>}</div>
   </Dialog>;
 }
 
@@ -179,7 +183,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     {expired ? <ExpiredAuthorization/> : state.authorizationUrl ? <PersonalQr state={state} trace={trace}/> : busy && <p role="status">{tr("正在生成个人授权二维码…")}</p>}
     {error && !expired && <><BindingError error={error}/><DiagnosticsToggle/></>}
     <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>
-      <button className="secondary" disabled={busy} onClick={() => personal(state.flowId ? 'refresh' : 'resume')}>{tr("重新获取个人授权二维码")}</button>
+      <button className="secondary" disabled={busy} onClick={() => personal(state.flowId ? 'refresh' : 'resume')}>{accessDenied(error)?tr('换有权限的账号扫码'):tr("重新获取个人授权二维码")}</button>
       {state.flowId && !expired && <ConfirmAuthorization busy={busy} error={error} onConfirm={() => personal('complete')}/>}</div>
   </Dialog>;
 }
@@ -329,11 +333,12 @@ export function DriveAuthorization({ onClose, onVerified }) {
     <p>{tr('请用当前飞书账号扫码，允许读取云盘目录。返回后请核对内容并再次提交。')}</p>
     {expired ? <ExpiredAuthorization/> : flow?.authorizationUrl && <PersonalQr state={flow} trace={trace.current}/>}
     {busy && <p role="status">{flow ? tr('正在核验，请稍候…') : tr('正在生成个人授权二维码…')}</p>}
-    {error && !expired && <p role="alert" className="form-error">{displayError(error.message)}</p>}
+    {error && !expired && (error.code===policyCode ? <PolicyAlert/> :
+      <p role="alert" className="form-error">{displayError(error.message)}</p>)}
     <div className="workbench-model-actions">
       <button type="button" disabled={busy} onClick={onClose}>{tr('取消')}</button>
-      {flow && !expired ? <ConfirmAuthorization busy={busy} error={error} onConfirm={()=>authorize(true)}/> :
-        !busy && <button type="button" onClick={()=>authorize()}>{tr('重新获取个人授权二维码')}</button>}
+      {error?.code!==policyCode && (flow && !expired ? <ConfirmAuthorization busy={busy} error={error} onConfirm={()=>authorize(true)}/> :
+        !busy && <button type="button" onClick={()=>authorize()}>{tr('重新获取个人授权二维码')}</button>)}
     </div>
   </dialog>;
 }

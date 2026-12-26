@@ -480,3 +480,30 @@ test('飞书交互检查拒绝后，迟到的后台成功不得放行监听',asy
   finish({...valid,appId:selected.appId});
   assert.equal(await pending,'policy');
 });
+
+test('并发打开原绑定共享正在核验的结果，换绑不能复用原身份',async t=>{
+  let resolve;
+  const waiting=new Promise(done=>{resolve=done;});
+  const {binding,exchanges}=confirmationFixture(t,{exchange:()=>waiting});
+  const {flowId}=await binding.start();
+  const confirming=binding.complete(flowId);
+  const duplicate=binding.start();
+  await assert.rejects(binding.start({rebind:true}),e=>e.conflictReason==='confirmation_busy');
+  resolve({ok:true});
+  const [first,second]=await Promise.all([confirming,duplicate]);
+  assert.equal(first.bound,true);
+  assert.deepEqual(first,second);
+  assert.equal(exchanges.length,1);
+});
+
+test('应用权限拒绝有独立分类和入口，原二维码可在权限补齐后继续',async t=>{
+  const {binding,exchanges}=confirmationFixture(t,{exchange:n=>{
+    if(n===1)throw new Error('permission denied');
+    return {ok:true};
+  }});
+  const {flowId}=await binding.start();
+  await assert.rejects(binding.complete(flowId),{code:'FEISHU_APP_ACCESS_DENIED',conflictReason:'exchange_denied'});
+  assert.equal(binding.flow.id,flowId);
+  assert.equal((await binding.complete(flowId)).bound,true);
+  assert.equal(exchanges.length,2);
+});
