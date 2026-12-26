@@ -748,3 +748,45 @@ test('扫码展示只关联当前流程，取消入口和扫码进度传入一�
       ['authorization','login_confirm','image',true,'dialog_close']);
   } finally { await binding.close(); }
 });
+
+test('微信请求中断、响应正文异常和回执缺失均需核实，不能盲目补发',async t=>{
+  for (const [response,stage,ackState] of [
+    [()=>Promise.reject(new DOMException('private','TimeoutError')),'request','timeout'],
+    [()=>new Response('private',{status:200}),'response_body','invalid_json'],
+    [()=>({ok:true,status:200,json:async()=>{throw new Error('private');}}),'response_body','body_interrupted'],
+    [()=>Response.json({}, {status:503}),'http_response','unconfirmed'],
+    [()=>Response.json({}),'ack_check','missing_code'],
+  ]) {
+    let requests=0;
+    const client=createWeChatApi(async()=>{requests++;return response();});
+    const {store,api,task,status,tick}=deliveryFixture(t,async()=>client.send({base:confirmed.baseurl,token:'private',owner:'private'},'private'));
+    const events=[];
+    store.telemetry={push:(_ch,_ok,_id,_task,details)=>events.push(details),runtime(){},close(){}};
+    await api.report(task);
+    assert.equal(status().wechat,'unknown');
+    assert.deepEqual([events[0].stage,events[0].ackState],[stage,ackState]);
+    assert.doesNotMatch(JSON.stringify(events),/private/);
+    tick(3600000);
+    await api.recover();
+    assert.equal(requests,1);
+  }
+});
+
+test('回执抵达时监听已关闭，保留原发送的明确成功结果，不能误用新账号',async t=>{
+  const path=fixture(t);
+  let resolve;
+  const pending=new Promise(done=>{resolve=done;});
+  const api={begin:async()=>initial,login:async()=>confirmed,connect:async()=>({}),
+    updates:async()=>({msgs:[]}),send:()=>pending};
+  const binding=new WeChatBinding(path,{api});
+  t.after(()=>binding.close());
+  await binding.begin();
+  await until(()=>binding.status().state==='waiting_message');
+  const old=binding.generation;
+  const sent=binding.send(old,'report',undefined,{directReport:true});
+  binding.unbind();
+  resolve({ret:0});
+  assert.equal(await sent,true);
+  assert.equal(binding.canSend(old,true),false);
+  assert.equal(binding.status().state,'unbound');
+});

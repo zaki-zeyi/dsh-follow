@@ -157,7 +157,14 @@ export function exitContext(previous,env) {
   const exit_class=({clean:'clean',uncaught:'uncaught_error',exit_zero:'exit_without_stop',
     exit_nonzero:'nonzero_exit',close_requested:'closing_interrupted',uptime_reset:'restart_observed',
     same_process:'instance_replaced',process_changed:'process_changed'})[exit_evidence] ?? 'unknown';
-  return {exit_context,exit_evidence,exit_class,
+  const exit_origin=['host_dispose','interrupt','terminate','runtime'].includes(previous.closeSource) ? previous.closeSource :
+    exit_evidence==='uncaught' ? 'uncaught' : exit_evidence==='exit_nonzero' ? 'process_error' :
+    exit_evidence==='exit_zero' ? 'process_normal' : 'unknown';
+  return {exit_context,exit_evidence,exit_class,exit_origin,
+    snapshot_source:Number.isSafeInteger(previous.exitAt) ? 'process' : previous.phase==='closing' ? 'closing' : 'heartbeat',
+    had_active_tasks:Number.isSafeInteger(previous.active) ? previous.active>0 : undefined,
+    last_completed_stage:['research','publish'].includes(previous.lastCompleted) ? previous.lastCompleted :
+      previous.phase==='ready' ? 'startup' : undefined,
     close_source:['host_dispose','interrupt','terminate','runtime'].includes(previous.closeSource) ? previous.closeSource : undefined,
     system_uptime_reset,plugin_changed,host_changed,same_process,
     shutdown_requested:typeof previous.closeRequested==='boolean' ? previous.closeRequested : undefined,

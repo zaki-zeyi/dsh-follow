@@ -1209,3 +1209,89 @@ test('超时有独立错误类型，核对回执前不接受仍在执行的任�
     row.delivery_idle_ms,row.delivery_limit_ms,row.delivery_wait_ms],['turn','missing','working',141,100,151]);
   assert.doesNotMatch(JSON.stringify(row),/private/);
 });
+
+test('补授权结果用匿名流程串联，确认尝试与绑定终态分开统计',t=>{
+  const {store,start,advance}=setup(t),q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  const key='31111111-1111-4111-8111-111111111113';
+  for (const result of ['blocked','started','still_missing','verified','submitted','private']) {
+    q.driveRecovery('topic',key,result);
+    advance(120);
+  }
+  q.driveRecovery('private',key,'started');
+  q.driveRecovery('company','private-key','started');
+  const flow=events('drive_recovery');
+  assert.deepEqual(flow.map(x=>x.result),['blocked','started','still_missing','verified','submitted']);
+  assert.equal(new Set(flow.map(x=>x.drive_flow_id)).size,1);
+  assert.equal(flow.at(-1).elapsed_ms,480);
+  const finish=q.binding('feishu',true);
+  const started=Date.parse('2026-12-14T16:00:00Z');
+  const d={checks:1,identityMs:180,loginMs:320,renderMs:18,waitMs:4200,step:'identity_confirm',driveReady:true};
+  advance(280);
+  finish.confirmation('denied',d,started);
+  finish.confirmation('private',d,started);
+  advance(140);
+  finish.confirmation('success',{...d,checks:2},started,started+40,false);
+  finish('success','confirmed',{...d,checks:2});
+  finish('interrupted','authorization');
+  const confirmations=events('binding_confirmation');
+  assert.deepEqual(confirmations.map(x=>[x.result,x.confirm_index]),[['denied',1],['success',2]]);
+  assert.equal(confirmations[1].identity_confirm_ms,100);
+  assert.equal(outcomes(store).length,1);
+  const [row]=outcomes(store);
+  assert.equal(row.metric_id,confirmations[1].metric_id);
+  assert.deepEqual([row.confirm_count,row.identity_check_ms,row.login_start_ms,row.qr_render_ms,row.first_confirm_wait_ms,row.drive_ready],
+    [2,180,320,18,4200,true]);
+  assert.doesNotMatch(JSON.stringify([flow,confirmations,row]),/private|31111111/);
+});
+
+test('模型调用保留分类依据、状态码及重试来源，微信回执记录失败阶段，不上传原文',t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  q.modelSelection(true);
+  q.modelTurn('error',{message:'502 {"code":"model_not_found","message":"private-key"}'});
+  const [first]=events('model_first_call');
+  assert.deepEqual([first.model_code,first.model_error_source,first.model_http_status],['MODEL_NOT_FOUND','provider_code',502]);
+  const input={...task,cloudOnly:true,nativeSession:true,status:'failed',stage:'research',topic:{},publication:{status:'pending'},
+    terminalId:'private-terminal',nativeSessionId:'private-session',retrySource:'model_check',retryModelSwitched:false};
+  q.task(input,undefined,false,{taskId:task.id,id:input.terminalId,sessionId:input.nativeSessionId,agent:'dsh-native',
+    lastTurnReason:'error',modelCategory:'MODEL_NOT_FOUND',modelHttpStatus:502,modelErrorSource:'provider_code'});
+  const [attempt]=events('task_completed');
+  assert.equal(attempt.model_validation,'failed');
+  assert.deepEqual([attempt.retry_source,attempt.model_switched,attempt.model_error_source],['model_check',false,'provider_code']);
+  const transport={stage:'response_body',elapsed:191,httpStatus:200,ackState:'invalid_json',body:'private'};
+  q.retryStatus('wechat','private',input,{state:'unknown',transport});
+  q.push('wechat',false,'private',input,{...transport,result:'unknown'});
+  q.push('wechat',false,'private2',input,{stage:'private',elapsed:-1,httpStatus:12345,ackState:'private'});
+  const pushes=outcomes(store).filter(x=>x.metric==='push');
+  const retry=events('retry_status').find(x=>x.channel==='wechat');
+  assert.equal(retry.delivery_trace_id,pushes[0].delivery_trace_id);
+  for(const x of [pushes[0],retry]) assert.deepEqual([x.send_stage,x.send_elapsed_ms,x.send_http_status,x.wechat_ack],
+    ['response_body',191,200,'invalid_json']);
+  assert.equal(pushes[1].send_http_status,undefined);
+  assert.equal(pushes[1].send_elapsed_ms,undefined);
+  assert.doesNotMatch(JSON.stringify([first,attempt,pushes,retry]),/private/);
+});
+
+test('退出观察读取心跳后的任务快照，下一次启动关联退出事件且不泄漏任务信息',async t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const {recordRuntimeStart,recordRuntimePhase,observeProcessExit}=await import('../server/connection-trace.mjs');
+  const service={active:new Map(),queue:[],lastCompletedStage:'publish'};
+  recordRuntimeStart(store);
+  recordRuntimePhase(store,'ready',service);
+  store.save({...task,status:'running',stage:'research',publication:{status:'pending'}});
+  service.active.set(task.id,true);
+  const before=new Set(process.listeners('exit'));
+  const detach=observeProcessExit(store,()=>service);
+  try { process.listeners('exit').find(fn=>!before.has(fn))(1); }
+  finally { detach(); }
+  q.previousSession(store.setting('monitor-runtime-state'));
+  q.startup({started:Date.parse('2026-12-14T15:59:58Z'),step:'ready'});
+  const [exit,boot]=outcomes(store);
+  assert.deepEqual([exit.exit_class,exit.had_active_tasks,exit.active_stage,exit.last_completed_stage,exit.snapshot_source],
+    ['nonzero_exit',true,'research','publish','process']);
+  const row=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'error_summary:%'").get().data);
+  assert.equal(row.trace_id,boot.previous_exit_trace_id);
+  assert.deepEqual([boot.previous_exit_class,boot.restart_result],['nonzero_exit','ready']);
+  assert.doesNotMatch(JSON.stringify([exit,boot,row]),/private/);
+});

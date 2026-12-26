@@ -42,6 +42,8 @@ export class ResearchService {
   save(task, error, interruption) {
     this.scheduledRecovery?.prepare(task,error,interruption);
     this.store.save(task,error,interruption);
+    if (task.publication?.status==='published') this.lastCompletedStage='publish';
+    else if (task.status==='ready' || task.stage==='report') this.lastCompletedStage='research';
     this.scheduledRecovery?.track(task);
     if (task.topic && !task.topic.window && this.topicSchedules) {
       const cancel=['user_cancel','session_cancel'].includes(interruption);
@@ -126,6 +128,7 @@ export class ResearchService {
     if (this.cloudOnly && !(key && this.store.request(key))) this.workbenchModels?.guard?.assertReady();
     const reportApp = this.cloudOnly && (input.industry || isStandaloneReport(input)) ? this.binding.applicationSnapshot?.() : undefined;
     const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false,background:true} : undefined) : null;
+    if (this.cloudOnly && metadata.requireDrive && !(key && this.store.request(key))) checkDriveAccess(bound);
     if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot(undefined,bound);
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
@@ -414,9 +417,18 @@ export class ResearchService {
     if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
-  retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false, repair } = {}) {
+  retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false, repair, verifyModel=false, retrySource } = {}) {
     const t = this.require(id);
     if (t.nativeSession && !t.queuedSave && stage !== 'publish') this.workbenchModels?.guard?.assertReady();
+    const retryResearch=t.nativeSession && !t.queuedSave && stage==='research';
+    const previousTurn=retryResearch && t.terminalId && this.store.terminal(t.terminalId);
+    const selected=retryResearch && this.store.setting('workbench-model');
+    const switched=previousTurn?.routeRevision!==undefined ?
+      previousTurn.routeRevision!==(selected?.routeRevision ?? selected?.revision ?? null) : undefined;
+    const missing=retryResearch && t.reportRetry?.state==='model_missing' && modelPause(t,previousTurn)==='model_missing';
+    if (missing && !switched && !dailyRecovery && !verifyModel && !privateBriefing && retrySource!=='digest') {
+      throw Object.assign(new ServiceError(409,'上次调用未找到模型。请切换模型，或检查配置后再用原任务验证。'),{code:'MODEL_CHECK_REQUIRED'});
+    }
     if (privateBriefing) assertPrivateBriefingScope(this, t);
     if (t.nativeSession && t.terminalId && isNativeRetry(t, this.store.terminal(t.terminalId)))
       throw new ServiceError(409, '原 AI 会话正在执行，请勿重复重试');
@@ -458,6 +470,10 @@ export class ResearchService {
       if (privateBriefing) t.privateBriefingRetry = true;
       else delete t.privateBriefingRetry;
       delete t.resumeReason;
+      t.retrySource=repair?'assistant':privateBriefing?'feishu':resume?'restart':
+        dailyRecovery?.modelChanged?(retrySource ?? 'model_switch'):dailyRecovery?'scheduled':
+        missing && verifyModel?'model_check':retrySource ?? 'manual';
+      t.retryModelSwitched=switched;
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
     this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '重试当前任务，保留历史会话和执行记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage, repair); return this.require(id);

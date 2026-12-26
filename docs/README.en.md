@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- Daily reports can use alternative sources when search fails and resume after Feishu authorization. The workbench checks late delivery receipts and records more detail about WeChat binding and pending messages.
+- The workbench checks Feishu folder access before starting tracking and keeps your entries while you grant access. If a model cannot be found, you can switch models or check the settings and retry the original task.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

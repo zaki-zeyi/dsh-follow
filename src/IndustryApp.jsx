@@ -2,7 +2,7 @@ import { englishTitle, englishPrompt, optionLabel } from '../server/report-langu
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { taskArea } from '../server/repair-routing.mjs';
 import { DriveAuthorization } from './ReleaseFeishuBinding.jsx';
-import { SubmissionError, RepairButton, RepairActions, retryLabel } from './RepairButton.jsx';
+import { SubmissionError, RepairButton, RepairActions, retryLabel, useDriveCheck } from './RepairButton.jsx';
 import { byLaunchTime } from './card-order.mjs';
 import { ReportDelivery, ReportRetry } from './ReportDelivery.jsx';
 import { StorageOverview } from './StorageOverview.jsx';
@@ -106,18 +106,23 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const [modelState, setModelState] = useState(null);
   const [driveHelp,setDriveHelp]=useState(null);
   const [driveImportIssue,setDriveImportIssue]=useState(false);
-  function authorizeDrive(clear) {
-    setDriveHelp({clear,scope:config.documentScope});
+  function authorizeDrive(clear,record) {
+    setDriveHelp({clear,record,scope:config.documentScope});
   }
   async function verifyDrive(next) {
     const sameAccount=next.bound && !next.verifyDeferred && next.openId && ['appId','openId'].every(k=>next[k]===initialBinding?.[k]);
     const current=sameAccount && await api('/config');
     if (!sameAccount || current.documentScope!==driveHelp.scope) {
+      driveHelp.record?.('scope_changed');
       setDriveHelp(null);
       void onCheck();
       return true;
     }
-    if (!next.importReady) return false;
+    if (!next.importReady || current.feishuRootErrorCode==='FEISHU_DRIVE_SCOPE_REQUIRED') {
+      driveHelp.record?.('still_missing');
+      return false;
+    }
+    driveHelp.record?.('verified');
     setBinding(next);
     setDriveHelp(null);
     driveHelp.clear?.();
@@ -347,15 +352,19 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const beginAnalysis = () => requireFeishu('analysis', () => setModal('analysis'));
   const retryLock = useRef(new Set());
   const [retrying,setRetrying] = useState(new Set());
-  async function retry(t) {
+  const [modelCheck,setModelCheck]=useState(null);
+  async function retry(t,verifyModel=false) {
     if (!t.id || retryLock.current.has(t.id)) return;
     retryLock.current.add(t.id);
     setRetrying(new Set(retryLock.current));
     try {
-      const value = await api(`/tasks/${t.id}/retry`, {method:'POST',body:JSON.stringify({stage:'research'})});
+      const value = await api(`/tasks/${t.id}/retry`, {method:'POST',body:JSON.stringify({stage:'research',...(verifyModel && {verifyModel:true})})});
       open(value);
       load();
-    } catch (e) { setError(e.message); }
+    } catch (e) {
+      if (e.code==='MODEL_CHECK_REQUIRED') setModelCheck(t);
+      else setError(e.message);
+    }
     finally {
       retryLock.current.delete(t.id);
       setRetrying(new Set(retryLock.current));
@@ -400,6 +409,8 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const primaryDisabled = !restricted && tab === 'analysis' && (!config?.analysisAvailable || sourceCompanies.length < 2);
   const repairActions = {
     retry, authorizeDrive, blocked:modelState?.blocked,
+    driveMissing:(binding?.bound && !binding.verifyDeferred && binding.importReady===false) ||
+      config?.feishuRootErrorCode==='FEISHU_DRIVE_SCOPE_REQUIRED',
     openModel() {
       if (!modelButton.current) return false;
       modelButton.current.click();
@@ -407,7 +418,10 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     },
   };
   return <RepairActions.Provider value={repairActions}><div className="industry-shell">
-    {driveHelp && <DriveAuthorization onClose={()=>setDriveHelp(null)} onVerified={verifyDrive}/>}
+    {modelCheck && <ModelRetryCheck onClose={()=>setModelCheck(null)}
+      onChoose={modelButton.current ? ()=>{setModelCheck(null);repairActions.openModel();}:undefined}
+      onVerify={()=>{setModelCheck(null);void retry(modelCheck,true);}}/>}
+    {driveHelp && <DriveAuthorization onClose={()=>{driveHelp.record?.('cancelled');setDriveHelp(null);}} onVerified={verifyDrive}/>}
     {!manualSuspended && <><aside className="industry-sidebar">
       <a className="industry-brand" href="#" onClick={back}>
         <img src={workbenchLogo} alt="" width={34} height={34}/>
@@ -515,6 +529,22 @@ function useOptionMutation(lock, setError) {
   return [saving, mutate];
 }
 
+function ModelRetryCheck({onClose,onChoose,onVerify}) {
+  const dialog=useRef(null);
+  useEffect(()=>{dialog.current.showModal();},[]);
+  return <dialog className="workbench-model-dialog" ref={dialog} aria-labelledby="model-retry-title"
+    onCancel={onClose} onKeyDown={event=>event.stopPropagation()}>
+    <h2 id="model-retry-title">{tr('请先检查模型')}</h2>
+    <p>{tr('上次调用未找到模型。请切换模型，或在 DSH 修复配置后再试。')}</p>
+    <p>{tr('验证会重新执行这份调研，可能消耗模型额度。原任务和历史记录会保留。')}</p>
+    <div className="workbench-model-actions">
+      <button type="button" onClick={onClose}>{tr('取消')}</button>
+      <button type="button" onClick={onVerify}>{tr('已检查，用原任务验证')}</button>
+      {onChoose && <button type="button" className="workbench-model-apply" onClick={onChoose}>{tr('切换模型')}</button>}
+    </div>
+  </dialog>;
+}
+
 function AnalysisModal({ companies, onCompanyOptionChange, onClose, onCreated }) {
  const [companyOptions, setCompanyOptions] = useState([]), [prefs, setPrefs] = useState(null), [selection, setSelectedCompanies] = useState([]), [dimensions, setDimensions] = useState([]), [error, setError] = useState(''), [busy, setBusy] = useState(false);
  const [requirements, setRequirements] = useState('');
@@ -579,6 +609,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
   const [savedPlan,setSavedPlan] = useState(null), [timingChanged,setTimingChanged] = useState(false);
   const [time,setTime]=useState('10:00'), [weekday,setWeekday]=useState(5), [available,setAvailable]=useState(true);
   const key = useRef(crypto.randomUUID()), lock = useRef(false), dialog = useRef(null);
+  const drive=useDriveCheck(scheduled?null:'company',key,setError);
   const [saving, mutate] = useOptionMutation(lock, setError);
   useEffect(() => {
     let live = true;
@@ -645,7 +676,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
     [companies, dimensions, sources].every(values => values.length > 0 && values.length <= 60);
   async function submit(e) {
     e.preventDefault();
-    if (lock.current || !canSubmit) return;
+    if (lock.current || !canSubmit || !drive.check(error)) return;
     lock.current=true; setBusy(true); setError('');
     const research = {companies,dimensions,sources,requirements};
     try {
@@ -653,7 +684,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
         await api('/briefings/schedule',{method:'PUT',body:JSON.stringify({kind,time,weekday,enabled:true,research})});
         onClose();
       } else {
-        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,'X-Start-Briefing-Schedules':'true','X-Research-Start':'workbench'},body:JSON.stringify(research)}));
+        onCreated(await api('/industry/tasks',{method:'POST',headers:{'Idempotency-Key':key.current,...drive.headers,'X-Start-Briefing-Schedules':'true','X-Research-Start':'workbench'},body:JSON.stringify(research)}));
       }
     } catch(e) { setError(e); }
     finally { lock.current=false; setBusy(false); }
@@ -681,7 +712,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
         </>}
         <label className="industry-field">{tr("其他要求")}<textarea maxLength={2000} placeholder={tr("例如：优先补充最近一年的融资和产品发布信息，注明原始出处")} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
         <label className="industry-field">{tr("任务 Prompt ")}<small>{tr("预览")}</small><textarea className="industry-prompt" readOnly value={generated}/></label>
-      </fieldset><SubmissionError error={error} clear={()=>setError('')}/>
+      </fieldset><SubmissionError error={error} drive={drive} clear={()=>setError('')}/>
       <footer><span>{companyCount(companies.length)} · {dimensionCount(dimensions.length)} · {sources.length}{isEnglish() && sources.length === 1 ? ' source' : tr(" 个信源")}</span>
         <button type="submit" className="primary" disabled={!canSubmit}>{busy?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>} {scheduled?tr('保存'):tr('启动')}</button>
       </footer></form>

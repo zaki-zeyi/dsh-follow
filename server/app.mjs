@@ -42,7 +42,19 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   });
   // Start before validation so failed attempts remain visible. Do not capture
   // request bodies, route parameters, model names, account or folder identifiers.
+  app.post('/api/drive-recovery',(req,res)=>{
+    const input=z.object({action:z.enum(['topic','company']),key:z.string().uuid(),
+      result:z.enum(['blocked','started','cancelled','still_missing','scope_changed','verified'])}).strict().safeParse(req.body);
+    if (!input.success) return res.sendStatus(400);
+    const {action,key,result}=input.data;
+    service.store?.telemetry?.driveRecovery?.(action,key,result);
+    res.sendStatus(204);
+  });
   const track = action => (req,res,next) => {
+    if (['company','topic'].includes(action) && req.get('X-Drive-Recovery')==='verified') {
+      res.once('finish',()=>service.store?.telemetry?.driveRecovery?.(action,req.get('Idempotency-Key'),
+        res.statusCode>=200 && res.statusCode<300 ? 'submitted' : 'failed'));
+    }
     const finish=service.store?.telemetry?.action?.(action);
     if (finish) {
       res.locals.operation=action.endsWith('_plan') ? {enabled:req.body?.enabled!==false} : {};
@@ -235,6 +247,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     let created = false;
     const input = companyTaskInput(req.body);
     const task = await service.createAuthorized(input, key, {
+      requireDrive:req.get('X-Research-Start')==='workbench',
       reportLanguage:reportLanguage(req), replayGeneratedFeature:'industry', onCreated: () => { created = true; },
     });
     note(res,{task});
@@ -417,6 +430,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       progress.stage='authorizing';
       let created=false;
       const task=await service.createAuthorized(topicTask({...input,topicId},undefined,undefined,placement),key,{
+        requireDrive:req.get('X-Research-Start')==='workbench',
         reportLanguage:reportLanguage(req), replayGeneratedFeature:'topic',
         onAuthorized:identity=>{
           if (verifiedScope && scope()!==verifiedScope) throw changed();
@@ -488,7 +502,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
       // There is no await during submission, so an overlapping request sees the queued statuses.
       for (const task of candidates) {
         try {
-          service.retry(task.id, 'research');
+          service.retry(task.id, 'research',{retrySource:'batch'});
           accepted++;
         } catch (error) {
           if (!(error instanceof ServiceError)) service.store.runtimeLog('topic.retry.failed', {taskId:task.id}, 'error');
@@ -780,7 +794,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/tasks/:id', (req, res, next) => { try { const t = cardTask(service.store, service.require(req.params.id)); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/write-lock',async(req,res,next)=>{try{const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);if(service.queuedSaves)throw new ServiceError(409,'保存协议已更新，请从工作台重试本任务');res.json(await service.cloudWrites.acquire(req.params.id,requestId));}catch(e){next(e);}});
   app.post('/api/tasks/:id/write-operation',(req,res,next)=>{try{const input=z.object({requestId:z.string().uuid(),terminalId:z.string().uuid(),action:z.enum(['begin','finish']),operationId:z.string().uuid().optional(),leaseId:z.string().uuid().optional()}).strict().parse(req.body);res.json(service.cloudWrites.operation(req.params.id,input));}catch(e){next(e);}});
-  app.post('/api/tasks/:id/retry', async (req, res, next) => { try { const stage = z.enum(['research', 'publish']).parse(req.body.stage); if (service.cloudOnly) await service.binding.requireBound(); res.status(202).json(service.retry(req.params.id, stage)); } catch(e) { next(e); } });
+  app.post('/api/tasks/:id/retry', async (req, res, next) => { try { const stage = z.enum(['research', 'publish']).parse(req.body.stage); if (service.cloudOnly) await service.binding.requireBound(); res.status(202).json(service.retry(req.params.id, stage,{verifyModel:req.body.verifyModel===true})); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/publish', (req, res, next) => { try { res.status(202).json(service.publishToFeishu(req.params.id)); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/cancel', (req, res, next) => { try { res.json(service.cancel(req.params.id)); } catch(e) { next(e); } });
   app.get('/api/tasks/:id/session', (req, res, next) => { try { const task = service.require(req.params.id); if (!task.nativeSession || !task.nativeSessionId) throw new ServiceError(409, '任务尚未绑定宿主原生会话'); res.json({ taskId: task.id, sessionId: task.nativeSessionId }); } catch(e) { next(e); } });
@@ -825,7 +839,8 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     if (res.locals.feishuTrace) res.locals.feishuError=err;
     else if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
-      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_|MODEL_AUTH_PAUSED$|MODEL_RATE_PAUSED$)/.test(err.code)) ? { code: err.code } : {}),
+      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_|MODEL_AUTH_PAUSED$|MODEL_RATE_PAUSED$|MODEL_CHECK_REQUIRED$)/.test(err.code)) ? { code: err.code } : {}),
+      ...(_req.route?.path==='/api/feishu-binding' && err.code==='PERMISSION_DENIED' ? {code:'FEISHU_APP_ACCESS_DENIED'} : {}),
       ...(err.recovery ? { recovery: err.recovery } : {}),
       ...(err.code==='FEISHU_TASKS_BUSY' ? {blockers:err.blockers} : {}),
       error: err instanceof z.ZodError ? err.issues.map(i => i.message).join('；') : status === 500 ? '服务内部异常，请稍后重试' : err.message,
