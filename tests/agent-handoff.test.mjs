@@ -4,7 +4,8 @@ import {mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {startRuntime} from '../server/runtime.mjs';
-import {topicTask,topicDocumentKey} from '../server/topics.mjs';
+import {topicTask,topicDocumentKey,topicDailyDocumentKey,topicFolderKey,topicCloudPrompt} from '../server/topics.mjs';
+import {handoffContext,verifyHandoff} from '../server/agent-handoff.mjs';
 import {mockHost} from './fixtures/fake-native-host.mjs';
 import {parseHandoff} from '../scripts/fixtures/agent-result.mjs';
 import {until} from './helpers.mjs';
@@ -28,7 +29,15 @@ async function setup(t, options={}) {
   service.handoffDelay=async()=>{};
   t.after(async()=>{await runtime.close();rmSync(dir,{recursive:true,force:true});});
   service.setFeishuSettings({rootName:'原目录',folderUrl:'https://example.feishu.cn/drive/folder/root?private=do-not-copy'});
-  service.notifications.send=async id=>{assert.equal(service.require(id).status,'ready');notices.push('feishu');};
+  if (options.known) {
+    binding.json=async args=>{
+      if(args[0]==='auth') return {appId:app.appId,identities:{
+        user:{openId:app.ownerOpenId,available:true,verified:true},bot:{available:true,verified:true}}};
+      assert.equal(args[1],'+messages-send');
+      notices.push('feishu');
+      return {ok:true,data:{message_id:'om_sent',chat_id:'oc_direct'}};
+    };
+  } else service.notifications.send=async id=>{assert.equal(service.require(id).status,'ready');notices.push('feishu');};
   service.wechatNotifications.report=async task=>{assert.equal(task.status,'ready');notices.push('wechat');};
   const messages=[];
   host.sessionController.prompt=async request=>{
@@ -36,7 +45,11 @@ async function setup(t, options={}) {
     host.emit(request.sessionId,'turn/start');
     return {accepted:true};
   };
-  const input=topicTask({question:'deepseek大模型发布',sources:['全网'],requirements:options.requirements??'制作成html方便我查看'});
+  const input=topicTask({question:'deepseek大模型发布',sources:['全网'],requirements:options.requirements??'制作成html方便我查看'},options.daily ? Date.now() : undefined);
+  if (options.known) {
+    const key=topicFolderKey({...input,feishuRoot:service.feishuSettings(),feishuApp:app});
+    service.store.saveSetting(key,options.known);
+  }
   const {id}=await service.createAuthorized(input);
   await until(()=>messages.length);
   const current=()=>service.require(id), meta=service.store.terminal(current().terminalId);
@@ -197,7 +210,6 @@ test('Agent 失败只保存分类诊断，不能用已生成标记替代交付',
 });
 
 test('专题日报只用日报子目录，延迟复核期间更换身份立即停止',async()=>{
-  const {verifyHandoff}=await import('../server/agent-handoff.mjs');
   const task={id:'t',topic:{topicId:'topic',workflowVersion:468,window:{}},terminalId:'terminal',
     nativeSessionId:'session',feishuApp:{mode:'default'},feishuRoot:{rootName:'root',folderToken:'Root'},
     topicLibrary:{folderToken:'Subject',dailyFolderToken:'Daily',topicsFolderToken:'Topics'}};
@@ -305,4 +317,117 @@ test('格式纠正后的链接也必须命中报告目录，未核验不通知',
   assert.equal(f.service.store.terminal(f.meta.id).receiptTrace.urlNormalized,true);
   assert.ok(f.calls.some(([kind])=>kind==='list'));
   assert.deepEqual(f.notices,[]);
+});
+
+const known = {topicsFolderToken:'topics',folderToken:'subject',dailyFolderToken:'DailyNmExample'};
+for (const daily of [true,false]) test((daily?'专题日报':'初始总报')+'只填一次目标目录，旧回执漏字时只读原文档，完成和通知各一次',async t=>{
+  const f=await setup(t,{daily,known});
+  const field=daily?'topicDailyFolderToken':'topicFolderToken';
+  const target=daily?known.dailyFolderToken:known.folderToken;
+  const {receipt}=handoffContext(f.current(),f.meta,f.service.store);
+  assert.equal(receipt[field],target);
+  assert.equal(Object.hasOwn(receipt,'reportFolderToken'),false);
+  for(const prompt of [f.messages[0],topicCloudPrompt(f.current(),f.meta)]) {
+    assert.equal(prompt.includes('reportFolderToken'),false);
+    assert.equal(prompt.split('"'+field+'"').length,2);
+  }
+  const typo=daily?target.replace('Nm',''):target.replace('je','');
+  f.write({...receipt,url,reportFolderToken:typo});f.end();
+  await until(()=>!f.service.active.size);
+  const task=f.current();
+  assert.equal(task.status,'ready',task.error);
+  assert.equal(task.notification?.status,'sent',JSON.stringify(task.notification));
+  assert.equal(task.publication[field],target);
+  assert.equal(task.publication.reportFolderToken,target);
+  const docKey=daily?topicDailyDocumentKey:topicDocumentKey;
+  assert.equal(f.service.store.setting(docKey(task)).url,url);
+  assert.equal(f.service.store.terminal(f.meta.id).receiptTrace.check.directoryCorrected,true);
+  f.service.nativeSessions.observeDeliveries();
+  await f.service.scheduledRecovery.tick();
+  assert.deepEqual(f.calls,[['list',target],['read',url]]);
+  assert.equal(f.messages.length,1);
+  assert.equal(task.runs.length,1);
+  assert.deepEqual(f.notices,['wechat','feishu']);
+});
+
+test('冲突回执找不到原文档时停止重做，保留原链接，不通知或改写目录',async t=>{
+  const f=await setup(t,{daily:true,known,wrongParent:true});
+  f.write({topicDailyFolderToken:known.dailyFolderToken,reportFolderToken:'DailyExample'});f.end();
+  await until(()=>!f.service.active.size);
+  const task=f.current();
+  assert.equal(task.status,'failed');
+  assert.equal(task.reportRetry.state,'stopped');
+  assert.equal(task.previousDelivery.待核对文档,url);
+  assert.equal(f.service.store.setting(topicDailyDocumentKey(task)),null);
+  assert.equal(f.service.store.setting(topicFolderKey(task)).dailyFolderToken,known.dailyFolderToken);
+  assert.deepEqual(f.calls,Array(5).fill(['list',known.dailyFolderToken]));
+  assert.equal(f.service.scheduledRecovery.pending.has(task.id),false);
+  assert.deepEqual(f.notices,[]);
+  assert.equal(f.messages.length,1);
+});
+
+function conflictingDaily() {
+  const task={id:'t',topic:{topicId:'topic',workflowVersion:468,window:{}},terminalId:'terminal',
+    nativeSessionId:'session',feishuApp:{mode:'default'},feishuRoot:{rootName:'root',folderToken:'Root'},
+    topicLibrary:{...known}};
+  const meta={id:'terminal',taskId:'t',sessionId:'session',deliveryRequestId:'request'};
+  const receipt={requestId:'request',url,folderToken:'Root',topicRootFolderToken:'topics',
+    topicFolderToken:'subject',topicDailyFolderToken:known.dailyFolderToken,reportFolderToken:'DailyExample'};
+  const calls=[],waits=[];
+  const documents={
+    async files(_,parent){calls.push(parent);return [{token:'TestAgentReport',parent_token:known.dailyFolderToken}];},
+    async read(){calls.push('read');return {content:'非空日报'};},
+  };
+  const service={binding:{async requireBound(){return {openId:'original'};}},store:{setting(){}},
+    require:()=>task,feishuSettings:()=>task.feishuRoot,assertStorageLocation(){},
+    handoffDelay:async ms=>{waits.push(ms);},queuedSaves:{documents}};
+  const verify=()=>verifyHandoff(service,task,meta,receipt);
+  return {task,receipt,service,documents,verify,calls,waits};
+}
+
+test('临时查询错误只重试核验，目标目录以已确认的记录为准',async()=>{
+  const f=conflictingDaily();
+  const list=f.documents.files;
+  f.documents.files=async(...args)=>{
+    if(f.waits.length<2) throw new Error('临时查询错误');
+    return list(...args);
+  };
+  await f.verify();
+  assert.deepEqual(f.waits,[1200,3000]);
+  assert.deepEqual(f.calls,[known.dailyFolderToken,'read']);
+  assert.equal(f.receipt.reportFolderToken,known.dailyFolderToken);
+  const single=conflictingDaily();
+  delete single.receipt.reportFolderToken;
+  single.receipt.topicDailyFolderToken='DailyExample';
+  await single.verify();
+  assert.equal(single.receipt.topicDailyFolderToken,known.dailyFolderToken);
+  assert.equal(single.receipt.reportFolderToken,known.dailyFolderToken);
+  const reversed=conflictingDaily();
+  Object.assign(reversed.receipt,{topicDailyFolderToken:'DailyExample',reportFolderToken:known.dailyFolderToken});
+  await reversed.verify();
+  assert.equal(reversed.receipt.topicDailyFolderToken,known.dailyFolderToken);
+  assert.deepEqual(reversed.calls,[known.dailyFolderToken,'read']);
+});
+
+for (const [label,change] of [
+  ['快捷方式',f=>{f.documents.files=async()=>[{shortcut_info:{target_token:'TestAgentReport'}}];}],
+  ['实际父目录不符',f=>{f.documents.files=async()=>[{token:'TestAgentReport',parent_token:'another'}];}],
+  ['正文为空',f=>{f.documents.read=async()=>({content:'  '});}],
+  ['无法确认账号',f=>{f.service.binding.requireBound=async()=>({});}],
+  ['读取后换绑',f=>{f.documents.read=async()=>{f.service.binding.requireBound=async()=>({openId:'another'});return {content:'报告'};};}],
+  ['读取时目录变更',f=>{f.documents.read=async()=>{f.task.topicLibrary.dailyFolderToken='moved';return {content:'报告'};};}],
+  ['缺少已确认目录',f=>{delete f.task.topicLibrary.dailyFolderToken;}],
+  ['上级目录冲突',f=>{f.receipt.topicRootFolderToken='other';}],
+  ['两个字段都不匹配',f=>{f.receipt.topicDailyFolderToken='other';}],
+  ['没有读回能力',f=>{delete f.service.queuedSaves;}],
+  ['权限不足',f=>{f.documents.files=async()=>{throw Object.assign(new Error('拒绝'),{status:403});};}],
+  ['目录查询持续失败',f=>{f.documents.files=async()=>{throw new Error('临时查询错误');};}],
+]) test('目录纠错拒绝'+label+'，保留原始回执',async()=>{
+  const f=conflictingDaily();
+  change(f);
+  const before={...f.receipt};
+  await assert.rejects(f.verify);
+  assert.deepEqual(f.receipt,before);
+  if(label==='权限不足')assert.deepEqual(f.waits,[]);
+  if(label==='目录查询持续失败')assert.deepEqual(f.waits,[1200,3000,6000]);
 });

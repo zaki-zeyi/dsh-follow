@@ -698,7 +698,7 @@ function handoffFields(turn,trace,success) {
     directory_result:['matched','not_found','denied','truncated','query_failed','mismatch','missing'].includes(check.directoryResult) ? check.directoryResult : undefined,
     directory_reads:Number.isInteger(check.directoryReads) && check.directoryReads>0 && check.directoryReads<=10 ? check.directoryReads : undefined,
     directory_wait_ms:Number.isInteger(check.directoryWait) && check.directoryWait>0 && check.directoryWait<=37000 ? check.directoryWait : undefined,
-    directory_recovered:check.directoryWait ? check.directoryResult==='matched' : undefined,
+    directory_recovered:(check.directoryCorrected || check.directoryWait) ? check.directoryResult==='matched' : undefined,
     document_folder_match:flag(check.inFolder),document_nonempty:flag(check.nonempty),
   };
 }

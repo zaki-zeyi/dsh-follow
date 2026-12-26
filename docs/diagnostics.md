@@ -180,7 +180,7 @@ ORDER BY seq;
 
 | 场景 | 事件和字段 | 判读方法 |
 | --- | --- | --- |
-| 报告目录 | `task_completed`、`service_result` 或 `error_summary` 的 `document_folder_source`、`directory_result`、`directory_reads`、`directory_wait_ms`、`directory_recovered` | `report` 使用明确回执，`topic` 和 `daily` 分别从专题和日报目录补全。目录恢复只表示找到文档，仍须核验内容。等待时间只算计划延时。 |
+| 报告目录 | `task_completed`、`service_result` 或 `error_summary` 的 `document_folder_source`、`directory_result`、`directory_reads`、`directory_wait_ms`、`directory_recovered` | `report` 使用明确回执，`topic` 和 `daily` 分别从专题和日报目录补全。若同时出现 `directory_recovered=true`、`directory_reason=report_parent` 和 `directory_result=matched`，表示核对飞书原文后纠正了专题目录回执。目录恢复只表示找到文档，仍须核验内容。等待时间只算计划延时。 |
 | 绑定和环境 | `feishu_cli_setup` 的 `trigger`、`previous_cli_version`、`cli_version`、`rechecked` 和 `result` | 按缺失和版本不兼容分别计算安装复检成功率。仅统计触发自动安装的操作。安装成功后仍需确认账号身份。 |
 | 账号受限 | `error_summary` 的 `failure_reason=FEISHU_POLICY_RESTRICTED`，随后按 `trace_id` 关联 `error_recovered` | 五分钟内相同状态轮询去重。换绑完成后 `binding_resolution=rebound` 表示另一绑定范围可用，不能推断原账号解除限制。绑定成功率仍使用 `service_result` 的 `metric=binding`。 |
 | 微信补发 | `retry_status` 的 `channel=wechat`、`pending_count`、`reply_age_bucket`、`waited_for_reply` 和 `reply_delivery_result` | 收到回复的时间只报区间。按 `metric_id` 取最大 `sequence`，待回复后恢复率为最终成功数除以曾等待回复数。单列仍等待和人工确认，不累计各次待补发快照。 |
