@@ -1,4 +1,4 @@
-import { displayError, tr } from './locale.mjs';
+import { displayError, tr, workbenchFetch } from './locale.mjs';
 import React, { createContext, useContext, useRef, useState } from 'react';
 import { recoveryAction, repairTarget, repairableReport } from '../server/repair-routing.mjs';
 import { Wrench } from 'lucide-react';
@@ -87,13 +87,35 @@ export function RepairButton({area, message, task, hasRetry = false, launcher = 
   </span>;
 }
 
-export function SubmissionError({ error, clear }) {
+export function useDriveCheck(action,key,setError) {
   const actions=useContext(RepairActions);
-  if (!error) return null;
+  const [verified,setVerified]=useState(false);
+  function record(result) {
+    void workbenchFetch('/api/drive-recovery',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,key:key.current,result})}).catch(()=>{});
+  }
+  function check(error) {
+    if (!action || !actions?.authorizeDrive || (!actions.driveMissing && error?.code!=='FEISHU_DRIVE_SCOPE_REQUIRED')) return true;
+    if (!error?.driveCheck) record('blocked');
+    setVerified(false);
+    setError({driveCheck:true,code:'FEISHU_DRIVE_SCOPE_REQUIRED',
+      message:tr('请先补充飞书云盘目录读取权限。已保留填写内容，授权后可继续提交。')});
+    return false;
+  }
+  function authorize() {
+    record('started');
+    actions.authorizeDrive(()=>{setError('');setVerified(true);},record);
+  }
+  return {check,authorize:action?authorize:undefined,verified,headers:verified?{'X-Drive-Recovery':'verified'}:{}};
+}
+
+export function SubmissionError({ error, clear, drive }) {
+  const actions=useContext(RepairActions);
+  if (!error) return drive?.verified ? <p role="status">{tr('目录权限已确认，请核对内容并继续提交。')}</p> : null;
   const model=['MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED'].includes(error.code);
   return <div role="alert" className="industry-error">{displayError(error.message ?? error)}
     {error.code==='FEISHU_DRIVE_SCOPE_REQUIRED' && actions?.authorizeDrive &&
-      <button type="button" className="secondary" onClick={()=>actions.authorizeDrive(clear)}>{tr('补充飞书目录权限')}</button>}
+      <button type="button" className="secondary" onClick={drive?.authorize ?? (()=>actions.authorizeDrive(clear))}>{tr('补充飞书目录权限')}</button>}
     {model && actions?.openModel && <button type="button" className="secondary" onClick={actions.openModel}>{tr('检查模型设置')}</button>}
   </div>;
 }

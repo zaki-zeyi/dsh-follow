@@ -114,11 +114,12 @@ export class WeChatNotifications {
     const { store } = this.service, key = attemptKey(generation, event, message.link);
     const source = task ?? (event.startsWith('digest:') ? {topicDigest:true} : undefined);
     const hasContext=this.binding.hasContext;
+    let transport;
     const metric = (state,attempts,replyReason) => {
       try {
         if (!store.telemetry?.retryStatus) return;
         const current=this.binding.generation===generation;
-        store.telemetry.retryStatus('wechat',key,source,{state,attempts,hasContext,replyReason,manual:manual && !needsReply(previous?.row),
+        store.telemetry.retryStatus('wechat',key,source,{state,attempts,hasContext,replyReason,transport,manual:manual && !needsReply(previous?.row),
           replyAge:current && this.binding.replyAt ? this.now()-this.binding.replyAt : undefined,
           pending:current && state==='reply' ? this.pendingSummary()?.pending : undefined});
       } catch { /* A diagnostic read cannot change delivery. */ }
@@ -164,9 +165,16 @@ export class WeChatNotifications {
     if (hasContext===false) this.probing=generation;
     try {
       let sent = false, error, ack;
+      const started=this.now();
       try { sent = await this.binding.send(generation, message.text, e => { error = e; },
         {directReport:true,onAck:result=>{ack=result;}}); }
       catch (cause) { error = cause; }
+      const ackState=sent ? (ack?.ret!=null || ack?.errcode!=null?'confirmed':'implicit') :
+        error?.ackState ?? (error?.rejected?'rejected':error?.name==='TimeoutError'?'timeout':
+          error?.name==='AbortError'?'aborted':'unconfirmed');
+      transport={ackState,elapsed:this.now()-started,httpStatus:error?.httpStatus,
+        stage:sent?'acknowledged':error?.sendStage ?? (error?.httpStatus || error?.rejected ? 'ack_check' :
+          error?.notConnected?'not_connected':error?'request':'before_request')};
       if (!sent && (error?.notConnected || error?.expired)) {
         // A disconnected transport never sent this attempt. Restore the
         // previous counter, including the distinction between 0 and unsent.
@@ -194,11 +202,10 @@ export class WeChatNotifications {
         status === 'retrying' ? 'waiting' : 'exhausted',row.attempt,wait?'current_rejected':undefined);
       store.telemetry?.push?.('wechat',sent,key,source,{hasContext, result:status,
         ret:ack?.ret ?? details.ret,errcode:ack?.errcode ?? details.errcode,
-        ackState:sent ? (ack?.ret!=null || ack?.errcode!=null?'confirmed':'implicit') :
-          error?.ackState ?? (error?.rejected?'rejected':error?.name==='TimeoutError'?'timeout':'unconfirmed'),
+        ...transport,
         afterReply:needsReply(previous?.row) || previous?.row?.paused==='reply'});
       store.runtimeLog(sent ? 'wechat.notification.sent' : 'wechat.notification.failed',
-        { ...details, deliveryKey:key, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');
+        { ...details, transport, deliveryKey:key, reportKind:reportKind(source ?? {}), attempt:row.attempt, status:sent ? 'completed' : status }, sent ? 'info' : 'warn');
       return true;
     } finally {
       this.active.delete(key);

@@ -170,7 +170,7 @@ export class ScheduledRecovery {
       const meta = t.terminalId && this.service.store.terminal(t.terminalId);
       const reason = modelPause(t,meta);
       if (reason && (!onlyReason || reason===onlyReason) && t.reportRetry?.state===reason && this.matches(t,this.service.binding.applicationSnapshot(),{modelChange:true,snapshot:true}))
-        this.modelResumes.set(id,{terminal:t.terminalId,turn:meta.turnSequence,run:t.runs.at(-1)?.id,reason});
+        this.modelResumes.set(id,{terminal:t.terminalId,turn:meta.turnSequence,run:t.runs.at(-1)?.id,reason,authConfirmed:onlyReason==='model_auth'});
     }
     if (this.modelResumes.size) return this.tick();
   }
@@ -367,7 +367,7 @@ export class ScheduledRecovery {
         else if (failedReport(latest) || latest.reportRetry?.resumeRetry) {
           const attempts = this.attempts(latest);
           if (attempts >= retryLimit) await this.notifyExhausted(latest);
-          else s.retry(id, 'research', { dailyRecovery: {
+          else s.retry(id, 'research', { retrySource:resume?.authConfirmed?'auth_restore':undefined, dailyRecovery: {
             attempts: attempts + 1, ...(resume && { modelChanged:true }),
             key: latest.dailyRecovery?.key ?? randomUUID(),
           } });

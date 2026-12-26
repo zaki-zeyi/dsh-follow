@@ -63,3 +63,26 @@ test('个人授权流程过期后隐藏旧二维码，主动刷新后可继续�
   await expect(dialog.getByRole('button',{name:'我已授权'})).toBeVisible();
   expect(confirms).toBe(1);
 });
+
+test('个人授权拒绝与超时分别引导补权限、原二维码再确认',async({page})=>{
+  const flow=await firstRunFixture(page);
+  const ids=[];
+  await page.route('**/api/feishu-binding/complete',route=>{
+    ids.push(route.request().postDataJSON().flowId);
+    return route.fulfill({status:409,json:ids.length===1 ?
+      {code:'FEISHU_APP_ACCESS_DENIED',error:'当前账号没有应用权限'} :
+      {code:'FEISHU_CONFIRM_TIMEOUT',error:'确认超时，请再次确认'}});
+  });
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByAltText('飞书账号登录与应用绑定二维码')).toBeVisible();
+  flow.registration={status:'completed',appId:bound.appId};
+  await click(dialog,'我已授权');
+  await expect(dialog.getByRole('button',{name:'换有权限的账号扫码'})).toBeVisible();
+  await click(dialog,'已开通权限，再次确认');
+  await expect(dialog.getByRole('button',{name:'再次确认授权'})).toBeVisible();
+  expect(ids.length).toBe(2);
+  expect(ids[0]).toBeTruthy();
+  expect(ids[1]).toBe(ids[0]);
+});

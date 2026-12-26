@@ -105,7 +105,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       store.telemetry?.previousSession(store.setting('monitor-runtime-state'));
     } catch { /* Optional diagnostics. */ }
     recordRuntimeStart(store);
-    if (store.telemetry) removeExitObservers=observeProcessExit(store);
+    if (store.telemetry) removeExitObservers=observeProcessExit(store,()=>service);
     startup.step='listen';
     await new Promise((done, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', done); });
     startup.step='settings';

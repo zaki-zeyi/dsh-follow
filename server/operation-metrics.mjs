@@ -1,7 +1,7 @@
 // Local joins use hashed keys. PostHog only receives random IDs, fixed categories and measurements.
 import { randomUUID } from 'node:crypto';
 import { documentsFor } from './report-documents.mjs';
-import { reportKind, modelCategory } from './health-metrics.mjs';
+import { reportKind, modelFailure, modelHttpStatus } from './health-metrics.mjs';
 import { diagnosticFields } from './diagnostic-fields.mjs';
 
 const flag = value => typeof value==='boolean' ? value : undefined;
@@ -65,6 +65,18 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       failure_reason:metrics.failure_reason});
     save(reportKey(task.id),{...row,sequence:(row.sequence ?? 0)+1});
   }
+  // Use the existing random submission key locally only. Never transmit a
+  // browser-provided value or link telemetry to a document or Feishu identity.
+  function driveRecovery(action,key,result) {
+    if (!['topic','company'].includes(action) || typeof key!=='string' ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key) ||
+        !['blocked','started','cancelled','still_missing','scope_changed','verified','submitted','failed'].includes(result)) return;
+    const local='drive-recovery:'+hash(action+':'+key);
+    const prior=state(local);
+    const flow=prior ?? {id:randomUUID(),at:now()};
+    if (!prior) save(local,flow);
+    event('drive_recovery',{action,drive_flow_id:flow.id,result,elapsed_ms:Math.max(0,now()-flow.at)});
+  }
   function action(action) {
     if (!actions.has(action)) return;
     const start=now(), id=randomUUID();
@@ -102,11 +114,13 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
   function modelTurn(end,error) {
     const selection=state('model-revision');
     if (!selection || !['completed','error'].includes(end)) return;
-    const success=end==='completed', code=success?undefined:modelCategory(error);
+    const success=end==='completed', diagnostic=success?undefined:modelFailure(error);
+    const code=diagnostic?.category;
     let failure=selection.failure;
     if (selection.pending) {
       event('model_first_call',{result:success?'success':'failed',switched:selection.switched,
-        selection_id:selection.id,model_code:code,
+        selection_id:selection.id,model_code:code,model_error_source:diagnostic?.source,
+        model_http_status:diagnostic ? modelHttpStatus(error) : undefined,
         elapsed_ms:Number.isSafeInteger(selection.at)?Math.max(0,now()-selection.at):undefined});
       // A sequence of failed selections is one outage, resolved by an actual completed turn.
       if (!success) failure ??= {id:selection.id,at:now(),code,switched:false};
@@ -154,6 +168,6 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     save(key,{id});
     event('wechat_guide',{guide_id:id,result,elapsed_ms:Number.isSafeInteger(elapsed)&&elapsed>=0?elapsed:undefined});
   }
-  return {wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
+  return {driveRecovery:guard(driveRecovery),wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
     action:guard(action),modelGuard:guard(modelGuard),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
 }

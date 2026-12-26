@@ -184,8 +184,11 @@ export class WorkbenchModels {
       throw new ServiceError(409, '此模型不支持所选推理等级，请重新选择');
     }
     const previous = this.store.setting(setting);
-    this.store.saveSetting(setting, { ...selection, name: entry.name, revision: newId() });
     const changed=previous?.provider !== provider || previous?.model !== model;
+    const revision=newId();
+    // Re-applying a model or changing effort alone does not change the route.
+    const routeRevision=changed ? revision : previous.routeRevision ?? previous.revision ?? revision;
+    this.store.saveSetting(setting, { ...selection, name: entry.name, revision,routeRevision });
     if (changed) { this.#blocked=false; this.#issue=undefined; }
     this.store.telemetry?.modelSelection?.(Boolean(previous && changed));
     this.store.telemetry?.ready?.('model');

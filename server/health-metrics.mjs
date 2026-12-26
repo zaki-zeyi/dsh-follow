@@ -32,30 +32,32 @@ export function modelHttpStatus(error) {
   if (parsed) return Number(parsed[1]);
 }
 
-export function modelCategory(error) {
+export function modelCategory(error) { return modelFailure(error).category; }
+
+export function modelFailure(error) {
   const lookup = code => typeof code==='string' ? categories.get(code.toUpperCase()) : undefined;
   const known=lookup(error?.code) ?? lookup(error?.cause?.code) ?? lookup(error?.error?.code) ??
     lookup(error?.response?.data?.error?.code) ?? lookup(error?.cause?.cause?.code);
   const message=typeof error?.message==='string' ? error.message.slice(0,1024) : '';
-  if (/预扣费额度失败|余额不足|额度不足|额度(?:已)?耗尽|insufficient[ _-](balance|quota)/i.test(message)) return 'QUOTA_EXCEEDED';
-  if (known) return known;
+  if (/预扣费额度失败|余额不足|额度不足|额度(?:已)?耗尽|insufficient[ _-](balance|quota)/i.test(message)) return {category:'QUOTA_EXCEEDED',source:'message'};
+  if (known) return {category:known,source:lookup(error?.code) ? 'host_code' : 'nested_code'};
   const finish=message.match(/^\s*Provider finish_reason:\s*(content_filter|length)\s*$/i);
-  if (finish) return finish[1].toLowerCase()==='length' ? 'OUTPUT_LIMIT' : 'CONTENT_FILTER';
+  if (finish) return {category:finish[1].toLowerCase()==='length' ? 'OUTPUT_LIMIT' : 'CONTENT_FILTER',source:'provider_finish'};
   const nested=message.match(/"code"\s*:\s*"([a-z_]{3,64})"/i);
-  if (lookup(nested?.[1])) return lookup(nested[1]);
+  if (lookup(nested?.[1])) return {category:lookup(nested[1]),source:'provider_code'};
   const status=modelHttpStatus(error);
-  if (status===402) return 'QUOTA_EXCEEDED';
-  if (status===401) return 'AUTHENTICATION_ERROR';
-  if (status===403) return 'PERMISSION_DENIED';
-  if (status===429) return 'RATE_LIMIT';
-  if (status===408 || status===504) return 'AI_TIMEOUT';
-  if (status>=500 && status<600) return 'SERVER_ERROR';
-  if (status===400 || status===422) return 'INVALID_REQUEST';
-  if (error?.name==='TimeoutError' || /^(?:request |connection )?(?:timed out|timeout)\b/i.test(message)) return 'AI_TIMEOUT';
-  if (/^(?:fetch failed|socket hang up|network error|connection reset by peer)\b/i.test(message)) return 'NETWORK_ERROR';
-  if (/^(?:rate limit exceeded|too many requests)\b/i.test(message)) return 'RATE_LIMIT';
-  if (error?.code==='MISSING_CODE') return 'MISSING_CODE';
-  return error?.code==='PI_AI_ERROR' ? 'PI_AI_ERROR' : error?.code ? 'OTHER' : 'MISSING_CODE';
+  if (status===402) return {category:'QUOTA_EXCEEDED',source:'http_status'};
+  if (status===401) return {category:'AUTHENTICATION_ERROR',source:'http_status'};
+  if (status===403) return {category:'PERMISSION_DENIED',source:'http_status'};
+  if (status===429) return {category:'RATE_LIMIT',source:'http_status'};
+  if (status===408 || status===504) return {category:'AI_TIMEOUT',source:'http_status'};
+  if (status>=500 && status<600) return {category:'SERVER_ERROR',source:'http_status'};
+  if (status===400 || status===422) return {category:'INVALID_REQUEST',source:'http_status'};
+  if (error?.name==='TimeoutError' || /^(?:request |connection )?(?:timed out|timeout)\b/i.test(message)) return {category:'AI_TIMEOUT',source:'message'};
+  if (/^(?:fetch failed|socket hang up|network error|connection reset by peer)\b/i.test(message)) return {category:'NETWORK_ERROR',source:'message'};
+  if (/^(?:rate limit exceeded|too many requests)\b/i.test(message)) return {category:'RATE_LIMIT',source:'message'};
+  if (error?.code==='MISSING_CODE') return {category:'MISSING_CODE',source:'unknown'};
+  return {category:error?.code==='PI_AI_ERROR' ? 'PI_AI_ERROR' : error?.code ? 'OTHER' : 'MISSING_CODE',source:'unknown'};
 }
 
 export function reportKind(t) {

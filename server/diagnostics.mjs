@@ -148,6 +148,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (name==='feishu.notification.failed' && (details.deliveryKey || details.taskId))
       fields.delivery_trace_id=deliveryTrace('feishu:'+(details.deliveryKey ?? details.taskId));
     if (name === 'wechat.notification.failed') {
+      Object.assign(fields,wechatTransport(details.transport));
       if (details.deliveryKey) fields.delivery_trace_id=deliveryTrace(details.deliveryKey);
       if (['digest','topic_daily','company_daily','company_weekly'].includes(details.reportKind)) fields.report_kind = details.reportKind;
       for (const key of ['ret','errcode']) {
@@ -232,7 +233,18 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   // A stable random metric_id per report or channel delivery. Never send
   // task IDs, recipient IDs, URLs, errors or provider payloads to PostHog.
-  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason}) {
+  function wechatTransport(details) {
+    if (!details) return {};
+    return {
+      send_stage:['before_request','not_connected','request','http_response','response_body','ack_check','acknowledged']
+        .includes(details.stage) ? details.stage : undefined,
+      send_elapsed_ms:number(details.elapsed),
+      send_http_status:Number.isInteger(details.httpStatus) && details.httpStatus>=100 && details.httpStatus<=599 ? details.httpStatus : undefined,
+      wechat_ack:['confirmed','implicit','invalid_json','invalid_body','invalid_code','missing_code','rejected',
+        'timeout','aborted','body_interrupted','unconfirmed'].includes(details.ackState)?details.ackState:undefined,
+    };
+  }
+  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason,transport}) {
     if (!id || !['report','feishu','wechat'].includes(channel) ||
         !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
           'quota','model_auth','model_missing','exhausted','stopped','interrupted','reply'].includes(status)) return;
@@ -256,11 +268,12 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
     emit('retry_status',{...env,channel,report_id:ops.reportId(t),metric_id:row.metric_id,sequence:row.sequence,
       ...(channel==='report' ? {
+        ...retryFields(t),
         retry_stop_reason:status==='stopped' && ['delivery_unverified','directory_mismatch'].includes(t?.reportRetry?.reason) ? t.reportRetry.reason : undefined,
-        model_switch_retry:t?.dailyRecovery?.modelChanged===true,
+        model_switch_retry:t?.retrySource ? t.retrySource==='model_switch' : t?.dailyRecovery?.modelChanged===true,
         rate_limited:t?.reportRetry?.rateLimited===true,backoff_ms:status==='waiting'?number(t?.reportRetry?.nextAt-at):undefined} : {}),
       ...(channel==='feishu' ? {delivery_trace_id:deliveryTrace('feishu:'+id)} : {}),
-      ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),
+      ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),...wechatTransport(transport),
         has_chat_context:typeof hasContext==='boolean' ? hasContext : undefined,
         pending_count:Number.isSafeInteger(pending) && pending>=0 ? Math.min(10000,pending) : undefined,
         reply_age_bucket:!Number.isFinite(replyAge) || replyAge<0 ? 'unknown' :
@@ -276,6 +289,11 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   // task_completed, generation and error_summary share the same diagnosis,
   // including failed turns which never produced a delivery receipt.
+  function retryFields(task) {
+    const source=task?.retrySource;
+    if (!['manual','model_check','auth_restore','assistant','feishu','restart','model_switch','scheduled','batch','digest'].includes(source)) return {};
+    return {retry_source:source, model_switched:typeof task.retryModelSwitched==='boolean'?task.retryModelSwitched:undefined};
+  }
   function taskFailureFields(task,turn,error) {
     const receipt=receiptFields(turn);
     const model=turn?.lastTurnReason==='error';
@@ -290,7 +308,9 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         error?.status===409 ? 'CONFLICT' : task.publication?.status==='failed' ? 'ARCHIVE_FAILED' : 'UNKNOWN_ERROR'));
     const status=turn?.modelHttpStatus;
     return {
-      failure_reason:reason,turn_end:fixed.turn_end,
+      failure_reason:reason,turn_end:fixed.turn_end,...retryFields(task),
+      model_error_source:model && ['host_code','nested_code','provider_code','message','http_status','provider_finish','unknown']
+        .includes(turn.modelErrorSource) ? turn.modelErrorSource : undefined,
       task_failure_stage:actions.has(task.stage) ? task.stage : 'unknown',
       ai_failure_stage:model ? 'model' : receipt.ai_failure_stage ?? (error?.status===428 ? 'authorization' : undefined),
       model_http_status:model && Number.isInteger(status) && status>=400 && status<=599 ? status : undefined,
@@ -329,9 +349,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       const interrupt_reason = result==='interrupted' || interruption ? interruptReason(interruption,turn?.lastTurnReason) : undefined;
       const paused = result==='failed' && modelPause(t,turn);
       const modelTurn = error?.status===428 && !paused ? undefined : turn;
-      const metrics={...env,interrupt_reason,...researchFields(modelTurn),...receiptFields(modelTurn,result==='success' || result==='no_updates'),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      const metrics={...env,...retryFields(t),interrupt_reason,...researchFields(modelTurn),...receiptFields(modelTurn,result==='success' || result==='no_updates'),module,trigger,result,trace_id:ctx.id,retry_count:retries,...times};
+      if (['model_switch','model_check','auth_restore'].includes(metrics.retry_source)) {
+        metrics.model_validation=modelTurn?.lastTurnReason==='completed' ? 'success' :
+          modelTurn?.lastTurnReason==='error' ? 'failed' : 'unconfirmed';
+      }
       if (ctx.restart) metrics.restart_affected=true;
-      if (t.dailyRecovery?.modelChanged && t.reportRetry) metrics.model_switch_retry=true;
+      if (t.retrySource==='model_switch' || (!t.retrySource && t.dailyRecovery?.modelChanged && t.reportRetry)) metrics.model_switch_retry=true;
       if (modelTurn?.lastTurnReason==='error')
         metrics.model_code=categoryOf({code:modelTurn.modelCategory ?? modelTurn.lastTurnErrorCode});
       if (result==='failed') {
@@ -402,7 +426,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     let ended=false;
     const fields={...env,metric_id,channel,rebind:Boolean(rebind)};
     emit('binding_started',fields);
-    return guard((outcome,phase,details={}) => {
+    const finish=guard((outcome,phase,details={}) => {
       if (ended || !['success','failed','expired','cancelled','interrupted'].includes(outcome)) return;
       ended=true;
       const binding_phase=['setup','qr','authorization','verification','confirmed'].includes(phase) ? phase : 'unknown';
@@ -427,11 +451,24 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
         setup_retried:details.retried===true,
         ...(channel==='feishu' ? { exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
-          timeout_recovered:outcome==='success' && details.timeoutRecovered===true } : {}),
+          timeout_recovered:outcome==='success' && details.timeoutRecovered===true,
+          cli_check_ms:number(details.cliMs),identity_check_ms:number(details.identityMs),
+          login_start_ms:number(details.loginMs),qr_render_ms:number(details.renderMs),
+          first_confirm_wait_ms:number(details.waitMs),confirm_count:number(details.checks) ?? 0,
+          drive_ready:typeof details.driveReady==='boolean' ? details.driveReady : undefined } : {}),
         failure_reason:outcome==='success' ? undefined : diagnosticFields({},{code:details.reason}).failure_reason,
         result:outcome==='expired'?'failed':outcome==='cancelled'?'interrupted':outcome,
         retry_count:Math.max(0,(number(details.confirmAttempts) ?? 1)-1),elapsed_ms:number(now()-start)});
     });
+    if (channel==='feishu') finish.confirmation=guard((result,details,started,proofAt,verifying)=>{
+      if (!['success','policy','denied','timeout','pending','recheck','stale','failed'].includes(result)) return;
+      const end=now();
+      emit('binding_confirmation',{...fields,result,confirm_index:number(details.checks),
+        verification_only:verifying===true,exchange_ms:verifying ? undefined : number((proofAt??end)-started),
+        identity_confirm_ms:proofAt===undefined ? undefined : number(end-proofAt),
+        timeout_recovered:details.timeoutRecovered===true,elapsed_ms:number(end-started)});
+    });
+    return finish;
   }
   // GET /feishu-binding can return HTTP 200 with an unavailable identity.
   // Keep this out of binding conversion metrics and the background probe state.
@@ -517,6 +554,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const prior=failure(name,{...details,retryState,attempt:count-1},error,ctx);
     channels.set(key,{ctx,count,prior});
   }
+  let previousExit;
   function startup(details,error) {
     const ctx=begin();
     const elapsed_ms=number(now()-details.started);
@@ -525,13 +563,21 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (error && !pending) save('startup-failure',{at:now()});
     if (!error && pending) forget('startup-failure');
     emit('service_result',{...env,next_start_recovery_ms:!error && pending ? number(now()-pending.at) : undefined,startup_recovered:details.retries>0 ? !error : undefined,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
-      ...startupFields(details,error),elapsed_ms,result:error?'failed':'success',retry_count:0});
+      ...startupFields(details,error),...previousExit,
+      restart_result:previousExit ? (error?'failed':'ready') : undefined,
+      elapsed_ms,result:error?'failed':'success',retry_count:0});
+    previousExit=undefined;
   }
   function previousSession(previous) {
     if (!previous || !['running','stopped'].includes(previous.status)) return;
     const unclean=previous.status==='running';
     const fields={...sessionFields(previous,now()),...exitContext(previous,env)};
-    if (unclean) failure('runtime.unexpected',{previous});
+    if (unclean) {
+      const ctx=begin();
+      previousExit={previous_exit_class:fields.exit_class,previous_exit_trace_id:ctx.id,
+        previous_had_active_tasks:fields.had_active_tasks};
+      failure('runtime.unexpected',{previous},undefined,ctx);
+    }
     if (fields.last_phase==='unknown' || fields.last_phase==='startup_failed') return;
     emit('service_result',{...env,...fields,plugin_version:safeVersion(previous.version),
       dsh_version:safeVersion(previous.dshVersion),metric:'shutdown',metric_id:randomUUID(),
@@ -549,7 +595,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       delivery_trace_id:deliveryTrace(channel==='wechat' ? id : 'feishu:'+id),
       ...(channel==='wechat' ? {
         has_chat_context:typeof details.hasContext==='boolean' ? details.hasContext : undefined,
-        wechat_ack:['confirmed','implicit','invalid_json','invalid_body','invalid_code','missing_code','rejected','timeout','unconfirmed'].includes(details.ackState)?details.ackState:undefined,
+        ...wechatTransport(details),
         after_reply:details.afterReply===true,send_outcome:['sent','failed','retrying','unknown'].includes(details.result) ? details.result : undefined,
         wechat_ret:vendorNumber(details.ret),wechat_errcode:vendorNumber(details.errcode)} : {}),
       report_kind:reportKind(t ?? {}),module:t ? taskModule(t) : undefined,

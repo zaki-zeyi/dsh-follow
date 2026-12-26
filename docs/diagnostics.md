@@ -278,3 +278,16 @@ GROUP BY route
 | 微信绑定 | `service_result` 筛选 `metric=binding` 和 `channel=wechat` | `qr_render_result` 区分 image、modules、failed、unobserved。后者包括关闭太快或未收到渲染事件。`qr_scanned` 表示是否观察到扫码或后续确认。`binding_step`、`binding_failure_step` 定位失败阶段，`binding_cancel_source` 区分关闭弹窗、取消扫码、解绑、运行时关闭、未知。仍按 metric_id 每次绑定取一个终态。 |
 | 微信等待回复 | `retry_status` 中 `channel=wechat`，按安装实例和 metric_id 取最大 sequence | `reply_wait_reason=current_rejected` 表示本条收到要求回复的拒绝，prior_rejection 表示沿用之前仍在生效的拒绝。恢复后的记录保留等待原因。结合 `has_chat_context`、`reply_delivery_result` 和 `delivery_trace_id` 查看实际补发。不要从 −2 推断剩余额度。 |
 | 启动失败 | `service_result` 中 `metric=startup` 或 `error_summary` 中 `code=START_FAILED` | `workspace_rejection` 区分标准码、其他码、状态码、普通异常、有类型异常或无法识别。`workspace_retry_decision` 记录最后一次判断，区分已重试、达到上限、步骤不适合重试、未知码、宿主状态、注册服务不可用等。结合原有 workspace_step、workspace_register_result、workspace_recovered 查看结果。 |
+
+## 从 0.13.221 开始排查首次追踪失败
+
+在 PostHog 中筛选生产环境和正式发布后的插件版本。关联事件时同时使用安装实例和下表中的标识。不要把操作尝试、错误摘要和最终结果相加。
+
+| 排查对象 | 事件与关联字段 | 判断方式 |
+|---|---|---|
+| 云盘补授权 | `drive_recovery` 的 `drive_flow_id`、`action` | `blocked` 是提交前已知缺权或重复提交时拦截。`started` 表示打开授权。区分 `cancelled`、`still_missing`、`scope_changed`。权限通过为 `verified`，继续手动提交后才有 `submitted` 或 `failed`。提交成功不等于报告生成成功 |
+| 飞书确认 | `binding_started`、`binding_confirmation`、`service_result` 共用 `metric_id` | 用 `confirm_index` 区分每次确认，结果可为 `denied`、`policy`、`timeout`、`recheck`、`pending`、`stale`、`failed` 或 `success`。看 `exchange_ms`、`identity_confirm_ms` 和 `verification_only`。终态提供 `cli_check_ms`、`identity_check_ms`、`login_start_ms`、`qr_render_ms`、`first_confirm_wait_ms`、`confirm_count` 和 `drive_ready`。绑定成功率只取绑定终态 |
+| 模型不可用 | `model_first_call`、`task_completed`、`error_summary` | `model_error_source` 区分宿主错误码、嵌套码、上游正文中的代码、结束原因、文本特征、HTTP 状态或未知来源。`model_http_status` 独立记录。模型错误与 502 同时出现时先检查路由，不足以证明模型已下架 |
+| 调研重试 | `task_completed` 与 `retry_status` 的 `retry_source`、`model_switched` | 区分手动、原任务验证、切换恢复、鉴权确认恢复、计划、批量、重启、助手、飞书及汇总重试。切换按工作台设置版本判定，不记录模型名。原任务验证或切换恢复看 `model_validation`，以对应宿主轮次结束状态判断。报告是否保存仍看报告终态 |
+| 插件退出 | `error_summary.trace_id` 对应下次启动 `service_result.previous_exit_trace_id` | 结合 `exit_origin`、`snapshot_source`、`last_completed_stage`、`had_active_tasks`、`active_stage` 判断。退出观察器读到进程现场时优先使用现场，否则仅有关闭或心跳快照。`restart_result` 只表示启动结果，不代表所有任务恢复。退出码 1 不能单独确定原因 |
+| 微信回执 | `service_result`、`retry_status`、`error_summary` 的 `delivery_trace_id` | 联看 `send_stage`、`send_elapsed_ms`、`send_http_status`、`wechat_ack`。区分请求前、未连接、请求中、HTTP 响应、读取正文、检查回执和确认。HTTP 200 仍可能缺少确认码。发送结果未知时先核对收件端 |

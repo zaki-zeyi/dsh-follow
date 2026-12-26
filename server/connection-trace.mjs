@@ -49,12 +49,22 @@ export function recordRuntimeStart(store) {
   } catch {}
 }
 // Observers only. Never handle signals, swallow exceptions or delay host exit.
-export function observeProcessExit(store) {
+// Snapshot live counters on exit, even when the last heartbeat was up to a minute ago.
+function taskSnapshot(store,service) {
+  if (!service) return {};
+  const active=service.active?.keys?.().next().value;
+  let stage;
+  try { stage=active && store.get(active)?.stage; } catch { /* retain counters */ }
+  return {active:service.active?.size,queued:service.queue?.length,
+    activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
+    lastCompleted:service.lastCompletedStage};
+}
+export function observeProcessExit(store,currentService=()=>undefined) {
   const note=fields=>{
     try {
       const previous=store.setting('monitor-runtime-state');
       if (previous?.instanceId===instanceId && previous.status==='running')
-        store.saveSetting('monitor-runtime-state',{...previous,...fields});
+        store.saveSetting('monitor-runtime-state',{...previous,...taskSnapshot(store,currentService()),...fields,exitAt:Date.now()});
     } catch {}
   };
   const onExit=code=>note({exitCode:code});
@@ -71,15 +81,14 @@ export function recordRuntimePhase(store,phase,service,source) {
     const previous=phase==='starting' ? null : store.setting('monitor-runtime-state');
     const lastAt=Date.now();
     const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
-    const active=service?.active?.keys?.().next().value;
-    const stage=active && store.get(active)?.stage;
     const metrics=store.telemetry ? {
-      activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
+      ...taskSnapshot(store,service),
+      exitCode:previous?.exitCode,uncaught:previous?.uncaught,exitAt:previous?.exitAt,
       closeSource:previous?.closeSource ?? (['host_dispose','interrupt','terminate','runtime'].includes(source) ? source : undefined),
       closeRequested:phase==='closing' || previous?.closeRequested===true,
       startedAt:previous?.startedAt ?? lastAt,lastAt,phase,version:pluginVersion,
       systemUptime:Math.floor(uptime()),pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
-      dshVersion:store.telemetry.env?.dsh_version,active:service?.active?.size,queued:service?.queue?.length,
+      dshVersion:store.telemetry.env?.dsh_version,
     } : {};
     store.saveSetting('monitor-runtime-state',{status,instanceId,...metrics});
   } catch { /* Optional monitoring. */ }

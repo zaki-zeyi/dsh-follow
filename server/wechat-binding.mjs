@@ -410,7 +410,9 @@ export class WeChatBinding {
     try {
       const ack = await this.#track(this.api.send({ ...account, context }, text, signal));
       onAck?.(ack);
-      sent = !signal.aborted;
+      // A valid acknowledgement belongs to this attempt even if the listener
+      // was replaced while awaiting the response. Never offer a duplicate resend.
+      sent = !signal.aborted || (report && [ack?.ret,ack?.errcode].some(code=>code===0 || code==='0'));
     } catch (error) {
       onFailure?.(error);
       if ((!report || error.expired) && !signal.aborted) this.diagnose?.(error.expired ? 'wechat.session' : 'wechat.send',error,'wechat_send');

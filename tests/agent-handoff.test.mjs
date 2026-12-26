@@ -431,3 +431,32 @@ for (const [label,change] of [
   if(label==='权限不足')assert.deepEqual(f.waits,[]);
   if(label==='目录查询持续失败')assert.deepEqual(f.waits,[1200,3000,6000]);
 });
+
+test('同一个不可用模型不盲重试，明确验证只恢复原任务一次',async t=>{
+  const f=await setup(t);
+  const fail=()=>f.host.emit(f.current().nativeSessionId,'turn/end',
+    {kind:'error',error:{status:502,message:'502 {"error":{"code":"model_not_found"}} PRIVATE'}});
+  fail();
+  await until(()=>!f.service.active.size);
+  const id=f.current().id, meta=f.service.store.terminal(f.meta.id);
+  assert.equal(meta.modelErrorSource,'provider_code');
+  assert.equal(meta.modelHttpStatus,502);
+  assert.equal(f.current().reportRetry.state,'model_missing');
+  assert.throws(()=>f.service.retry(id,'research'),{code:'MODEL_CHECK_REQUIRED'});
+  assert.equal(f.messages.length,1);
+  f.service.retry(id,'research',{verifyModel:true});
+  await until(()=>f.messages.length===2);
+  assert.equal(f.current().retrySource,'model_check');
+  assert.equal(f.current().retryModelSwitched,false);
+  assert.equal(f.current().id,id);
+  fail();
+  await until(()=>!f.service.active.size);
+  assert.throws(()=>f.service.retry(id,'research'),{code:'MODEL_CHECK_REQUIRED'});
+  assert.equal(f.messages.length,2);
+  f.service.store.saveSetting('workbench-model',{revision:'new-route'});
+  f.service.retry(id,'research');
+  await until(()=>f.messages.length===3);
+  assert.equal(f.current().retryModelSwitched,true);
+  fail();
+  await until(()=>!f.service.active.size);
+});

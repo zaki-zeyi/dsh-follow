@@ -369,7 +369,7 @@ export class TopicDigest {
           delete prior.topicDigest.layoutVersion;
           this.store.save(prior);
         }
-        task = this.service.retry(prior.id, 'research');
+        task = this.service.retry(prior.id, 'research',{retrySource:'digest'});
         this.save(scope, date, { modelRetries:0, modelRetryAt:undefined });
       } else {
         const settings = this.settings(scope);
@@ -575,7 +575,7 @@ export class TopicDigest {
             await this.requireSourceOwner(context, [...tasks, task]);
             const current = this.store.get(task.id);
             task = ['failed', 'interrupted'].includes(current.status) && (current.queuedSave || !day.intent)
-              ? this.service.retry(current.id, 'research') : current;
+              ? this.service.retry(current.id, 'research',{retrySource:'digest'}) : current;
           }
           this.save(scope, date, { retryRequested:undefined, retryAt:undefined, modelRetries:0, modelRetryAt:undefined });
         } catch (error) {

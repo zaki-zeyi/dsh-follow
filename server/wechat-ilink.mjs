@@ -45,11 +45,13 @@ export function createWeChatApi(fetchImpl = fetch) {
       throw Object.assign(new Error('WeChat network unavailable'), { transient: true, notConnected, cause: error });
     });
     const result = await response.json().catch(error => {
-      if (response.ok) throw Object.assign(error, { httpStatus: response.status,ackState:'invalid_json' });
+      if (response.ok) throw Object.assign(error, { httpStatus: response.status,
+        ackState:error.name==='TimeoutError'?'timeout':error instanceof SyntaxError?'invalid_json':'body_interrupted',
+        sendStage:'response_body' });
     });
     const numeric = value => /^-?\d{1,10}$/.test(String(value)) && ['number','string'].includes(typeof value) ? Number(value) : undefined;
     const codes = { httpStatus:response.status, ret:numeric(result?.ret), errcode:numeric(result?.errcode) };
-    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { ...codes,
+    if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { ...codes,sendStage:'http_response',
       expired: [401, 403].includes(response.status), transient: response.status >= 500,
       rejected: [400,401,403,404,405,413,415,422,429].includes(response.status) });
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), { httpStatus:response.status,ackState:'invalid_body' });
