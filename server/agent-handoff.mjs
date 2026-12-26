@@ -64,14 +64,14 @@ export function handoffContext(task, meta, store) {
     context.主题.主题目录ID = folder;
     if (daily && topic.workflowVersion===468) {
       context.主题.日报目录ID = current.dailyFolderToken;
-      context.主题.目录要求 = '复用本主题下的'+label('日报')+'子目录。reportFolderToken 与 topicDailyFolderToken 必须相同，不能填写主题目录或上级目录 ID。';
+      context.主题.目录要求 = '复用本主题下的'+label('日报')+'子目录。回执只在 topicDailyFolderToken 填写日报目录 ID，直接使用已核验的值，不能填写主题目录或上级目录 ID。';
     }
     if (topic.workflowVersion === 468) {
       receipt.topicRootFolderToken = parent ?? '主题追踪目录ID';
       receipt.topicFolderToken = folder ?? '本主题目录ID';
       if (daily) receipt.topicDailyFolderToken = current.dailyFolderToken ?? '本主题日报目录ID';
-    }
-    receipt.reportFolderToken = daily ? receipt.topicDailyFolderToken : folder ?? '本主题目录ID';
+      else context.主题.目录要求 = '回执只在 topicFolderToken 填写初始总报所在的主题目录 ID，直接使用已核验的值。';
+    } else receipt.reportFolderToken = folder ?? '本主题目录ID';
   }
   if (briefing) {
     context.报告 = { 存储位置:companyPath(briefing.kind==='daily'?'日报':'周报'), 时间范围:briefing.window.display };
@@ -155,12 +155,29 @@ export function checkScope(service, task, meta, receipt, check) {
   }
 }
 
-function reportParent(service,task,receipt,check) {
+// Only propose a correction from the task's previously confirmed folder.
+// Never probe a second path supplied by the Agent or infer an ID from spelling.
+function topicParentCorrection(task,receipt,known) {
+  if (!known) return;
+  const daily = Boolean(task.topic.window);
+  const field = daily ? 'topicDailyFolderToken' : 'topicFolderToken';
+  const primary = receipt[field], alias = receipt.reportFolderToken;
+  if (!primary || primary === alias) return;
+  const target = daily ? known.dailyFolderToken : known.folderToken ?? task.feishuRoot.locations?.[task.topic.topicId]?.token;
+  if (!target) return;
+  // Older receipts must agree with the known folder in at least one field.
+  if (alias ? target !== primary && target !== alias : primary === target) return;
+  const ancestors = [receipt.folderToken,receipt.topicRootFolderToken];
+  if (daily) ancestors.push(receipt.topicFolderToken);
+  if (ancestors.includes(primary) || (alias && ancestors.includes(alias))) return;
+  return {field,target};
+}
+
+function reportParent(task,receipt,check,known) {
   check.folderSource = receipt.reportFolderToken ? 'report' : 'other';
   if (task.topic?.workflowVersion !== 468) {
     return receipt.reportFolderToken ?? receipt.analysisFolderToken ?? receipt.libraryFolderToken ?? receipt.folderToken;
   }
-  const known = topicFolderRecord(service.store, task);
   const daily = Boolean(task.topic.window);
   const target = daily ? receipt.topicDailyFolderToken : receipt.topicFolderToken;
   if (!receipt.reportFolderToken) check.folderSource = daily ? 'daily' : 'topic';
@@ -177,7 +194,6 @@ function reportParent(service,task,receipt,check) {
     known.folderToken && known.folderToken !== receipt.topicFolderToken ? 'topic' :
     daily && known.dailyFolderToken && known.dailyFolderToken !== target ? 'daily' : undefined;
   if (conflict) throw directoryMismatch(check,conflict,new Error('报告必须保存到本专题对应目录，请核对目录后手动重试'));
-  receipt.reportFolderToken = target;
   return target;
 }
 
@@ -186,16 +202,23 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
   check.step='scope';
   checkScope(service,task,meta,receipt,check);
   const documents = service.queuedSaves?.documents;
+  const known = task.topic?.workflowVersion === 468 && topicFolderRecord(service.store,task);
+  const correction = documents && topicParentCorrection(task,receipt,known);
+  // Keep the original receipt unchanged until the remote checks have succeeded.
+  const proposed = correction ? {...receipt,[correction.field]:correction.target,reportFolderToken:undefined} : receipt;
+  if (correction) checkScope(service,task,meta,proposed,check);
   const urls = new Map();
   if (task.industry && (!receipt.libraryFolderToken || (recheck && !receipt.manifestUrl) ||
     !receipt.companies?.some(c=>c.url===receipt.url))) throw new Error('缺少公司档案、索引或目录信息');
   if (task.topicDigest && !receipt.reportFolderToken) throw new Error('缺少汇总目录');
   check.step='directory';
-  urls.set(receipt.url,reportParent(service,task,receipt,check));
+  const parent = reportParent(task,proposed,check,known);
+  urls.set(receipt.url,parent);
   for (const c of receipt.companies ?? []) {
     if (c.url === receipt.url && !task.industry) throw new Error('不能将公司档案当作其他报告交付');
     urls.set(c.url, receipt.libraryFolderToken);
   }
+  if (receipt.minutesUrl === receipt.url) throw new Error('不能将会议纪要当作报告交付');
   if (receipt.minutesUrl) urls.set(receipt.minutesUrl,receipt.minutesFolderToken);
   if ([receipt.manifestUrl,receipt.analysisManifestUrl].includes(receipt.url))
     throw new Error('不能将索引当作报告交付');
@@ -205,7 +228,7 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
     check.step='identity';
     async function verifyOwner() {
       const owner = await service.binding.requireBound(task.feishuApp,{allowDeferred:false});
-      if (owner.verifyDeferred || (task.notificationRecipient && task.notificationRecipient !== owner.openId) ||
+      if ((correction && !owner.openId) || owner.verifyDeferred || (task.notificationRecipient && task.notificationRecipient !== owner.openId) ||
           (task.feishuApp?.ownerOpenId && task.feishuApp.ownerOpenId !== owner.openId) ||
           (task.feishuApp?.appId && task.feishuApp.appId !== owner.appId)) throw new ServiceError(409,'飞书身份与任务不一致');
       return owner.openId;
@@ -214,14 +237,26 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
     const folders = new Map();
     const denied=error=>[401,403,428].includes(error.status) ||
       ['AUTH_EXPIRED','PERMISSION_DENIED','FEISHU_POLICY_RESTRICTED'].includes(error.diagnosticCause);
+    async function confirmOwner() {
+      signal?.throwIfAborted();
+      checkScope(service,task,meta,receipt,check);
+      check.step='identity';
+      if (await verifyOwner() !== originalOwner) throw new ServiceError(409,'飞书身份与任务不一致');
+      signal?.throwIfAborted();
+      checkScope(service,task,meta,receipt,check);
+    }
     async function readBack(operation) {
-      try { return await operation(); }
-      catch (error) {
-        if (denied(error) || error.status===409 ||
-            error.diagnosticCause === 'TRUNCATED' || check.directoryResult === 'not_found' || signal?.aborted) throw error;
-        await delay(1200,undefined,{signal});
-        checkScope(service,task,meta,receipt,check);
-        return operation();
+      const retryDelays = correction ? [1200,3000,6000] : [1200];
+      for (;;) {
+        try { return await operation(); }
+        catch (error) {
+          if (denied(error) || error.status===409 || error.diagnosticCause==='DIRECTORY_MISMATCH' ||
+              error.diagnosticCause==='TRUNCATED' || check.directoryResult==='not_found' || signal?.aborted ||
+              !retryDelays.length) throw error;
+          if (correction) folders.clear();
+          await (service.handoffDelay ?? delay)(retryDelays.shift(),undefined,{signal});
+          await confirmOwner();
+        }
       }
     }
     async function verifyDocument(url,parent) {
@@ -241,19 +276,25 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
               throw error;
             }
           }
-          if (folders.get(parent).some(f=> (f.shortcut_info?.target_token ?? f.token ?? documentToken(f.url)) === documentToken(url))) break;
+          const id = documentToken(url);
+          const found = folders.get(parent).some(file => {
+            if (!id) return false;
+            if (primary && correction && (file.shortcut_info || (file.type && !['doc','docx','wiki'].includes(file.type)) ||
+                (file.parent_token && file.parent_token !== parent))) return false;
+            return (file.shortcut_info?.target_token ?? file.token ?? documentToken(file.url)) === id;
+          });
+          if (found) break;
           folders.delete(parent);
           if (primary) { check.inFolder=false; check.directoryResult='not_found'; }
           const wait=waits.shift();
-          if (!wait) throw new Error('在回执所列目录中未找到交付文档，请核对飞书链接');
+          if (!wait) {
+            if (primary && correction) throw directoryMismatch(check,'report_parent',
+              new Error('回执目录不一致，在已确认的专题目录中未找到原文档，请核对文档位置后手动重试'));
+            throw new Error('在回执所列目录中未找到交付文档，请核对飞书链接');
+          }
           await (service.handoffDelay ?? delay)(wait,undefined,{signal});
           check.directoryWait=(check.directoryWait??0)+wait;
-          signal?.throwIfAborted();
-          checkScope(service,task,meta,receipt,check);
-          check.step='identity';
-          if (await verifyOwner() !== originalOwner) throw new ServiceError(409,'飞书身份与任务不一致');
-          signal?.throwIfAborted();
-          checkScope(service,task,meta,receipt,check);
+          await confirmOwner();
           check.step='directory';
         }
         if (primary) { check.inFolder=true; check.directoryResult='matched'; check.step='read'; }
@@ -297,8 +338,22 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
         } else throw error;
       }
     }
+    if (correction) {
+      await confirmOwner();
+      const latest = service.require(task.id);
+      const current = topicFolderRecord(service.store,latest);
+      if (topicParentCorrection(latest,receipt,current)?.target !== parent)
+        throw directoryMismatch(check,'report_parent',new Error('专题目录已变化，请核对目录后手动重试'));
+      reportParent(latest,proposed,check,current);
+    }
   }
   signal?.throwIfAborted();
   check.step='scope';
-  checkScope(service,task,meta,receipt,check);
+  checkScope(service,task,meta,proposed,check);
+  if (correction) {
+    receipt[correction.field] = parent;
+    check.directoryReason='report_parent';
+    check.directoryCorrected=true;
+  }
+  if (task.topic?.workflowVersion === 468) receipt.reportFolderToken = parent;
 }
