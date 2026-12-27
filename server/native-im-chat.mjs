@@ -1,10 +1,11 @@
+import { recentConversation, withHistory } from './native-im-history.mjs';
 import { workspacePath } from './native-workspace-path.mjs';
 import { randomUUID } from 'node:crypto';
 import { isContextFailure, overflowCode } from './im-session-recovery.mjs';
-import { registerNativeImPreset } from './native-im-preset.mjs';
+import { attachNativeIm, nativeImPreset } from './native-im-preset.mjs';
 
 export async function createNativeImChat(host, { nativeSessions, store, setting, activeScope, definition }) {
-  const { id: presetId, title, label, isSessionId, makeSessionId } = definition;
+  const { legacyPreset, title, label, isSessionId, makeSessionId } = definition;
   // A saved channel session can resume directly from the desktop before the
   // first incoming message. Recheck ownership after every account change.
   const ownsSession = id => {
@@ -13,7 +14,14 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     return record?.id === id && Boolean(record.scope) && record.scope === activeScope()
       && workspace?.id === record.workspaceId && workspace.sessionIds.includes(id);
   };
-  const preset = await registerNativeImPreset(host, definition, ownsSession);
+  // A pending long WeChat reply may still point at the previous, read-only
+  // chat. This does not grant it model selection or access to the tool.
+  const ownsReplySource = id => {
+    const record = store.setting(setting);
+    return ownsSession(id) || (isSessionId(id) && id === record?.previousSessionId
+      && ownsSession(record.id) && nativeSessions.workspaceState().sessionIds.includes(id));
+  };
+  const channel = await attachNativeIm(host, definition, ownsSession);
   const lifecycle = new AbortController();
   let queue = Promise.resolve();
   const serial = work => {
@@ -22,10 +30,10 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     return result;
   };
 
-  function validateHeader(header, id, workspace) {
+  function validateHeader(header, id, workspace, expected = nativeImPreset) {
     const cwd = workspacePath(host.workspaceRegistry, workspace);
     if (header?.id !== id || header.cwd !== cwd || header.origin || header.parentSession || header.isSeeded
-      || header.agentPreset !== presetId) throw new Error(`Invalid ${label} workspace session`);
+      || header.agentPreset !== expected) throw new Error(`Invalid ${label} workspace session`);
   }
 
   async function pinCurrent() {
@@ -51,12 +59,13 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
   async function open(scope, isCurrent, signal) {
     const assertCurrent = () => {
       signal.throwIfAborted();
-      if (!scope || !isCurrent()) throw new Error(`${label} session binding changed`);
+      if (!scope || scope !== activeScope() || !isCurrent()) throw new Error(`${label} session binding changed`);
     };
     assertCurrent();
     const workspace = await nativeSessions.workspace();
     assertCurrent();
     const record = store.setting(setting);
+    let previousSessionId, history;
     let id = record?.scope === scope && record.workspaceId === workspace.id ? record.id : undefined;
     if (id !== undefined) {
       if (!isSessionId(id)) throw new Error(`Invalid ${label} session binding`);
@@ -64,13 +73,24 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       assertCurrent();
       const live = host.agents.get(id);
       if (!stored && !live && !workspace.sessionIds.includes(id)) id = undefined;
-      else validateHeader(stored?.header ?? live?.session.header, id, workspace);
+      else {
+        const header = stored?.header ?? live?.session.header;
+        if (header?.agentPreset === legacyPreset) {
+          validateHeader(header, id, workspace, legacyPreset);
+          if (!ownsSession(id)) throw new Error(`Invalid ${label} session membership`);
+          history = await recentConversation(host.sessionController, id, signal);
+          assertCurrent();
+          if (!ownsSession(id)) throw new Error(`${label} session binding changed`);
+          previousSessionId = id;
+          id = undefined;
+        } else validateHeader(header, id, workspace);
+      }
     }
     if (!id) {
       const requested = makeSessionId();
-      const created = await host.sessionController.create({ workspaceId: workspace.id, sessionId: requested, agentPreset: presetId });
+      const created = await host.sessionController.create({ workspaceId: workspace.id, sessionId: requested, agentPreset: nativeImPreset });
       assertCurrent();
-      if (created.sessionId !== requested || created.agentPreset !== presetId) throw new Error(`Unexpected ${label} session`);
+      if (created.sessionId !== requested || created.agentPreset !== nativeImPreset) throw new Error(`Unexpected ${label} session`);
       await host.sessionController.rename({ sessionId: requested, title });
       assertCurrent();
       id = requested;
@@ -81,23 +101,41 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     assertCurrent();
     validateHeader(agent?.session.header, id, workspace);
     if (id !== record?.id) {
-      await preset.assertCandidate(agent, id);
+      await channel.assertCandidate(agent, id);
       assertCurrent();
-      store.saveSetting(setting, { scope, id, workspaceId: workspace.id });
+      if (previousSessionId && !ownsSession(previousSessionId)) throw new Error(`${label} session binding changed`);
+      store.saveSetting(setting, { scope, id, workspaceId: workspace.id, ...(previousSessionId && { previousSessionId }) });
     }
     await pinCurrent();
-    await preset.assertAgent(agent, id);
+    await channel.assertAgent(agent, id);
     if (!ownsSession(id) || signal.aborted) throw new Error(`${label} session binding changed`);
-    return agent;
+    if (!previousSessionId && record?.id === id && record.previousSessionId &&
+        host.agents.turnBoundaryOf?.(agent.session)?.lastTurn === 0 && ownsReplySource(record.previousSessionId)) {
+      // A restart between persisting the new binding and admitting its first
+      // message leaves a blank session. Reuse it and read the verified source.
+      const source = await host.sessionPersistence.stat(record.previousSessionId, { signal });
+      assertCurrent();
+      if (source) {
+        validateHeader(source.header, record.previousSessionId, workspace, legacyPreset);
+        history = await recentConversation(host.sessionController, record.previousSessionId, signal);
+        assertCurrent();
+        if (!ownsReplySource(record.previousSessionId)) throw new Error(`${label} session binding changed`);
+      }
+    }
+    if (previousSessionId && record.pinnedByWorkbench && store.setting(setting)?.pinnedByWorkbench) {
+      // Release only a pin we originally placed, after the new one succeeds.
+      try { await host.workspaceRegistry.unpinSession?.(previousSessionId); } catch { /* History remains intact. */ }
+    }
+    return { agent, history };
   }
 
   async function ask(text, { scope, isCurrent, signal, context, resolveCommand, onAnswer }) {
     signal = AbortSignal.any([signal, lifecycle.signal]);
     const current = () => !signal.aborted && scope === activeScope() && isCurrent();
-    const agent = await open(scope, current, signal);
+    const { agent, history } = await open(scope, current, signal);
     const valid = () => current() && ownsSession(agent.id);
-    const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] };
-    const revoke = preset.markInput(agent, input, { isCurrent: valid, context, resolveCommand });
+    const input = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: withHistory(text, history) }] };
+    const revoke = channel.markInput(agent, input, { isCurrent: valid, context, resolveCommand });
     try {
       const answer = await followNativeImTurn(host, agent, input, signal, onAnswer);
       if (!valid()) throw new Error(`${label} session binding changed`);
@@ -106,13 +144,13 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
   }
 
   return {
-    ownsSession,
+    ownsSession, ownsReplySource,
     pinCurrent: () => serial(pinCurrent),
     ask: (text, options) => serial(() => ask(text, options)),
     async close() {
       lifecycle.abort();
       await queue;
-      await preset.dispose();
+      await channel.dispose();
     },
   };
 }
