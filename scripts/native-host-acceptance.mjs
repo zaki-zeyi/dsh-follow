@@ -79,6 +79,7 @@ const requiredContextSources = [
 const requiredContextPlugin = resolve(dir, 'required-context-fixture.mjs');
 const requiredContextReady = resolve(dir, 'required-context-ready');
 const reportContextSeen = new Set();
+const imPresetFile = resolve(dir, 'im-preset.json');
 async function chooseChatModel(url, model, reasoningEffort) {
   const response = await fetch(url + '/api/workbench-model', {
     method:'PUT', headers:{'Content-Type':'application/json'},
@@ -104,8 +105,16 @@ function assertNativeContext(input) {
 }
 if (injectRequiredContext) {
   writeFileSync(requiredContextPlugin, `import { writeFileSync } from 'node:fs';
-export const inject = ['systemPrompt'];
+export const inject = ['systemPrompt', 'agentPresets'];
 export function apply(ctx) {
+  ctx.on('agent/created', ({ agent }) => {
+    if (!/^session-(feishu|wechat)-/.test(agent.id)) return;
+    writeFileSync(${JSON.stringify(imPresetFile)}, JSON.stringify({
+      stored: agent.session.header.agentPreset,
+      composed: ctx.agentPresets.composedPreset(agent.ctx),
+      custom: ['dsh-follow-feishu-chat', 'dsh-follow-wechat-chat'].filter(id => ctx.agentPresets.definitions.has(id)),
+    }));
+  });
   for (const source of ${JSON.stringify(requiredContextSources)}) {
     ctx.systemPrompt.context({ ...source, order: 0, required: true, interpolate: false });
   }
@@ -254,6 +263,10 @@ const model = createServer(async (req, res) => {
   }
   const input = JSON.stringify(body.messages ?? []).replaceAll('\\\\','\\'); if (body.tools?.length && input.includes('针对这份报告补充解释')) followUpObserved = true;
   const handoff = hostHandoff(body.messages ?? [],dir);
+  if (injectRequiredContext && handoff && body.tools?.length) {
+    assert.ok(!body.tools.some(tool => tool.name === 'workbench'), 'IM tool leaked into standard research');
+    assert.doesNotMatch(JSON.stringify(body.system), /飞书会话助手|微信会话助手|当前输入来自已验证/);
+  }
   if (handoff && body.tools?.length && !input.includes('针对这份报告补充解释')) {
     const {prompt,requestId,deliveryPath} = handoff;
     if(parallelGate){parallelSeen.add(requestId);if(parallelSeen.size===3)releaseParallel();await parallelGate;}
@@ -626,6 +639,9 @@ try {
   if (wechatBrowser) await verifyWeChatWorkspace(launchURL, status.url);
   else await verifyStandardHost(launchURL, status, headers);
   if (preservedChat && injectRequiredContext) {
+    assert.deepEqual(JSON.parse(readFileSync(imPresetFile, 'utf8')),
+      {stored: 'standard', composed: 'standard', custom: []});
+    console.log('PASS: native channel uses standard without custom IM presets');
     // A failed compaction must preserve the binding and history across a host restart.
     await browser?.close();
     browser = page = undefined;
