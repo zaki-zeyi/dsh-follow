@@ -2,14 +2,14 @@ import { workspacePrompt } from './im-workspace.mjs';
 import { createHash } from 'node:crypto';
 import { isRegisteredFeishuApplication } from './feishu-application.mjs';
 import { createNativeImChat } from './native-im-chat.mjs';
-import { defineNativeImPreset } from './native-im-preset.mjs';
+import { defineNativeImChannel } from './native-im-preset.mjs';
 import { workbenchActionPrompt } from './im-workbench-actions.mjs';
 export { followNativeImTurn as followFeishuTurn } from './native-im-chat.mjs';
 
 const scopeOf = (app, root) => createHash('sha256')
   .update(JSON.stringify([app.mode, app.appId, app.profile, app.ownerOpenId, root])).digest('hex');
 const basePrompt = `你是 DSH 工作台的飞书会话助手。`;
-const definition = defineNativeImPreset({ channel: 'feishu', label: 'Feishu', title: '飞书会话', basePrompt,
+const definition = defineNativeImChannel({ channel: 'feishu', label: 'Feishu', title: '飞书会话', basePrompt,
   localPrompt: `${basePrompt}\n当前输入来自 DSH 工作台。`,
   bridgePrompt: date => `当前输入来自已验证的飞书私聊。\n${feishuReportPrompt(date)}`,
   validContext: date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date),

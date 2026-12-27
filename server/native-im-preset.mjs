@@ -1,13 +1,14 @@
 import { workbenchOperations } from './im-workbench-actions.mjs';
 import { randomUUID } from 'node:crypto';
 
+export const nativeImPreset = 'standard';
 const reject = () => ({ kind: 'reject' });
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-export function defineNativeImPreset({ channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext = () => true }) {
+export function defineNativeImChannel({ channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext = () => true }) {
   const prefix = `session-${channel}-`;
   return {
-    id: `dsh-follow-${channel}-chat`, channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext,
+    legacyPreset: `dsh-follow-${channel}-chat`, channel, label, title, basePrompt, localPrompt, bridgePrompt, validContext,
     makeSessionId: () => `${prefix}${randomUUID()}`,
     isSessionId: id => typeof id === 'string' && id.startsWith(prefix) && uuid.test(id.slice(prefix.length)),
   };
@@ -65,21 +66,21 @@ function localInput(message) {
 // validate the current channel session. Never register an empty stand-in.
 export function supportsNativeIm(host) {
   const presets = host.agentPresets;
-  return Boolean(host.sessionPersistence?.stat && presets?.presetForSession && presets.register &&
+  return Boolean(host.sessionPersistence?.stat && presets?.presetForSession &&
     presets.acquireScope && presets.composedPreset && host.agents?.list && host.on &&
-    Array.isArray(presets.definitions?.get('standard')?.config?.plugins));
+    presets.definitions?.has?.(nativeImPreset));
 }
 
 /** Guard fresh and resumed native Sessions before the host releases queued
  * work. The channel supplies the current binding and marks its exact input. */
-export async function registerNativeImPreset(ctx, definition, canChat) {
-  const { id: presetId, isSessionId, label, title, basePrompt, localPrompt, bridgePrompt, workspacePrompt, validContext } = definition;
+export async function attachNativeIm(ctx, definition, canChat) {
+  const { isSessionId, label, basePrompt, localPrompt, bridgePrompt, workspacePrompt, validContext } = definition;
   const denial = `This ${label} session is unavailable.`;
   const presets = ctx.agentPresets;
   if (typeof canChat !== 'function' || !supportsNativeIm(ctx)) throw new Error(denial);
   const states = new WeakMap();
   const live = new Set();
-  let revision, enabled = false, unregister, stopCreated, stopFallback, logWatcher;
+  let revision, enabled = false, stopCreated, stopFallback, logWatcher;
   let logExclusionActive = false;
   const hasLogService = () => ctx.get?.('sessionLogDeepSeek') !== undefined;
 
@@ -89,13 +90,13 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     if (!enabled || (hasLogService() && !logExclusionActive)
       || !isSessionId(expected) || agent.id !== expected || session?.id !== expected
       || header?.id !== expected || header.origin !== undefined || header.isSeeded || header.parentSession
-      || header.agentPreset !== presetId || session.inheritedEventCount !== 0
-      || presets.composedPreset(agent.ctx) !== presetId
-      || presets.presetForSession(session) !== presetId) throw new Error(denial);
+      || header.agentPreset !== nativeImPreset || session.inheritedEventCount !== 0
+      || presets.composedPreset(agent.ctx) !== nativeImPreset
+      || presets.presetForSession(session) !== nativeImPreset) throw new Error(denial);
   };
 
   async function assertRevision() {
-    const lease = await presets.acquireScope(presetId);
+    const lease = await presets.acquireScope(nativeImPreset);
     try {
       if (!enabled || lease.key !== revision) throw new Error(denial);
     } finally {
@@ -118,10 +119,9 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     assertBound(agent, expectedSessionId);
   }
 
-  const relevant = agent => isSessionId(agent.id)
-    || isSessionId(agent.session.header.parentSession)
-    || agent.session.header.agentPreset === presetId
-    || presets.composedPreset(agent.ctx) === presetId;
+  // Standard is shared with ordinary DSH sessions. Only the reserved channel
+  // namespace is ours. Block descendants from inheriting a verified chat.
+  const relevant = agent => isSessionId(agent.id) || isSessionId(agent.session.header.parentSession);
 
   function discardUnverified(agent, marks) {
     // DSH can return inputs to the inbox after assembly fails. A recovered
@@ -154,7 +154,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       if (!valid()) throw new Error(denial);
       return result;
     })));
-    dispose.push(scope.systemPrompt.section({ name: presetId, order: 0, interpolate: false,
+    dispose.push(scope.systemPrompt.section({ name: `workbench-im-${definition.channel}`, order: 0, interpolate: false,
       text: ({ agent: owner }) => {
         const claim = state.claim;
         const prompt = owner === agent && claim?.mark && claim.count === 1 && claim.mark.isCurrent()
@@ -166,7 +166,7 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
     dispose.push(scope.on('session/event', (session, event) => {
       if (session !== agent.session) return;
       if (event.type === 'turn/start' || event.type === 'turn/end') state.claim = undefined;
-      if (event.type === 'agent-preset/selected' && event.data.agentPreset !== presetId) state.switched = true;
+      if (event.type === 'agent-preset/selected' && event.data.agentPreset !== nativeImPreset) state.switched = true;
     }));
     // The durable inbox clones queued values. Match the exact agent, id, source
     // shape and text before assembly, not the original JS object's identity.
@@ -220,12 +220,10 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       await logWatcher;
       if (!logExclusionActive) throw new Error(denial);
     }
-    // A host action can bind a preset to an already-published ordinary agent.
-    // Never admit work under this preset without our prepublication setup.
+    // Unverified or inherited channel sessions cannot run as ordinary chats.
     stopFallback = ctx.on('agent/pre-step', ({ agent }, next) =>
       relevant(agent) && !states.has(agent) ? Promise.resolve(reject()) : next(), { prepend: true });
-    // Both supported Host versions serially await agent/created before any
-    // queued work is released, on fresh creation and every cold resume.
+    // DSH awaits agent/created before releasing queued work on create and resume.
     stopCreated = ctx.on('agent/created', async ({ agent }) => {
       if (!relevant(agent)) return;
       assertComposition(agent, agent.id);
@@ -235,22 +233,19 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       const state = states.get(agent);
       if (canChat(agent.id) === true) discardUnverified(agent, state.marks);
     }, { prepend: true });
-    // Keep existing session headers. Copy parsed rows, preserving DSH's platform
-    // expressions (the public YAML export serializes them as !!js).
-    const { plugins } = presets.definitions.get('standard').config;
-    unregister = await presets.register({ id: presetId, name: title, plugins });
-    const lease = await presets.acquireScope(presetId);
+    const lease = await presets.acquireScope(nativeImPreset);
     revision = lease.key;
     await lease[Symbol.asyncDispose]();
-    // On a plugin reload, guard any matching already-live ordinary sessions
-    // as well. A foreign or switched composition is never admitted by the gate.
-    for (const agent of ctx.agents.list()) if (relevant(agent)) install(agent);
+    // Hot reload must not install tools on a live legacy or unrelated agent.
+    for (const agent of ctx.agents.list()) {
+      if (isSessionId(agent.id) && agent.session.header.agentPreset === nativeImPreset) install(agent);
+    }
     enabled = true;
   } catch (error) {
     for (const agent of live) states.get(agent)?.cleanup();
     stopCreated?.();
     stopFallback?.();
-    await Promise.allSettled([unregister?.(), logWatcher?.dispose()]);
+    await Promise.allSettled([logWatcher?.dispose()]);
     throw error;
   }
 
@@ -288,7 +283,6 @@ export async function registerNativeImPreset(ctx, definition, canChat) {
       }
       stopCreated?.();
       stopFallback?.();
-      await unregister?.();
       await logWatcher?.dispose();
     },
   };
