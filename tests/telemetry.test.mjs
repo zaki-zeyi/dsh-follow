@@ -872,12 +872,13 @@ test('报告修复按本次真实任务终态统计，后续人工重试不会�
 
 test('飞书监听退出和宿主停止只接受明确的信号和阶段', t=>{
   const {store,start}=setup(t), q=start();
-  q.runtime('feishu.private_reports.listener',{status:'connection_failed',operation:'listener_startup',listenerCause:'exit',exitCode:8,ready:false,signal:'private'});
+  q.runtime('feishu.private_reports.listener',{status:'connection_failed',operation:'listener_startup',listenerCause:'exit',listenerIssue:'arguments',exitCode:8,ready:false,signal:'private'});
   q.runtime('feishu.private_reports.listener',{status:'ready'});
   q.previousSession({status:'running',phase:'closing',closeRequested:true,exitCode:1,uncaught:'private',activeStage:'research'});
   const rows=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
   assert.equal(rows[0].listener_exit_code,8);
   assert.equal(rows[0].listener_cause,'exit');
+  assert.equal(rows[0].listener_issue,'arguments');
   assert.equal(rows[1].trace_id,rows[0].trace_id);
   assert.equal(rows[2].shutdown_requested,true);
   assert.equal(rows[2].process_exit_code,1);
@@ -1179,6 +1180,10 @@ test('微信等待来源、扫码与调度标签白名单，重试恢复保留�
   q.retryStatus('wechat','private-other',task,{state:'reply',replyReason:'prior_rejection'});
   q.retryStatus('wechat','private-new',task,{state:'reply',replyReason:'private'});
   assert.deepEqual(events('retry_status').map(r=>r.reply_wait_reason),['current_rejected','current_rejected','prior_rejection','unknown']);
+  q.retryStatus('wechat','private-other',{...task,industry:{}},{state:'success'});
+  const retry=events('retry_status')[1], deferred=events('retry_status').at(-1);
+  assert.deepEqual([retry.first_result,retry.was_retried,retry.auto_recovered,retry.reply_resume],['failed',true,true,'retry']);
+  assert.deepEqual([deferred.first_result,deferred.was_retried,deferred.reply_resume,deferred.report_kind],['success',false,'deferred','company']);
   q.binding('wechat',false)('cancelled','authorization',{cancelSource:'dialog_close',scanned:false,step:'await_scan',render:'modules'});
   q.binding('wechat',true)('cancelled','authorization',{cancelSource:'private',render:'private',failure:'private'});
   assert.deepEqual(events('service_result').map(r=>[r.binding_cancel_source,r.qr_render_result,r.qr_scanned]),
@@ -1196,6 +1201,10 @@ test('超时有独立错误类型，核对回执前不接受仍在执行的任�
     deliveryPath:'private-missing-file',deliveryRequestId:'private-request',researchTrace:{progressAt:1010}};
   const running={...task,topic:{window:{}},nativeSession:true,nativeSessionId:meta.sessionId,terminalId:meta.id,
     status:'running',stage:'research',publication:{status:'pending'}};
+  const {observeResearch}=await import('../server/research-trace.mjs');
+  for (const callId of ['private-1','private-2']) observeResearch(meta,{type:'tool/call',data:{callId,name:'private-command'}},1005);
+  observeResearch(meta,{type:'tool/result',data:{message:{toolCallId:'private-2'}}},1010);
+  assert.doesNotMatch(JSON.stringify(meta.researchTrace),/private/);
   let now=1000,cancelled=0;
   const sessions={get:()=>meta,cancel:()=>cancelled++,store:{get:()=>running,saveTerminal:m=>store.saveTerminal(m)}};
   const error=await waitHandoff(sessions,meta,{signal:new AbortController().signal,timeoutMs:100,now:()=>now,pause:async()=>{now+=151;}})
@@ -1205,6 +1214,7 @@ test('超时有独立错误类型，核对回执前不接受仍在执行的任�
   store.save({...running,status:'failed'},error);
   const [row]=outcomes(store);
   assert.equal(row.failure_reason,'DELIVERY_TIMEOUT');
+  assert.deepEqual([row.delivery_timeout_observed,row.delivery_pending_tools,row.delivery_observed_ms],['tool',1,146]);
   assert.deepEqual([row.delivery_timeout_phase,row.delivery_timeout_receipt,row.delivery_timeout_activity,
     row.delivery_idle_ms,row.delivery_limit_ms,row.delivery_wait_ms],['turn','missing','working',141,100,151]);
   assert.doesNotMatch(JSON.stringify(row),/private/);
@@ -1294,4 +1304,22 @@ test('退出观察读取心跳后的任务快照，下一次启动关联退出�
   assert.equal(row.trace_id,boot.previous_exit_trace_id);
   assert.deepEqual([boot.previous_exit_class,boot.restart_result],['nonzero_exit','ready']);
   assert.doesNotMatch(JSON.stringify([exit,boot,row]),/private/);
+});
+
+test('微信同一轮断线合并轮询错误，区分原因、半小时窗口和下一次断线',t=>{
+  const {store,start,advance}=setup(t), q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  const fail=(code='ENOTFOUND')=>q.channel('wechat.receive',{operation:'wechat_poll',delayMs:5000},Object.assign(Error('private'),{code}));
+  fail();fail();advance(301000);fail();fail('ECONNRESET');
+  advance(1500000);fail();
+  q.channel('wechat.restored');
+  fail();
+  const rows=events('error_summary');
+  assert.deepEqual(rows.map(r=>r.occurrences),[1,2,1,1,1]);
+  assert.equal(new Set(rows.slice(0,4).map(r=>r.trace_id)).size,1);
+  assert.notEqual(rows[4].trace_id,rows[0].trace_id);
+  assert.equal(events('error_recovered')[0].receive_failures,5);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+  q.policyBlocked();
+  assert.equal(events('binding_policy')[0].result,'repeat_blocked');
 });

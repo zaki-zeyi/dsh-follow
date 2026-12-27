@@ -81,7 +81,7 @@ test('双重编码只解开一层，仍校验原请求及目录，格式错误�
   assert.equal(good.meta.receiptTrace.method,'format_repair');
   const wrong=fixture(t);
   wrong.write(JSON.stringify(JSON.stringify({...wrong.receipt,folderToken:'foreign'})));
-  await assert.rejects(wrong.run());
+  await assert.rejects(wrong.run(),{diagnosticCause:'DIRECTORY_MISMATCH'});
   assert.equal(wrong.meta.receiptTrace.last,'folder_mismatch');
   const invalid=fixture(t);
   invalid.write({...invalid.receipt,url:'https://untrusted.invalid/private'});
@@ -194,4 +194,27 @@ test('超时后自动重试前发现同一任务的迟到回执，停止重做�
   assert.equal(task.status,'failed');
   assert.equal(recovery.holdUnverifiedDelivery(task),false);
   assert.equal(saves,1);
+});
+
+test('目录不符的日报保存停止原因，重启调度不会再次入队',async t=>{
+  const {ScheduledRecovery}=await import('../server/scheduled-recovery.mjs');
+  const f=fixture(t);
+  f.write({...f.receipt,folderToken:'wrong'});
+  const error=await f.run().then(()=>assert.fail('应停止交付'),e=>e);
+  const task={...f.task,id:'a',scheduled:true,topic:{window:{}},nativeSession:true,cloudOnly:true,status:'failed'};
+  new ScheduledRecovery({}).prepare(task,error);
+  assert.deepEqual(task.reportRetry,{state:'stopped',attempts:0,reason:'directory_mismatch'});
+  const restarted=new ScheduledRecovery({});
+  restarted.track(structuredClone(task));
+  assert.equal(restarted.pending.size,0);
+  assert.equal(restarted.deadlines.size,0);
+  const queued={...task,publication:{status:'pending'},reportRetry:{state:'waiting',attempts:0}};
+  const existing=new ScheduledRecovery({store:{terminal:()=>f.meta},save:row=>existing.track(row)});
+  existing.track(queued);
+  assert.equal(existing.pending.size,1);
+  assert.equal(existing.holdUnverifiedDelivery({...queued,nativeSessionId:'different'}),false);
+  assert.equal(existing.holdUnverifiedDelivery(queued),true);
+  assert.equal(queued.reportRetry.reason,'directory_mismatch');
+  assert.equal(existing.pending.size,0);
+  assert.deepEqual(f.prompts,[]);
 });

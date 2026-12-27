@@ -291,3 +291,12 @@ GROUP BY route
 | 调研重试 | `task_completed` 与 `retry_status` 的 `retry_source`、`model_switched` | 区分手动、原任务验证、切换恢复、鉴权确认恢复、计划、批量、重启、助手、飞书及汇总重试。切换按工作台设置版本判定，不记录模型名。原任务验证或切换恢复看 `model_validation`，以对应宿主轮次结束状态判断。报告是否保存仍看报告终态 |
 | 插件退出 | `error_summary.trace_id` 对应下次启动 `service_result.previous_exit_trace_id` | 结合 `exit_origin`、`snapshot_source`、`last_completed_stage`、`had_active_tasks`、`active_stage` 判断。退出观察器读到进程现场时优先使用现场，否则仅有关闭或心跳快照。`restart_result` 只表示启动结果，不代表所有任务恢复。退出码 1 不能单独确定原因 |
 | 微信回执 | `service_result`、`retry_status`、`error_summary` 的 `delivery_trace_id` | 联看 `send_stage`、`send_elapsed_ms`、`send_http_status`、`wechat_ack`。区分请求前、未连接、请求中、HTTP 响应、读取正文、检查回执和确认。HTTP 200 仍可能缺少确认码。发送结果未知时先核对收件端 |
+
+### 0.13.224 起的诊断口径
+
+- 报告生成按安装实例和匿名 `report_id` 关联 `service_result` 的 generation 与 `report_progress`。同一报告重试多次时按最终结果计数。目录不符时查看 `retry_status` 的 `retry_state=stopped` 和 `retry_stop_reason=directory_mismatch`。升级前已排队的任务只在原有重试范围内核对。
+- 交付超时保留 `delivery_timeout_phase`，新增 `delivery_timeout_observed` 区分模型请求阶段 model、工具执行 tool、工具返回后 after_tool、助手输出后 after_output、等待回执 receipt 和未知 unknown。`delivery_observed_ms` 为本轮观察到该阶段以来的毫秒数，`delivery_pending_tools` 为尚未观察到结果的工具调用数。缺少观测时留空。仅凭最后活动不能断定责任方。
+- 微信等待私聊后，`retry_status.reply_resume` 区分明确被拒后自动重试 retry、排队后恢复 deferred、人工操作 manual 和未知 unknown。拒收后恢复成功计入 `auto_recovered`，排队后的首次成功不算重试。按 `delivery_trace_id` 核对实际发送的 `service_result`，不要把排队事件计作发送失败。
+- 微信接收断线按安装实例和 `trace_id` 统计故障轮次。首条立即入列，后续同原因每 30 分钟合并，轮询失败次数合计 `error_summary.occurrences`。恢复事件 `error_recovered.receive_failures` 记录本轮总失败次数，可能比合并事件先到达，不能重复相加。
+- 飞书监听结合 `listener_cause`、`listener_exit_code`、`listener_ready` 及 `listener_issue` 分析。类别包括参数 arguments、用法 usage、配置 configuration、占用 busy、授权 auth、网络 network、权限 access、特定私聊权限 scope、其他 other 或无可用输出 no_output。退出码 2 本身不能说明权限不足。
+- 飞书 `binding_policy` 的 `result=repeat_blocked` 表示复用了短期策略限制结果，不计入新绑定尝试。新增字段只使用固定分类、计数、时长及匿名关联标识，不上报原始 CLI 输出、工具参数、消息正文或业务标识。

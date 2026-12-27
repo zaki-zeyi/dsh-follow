@@ -127,6 +127,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (fields.model_code==='QUOTA_EXCEEDED') { code='QUOTA_EXCEEDED'; message='模型额度不足'; }
     if (name === 'feishu.receive') {
       fields.listener_cause=['spawn','exit','timeout','process_error','stdin','stdout','stderr','permission','probe_missing'].includes(details.listenerCause) ? details.listenerCause : undefined;
+      fields.listener_issue=['scope','access','usage','arguments','configuration','busy','auth','network','other','no_output']
+        .includes(details.listenerIssue) ? details.listenerIssue : undefined;
       fields.listener_ready=typeof details.ready==='boolean' ? details.ready : undefined;
       fields.listener_exit_code=number(details.exitCode)<=255 ? details.exitCode : undefined;
       fields.listener_signal=['SIGKILL','SIGTERM','SIGINT','SIGABRT','SIGHUP','SIGPIPE','SIGSEGV'].includes(details.signal) ? details.signal : undefined;
@@ -187,7 +189,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const areaName = features.has(module) ? module : area;
     const fingerprint = hash([areaName,stage,code,type,fields.save_step,fields.save_role,
       fields.operation,fields.conflict_reason,fields.dispatch_reason,fields.dispatch_stopped,
-      ...(fields.listener_cause ? [fields.listener_cause,fields.listener_exit_code,fields.listener_signal] : []),
+      ...(fields.listener_cause ? [fields.listener_cause,fields.listener_exit_code,fields.listener_signal,fields.listener_issue] : []),
       ...(fields.directory_result ? [fields.directory_result,fields.directory_reason] : []),
       ...(fields.operation==='binding_status' ? [fields.cli_exit_code,fields.cli_response_kind] : []),fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
       fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.exit_evidence,fields.last_phase,fields.task_failure_stage,fields.model_http_status,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
@@ -202,8 +204,17 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       ...fields,
       breadcrumbs:ctx.steps, stack_trace:stack, occurrences:1 };
     log(data);
+    const poll=name==='wechat.receive' && ctx.trigger==='wechat';
+    if (poll && data.retry_count>0) {
+      // First failure goes out immediately. Further polls in this continuous
+      // outage share a summary per cause and half-hour, even across 5m buckets.
+      const window=Math.floor((now()-ctx.start)/1800000);
+      emit('error_summary',data,{aggregate:[version,ctx.id,window,fingerprint].join(':'),
+        due:ctx.start+(window+1)*1800000});
+      return {fingerprint,trace_id:ctx.id,module:areaName,code,stage,...fields};
+    }
     const group = db.prepare('SELECT * FROM diagnostic_group WHERE fingerprint=?').get(fingerprint);
-    const repeat = group && group.until_ms>now();
+    const repeat = !poll && group && group.until_ms>now();
     if (!repeat) db.prepare('INSERT OR REPLACE INTO diagnostic_group VALUES(?,?,?)').run(fingerprint,now()+300000,ctx.id);
     const until = repeat ? group.until_ms : now()+300000;
     if (repeat || severity==='P3') {
@@ -244,6 +255,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         'timeout','aborted','body_interrupted','unconfirmed'].includes(details.ackState)?details.ackState:undefined,
     };
   }
+  function deliveryKind(channel,t={}) {
+    return reportKind(t) ?? (channel!=='wechat' ? undefined :
+      t.topic ? 'topic' : t.industry ? 'company' : t.analysis ? 'analysis' : undefined);
+  }
   function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason,transport}) {
     if (!id || !['report','feishu','wechat'].includes(channel) ||
         !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
@@ -257,12 +272,14 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         !(channel==='wechat' && typeof hasContext==='boolean' && last.hasContext!==hasContext)) return;
     const at = now(), start = last?.start ?? at;
     const replySince = last?.replySince ?? (status==='reply' ? at : undefined);
-    const replyWait = last?.replyWait ?? (replySince!=null && status!=='reply' ? number(at-replySince) : undefined);
+    const resumed=replySince!=null && !['reply','network','authorization'].includes(status);
+    const replyWait = last?.replyWait ?? (resumed ? number(at-replySince) : undefined);
+    const retriedAfterReply=resumed && waitReason==='current_rejected';
     const paused = ['network','authorization','restart','reply'].includes(status);
     const delivered = ['success','no_updates'].includes(status);
-    const first = last?.first ?? (paused ? undefined : delivered ? 'success' :
+    const first = last?.first ?? (waitReason==='current_rejected' ? 'failed' : paused ? undefined : delivered ? 'success' :
       status === 'unknown' ? 'unknown' : 'failed');
-    const row = {retried:(!manual && count>0) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
+    const row = {retried:(!manual && (count>0 || retriedAfterReply)) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
       start,status,count,first,manual,waitReason,hasContext:typeof hasContext==='boolean' ? hasContext : undefined,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
@@ -278,11 +295,13 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         pending_count:Number.isSafeInteger(pending) && pending>=0 ? Math.min(10000,pending) : undefined,
         reply_age_bucket:!Number.isFinite(replyAge) || replyAge<0 ? 'unknown' :
           replyAge<3600000 ? 'under_hour' : replyAge<86400000 ? 'under_day' : replyAge<604800000 ? 'under_week' : 'older'} : {}),
-      report_kind:reportKind(t ?? {}),module:taskModule(t ?? {}),retry_state:status,retry_count:count,
+      report_kind:deliveryKind(channel,t ?? {}),module:taskModule(t ?? {}),retry_state:status,retry_count:count,
       first_result:first,was_offline:row.offline,was_unknown:row.unknown,was_exhausted:row.exhausted,
-      manual,was_retried:row.retried,auto_recovered:delivered && !manual && count>0 && !row.exhausted,
+      manual,was_retried:row.retried,auto_recovered:delivered && !manual && (count>0 || retriedAfterReply) && !row.exhausted,
       ...(channel==='wechat' && replySince!=null ? {waited_for_reply:true,
         reply_wait_ms:replyWait,reply_wait_reason:waitReason,
+        reply_resume:resumed ? manual ? 'manual' : retriedAfterReply ? 'retry' :
+          waitReason==='prior_rejection' ? 'deferred' : 'unknown' : undefined,
         reply_delivery_result:status} : {}),
       recovery_ms:delivered && last ? number(at-start) : undefined});
     save(key,row);
@@ -376,7 +395,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         delete ctx.repairStart;
       }
       ops.outcome(t,result,metrics);
-      if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id});
+      if (times.report_kind) emit('service_result',{...metrics,metric:'generation',metric_id:ctx.id,report_id:ops.reportId(t)});
       if (result==='failed') {
         firstFailure ??= now();
         const exhausted = !paused && (t.dailyRecovery?.attempts >= 3 || error?.supplements === 2);
@@ -543,7 +562,8 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     const key = name.startsWith('wechat.')?'wechat':'feishu';
     const last = channels.get(key);
     if (name.endsWith('.reset') || name.endsWith('.restored')) {
-      if (last && name.endsWith('.restored')) recover(last.prior,last.count,last.ctx.start);
+      if (last && name.endsWith('.restored')) recover(key==='wechat'
+        ? {...last.prior,receive_failures:last.count} : last.prior,last.count,last.ctx.start);
       channels.delete(key);
       return;
     }
@@ -598,7 +618,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         ...wechatTransport(details),
         after_reply:details.afterReply===true,send_outcome:['sent','failed','retrying','unknown'].includes(details.result) ? details.result : undefined,
         wechat_ret:vendorNumber(details.ret),wechat_errcode:vendorNumber(details.errcode)} : {}),
-      report_kind:reportKind(t ?? {}),module:t ? taskModule(t) : undefined,
+      report_kind:deliveryKind(channel,t ?? {}),module:t ? taskModule(t) : undefined,
       result:success?'success':'failed'});
     save(key,{metric_id,retry_count});
   }
@@ -699,6 +719,9 @@ function receiptFields(turn,success=false) {
   return {
     ...handoffFields(turn,trace,success),
     ...(timeout && {
+      delivery_timeout_observed:['model','tool','after_tool','after_output','receipt'].includes(timeout.observed) ? timeout.observed : 'unknown',
+      delivery_observed_ms:ms(timeout.observedMs),
+      delivery_pending_tools:ms(timeout.pendingTools),
       delivery_timeout_phase:['turn','receipt','supplement'].includes(timeout.phase)?timeout.phase:'unknown',
       delivery_timeout_activity:['working','waiting_input'].includes(timeout.activity)?timeout.activity:'unknown',
       delivery_timeout_receipt:['candidate','missing','invalid','unreadable'].includes(timeout.receipt)?timeout.receipt:'unknown',

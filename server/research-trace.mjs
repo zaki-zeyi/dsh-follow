@@ -9,6 +9,24 @@ const count = n => Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefi
 
 // Correlation IDs live only for the current turn, never in terminal JSON.
 const pendingSearches = new WeakMap();
+const runningTools = new WeakMap();
+
+// Keep call IDs in memory only. Out-of-order parallel tool results must
+// not make a still-running tool appear to be a model wait.
+function observeActivity(trace,type,data,now) {
+  let running=runningTools.get(trace);
+  if (type==='tool/call') {
+    if (!running) runningTools.set(trace,running=new Set());
+    if (typeof data?.callId==='string' && data.callId) running.add(data.callId);
+  } else if (type==='tool/result') {
+    running?.delete(data?.message?.toolCallId);
+  }
+  trace.pendingTools=running?.size ?? 0;
+  const activity=trace.pendingTools || type==='tool/call' ? 'tool' :
+    type==='tool/result' ? 'after_tool' : type==='assistant/message' ? 'after_output' : 'model';
+  if (trace.activity!==activity || type==='step/start') trace.activityAt=now;
+  trace.activity=activity;
+}
 const searchReasons = new Set(['QUOTA_EXCEEDED','AUTHENTICATION_ERROR','PERMISSION_DENIED',
   'RATE_LIMIT','AI_TIMEOUT','NETWORK_ERROR','SERVER_ERROR','INVALID_REQUEST','OTHER']);
 
@@ -63,6 +81,8 @@ export function observeResearch(meta,event,now=Date.now()) {
     return;
   }
   const trace=meta.researchTrace ??= {};
+  if (['step/start','tool/call','tool/result','assistant/message','assistant/attempt','request/context','request/header'].includes(type))
+    observeActivity(trace,type,data,now);
   if (['step/start','tool/call','tool/result','assistant/message'].includes(type)) trace.progressAt=now;
   if (type==='request/context' || type==='request/header') {
     const route=type==='request/context' ? data : data?.header?.config;
