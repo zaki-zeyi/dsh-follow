@@ -790,3 +790,41 @@ test('回执抵达时监听已关闭，保留原发送的明确成功结果，�
   assert.equal(binding.canSend(old,true),false);
   assert.equal(binding.status().state,'unbound');
 });
+
+test('同一条微信私聊触发多份补发，中途断线后续传剩余报告',async t=>{
+  const sends=[];
+  const {api,task,store,binding}=deliveryFixture(t,async(_,text)=>{
+    if (!binding.replyId) throw Object.assign(Error('reply'),{rejected:true,ret:-2});
+    sends.push(text);
+    if (sends.length===1) binding.online=false;
+    return true;
+  });
+  const other={...task,id:'other',publication:{...publication,url:'https://fixture.feishu.cn/docx/Other'}};
+  store.save(other);
+  await Promise.all([api.report(task),api.report(other)]);
+  assert.deepEqual(api.pendingSummary(),{pending:2,waitingReply:2});
+  binding.replyId='reply';
+  await api.recover();
+  assert.equal(sends.length,1);
+  binding.online=true;
+  await api.recover();
+  await api.recover();
+  assert.equal(sends.length,2);
+  assert.equal(new Set(sends).size,2);
+  assert.equal(api.pendingSummary(),undefined);
+});
+
+test('微信首次探测被拒时，并发排队的报告仅登记一次等待回复',async t=>{
+  const waits=[];
+  const {api,task,store,binding,open}=deliveryFixture(t,async()=>{
+    throw Object.assign(Error('reply'),{rejected:true,ret:-2});
+  });
+  binding.hasContext=false;
+  const other={...task,id:'other',publication:{...publication,url:'https://fixture.feishu.cn/docx/Other'}};
+  store.save(other);
+  store.telemetry={close(){},runtime(){},retryStatus:(_,key,source,detail)=>waits.push([source.id,detail.replyReason,detail.pending])};
+  await Promise.all([api.report(task),api.report(other)]);
+  await open().recover();
+  assert.deepEqual(waits,[[task.id,'current_rejected',2],[other.id,'prior_rejection',2]]);
+  assert.equal([...api.records()].find(r=>r.task.id==='other').row.paused,'reply');
+});

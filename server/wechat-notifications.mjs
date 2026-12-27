@@ -108,6 +108,25 @@ export class WeChatNotifications {
     return state === 'expired' ? 'authorization' : this.awaitingReply(generation) ? 'reply' : 'network';
   }
 
+  // A concurrent first-send probe can defer other reports before its rejection
+  // is known. Mark only unsent, current-account entries, once per wait.
+  markReplyQueue(owner) {
+    const {store}=this.service;
+    try {
+      const pending=this.pendingSummary()?.pending;
+      if (!pending) return;
+      for (const {generation,row,event,url,task} of this.records()) {
+        if (generation!==owner || row?.status!=='pending' || row.paused==='reply') continue;
+        const key=attemptKey(owner,event,canonicalDocumentUrl(url));
+        if (store.setting(key)?.version!==row.version) continue;
+        store.saveSetting(key,{...row,paused:'reply',version:randomUUID()});
+        store.telemetry?.retryStatus?.('wechat',key,task ?? {topicDigest:true},{
+          state:'reply',attempts:row.attempt ?? 0,hasContext:this.binding.hasContext,
+          pending,replyReason:'prior_rejection'});
+      }
+    } catch { /* Deferred reports stay recoverable even if diagnostics fail. */ }
+  }
+
   async send(generation, event, title, url, guard, task, previous, manual = false) {
     const message = reportMessage(title, url);
     if (!generation || !message || this.service.closed) return;
@@ -191,8 +210,8 @@ export class WeChatNotifications {
       const status = sent ? 'sent' : !error?.rejected ? 'unknown' : delay ? 'retrying' : 'failed';
       store.saveSetting(key, { ...row, status, ...details, version:randomUUID(),
         retryAt:status === 'retrying' ? this.now() + delay : undefined });
-      if (wait && generation===this.binding.generation && replyId === this.binding.replyId)
-        store.saveSetting('wechat-blocked-reply:'+generation, replyId || 'no-context');
+      const blocked=wait && generation===this.binding.generation && replyId===this.binding.replyId;
+      if (blocked) store.saveSetting('wechat-blocked-reply:'+generation, replyId || 'no-context');
       if (wait && replyId !== this.binding.replyId) {
         // A new reply raced the old send. The first scan saw only "sending".
         this.scannedReply = undefined;
@@ -200,6 +219,7 @@ export class WeChatNotifications {
       }
       metric(sent ? 'success' : wait ? 'reply' : status === 'unknown' ? 'unknown' :
         status === 'retrying' ? 'waiting' : 'exhausted',row.attempt,wait?'current_rejected':undefined);
+      if (blocked) this.markReplyQueue(generation);
       store.telemetry?.push?.('wechat',sent,key,source,{hasContext, result:status,
         ret:ack?.ret ?? details.ret,errcode:ack?.errcode ?? details.errcode,
         ...transport,
@@ -346,25 +366,40 @@ export class WeChatNotifications {
   }
 
   async recover() {
-    if (this.probing || this.recovery || this.service.closed || this.service.offline?.() || !this.canDeliver(this.binding.generation)) return;
+    if (this.probing || this.recovery || this.service.closed || this.service.offline?.()) return;
     const {replyId, generation:owner} = this.binding;
-    const fresh = replyId && this.scannedReply !== replyId;
-    const blocked = () => this.service.store.setting('wechat-blocked-reply:'+owner) === replyId;
+    if (!owner) return;
+    if (this.awaitingReply(owner)) {
+      if (this.blockedOwner!==owner) this.markReplyQueue(owner);
+      this.blockedOwner=owner;
+      return;
+    }
+    this.blockedOwner=undefined;
+    if (!this.canDeliver(owner)) return;
+    const fresh = replyId && (this.scannedOwner!==owner || this.scannedReply!==replyId);
+    const changed = () => this.binding.generation!==owner || this.binding.replyId!==replyId;
     if (!fresh && !this.service.store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'wechat-attempt:*' AND (json_extract(body,'$.status')='pending' OR json_extract(body,'$.retryAt')<=?) LIMIT 1").get(this.now())) return;
-    this.scannedReply = replyId;
     this.recovery = (async () => {
+      let complete=true;
       for (const item of this.records()) {
         const {generation,event,title,url,guard,task,row} = item;
-        if (this.service.closed || this.binding.generation !== owner || this.binding.replyId !== replyId) break;
-        if (!row || !this.canDeliver(generation)) continue;
+        if (this.service.closed || changed() || !this.canDeliver(owner)) return;
+        if (!row || generation!==owner) continue;
         const waiting = needsReply(row) && ['failed','retrying'].includes(row.status);
         if (waiting) {
-          if (!fresh || blocked()) continue;
+          if (!fresh) continue;
         } else if (row.status !== 'pending' && !(row.status === 'retrying' && row.retryAt <= this.now())) continue;
-        await this.send(generation,event,title,url,guard,task,item,waiting);
+        const claimed=await this.send(generation,event,title,url,guard,task,item,waiting);
+        if (waiting && !claimed) complete=false;
+      }
+      // An interrupted scan must be eligible again on reconnect, even if
+      // the owner has not sent a second message.
+      if (complete && !this.service.closed && !changed() && this.canDeliver(owner)) {
+        this.scannedOwner=owner;
+        this.scannedReply=replyId;
       }
     })();
     try { await this.recovery; } finally { this.recovery = undefined; }
-    if (!this.service.closed && this.binding.replyId && this.binding.replyId !== this.scannedReply) await this.recover();
+    if (!this.service.closed && changed()) await this.recover();
   }
 }

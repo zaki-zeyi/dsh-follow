@@ -91,7 +91,7 @@ export function ReportDelivery({url, notification, label}) {
     </> : <>
       {!missing && wechat !== 'skipped' && <button type="button" disabled={busy} onClick={()=>resolve('received')}>{tr("确认已收到")}</button>}
       <button type="button" disabled={busy || !data.connected} onClick={()=>setReviewing(data.version)}>{tr("补发微信")}</button>
-      {!data.connected && <span>{missing ? tr('请先连接微信') : tr('需恢复原微信连接后补发')}</span>}
+      {!data.connected && !data.awaitingReply && <span>{missing ? tr('请先连接微信') : tr('需恢复原微信连接后补发')}</span>}
     </>)}
     <RetryDetail name={tr("飞书")} status={feishu} detail={feishuDetail}/>
     <RetryDetail name={tr("微信")} status={wechat} detail={data?.wechatDetail}/>

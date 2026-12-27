@@ -97,6 +97,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     }}/>;
   if (state?.code === policyCode || error?.code === policyCode) return <Dialog title={tr("绑定飞书")} onClose={onClose} busy={busy}>
     <PolicyAlert/>
+    <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>
     <div className="modal-footer"><button className="primary" disabled={busy} onClick={() => openRegistration('rebind')}>{tr("切换账号重新绑定")}</button></div>
   </Dialog>;
   return <Dialog title={state?.bound ? tr('飞书绑定') : tr('绑定飞书')} onClose={onClose} busy={busy}>
@@ -175,7 +176,8 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
       <p role="alert">{displayError(binding.error || tr('当前应用配置与绑定记录不一致。'))}<RepairButton area="feishu"/></p>}
     {!policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">{tr("修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。")}</p>}
-    <div className="modal-footer"><button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button><button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? tr('切换账号重新绑定') : binding.code==='AUTH_EXPIRED' ? tr('重新绑定飞书') : tr('更换应用')}</button></div>
+    {policyBlocked && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
+    <div className="modal-footer">{!policyBlocked && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? tr('切换账号重新绑定') : binding.code==='AUTH_EXPIRED' ? tr('重新绑定飞书') : tr('更换应用')}</button></div>
   </Dialog>;
   return <Dialog title={tr("完成个人文档授权")} onClose={onClose}>
     <p className="modal-intro">{tr("使用同一飞书账号扫码，授权访问文档和云盘。完成后继续刚才的操作。")}</p>

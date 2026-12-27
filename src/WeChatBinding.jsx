@@ -168,7 +168,10 @@ function WeChatDialog({ onClose, setName }) {
         onClose();
       }}>{tr('暂时跳过')}</button>
     </div>}
-    {snapshot?.delivery?.waitingReply>0 && !active(flow) && <p role="status">{tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。')}</p>}
+    {snapshot?.delivery?.pending>0 && !active(flow) && <p role="status">
+      {tr`共 ${snapshot.delivery.pending} 条待补发，其中 ${snapshot.delivery.waitingReply} 条等待私聊回复。`}
+      {snapshot.delivery.waitingReply>0 ? tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。') : tr('连接可用时会自动重试。')}
+    </p>}
     {snapshot?.userName && !active(flow) && <p>{tr("已绑定微信：")}{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>{tr("当前绑定微信为")}{snapshot.userName}{tr("，新账号确认前仍保留原绑定。")}</p>}
     {flow?.state === 'waiting' && <div className="binding-qr"><WeChatQr key={flow.id} flow={flow}/></div>}
