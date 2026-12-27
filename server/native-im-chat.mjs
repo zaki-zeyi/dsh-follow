@@ -1,3 +1,4 @@
+import { workspacePath } from './native-workspace-path.mjs';
 import { randomUUID } from 'node:crypto';
 import { isContextFailure, overflowCode } from './im-session-recovery.mjs';
 import { registerNativeImPreset } from './native-im-preset.mjs';
@@ -21,7 +22,8 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     return result;
   };
 
-  function validateHeader(header, id, cwd) {
+  function validateHeader(header, id, workspace) {
+    const cwd = workspacePath(host.workspaceRegistry, workspace);
     if (header?.id !== id || header.cwd !== cwd || header.origin || header.parentSession || header.isSeeded
       || header.agentPreset !== presetId) throw new Error(`Invalid ${label} workspace session`);
   }
@@ -34,7 +36,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       || !workspace.sessionIds.includes(record.id) || typeof registry?.pinSession !== 'function') return;
     try {
       const saved = await host.sessionPersistence.stat(record.id);
-      validateHeader(saved?.header ?? host.agents.get(record.id)?.session.header, record.id, workspace.path);
+      validateHeader(saved?.header ?? host.agents.get(record.id)?.session.header, record.id, workspace);
       if (store.setting(setting)?.id !== record.id || record.scope !== activeScope()) return;
       await registry.pinSession(record.id);
       const current = store.setting(setting);
@@ -62,7 +64,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       assertCurrent();
       const live = host.agents.get(id);
       if (!stored && !live && !workspace.sessionIds.includes(id)) id = undefined;
-      else validateHeader(stored?.header ?? live?.session.header, id, workspace.path);
+      else validateHeader(stored?.header ?? live?.session.header, id, workspace);
     }
     if (!id) {
       const requested = makeSessionId();
@@ -77,7 +79,7 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
     assertCurrent();
     const { agent } = await host.sessionController.resolveAgent(id);
     assertCurrent();
-    validateHeader(agent?.session.header, id, workspace.path);
+    validateHeader(agent?.session.header, id, workspace);
     if (id !== record?.id) {
       await preset.assertCandidate(agent, id);
       assertCurrent();

@@ -1,3 +1,4 @@
+import { workspacePath } from './native-workspace-path.mjs';
 import { canContinue } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
@@ -62,7 +63,7 @@ export class NativeSessions {
         await workspace.setTitle(workspaceTitle);
       }
       probe.step='persist';
-      this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title });
+      this.store.saveSetting('native-workspace', { id: workspace.id, path: workspacePath(registry, workspace), title: workspace.title });
       this.cachedWorkspace = workspace;
       return workspace;
     })().finally(() => { this.workspacePromise = null; });
@@ -120,7 +121,10 @@ export class NativeSessions {
     const workspace = await this.workspace(probe);
     probe.step='persist';
     probe.unbound=failures.length;
-    this.store.saveSetting('native-workspace', { id: workspace.id, path: workspace.path, title: workspace.title, unboundSessionIds: failures });
+    this.store.saveSetting('native-workspace', {
+      id: workspace.id, path: workspacePath(this.host.workspaceRegistry, workspace),
+      title: workspace.title, unboundSessionIds: failures,
+    });
     return workspace;
   }
   workspaceState() {

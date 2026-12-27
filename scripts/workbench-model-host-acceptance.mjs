@@ -19,7 +19,8 @@ import { dshBrowserCookie, dshLaunchUrl } from './fixtures/dsh-browser-auth.mjs'
 assert.ok(process.env.DSH_CLI_PATH, 'Set DSH_CLI_PATH to the installed @deepseek-ai/dsh lib/bin.js');
 const cli = resolve(process.env.DSH_CLI_PATH);
 const cliVersion = JSON.parse(readFileSync(resolve(dirname(cli), '../package.json'), 'utf8')).version;
-assert.ok(['0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.4'].includes(cliVersion), `Unsupported acceptance host ${cliVersion}`);
+assert.ok(['0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-rc.1'].includes(cliVersion), `Unsupported acceptance host ${cliVersion}`);
+const host04 = cliVersion.startsWith('0.4.');
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const packageName = npmPackageName(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).name);
 const provider = 'deepseek-official';
@@ -92,7 +93,7 @@ const model = createServer(async (req, res) => {
           // to prove the next provider call of the active turn keeps its original model and effort.
           await firstReleased.promise;
           assert.equal(res.destroyed, false, 'changing the setting must not abort the active model call');
-          const tool = cliVersion.startsWith('0.3.')
+          const tool = !cliVersion.startsWith('0.2.')
             ? { name: 'read', input: { file_path: resolve(profile,'package.json'), limit: 1 } }
             : { name: 'working_directory', input: {} };
           assert.ok(body.tools.some(item => item.name === tool.name), `DSH ${cliVersion} must expose ${tool.name}`);
@@ -417,9 +418,11 @@ try {
     assert.equal(state.turns.at(-1), 'completed', state.error?.message);
     return state;
   };
-  // Two balanced turns let the host reduce pressure while keeping its recent tail.
-  await promptAndWait(sessionId, '压力验收中的较早一段历史，不涉及真实报告。'.repeat(3900));
-  await promptAndWait(sessionId, '压力验收中的较新一段历史，不涉及真实报告。'.repeat(3900));
+  // Two balanced turns must cross the pressure threshold after switching
+  // models. DSH 0.4 reserves 32,768 of this fixture's 110,000 tokens.
+  const repeats = host04 ? 8100 : 3900;
+  await promptAndWait(sessionId, '压力验收中的较早一段历史，不涉及真实报告。'.repeat(repeats));
+  await promptAndWait(sessionId, '压力验收中的较新一段历史，不涉及真实报告。'.repeat(repeats));
   await choose(defaultModel, firstEffort);
   const pressure = await promptAndWait(sessionId, 'Trigger pressure compaction before the newly selected model answers.');
   assert.deepEqual(compactionCalls, [providerCall(defaultModel, firstEffort, sessionId)]);
@@ -443,7 +446,8 @@ try {
   await promptAndWait(other.sessionId, 'Existing unrelated conversation '.repeat(100));
   const ordinary = await hostProbe(other.sessionId, 'POST', { compact: true });
   assert.match(ordinary.text, /^Compacted /);
-  assert.deepEqual(compactionCalls.at(-1), providerCall(defaultModel, providerEffort, other.sessionId));
+  // DSH 0.4 carries the session's effort into same-model compaction.
+  assert.deepEqual(compactionCalls.at(-1), providerCall(defaultModel, host04 ? globalEffort : providerEffort, other.sessionId));
   assertGlobal(await hostProbe());
   console.log(`PASS DSH ${cliVersion}: pressure, overflow recovery and /compact use the workbench model; ordinary /compact keeps its native route`);
 } catch (error) {
