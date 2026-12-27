@@ -1,4 +1,4 @@
-import { hasTimedOutDelivery } from './receipt-recovery.mjs';
+import { folderMismatchMessage, hasMismatchedFolder, hasTimedOutDelivery } from './receipt-recovery.mjs';
 import { reportDelays, waitReason } from './retry-policy.mjs';
 import { modelPause, failedModelCategory } from './native-model-failure.mjs';
 import { beijingDate, isDailyForDate } from './daily-date.mjs';
@@ -306,10 +306,14 @@ export class ScheduledRecovery {
     this.service.store.telemetry?.retryStatus?.('report',t.id,t,t.reportRetry);
   }
   holdUnverifiedDelivery(task) {
-    if (!failedReport(task) || task.queuedSave || !task.terminalId ||
-        !hasTimedOutDelivery(task,this.service.store.terminal(task.terminalId))) return false;
-    task.reportRetry={state:'stopped',attempts:this.attempts(task),reason:'delivery_unverified'};
-    task.error='交付超时后检测到本次报告回执，已停止自动重做。请在原会话核对飞书文档。';
+    if (!failedReport(task) || task.queuedSave || !task.terminalId) return false;
+    const meta=this.service.store.terminal(task.terminalId);
+    // Already queued by an older version. Inspect only the current task's
+    // terminal inside the existing retry window.
+    const mismatch=hasMismatchedFolder(task,meta);
+    if (!mismatch && !hasTimedOutDelivery(task,meta)) return false;
+    task.reportRetry={state:'stopped',attempts:this.attempts(task),reason:mismatch?'directory_mismatch':'delivery_unverified'};
+    task.error=mismatch ? folderMismatchMessage : '交付超时后检测到本次报告回执，已停止自动重做。请在原会话核对飞书文档。';
     this.service.save(task);
     return true;
   }

@@ -10,7 +10,7 @@ const sameBinding = (a, b) => a && b && a.appId === b.appId && a.profile === b.p
 
 // Keep only a fixed number of bytes, never scan/parse an oversized line's tail
 // as a new record, and don't let a line that started before readiness finish as one.
-function consumeLines(stream, maxBytes, accept, onLine) {
+function consumeLines(stream, maxBytes, accept, onLine, onTail) {
   const buffer = Buffer.alloc(maxBytes);
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let used = 0, discard = false;
@@ -42,7 +42,25 @@ function consumeLines(stream, maxBytes, accept, onLine) {
     }
   };
   stream.on('data', data);
-  return () => stream.off('data', data);
+  return () => {
+    stream.off('data', data);
+    if (onTail && used && !discard && accept()) {
+      try { onTail(decoder.decode(buffer.subarray(0,used))); } catch { /* Invalid UTF-8. */ }
+    }
+  };
+}
+
+// Do not retain lines, command arguments, account names or server messages.
+function classifyListenerLine(run,line) {
+  if (!line.trim()) return;
+  if (/unknown (command|flag|option)|unrecognized (option|argument)|invalid argument|flag provided but not defined|未知(参数|命令)/i.test(line)) run.issue='arguments';
+  else if (/profile.*(missing|not found|does not exist)|not configured|配置不存在|未配置/i.test(line)) run.issue='configuration';
+  else if (/address already in use|EADDRINUSE|already running|already locked|端口.*占用/i.test(line)) run.issue='busy';
+  else if (/permission denied|access denied|missing.scope|权限不足/i.test(line)) run.issue='access';
+  else if (/expired.token|token.*expired|unauthorized|invalid credentials|认证失败/i.test(line)) run.issue='auth';
+  else if (/ENOTFOUND|EAI_AGAIN|no such host|ECONN|timed? ?out|network is unreachable/i.test(line)) run.issue='network';
+  else if (/^usage\s*:/i.test(line)) run.issue ??= 'usage';
+  else run.otherOutput=true;
 }
 
 export class FeishuPrivateReportEvents {
@@ -110,6 +128,7 @@ export class FeishuPrivateReportEvents {
     this.#skip = Math.min(8, 2 ** Math.min(this.#failures++,3)) - 1;
     this.#status('connection_failed',operation,{
       listenerCause:run?.permissionDenied ? 'permission' : cause,exitCode,signal,
+      listenerIssue:run?.permissionDenied?'scope':run?.issue ?? (run?.otherOutput?'other':'no_output'),
       ready:run?.ready===true,durationMs:run && Date.now()-run.startedAt,
     });
   }
@@ -238,13 +257,13 @@ export class FeishuPrivateReportEvents {
       if (this.#current !== run) return;
       run.controller.abort();
       this.#current = undefined;
+      run.detachStderr();
       if (!run.stopping) this.#failed(application,run.permissionDenied?'listener_permission':
         run.ready?'listener_disconnected':run.spawnFailed?'listener_spawn':'listener_startup',
         run,run.spawnFailed ? 'spawn' : 'exit',code,signal);
       clearTimeout(run.killTimer);
       clearTimeout(run.startupTimer);
       run.detachStdout();
-      run.detachStderr();
       run.resolve();
       // Give failed launches and exited listeners a full interval before trying again.
       clearTimeout(this.#timer);
@@ -280,6 +299,7 @@ export class FeishuPrivateReportEvents {
       catch { /* Never log event contents or callback errors. */ }
     });
     run.detachStderr = consumeLines(child.stderr, 4096, () => !run.stopping, line => {
+      classifyListenerLine(run,line);
       // Only a denial naming the exact receive scope warrants a repair prompt.
       // Do not persist CLI diagnostics, which may contain account details.
       if (line.includes(privateMessageScope) && /99991672|access denied|missing[ _-]scope|permission denied|权限不足|缺少权限|未开通/i.test(line)
@@ -290,6 +310,8 @@ export class FeishuPrivateReportEvents {
       if (!run.ready && line === readyLine && this.#isCurrent(run)) {
         this.#binding.privateChatPermissionIssue = undefined;
         run.ready = true;
+        delete run.issue;
+        run.otherOutput=false;
         clearTimeout(run.startupTimer);
         this.#failedApp = undefined;
         this.#failures = this.#skip = 0;
@@ -297,7 +319,7 @@ export class FeishuPrivateReportEvents {
         this.#status('ready');
         void this.#check(run);
       }
-    });
+    },line=>classifyListenerLine(run,line));
   }
 
   #isCurrent(run) {

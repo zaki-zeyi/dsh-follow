@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- The workbench checks Feishu folder access before starting tracking and keeps your entries while you grant access. If a model cannot be found, you can switch models or check the settings and retry the original task.
+- v0.13.224 stops automatic retries when the receipt folder differs from the expected destination. WeChat resumes interrupted deliveries after reconnecting and shows how many need a direct message. If Feishu reports an account restriction, the workbench offers to switch accounts.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

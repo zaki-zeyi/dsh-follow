@@ -168,6 +168,7 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     save(key,{id});
     event('wechat_guide',{guide_id:id,result,elapsed_ms:Number.isSafeInteger(elapsed)&&elapsed>=0?elapsed:undefined});
   }
-  return {driveRecovery:guard(driveRecovery),wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
+  return {policyBlocked:guard(()=>event('binding_policy',{channel:'feishu',result:'repeat_blocked'})),
+    driveRecovery:guard(driveRecovery),wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
     action:guard(action),modelGuard:guard(modelGuard),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
 }

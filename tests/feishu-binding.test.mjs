@@ -357,6 +357,7 @@ test('策略限制不发起授权、不重复尝试、不降级',async()=>{
   const binding=new FeishuBinding({run:async()=>{calls++;return {code:21001};}});
   try {
     await assert.rejects(binding.start(),e=>e.code==='FEISHU_POLICY_RESTRICTED');
+    await assert.rejects(binding.start(),{code:'FEISHU_POLICY_RESTRICTED'});
     assert.equal(calls,1);
   }finally{binding.close();}
 });
@@ -447,6 +448,14 @@ test('等待手机确认仅按用户操作重试，明确拒绝不启动超时�
     })[reason]);
     assert.equal(exchanges.length,1);
     assert.equal(probes.length,1);
+    if (reason==='code: 21001') {
+      await assert.rejects(binding.complete(flowId),{code:'FEISHU_POLICY_RESTRICTED'});
+      await assert.rejects(binding.start(),{code:'FEISHU_POLICY_RESTRICTED'});
+      assert.equal(exchanges.length,1);
+      assert.equal(probes.length,1);
+      assert.equal((await binding.status()).bound,true);
+      assert.equal((await binding.start()).bound,true);
+    }
     if (reason==='authorization_pending') {
       assert.equal((await binding.complete(flowId)).bound,true);
       assert.equal(exchanges.length,2);

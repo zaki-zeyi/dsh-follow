@@ -128,9 +128,19 @@ function inspect(meta, task, readback) {
 
 // A matching receipt on disk is enough to prevent a duplicate write, never
 // enough to mark the task successful without normal ownership and document checks.
+function sameDelivery(task,meta) {
+  return meta?.agentHandoff && meta.id===task.terminalId && meta.sessionId===task.nativeSessionId &&
+    meta.taskId===task.id && Boolean(meta.deliveryRequestId);
+}
+
+export const folderMismatchMessage='回执目录与目标目录不一致，已停止自动重试。请核对飞书中的报告和目标目录后再手动重试。';
+
+export function hasMismatchedFolder(task,meta) {
+  return sameDelivery(task,meta) && meta.receiptTrace?.last==='folder_mismatch';
+}
+
 export function hasTimedOutDelivery(task,meta) {
-  if (!meta?.agentHandoff || !meta.receiptTrace?.timeout || meta.id!==task.terminalId ||
-      meta.sessionId!==task.nativeSessionId || meta.taskId!==task.id || !meta.deliveryRequestId) return false;
+  if (!sameDelivery(task,meta) || !meta.receiptTrace?.timeout) return false;
   return meta.receiptTrace.timeout.receipt==='candidate' || Boolean(inspect(meta,task,false).receipt);
 }
 
@@ -187,6 +197,11 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
           trace.agentReason=['model','network','permission','invalid_document','storage'].includes(failureReason) ? failureReason : 'unknown';
           if (typeof reportGenerated==='boolean') trace.generated=reportGenerated;
         }
+        // A returned folder is not proof that no document has been written.
+        // Use the same hard stop as directory verification, across restarts.
+        if (result.error==='folder_mismatch') throw Object.assign(
+          new Error(folderMismatchMessage),
+          {diagnosticCause:'DIRECTORY_MISMATCH'});
         if (result.stop) throw new Error(result.message || '回执与本次任务不符或交付已停止，请在原会话核对');
         if (elapsed < 5000) {
           const ms = Math.max(0,Math.min(500,5000-elapsed,deadline-now()));
@@ -224,7 +239,12 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
     const at=now();
     const research=sessions.turnTraces?.get(meta.id) ?? state.researchTrace;
     const last=research?.progressAt;
-    trace.timeout={phase:trace.count?'supplement':state.lastTurnCompletedAt?'receipt':'turn',
+    const activityAt=research?.activityAt;
+    const validActivity=Number.isSafeInteger(activityAt) && activityAt>=started && activityAt<=at;
+    const observed=state.lastTurnCompletedAt || state.activity==='waiting_input' ? 'receipt' :
+      validActivity ? research.activity : 'unknown';
+    trace.timeout={observed,observedMs:validActivity && observed===research.activity ? at-activityAt : undefined,
+      pendingTools:validActivity ? research.pendingTools : undefined,phase:trace.count?'supplement':state.lastTurnCompletedAt?'receipt':'turn',
       activity:state.activity,elapsed:at-started,limit:timeoutMs,
       idle:Number.isSafeInteger(last) && last>=started && last<=at ? at-last : undefined,
       receipt:result.receipt?'candidate':result.error==='missing'?'missing':result.error==='read_failed'?'unreadable':'invalid'};

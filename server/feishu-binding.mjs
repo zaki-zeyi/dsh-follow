@@ -215,6 +215,7 @@ export class FeishuBinding {
         if (state.bound && !state.verifyDeferred) {
           if (previous?.reported) this.store?.telemetry?.authorization?.(key,true);
           this.#blocked.delete(key);
+          if (this.flow?.policyUntil && this.#scope(this.flow.application)===key) delete this.flow.policyUntil;
           if (previous) this.onNotificationReady?.();
         } else if (!state.bound && (state.available || state.code === policyCode)) {
           this.#blocked.set(key,{state,until:Date.now()+60_000,reported:previous?.reported});
@@ -329,6 +330,17 @@ export class FeishuBinding {
     if (this.starting) {
       if (this.startingRebind !== rebind) throw conflict('qr_busy','授权二维码正在生成，请稍后再试');
       return this.starting;
+    }
+    // A second click in the same scope cannot fix an explicit policy denial.
+    // Keep manual status checks, account switches and completion live.
+    if (!rebind) {
+      const scope=this.#scope(this.applicationSnapshot());
+      const blocked=this.#blocked.get(scope);
+      if ((blocked?.state.code===policyCode && blocked.until>Date.now()) ||
+          (this.flow?.policyUntil>Date.now() && this.#scope(this.flow.application)===scope)) {
+        this.store?.telemetry?.policyBlocked?.();
+        throw Object.assign(new ServiceError(503,policyMessage),{code:policyCode});
+      }
     }
     this.startingRebind = rebind;
     this.starting = this.startOnce(rebind).finally(() => { this.starting = null; }); return this.starting;
@@ -493,6 +505,10 @@ export class FeishuBinding {
     if (this.completing) return this.completing;
     if (this.flow.expires <= Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     const flow = this.flow;
+    if (flow.policyUntil>Date.now()) {
+      this.store?.telemetry?.policyBlocked?.();
+      throw Object.assign(conflict('policy_restricted',policyMessage),{code:policyCode});
+    }
     const started=Date.now(), details=flow.details;
     details.waitMs ??= started-details.qrAt;
     details.checks=(details.checks ?? 0)+1;
@@ -526,6 +542,9 @@ export class FeishuBinding {
         error.code==='FEISHU_CONFIRM_PENDING' ? 'pending' :
         error.code==='FEISHU_CONFIRM_RECHECK' ? 'recheck' :
         error.code==='FEISHU_FLOW_STALE' ? 'stale' : 'failed';
+      // A denied QR may be for a replacement account. Never apply its
+      // policy result to the active listener or another QR.
+      if (result==='policy') flow.policyUntil=Date.now()+60_000;
       flow.confirmation?.(result,details,started,proofAt,verifying);
       throw error;
     }).finally(() => {

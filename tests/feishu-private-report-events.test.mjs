@@ -391,3 +391,15 @@ test('监听校验进行时不并发，换绑和关闭后迟到的授权不可�
   await Promise.resolve();
   assert.equal(children.length,0);
 });
+
+test('监听退出码 2 分类末行且不保留命令、账号或凭证',t=>{
+  const rows=[];
+  const {listener,children}=setup(t,{onStatus:(status,operation,details)=>rows.push({status,operation,...details})});
+  listener.start();
+  children[0].stderr.write('Usage: private-user\nunknown fl');
+  children[0].stderr.write('ag: --private-token');
+  children[0].emit('exit',2,null);
+  const r=rows.at(-1);
+  assert.deepEqual([r.listenerCause,r.listenerIssue,r.operation,r.exitCode],['exit','arguments','listener_startup',2]);
+  assert.doesNotMatch(JSON.stringify(rows),/private-user|private-token/);
+});

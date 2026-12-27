@@ -96,6 +96,8 @@ test('工作台提示当前微信待补发和等待回复数量，更新状态�
   await page.goto('/');
   const hint=page.getByRole('status').filter({hasText:'微信有 3 条报告通知待补发'});
   await expect(hint).toContainText('自动尝试补发其中 2 条');
+  await hint.getByRole('button',{name:'查看微信补发状态'}).click();
+  await expect(page.getByRole('dialog')).toContainText('共 3 条待补发，其中 2 条等待私聊回复');
   delivery=undefined;
   await page.reload();
   await expect(page.getByRole('button',{name:'已绑定微信',exact:true})).toBeVisible();

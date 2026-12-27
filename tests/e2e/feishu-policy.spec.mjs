@@ -32,6 +32,8 @@ test('受限账号可以主动重新绑定', async ({page}) => {
   await page.goto('/');
   await click(page,'绑定飞书');
   await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(policy.error);
+  await expect(page.getByText(/重复扫码无法解除账号限制/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'重新检查绑定'})).toHaveCount(0);
   let checks=0;
   page.on('request',r=>{if (r.method()==='GET' && r.url().endsWith('/api/feishu-binding')) checks++;});
   await click(page,'切换账号重新绑定');
