@@ -283,3 +283,38 @@ test('工作区拒绝保留未重试原因，不暴露宿主私有错误码或�
     assert.doesNotMatch(JSON.stringify(result),/private/);
   }
 });
+
+test('DSH 0.4 从默认环境恢复工作区目录，补全旧记录并保留会话归属', async t => {
+  const f = setup();
+  t.after(() => f.finish());
+  const registry = f.host.workspaceRegistry;
+  const path = resolve(f.workRoot, 'workspace');
+  const workspace = Object.freeze({ id: 'original', title: 'dsh-follow', defaultEnvironmentId: 'env', sessionIds: ['kept'] });
+  registry.get = id => id === workspace.id ? workspace : undefined;
+  registry.create = async directory => {
+    assert.equal(directory, path);
+    return workspace;
+  };
+  registry.environments = { mainDirectory(id) { assert.equal(id, 'env'); return path; } };
+  f.store.saveSetting('native-workspace', { id: workspace.id, title: workspace.title });
+  assert.equal(await f.sessions.reconcileWorkspace(), workspace);
+  assert.deepEqual(f.sessions.workspaceState(), {
+    id: 'original', title: 'dsh-follow', path, sessionIds: ['kept'], unboundSessionIds: [],
+  });
+  assert.equal(f.host.created, 0);
+});
+
+test('工作区缺少有效目录或新旧目录冲突时，不覆盖已保存的归属，不创建会话', async t => {
+  const f = setup();
+  t.after(() => f.finish());
+  const registry = f.host.workspaceRegistry;
+  const saved = { id: 'kept', title: 'dsh-follow', path: resolve(f.workRoot, 'workspace') };
+  f.store.saveSetting('native-workspace', saved);
+  for (const [directory, path] of [[undefined], [''], ['relative'], [resolve(f.workRoot, 'different'), saved.path]]) {
+    registry.create = async () => ({ id: 'new', title: saved.title, defaultEnvironmentId: 'env', sessionIds: [], path });
+    if (directory !== undefined) registry.environments = { mainDirectory: () => directory };
+    await assert.rejects(f.sessions.createHostSession(), { code: 'workspace/not-ready' });
+    assert.deepEqual(f.store.setting('native-workspace'), saved);
+  }
+  assert.equal(f.host.created, 0);
+});

@@ -1,3 +1,4 @@
+import { workspacePath } from './native-workspace-path.mjs';
 import { randomUUID } from 'node:crypto';
 import { taskArea, taskModelAction, recoveryAction, repairTarget, repairableReport } from './repair-routing.mjs';
 import { isNativeRetry } from './native-progress.mjs';
@@ -74,7 +75,7 @@ export function createRepairAgent(host, service, version) {
       const stored = await host.sessionPersistence.stat(record.id);
       const header = stored?.header ?? host.agents?.get(record.id)?.session?.header;
       if (!header) throw new ServiceError(409,'暂时无法读取修复会话，请稍后重试。');
-      if (header.id !== record.id || header.cwd !== workspace.path || header.origin ||
+      if (header.id !== record.id || header.cwd !== workspacePath(registry, workspace) || header.origin ||
           header.parentSession || header.isSeeded || header.agentPreset !== 'standard')
         throw new ServiceError(409,'修复会话归属已变化，请核对 DSH 工作区。');
       signal.throwIfAborted();
@@ -186,7 +187,7 @@ export function createRepairAgent(host, service, version) {
     try {
       const stored = await host.sessionPersistence.stat(id);
       const header = stored?.header ?? host.agents?.get(id)?.session?.header;
-      if (header?.id !== id || header.cwd !== workspace.path || header.origin ||
+      if (header?.id !== id || header.cwd !== workspacePath(registry, workspace) || header.origin ||
           header.parentSession || header.isSeeded || header.agentPreset !== 'standard') return;
       if (controller.resolveAgent && !(await controller.resolveAgent(id))?.agent) return;
       await nativeSessions.bindSession(id);

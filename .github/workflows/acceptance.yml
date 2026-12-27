@@ -56,6 +56,15 @@ jobs:
           node scripts/workbench-model-host-acceptance.mjs
           node scripts/native-host-acceptance.mjs --feishu-extra-context
           node scripts/native-host-acceptance.mjs --wechat-extra-context
+      - name: Verify DSH 0.4 native IM sessions and report recovery
+        shell: bash
+        env:
+          DSH_CLI_PATH: ${{ runner.temp }}/dsh-04-cli/node_modules/@deepseek-ai/dsh/lib/bin.js
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dsh-04-cli" @deepseek-ai/dsh@0.4.0-rc.1 --ignore-scripts --no-audit --no-fund
+          node scripts/workbench-model-host-acceptance.mjs
+          node scripts/native-host-acceptance.mjs --feishu-extra-context
+          node scripts/native-host-acceptance.mjs --wechat-extra-context
       - uses: actions/upload-artifact@v4
         if: always()
         with:

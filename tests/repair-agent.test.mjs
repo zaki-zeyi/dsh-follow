@@ -292,3 +292,22 @@ test('置顶失败、手动取消置顶、归档后自动恢复，关闭插件�
   await tick();
   assert.deepEqual(registry.pinnedSessionIds,['other']);
 });
+
+test('升级 DSH 0.4 后复用原修复会话，拒绝工作目录不一致的会话', async t => {
+  const {host, agent, space, prompts, start} = setup(t);
+  const original = await agent.ask(request());
+  await agent.close();
+  const cwd = space.path;
+  delete space.path;
+  space.defaultEnvironmentId = 'env';
+  host.workspaceRegistry.environments = { mainDirectory: id => id === 'env' ? cwd : undefined };
+  host.sessionPersistence.stat = async id => ({header: {id, cwd, agentPreset: 'standard'}});
+  const next = start();
+  try {
+    assert.deepEqual(await next.ask(request()), original);
+    host.sessionPersistence.stat = async id => ({header: {id, cwd: '/other', agentPreset: 'standard'}});
+    await assert.rejects(next.ask(request()), /修复会话归属已变化/);
+    assert.deepEqual(space.sessionIds, [original.sessionId]);
+    assert.equal(prompts.length, 2);
+  } finally { await next.close(); }
+});

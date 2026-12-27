@@ -2,6 +2,8 @@
 
 安装包名 `dsh-follow`，页签「资讯追踪平台」。正式版本以 [GitHub Releases](https://github.com/zaki-zeyi/dsh-follow/releases) 为准。
 
+工作台支持该版本发布时的 DSH 及更早版本。升级到更新的 DSH 前，请查看工作台的发布说明，确认兼容情况。
+
 ## 用户安装
 
 新包发布后，在 DSH「插件 → 添加插件」中输入 `dsh-follow` 安装，再按提示启用。以后在「插件 → 已安装 → 资讯追踪平台」详情页更新。网页端的下载、安装和执行均在 DSH 服务端发生。
