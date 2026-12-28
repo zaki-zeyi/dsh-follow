@@ -1,3 +1,4 @@
+import { reportAttempt } from './report-failure.mjs';
 import { checkDriveAccess, driveScopeCode, libraryReadError } from './library-errors.mjs';
 import { englishPrompt } from './report-language.mjs';
 import { missedCompanyLinks } from './company-notification-recovery.mjs';
@@ -249,6 +250,7 @@ export class ResearchService {
 
   async execute(id, stage, signal, repair) {
     const t = this.require(id);
+    const enter=reportAttempt(t);
     try {
       if (stage === 'research') {
         if (t.privateBriefingRetry) assertPrivateBriefingScope(this, t);
@@ -276,11 +278,13 @@ export class ResearchService {
           this.save(t);
         }
         if (t.cloudOnly) {
+          enter('authorization');
           const identity = await this.binding.requireBound(t.feishuApp ?? { mode: 'default' }, t.scheduled || t.reportRetry?.state === 'running' ? {allowDeferred:false,background:true} : undefined);
           if ((scheduledReport(t) || t.reportRetry?.state === 'running') && (identity.verifyDeferred || (t.notificationRecipient && identity.openId !== t.notificationRecipient)
               || (t.notificationApp?.appId && identity.appId !== t.notificationApp.appId))) {
             throw new ServiceError(428, '请恢复定时任务的原飞书账号后继续');
           }
+          enter('workspace');
           const pendingRoot=this.store.setting(folderCacheKey(t.feishuRoot));if(!this.directories&&(this.researcher.transport!=='dsh-native'||(pendingRoot?.owner&&!pendingRoot.folderToken&&pendingRoot.owner!==t.id&&!this.active.has(pendingRoot.owner))))this.prepareCloudRoot(t); this.save(t); }
         const priorTerminalId = t.terminalId;
         if (t.topicDigest) {
@@ -288,6 +292,7 @@ export class ResearchService {
           this.topicDigest.assertSources(t);
           this.topicDigest.assertNativeIdle(priorTerminalId);
         }
+        enter('research');
         const report = await this.researcher.run(t, {
           signal, repair,
           beforeSupplement: t.topicDigest ? async () => {
@@ -331,6 +336,7 @@ export class ResearchService {
           checkpoint: text => { t.draft = text; this.save(t); },
         });
         if (report.queuedSave) return;
+        enter('receipt');
         signal.throwIfAborted();
         if (t.cloudOnly) {
           const delivery = agentDeliverySchema.parse(report.cloudDelivery);
@@ -338,6 +344,7 @@ export class ResearchService {
           const latest=this.require(id);t.feishuRoot=latest.feishuRoot;t.industryLibrary=latest.industryLibrary??t.industryLibrary;
           const meta = this.store.terminal(t.terminalId);
           if (meta?.agentHandoff) {
+            enter('verification');
             try {
               if (report.requireReadback && !this.queuedSaves?.documents) throw new Error('无法核对飞书文档，请补交完整回执');
               await this.acceptHandoff(t,meta,delivery,signal);
@@ -352,6 +359,7 @@ export class ResearchService {
             }
             return;
           }
+          enter('archive');
           this.cloudWrites.assertOwner(t);
           this.rememberCloudFolder(t, delivery);
           rememberTopic(this,t,delivery);
@@ -379,6 +387,7 @@ export class ResearchService {
         t.reports.push(t.report); t.draft = t.report.markdown; t.status = 'ready'; run.status = 'completed'; run.endedAt = new Date().toISOString(); this.save(t);
       }
       signal.throwIfAborted();
+      enter('publish');
       t.stage = 'publish'; t.publication.status = 'publishing'; t.publication.error = null; this.save(t);
       const publisher = this.publisher;
       t.publication = await publisher.publish(t, p => { t.publication = { ...p }; this.save(t); }, signal);

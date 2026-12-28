@@ -516,3 +516,15 @@ test('应用权限拒绝有独立分类和入口，原二维码可在权限补�
   assert.equal((await binding.complete(flowId)).bound,true);
   assert.equal(exchanges.length,2);
 });
+
+test('首次确认超时后可读到迟到的在线凭证，不重复换码',async t=>{
+  const {binding,exchanges,results,probes}=confirmationFixture(t,{verify:n=>({
+    appId:selected.appId,identities:{user:{...localStatus.identities.user,verified:n>1}}})});
+  const {flowId}=await binding.start();
+  assert.equal((await binding.complete(flowId)).bound,true);
+  assert.equal(exchanges.length,1);
+  assert.equal(probes.length,3);
+  const details=results[0][2];
+  assert.deepEqual([details.timeoutRecovered,details.rechecks,details.timeoutProof],[true,2,'delayed']);
+  assert.ok(details.exchangeMs>=0 && details.recheckMs>=0);
+});

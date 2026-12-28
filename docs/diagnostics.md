@@ -300,3 +300,17 @@ GROUP BY route
 - 微信接收断线按安装实例和 `trace_id` 统计故障轮次。首条立即入列，后续同原因每 30 分钟合并，轮询失败次数合计 `error_summary.occurrences`。恢复事件 `error_recovered.receive_failures` 记录本轮总失败次数，可能比合并事件先到达，不能重复相加。
 - 飞书监听结合 `listener_cause`、`listener_exit_code`、`listener_ready` 及 `listener_issue` 分析。类别包括参数 arguments、用法 usage、配置 configuration、占用 busy、授权 auth、网络 network、权限 access、特定私聊权限 scope、其他 other 或无可用输出 no_output。退出码 2 本身不能说明权限不足。
 - 飞书 `binding_policy` 的 `result=repeat_blocked` 表示复用了短期策略限制结果，不计入新绑定尝试。新增字段只使用固定分类、计数、时长及匿名关联标识，不上报原始 CLI 输出、工具参数、消息正文或业务标识。
+
+## 0.13.225 起的排查口径
+
+在 PostHog 先按插件版本筛选，再按下表查找。同一条报告、一次授权或一条通知可能产生多条事件。
+
+| 场景 | 事件与判断方式 |
+| --- | --- |
+| 专题启动 | 页面拦截看 `topic_validation`，接口拒绝看 `setup_action` 中 `action=topic` 且 `result=failed`。按 `validation_field`、`validation_rule`、`validation_source` 分组。页面拦截不计入已提交次数。 |
+| 微信待补发 | 筛选 `retry_status`、`channel=wechat`。按首次 `queue_result=pending` 的 `metric_id` 建立队列，取观察截止时每条通知最大 `sequence` 的状态。补发完成率为其中 `queue_result=delivered` 的数量除以该队列通知数。区分人工核对或重发、自动恢复可看 `manual`、`recovery_trigger`。结果不明为 `unconfirmed`。等待时长 `queue_wait_ms` 包含离线时间，旧记录可能没有起始时间。 |
+| 微信扫码 | 看 `service_result` 的微信绑定记录，结合 `qr_last_state`、`binding_cancel_source`、`qr_scanned` 和 `qr_visible_ms`。时长从收到渲染回执算到首次获知扫码或流程结束，可能包含后台停留。缺少渲染回执时不填时长。 |
+| 飞书确认 | 同一 `metric_id` 下按 `confirm_index` 看 `binding_confirmation`。`exchange_cli_ms` 为换码耗时，`timeout_checks` 和 `timeout_check_ms` 为当次补查次数与查询耗时之和，不含延迟等待。`timeout_proof` 区分立即、延迟、手动复查成功及尚未确认。最终绑定结果看 `service_result`。 |
+| 日报失败 | 对照 `service_result` 的 `metric=generation` 和 `error_summary` 的 `failure_source`、`last_completed_step`、`failure_kind`、`delivery_state`。执行步骤只定位抛错范围，需结合回执、模型和目录诊断。候选回执不等于已交付。 |
+| 飞书监听 | 看 `listener_issue`、`listener_exit_code`、`listener_config`。verified 表示启动前的授权检查通过，仍可能发生订阅、连接或配置错误。退出码本身不足以判定原因。 |
+| 上次退出 | 按 `snapshot_source` 区分心跳、关闭或退出现场。查看 `active_stage`、`last_completed_stage` 和进程常驻、堆已用与常驻峰值 `process_rss_mib`、`process_heap_used_mib`、`process_peak_rss_mib`。强制结束可能只留下上次心跳。进程级内存数值不能单独证明内存不足。 |

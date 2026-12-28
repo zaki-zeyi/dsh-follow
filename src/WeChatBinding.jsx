@@ -170,10 +170,14 @@ function WeChatDialog({ onClose, setName }) {
     </div>}
     {snapshot?.delivery?.pending>0 && !active(flow) && <p role="status">
       {tr`共 ${snapshot.delivery.pending} 条待补发，其中 ${snapshot.delivery.waitingReply} 条等待私聊回复。`}
-      {snapshot.delivery.waitingReply>0 ? tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。') : tr('连接可用时会自动重试。')}
+      {snapshot.delivery.waitingAuthorization>0 ? tr('微信授权已过期，请用原账号重新扫码绑定。') : snapshot.delivery.waitingReply>0 ? tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。') : tr('连接可用时会自动重试。')}
     </p>}
     {snapshot?.userName && !active(flow) && <p>{tr("已绑定微信：")}{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>{tr("当前绑定微信为")}{snapshot.userName}{tr("，新账号确认前仍保留原绑定。")}</p>}
+    {flow?.state === 'waiting' && <p className="modal-intro">
+      {tr('请保持此窗口打开，关闭后本次扫码将取消。')}
+      {flow.remainingSeconds>0 && tr`二维码剩余 ${flow.remainingSeconds} 秒。`}
+    </p>}
     {flow?.state === 'waiting' && <div className="binding-qr"><WeChatQr key={flow.id} flow={flow}/></div>}
     {flow?.state === 'verification' && <form key={flow.id} className="binding-task-actions" onSubmit={event => {
       event.preventDefault();

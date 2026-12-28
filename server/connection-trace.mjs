@@ -51,11 +51,20 @@ export function recordRuntimeStart(store) {
 // Observers only. Never handle signals, swallow exceptions or delay host exit.
 // Snapshot live counters on exit, even when the last heartbeat was up to a minute ago.
 function taskSnapshot(store,service) {
-  if (!service) return {};
+  const resources={};
+  if (store.telemetry) {
+    try {
+      const {rss,heapUsed}=process.memoryUsage();
+      resources.rssMiB=Math.round(rss/1048576);
+      resources.heapMiB=Math.round(heapUsed/1048576);
+      resources.peakRssMiB=Math.round(process.resourceUsage().maxRSS/1024);
+    } catch { /* An exit observer must not interfere with shutdown. */ }
+  }
+  if (!service) return resources;
   const active=service.active?.keys?.().next().value;
   let stage;
   try { stage=active && store.get(active)?.stage; } catch { /* retain counters */ }
-  return {active:service.active?.size,queued:service.queue?.length,
+  return {...resources,active:service.active?.size,queued:service.queue?.length,
     activeStage:['research','dispatch','publish','agent_delivery','saving'].includes(stage) ? stage : undefined,
     lastCompleted:service.lastCompletedStage};
 }

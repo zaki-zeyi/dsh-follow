@@ -98,7 +98,7 @@ export class WeChatBinding {
       ...(this.#account ? { connection: this.#health?.snapshot ?? { state: 'authorization' }, userName: this.#account.userName || '当前用户' } : {}),
       ...(pendingReply && {pendingReply}),
       ...(this.#lastDelivery ? { lastDelivery: this.#lastDelivery } : {}),
-      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.phase === 'waiting' ? { qr: flow.qr, modules: flow.modules } : {}) } } : {}),
+      ...(flow?.phase ? { flow: { id: flow.id, state: flow.phase, ...(flow.reason ? { reason: flow.reason } : {}), ...(flow.phase === 'waiting' ? { qr: flow.qr, modules: flow.modules, remainingSeconds:Math.max(0,Math.ceil((flow.deadline-Date.now())/1000)) } : {}) } } : {}),
     };
   }
 
@@ -140,6 +140,7 @@ export class WeChatBinding {
       reason = 'render';
       Object.assign(flow, await renderBindingQr(url.href));
       flow.controller.signal.throwIfAborted();
+      flow.qrAt=Date.now();
       flow.phase = 'waiting';
       flow.base = weChatBase();
       this.#track(this.#pollLogin(flow));
@@ -164,8 +165,10 @@ export class WeChatBinding {
 
   recordQrRender(id,result) {
     const flow=this.#flow;
-    if (flow?.id===id && flow.phase==='waiting' && !flow.render && ['image','modules','failed'].includes(result))
+    if (flow?.id===id && flow.phase==='waiting' && !flow.render && ['image','modules','failed'].includes(result)) {
       flow.render=result;
+      if (result!=='failed') flow.renderedAt=Date.now();
+    }
     return {ok:true};
   }
 
@@ -184,7 +187,9 @@ export class WeChatBinding {
     const scanned=flow.scanned || phase==='success';
     flow.finish?.(phase,phase==='success'?'confirmed':(flow.verifying || flow.phase==='verification')?'verification':flow.phase?'authorization':'qr',{
       step:scanned?'login_confirm':flow.phase?'await_scan':flow.reason==='render'?'qr_render':'login_start',
-      render:flow.render,scanned,failure:flow.reason,
+      render:flow.render,scanned,failure:flow.reason,qrAt:flow.qrAt,
+      qrVisibleMs:flow.renderedAt ? (flow.scannedAt ?? Date.now())-flow.renderedAt : undefined,
+      lastState:flow.phase,
       cancelSource:phase==='interrupted'?'runtime_close':flow.cancelSource,
     });
     flow.phase = phase;
@@ -235,7 +240,10 @@ export class WeChatBinding {
           this.#startListener();
           return;
         }
-        if (['need_verifycode','scaned_but_redirect','scaned'].includes(result.status)) flow.scanned=true;
+        if (['need_verifycode','scaned_but_redirect','scaned'].includes(result.status)) {
+          flow.scanned=true;
+          flow.scannedAt ??= Date.now();
+        }
         if (result.status === 'need_verifycode') { flow.phase = 'verification'; return; }
         if (result.status === 'scaned_but_redirect' && string(result.redirect_host, 2048)) flow.base = weChatBase(result.redirect_host);
         else if (!['wait', 'scaned'].includes(result.status)) throw new Error('WeChat authorization not confirmed');
@@ -297,7 +305,7 @@ export class WeChatBinding {
           connected = true;
           this.#health.up();
           this.#state = account.context ? 'ready' : 'waiting_message';
-          this.onReady?.();
+          this.onReady?.('connected');
         }
         operation = 'wechat_poll';
         const result = await this.api.updates(account, signal);
@@ -336,7 +344,7 @@ export class WeChatBinding {
         timeouts = 0;
         this.#health.up();
         this.#state = context ? 'ready' : 'waiting_message';
-        if (privateMessages.length) this.onReady?.();
+        if (privateMessages.length) this.onReady?.('reply');
         // Advance the provider cursor first, and keep each reply on its inbound route.
         for (const [message, replyContext] of privateMessages) chat.receive(message, replyContext);
         await sleep(750, undefined, { signal });

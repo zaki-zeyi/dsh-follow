@@ -1,4 +1,5 @@
 // Local joins use hashed keys. PostHog only receives random IDs, fixed categories and measurements.
+import { topicProblem } from './topic-validation.mjs';
 import { randomUUID } from 'node:crypto';
 import { documentsFor } from './report-documents.mjs';
 import { reportKind, modelFailure, modelHttpStatus } from './health-metrics.mjs';
@@ -62,7 +63,8 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       after_root_change:!!row.rootRevision,after_model_change:!!row.modelRevision,
       write_access:metrics.document_verified && result==='success' ? 'verified' :
         metrics.failure_reason==='PERMISSION_DENIED' && metrics.ai_failure_stage==='feishu_write' ? 'denied' : 'unknown',
-      failure_reason:metrics.failure_reason});
+      failure_reason:metrics.failure_reason,failure_source:metrics.failure_source,last_completed_step:metrics.last_completed_step,
+      failure_kind:metrics.failure_kind,delivery_state:metrics.delivery_state});
     save(reportKey(task.id),{...row,sequence:(row.sequence ?? 0)+1});
   }
   // Use the existing random submission key locally only. Never transmit a
@@ -77,6 +79,14 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     if (!prior) save(local,flow);
     event('drive_recovery',{action,drive_flow_id:flow.id,result,elapsed_ms:Math.max(0,now()-flow.at)});
   }
+  function validationFields(code,source) {
+    const problem=typeof code==='string' && topicProblem(code);
+    return problem ? {validation_field:problem.field,validation_rule:problem.rule,validation_source:source} : {};
+  }
+  function topicValidation(code) {
+    const fields=validationFields(code,'client');
+    if (fields.validation_field) event('topic_validation',{...fields,failure_reason:'INVALID_INPUT'});
+  }
   function action(action) {
     if (!actions.has(action)) return;
     const start=now(), id=randomUUID();
@@ -88,6 +98,7 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       const auto=['initial','after_root'].includes(details.phase);
       const result=auto && details.plan==='waiting_root'?'pending':auto && details.plan==='skipped'?'skipped':ok?'success':'failed';
       event('setup_action',{action,action_id:id,result,
+        ...(action==='topic' ? validationFields(details.validation,'server') : {}),
         plan_phase:auto || details.phase==='manual' ? details.phase : undefined,
         plan_reason:['root_pending','unverified','scope_changed','existing','deleted','manual','cancelled','precheck',
           'host_unavailable','authorization','session','host_save','confirmed'].includes(details.reason) ? details.reason : undefined,
@@ -168,7 +179,7 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     save(key,{id});
     event('wechat_guide',{guide_id:id,result,elapsed_ms:Number.isSafeInteger(elapsed)&&elapsed>=0?elapsed:undefined});
   }
-  return {policyBlocked:guard(()=>event('binding_policy',{channel:'feishu',result:'repeat_blocked'})),
+  return {topicValidation:guard(topicValidation),policyBlocked:guard(()=>event('binding_policy',{channel:'feishu',result:'repeat_blocked'})),
     driveRecovery:guard(driveRecovery),wechatGuide:guard(wechatGuide),rootCheck:guard(rootCheck),dispatch:guard(dispatch),due:guard(due),created:guard(created),outcome:guard(outcome),reportId:guard(lookup),
     action:guard(action),modelGuard:guard(modelGuard),modelSelection:guard(modelSelection),modelTurn:guard(modelTurn),ready:guard(ready),connection:guard(connection)};
 }
