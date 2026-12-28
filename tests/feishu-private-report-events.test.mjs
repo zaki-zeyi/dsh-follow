@@ -403,3 +403,21 @@ test('监听退出码 2 分类末行且不保留命令、账号或凭证',t=>{
   assert.deepEqual([r.listenerCause,r.listenerIssue,r.operation,r.exitCode],['exit','arguments','listener_startup',2]);
   assert.doesNotMatch(JSON.stringify(rows),/private-user|private-token/);
 });
+
+test('同一退出码按飞书监听配置、网络或未知原因细分，不上传输出',async t=>{
+  for (const [message,issue] of [['failed to parse config','invalid_config'],['x509: certificate expired','tls_proxy'],
+    ['websocket: bad handshake','websocket'],['unspecified','other']]) {
+    const rows=[];
+    const {listener,children,binding}=setup(t,{onStatus:(status,operation,details)=>rows.push(details)});
+    binding.listenerAuthorization=async()=>'verified';
+    listener.start();
+    await Promise.resolve();
+    children[0].stderr.write(message+' sensitive-profile');
+    children[0].emit('exit',3,null);
+    const r=rows.at(-1);
+    assert.deepEqual([r.listenerIssue,r.exitCode,r.listenerConfig],[issue,3,issue==='invalid_config'?issue:'verified']);
+    assert.doesNotMatch(JSON.stringify(rows),/sensitive-profile/);
+    await listener.close();
+    t.mock.timers.reset();
+  }
+});

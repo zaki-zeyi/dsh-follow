@@ -160,7 +160,10 @@ export function exitContext(previous,env) {
   const exit_origin=['host_dispose','interrupt','terminate','runtime'].includes(previous.closeSource) ? previous.closeSource :
     exit_evidence==='uncaught' ? 'uncaught' : exit_evidence==='exit_nonzero' ? 'process_error' :
     exit_evidence==='exit_zero' ? 'process_normal' : 'unknown';
+  const memory=value=>Number.isSafeInteger(value) && value>=0 && value<=1048576 ? value : undefined;
   return {exit_context,exit_evidence,exit_class,exit_origin,
+    process_rss_mib:memory(previous.rssMiB),process_heap_used_mib:memory(previous.heapMiB),
+    process_peak_rss_mib:memory(previous.peakRssMiB),
     snapshot_source:Number.isSafeInteger(previous.exitAt) ? 'process' : previous.phase==='closing' ? 'closing' : 'heartbeat',
     had_active_tasks:Number.isSafeInteger(previous.active) ? previous.active>0 : undefined,
     last_completed_stage:['research','publish'].includes(previous.lastCompleted) ? previous.lastCompleted :

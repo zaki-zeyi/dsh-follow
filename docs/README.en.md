@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.224 stops automatic retries when the receipt folder differs from the expected destination. WeChat resumes interrupted deliveries after reconnecting and shows how many need a direct message. If Feishu reports an account restriction, the workbench offers to switch accounts.
+- v0.13.225 checks topic inputs before submission, rechecks delayed Feishu authorization and shows when pending WeChat notifications need a renewed login or a direct message. It also improves diagnostics for reports, listeners and unexpected exits.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

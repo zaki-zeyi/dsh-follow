@@ -1,3 +1,4 @@
+import { reportFailure } from './report-failure.mjs';
 import { operationMetrics } from './operation-metrics.mjs';
 import { startupFields, exitContext } from './runtime-diagnostics.mjs';
 import { modelPause } from './native-model-failure.mjs';
@@ -127,7 +128,9 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (fields.model_code==='QUOTA_EXCEEDED') { code='QUOTA_EXCEEDED'; message='模型额度不足'; }
     if (name === 'feishu.receive') {
       fields.listener_cause=['spawn','exit','timeout','process_error','stdin','stdout','stderr','permission','probe_missing'].includes(details.listenerCause) ? details.listenerCause : undefined;
-      fields.listener_issue=['scope','access','usage','arguments','configuration','busy','auth','network','other','no_output']
+      fields.listener_config=['verified','not_checked','configuration','invalid_config','app_credentials']
+        .includes(details.listenerConfig) ? details.listenerConfig : undefined;
+      fields.listener_issue=['invalid_config','filesystem','executable_missing','tls_proxy','websocket','subscription','app_credentials','scope','access','usage','arguments','configuration','busy','auth','network','other','no_output']
         .includes(details.listenerIssue) ? details.listenerIssue : undefined;
       fields.listener_ready=typeof details.ready==='boolean' ? details.ready : undefined;
       fields.listener_exit_code=number(details.exitCode)<=255 ? details.exitCode : undefined;
@@ -259,7 +262,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     return reportKind(t) ?? (channel!=='wechat' ? undefined :
       t.topic ? 'topic' : t.industry ? 'company' : t.analysis ? 'analysis' : undefined);
   }
-  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason,transport}) {
+  function retryStatus(channel,id,t,{state:status,attempts=0,manual=false,replyAge,pending,hasContext,replyReason,transport,queueMs,recoveryTrigger}) {
     if (!id || !['report','feishu','wechat'].includes(channel) ||
         !['success','no_updates','partial','waiting','unknown','network','authorization','restart',
           'quota','model_auth','model_missing','exhausted','stopped','interrupted','reply'].includes(status)) return;
@@ -292,6 +295,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       ...(channel==='feishu' ? {delivery_trace_id:deliveryTrace('feishu:'+id)} : {}),
       ...(channel==='wechat' ? {delivery_trace_id:deliveryTrace(id),...wechatTransport(transport),
         has_chat_context:typeof hasContext==='boolean' ? hasContext : undefined,
+        queue_wait_ms:number(queueMs),
+        queue_result:number(queueMs)===undefined ? undefined : delivered ? 'delivered' :
+          paused || status==='waiting' ? 'pending' : status==='unknown' ? 'unconfirmed' : 'failed',
+        recovery_trigger:['manual','timer','startup','reply','connected'].includes(recoveryTrigger) ? recoveryTrigger : undefined,
         pending_count:Number.isSafeInteger(pending) && pending>=0 ? Math.min(10000,pending) : undefined,
         reply_age_bucket:!Number.isFinite(replyAge) || replyAge<0 ? 'unknown' :
           replyAge<3600000 ? 'under_hour' : replyAge<86400000 ? 'under_day' : replyAge<604800000 ? 'under_week' : 'older'} : {}),
@@ -315,6 +322,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   }
   function taskFailureFields(task,turn,error) {
     const receipt=receiptFields(turn);
+    const execution=reportFailure(task,error,receipt);
     const model=turn?.lastTurnReason==='error';
     const fixed=diagnosticFields({turnEnd:turn?.lastTurnReason,modelCategory:turn?.modelCategory,
       modelCode:turn?.lastTurnErrorCode},error);
@@ -324,10 +332,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       receipt.agent_failure_reason && receipt.agent_failure_reason!=='unknown' ? receipt.agent_failure_reason :
       receipt.receipt_last_error ?? receipt.receipt_error ??
       (error?.name==='TimeoutError' ? 'TIMEOUT' : error?.name==='ZodError' ? 'INVALID_RESPONSE' :
-        error?.status===409 ? 'CONFLICT' : task.publication?.status==='failed' ? 'ARCHIVE_FAILED' : 'UNKNOWN_ERROR'));
+        error?.status===409 ? 'CONFLICT' : task.publication?.status==='failed' ? 'ARCHIVE_FAILED' : execution.fallback));
     const status=turn?.modelHttpStatus;
     return {
-      failure_reason:reason,turn_end:fixed.turn_end,...retryFields(task),
+      ...execution.fields,failure_reason:reason,turn_end:fixed.turn_end,...retryFields(task),
       model_error_source:model && ['host_code','nested_code','provider_code','message','http_status','provider_finish','unknown']
         .includes(turn.modelErrorSource) ? turn.modelErrorSource : undefined,
       task_failure_stage:actions.has(task.stage) ? task.stage : 'unknown',
@@ -439,6 +447,11 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       emit(details.retryState==='exhausted'?'retry_exhausted':'retry_failed',{...env,...prior,retry_count:number(attempt),elapsed_ms:number(now()-firstFailure)});
     save(key,{ctx,prior,firstFailure});
   }
+  function confirmationFields(details) {
+    return {exchange_cli_ms:number(details.exchangeMs),timeout_check_ms:number(details.recheckMs),
+      timeout_checks:number(details.rechecks),
+      timeout_proof:['immediate','delayed','manual','pending','unverified'].includes(details.timeoutProof) ? details.timeoutProof : undefined};
+  }
   function binding(channel,rebind) {
     if (!['feishu','wechat'].includes(channel)) return;
     const start=now(), metric_id=randomUUID();
@@ -463,13 +476,15 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         ...(channel==='wechat' ? {
           qr_render_result:['image','modules','failed'].includes(details.render)?details.render:'unobserved',
           qr_scanned:details.scanned===true,
+          qr_visible_ms:number(details.qrVisibleMs),
+          qr_last_state:['waiting','scanned','verification'].includes(details.lastState) ? details.lastState : undefined,
           binding_cancel_source:['dialog_close','cancel_scan','unbind','runtime_close'].includes(details.cancelSource)
             ? details.cancelSource : ['cancelled','interrupted'].includes(outcome)?'unknown':undefined,
           binding_failure_step:['request','network','invalid','render','rejected','login'].includes(details.failure)?details.failure:undefined,
         } : {}),
         qr_renderer:['cli','local'].includes(details.renderer) ? details.renderer : undefined,
         setup_retried:details.retried===true,
-        ...(channel==='feishu' ? { exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
+        ...(channel==='feishu' ? { ...confirmationFields(details),exchange_timeouts:number(details.exchangeTimeouts) ?? 0,
           timeout_recovered:outcome==='success' && details.timeoutRecovered===true,
           cli_check_ms:number(details.cliMs),identity_check_ms:number(details.identityMs),
           login_start_ms:number(details.loginMs),qr_render_ms:number(details.renderMs),
@@ -482,7 +497,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (channel==='feishu') finish.confirmation=guard((result,details,started,proofAt,verifying)=>{
       if (!['success','policy','denied','timeout','pending','recheck','stale','failed'].includes(result)) return;
       const end=now();
-      emit('binding_confirmation',{...fields,result,confirm_index:number(details.checks),
+      emit('binding_confirmation',{...fields,...confirmationFields(details),result,confirm_index:number(details.checks),
         verification_only:verifying===true,exchange_ms:verifying ? undefined : number((proofAt??end)-started),
         identity_confirm_ms:proofAt===undefined ? undefined : number(end-proofAt),
         timeout_recovered:details.timeoutRecovered===true,elapsed_ms:number(end-started)});
@@ -659,7 +674,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
         const reason=['authorization','policy','mismatch','network','cli','deferred','check_failed'].includes(details.authorization)
           ? details.authorization : 'check_failed';
         listenerWait ??= begin();
-        emit('feishu_listener',{...env,trace_id:listenerWait.id,result:'waiting',listener_auth:reason});
+        emit('feishu_listener',{...env,trace_id:listenerWait.id,result:'waiting',listener_auth:reason,listener_config:reason==='mismatch'?'mismatch':'unverified'});
         return;
       }
       if (details.status==='connection_failed') return channel('feishu.receive',details);

@@ -477,7 +477,8 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
     </header>
     {modelState?.pause && <ModelPause state={modelState} onChoose={()=>modelButton.current?.click()}
       onResume={modelState.available ? undefined : ()=>modelButton.current?.click()}/>}
-    {wechatDelivery?.pending>0 && <div className="industry-demo" role="status">{tr("微信有 ")}{wechatDelivery.pending}{tr(" 条报告通知待补发。")}{wechatDelivery.waitingReply>0 ? tr`请在微信私聊中给机器人发一条消息，收到回复后会自动尝试补发其中 ${wechatDelivery.waitingReply} 条。` : tr('连接可用时会自动重试。')}
+    {wechatDelivery?.pending>0 && <div className="industry-demo" role="status">{tr("微信有 ")}{wechatDelivery.pending}{tr(" 条报告通知待补发。")}{wechatDelivery.waitingAuthorization>0 ? tr('微信授权已过期，请用原账号重新扫码绑定。') : wechatDelivery.waitingReply>0 ? tr`请在微信私聊中给机器人发一条消息，收到回复后会自动尝试补发其中 ${wechatDelivery.waitingReply} 条。` : tr('连接可用时会自动重试。')}
+      {wechatDelivery.oldestMinutes>0 && tr`最早一条已等待 ${wechatDelivery.oldestMinutes} 分钟。`}
       <button type="button" onClick={()=>wechatButton.current?.click()}>{tr('查看微信补发状态')}</button>
     </div>}
     {restricted && <p className="industry-preview-note">{tr("无需绑定即可浏览共享公司档案。启动追踪、上传资料到飞书时需扫码绑定。")}</p>}

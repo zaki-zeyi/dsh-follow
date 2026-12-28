@@ -744,6 +744,8 @@ test('扫码展示只关联当前流程，取消入口和扫码进度传入一�
     assert.equal(outcomes.length,1);
     assert.equal(outcomes[0][0],'cancelled');
     const [,phase,detail]=outcomes[0];
+    assert.equal(detail.lastState,'scanned');
+    assert.ok(detail.qrVisibleMs>=0 && flow.remainingSeconds>0);
     assert.deepEqual([phase,detail.step,detail.render,detail.scanned,detail.cancelSource],
       ['authorization','login_confirm','image',true,'dialog_close']);
   } finally { await binding.close(); }
@@ -827,4 +829,22 @@ test('微信首次探测被拒时，并发排队的报告仅登记一次等待�
   await open().recover();
   assert.deepEqual(waits,[[task.id,'current_rejected',2],[other.id,'prior_rejection',2]]);
   assert.equal([...api.records()].find(r=>r.task.id==='other').row.paused,'reply');
+});
+
+test('微信积压按原账号统计，授权过期优先，重启后保留等待时长与补发触发原因',async t=>{
+  const rows=[];
+  const {api,task,store,binding,tick,open}=deliveryFixture(t,async()=>true);
+  binding.online=false;
+  binding.status=()=>({state:binding.online?'ready':'expired'});
+  store.telemetry={runtime(){},retryStatus:(_channel,_id,_task,row)=>rows.push(row)};
+  await api.report(task);
+  tick(126000);
+  const next=open();
+  assert.deepEqual(next.pendingSummary(true),{pending:1,waitingReply:0,waitingAuthorization:1,oldestMinutes:2});
+  binding.online=true;
+  await next.recover('connected');
+  assert.equal(next.pendingSummary(),undefined);
+  assert.equal(rows[0].state,'authorization');
+  assert.deepEqual([rows.at(-1).state,rows.at(-1).queueMs,rows.at(-1).recoveryTrigger],['success',126000,'connected']);
+  store.telemetry=undefined;
 });

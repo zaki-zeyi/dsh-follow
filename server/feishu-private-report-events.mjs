@@ -54,7 +54,13 @@ function consumeLines(stream, maxBytes, accept, onLine, onTail) {
 function classifyListenerLine(run,line) {
   if (!line.trim()) return;
   if (/unknown (command|flag|option)|unrecognized (option|argument)|invalid argument|flag provided but not defined|未知(参数|命令)/i.test(line)) run.issue='arguments';
-  else if (/profile.*(missing|not found|does not exist)|not configured|配置不存在|未配置/i.test(line)) run.issue='configuration';
+  else if (/profile.*(missing|not found|does not exist)|not configured|config.*(no such file|not found|missing)|配置不存在|未配置/i.test(line)) run.issue='configuration';
+  else if (/invalid (config|profile)|config.*(malformed|invalid|parse error)|failed to (parse|decode) config|配置.*(无效|解析失败)/i.test(line)) run.issue='invalid_config';
+  else if (/EACCES|EPERM|read.only file system/i.test(line)) run.issue='filesystem';
+  else if (/certificate.*(failed|expired|invalid)|x509:|tls handshake|proxyconnect|proxy authentication/i.test(line)) run.issue='tls_proxy';
+  else if (/websocket.*(bad handshake|closed?|failed|disconnect)|unexpected server response|连接已断开/i.test(line)) run.issue='websocket';
+  else if (/not subscribed|subscription.*(missing|failed|disabled)|未订阅|事件订阅.*失败/i.test(line)) run.issue='subscription';
+  else if (/invalid app[_ ]?(secret|id)|app[_ ]?secret.*(invalid|incorrect)|应用凭证.*无效/i.test(line)) run.issue='app_credentials';
   else if (/address already in use|EADDRINUSE|already running|already locked|端口.*占用/i.test(line)) run.issue='busy';
   else if (/permission denied|access denied|missing.scope|权限不足/i.test(line)) run.issue='access';
   else if (/expired.token|token.*expired|unauthorized|invalid credentials|认证失败/i.test(line)) run.issue='auth';
@@ -127,6 +133,8 @@ export class FeishuPrivateReportEvents {
     this.#failedApp = application;
     this.#skip = Math.min(8, 2 ** Math.min(this.#failures++,3)) - 1;
     this.#status('connection_failed',operation,{
+      listenerConfig:['configuration','invalid_config','app_credentials'].includes(run?.issue) ? run.issue :
+        this.#binding.listenerAuthorization ? 'verified' : 'not_checked',
       listenerCause:run?.permissionDenied ? 'permission' : cause,exitCode,signal,
       listenerIssue:run?.permissionDenied?'scope':run?.issue ?? (run?.otherOutput?'other':'no_output'),
       ready:run?.ready===true,durationMs:run && Date.now()-run.startedAt,
@@ -283,7 +291,9 @@ export class FeishuPrivateReportEvents {
       this.#failed(application,run.ready?'listener_disconnected':'listener_startup',run,cause);
       this.#stop(run);
     };
-    child.on('error', () => {
+    child.on('error', error => {
+      if (error?.code==='ENOENT') run.issue='executable_missing';
+      if (['EACCES','EPERM'].includes(error?.code)) run.issue='filesystem';
       if (child.pid == null && !run.stopping) { run.spawnFailed=true; finish(); }
       else streamFailed();
     });

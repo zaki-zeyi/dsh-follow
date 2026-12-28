@@ -6,6 +6,7 @@ import { changeLocation } from './storage-locations.mjs';
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
+import { topicProblem, validateTopic } from './topic-validation.mjs';
 import { TOPIC_DIGEST_FOLDER, topicTask, topicScope, topicDocumentKey, topicCards, topicInput, assertTopicAvailable, topicScheduleDate, topicRootName, topicStoragePlacement } from './topics.mjs';
 import { canRetryTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
@@ -112,7 +113,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.get('/api/wechat', (_req, res) => {
     const status=service.wechatBinding?.status() ?? { state:'unavailable' };
     let delivery;
-    try { delivery=service.wechatNotifications?.pendingSummary?.(); } catch { /* Keep binding available. */ }
+    try { delivery=service.wechatNotifications?.pendingSummary?.(true); } catch { /* Keep binding available. */ }
     let guide;
     try { guide=service.wechatNotifications?.showGuide?.(); } catch { /* Optional guidance. */ }
     res.json({...status,delivery,...(guide?{guide:true}:{})});
@@ -358,9 +359,24 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     res.setHeader('Cache-Control','no-store');
     res.json({stage:topicStarts.get(req.params.key)?.stage});
   });
+  app.post('/api/topic-validation',(req,res)=>{
+    const code=req.body?.code;
+    if (typeof code!=='string'||!topicProblem(code)) return res.sendStatus(400);
+    service.store.telemetry?.topicValidation?.(code);
+    res.json({ok:true});
+  });
   app.post('/api/topics',track('topic'),async(req,res,next)=>{try{
-    const key=req.headers['idempotency-key'];if(key)z.string().min(1).max(100).parse(key);
-    const input=topicInput.parse(req.body), schedules=service.topicSchedules;
+    const key=req.headers['idempotency-key'];
+    const invalid=code=>{
+      note(res,{validation:code});
+      throw new ServiceError(400,topicProblem(code).message);
+    };
+    if(key && key.length>100) invalid('request_key');
+    const issue=validateTopic(req.body);
+    if (issue) invalid(issue);
+    const parsed=topicInput.safeParse(req.body);
+    if (!parsed.success) invalid(parsed.error.issues[0]?.path[0]==='topicId'?'topic_id':'schema');
+    const input=parsed.data, schedules=service.topicSchedules;
     const startDaily=req.get('X-Start-Topic-Daily')==='true';
     const progress = {stage:'queued'};
     if (key && !topicStarts.has(key)) {
@@ -453,7 +469,15 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     });
     note(res,{task:result,plan:result?.autoDaily?.status});
     res.status(202).json(result);
-  }catch(e){next(e);}});
+  }catch(e){
+    if (e instanceof z.ZodError) {
+      const field=e.issues[0]?.path[0];
+      const validation=field==='prompt'?'prompt_length':field==='sources'?'source_total':'schema';
+      note(res,{validation});
+      return next(new ServiceError(400,topicProblem(validation).message));
+    }
+    next(e);
+  }});
   // The unbound preview can report local scheduler health without returning any
   // topic names, periods, saved reports or content.
   app.get('/api/topic-daily-failures', (_req, res, next) => {

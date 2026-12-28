@@ -282,7 +282,9 @@ test('默认模型连续鉴权失败阻止新建和重试，确认后只先放�
 test('共享退避挡住已到重试时间的另一份报告，等待不占尝试次数',async t=>{
   const f=await setup(t), {service,host}=f;
   const guard=service.workbenchModels.guard;
-  let now=Date.now();
+  // Keep the simulated backoff inside the task's Beijing day, even on a late-night CI run.
+  const day=new Date(Date.parse(f.current().createdAt)+8*3600000).toISOString().slice(0,10);
+  let now=Date.parse(day+'T12:00:00+08:00');
   guard.now=()=>now;
   service.scheduledRecovery.now=()=>now;
   host.emit(f.meta.sessionId,'turn/end',{kind:'error',error:{status:502}});

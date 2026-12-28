@@ -872,13 +872,15 @@ test('报告修复按本次真实任务终态统计，后续人工重试不会�
 
 test('飞书监听退出和宿主停止只接受明确的信号和阶段', t=>{
   const {store,start}=setup(t), q=start();
-  q.runtime('feishu.private_reports.listener',{status:'connection_failed',operation:'listener_startup',listenerCause:'exit',listenerIssue:'arguments',exitCode:8,ready:false,signal:'private'});
+  q.runtime('feishu.private_reports.listener',{status:'connection_failed',operation:'listener_startup',listenerCause:'exit',listenerIssue:'arguments',listenerConfig:'verified',exitCode:8,ready:false,signal:'private'});
   q.runtime('feishu.private_reports.listener',{status:'ready'});
-  q.previousSession({status:'running',phase:'closing',closeRequested:true,exitCode:1,uncaught:'private',activeStage:'research'});
+  q.previousSession({status:'running',phase:'closing',closeRequested:true,exitCode:1,uncaught:'private',activeStage:'research',rssMiB:180,heapMiB:'private',peakRssMiB:231});
   const rows=store.db.prepare('SELECT body FROM diagnostic_log ORDER BY seq').all().map(r=>JSON.parse(r.body));
   assert.equal(rows[0].listener_exit_code,8);
   assert.equal(rows[0].listener_cause,'exit');
   assert.equal(rows[0].listener_issue,'arguments');
+  assert.equal(rows[0].listener_config,'verified');
+  assert.deepEqual([rows[2].process_rss_mib,rows[2].process_heap_used_mib,rows[2].process_peak_rss_mib],[180,undefined,231]);
   assert.equal(rows[1].trace_id,rows[0].trace_id);
   assert.equal(rows[2].shutdown_requested,true);
   assert.equal(rows[2].process_exit_code,1);
@@ -1175,8 +1177,10 @@ test('搜索工具错误按结构化状态、错误码和本地特征分类，�
 test('微信等待来源、扫码与调度标签白名单，重试恢复保留等待原因',t=>{
   const {store,start}=setup(t);const q=start('offline');
   const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
-  q.retryStatus('wechat','private-key',task,{state:'reply',replyReason:'current_rejected'});
-  q.retryStatus('wechat','private-key',task,{state:'success'});
+  q.retryStatus('wechat','private-key',task,{state:'reply',replyReason:'current_rejected',queueMs:0});
+  q.retryStatus('wechat','private-key',task,{state:'success',queueMs:42000,recoveryTrigger:'reply'});
+  assert.deepEqual(events('retry_status').map(x=>[x.queue_result,x.queue_wait_ms,x.recovery_trigger]),
+    [['pending',0,undefined],['delivered',42000,'reply']]);
   q.retryStatus('wechat','private-other',task,{state:'reply',replyReason:'prior_rejection'});
   q.retryStatus('wechat','private-new',task,{state:'reply',replyReason:'private'});
   assert.deepEqual(events('retry_status').map(r=>r.reply_wait_reason),['current_rejected','current_rejected','prior_rejection','unknown']);
@@ -1241,12 +1245,14 @@ test('补授权结果用匿名流程串联，确认尝试与绑定终态分开�
   finish.confirmation('denied',d,started);
   finish.confirmation('private',d,started);
   advance(140);
-  finish.confirmation('success',{...d,checks:2},started,started+40,false);
+  finish.confirmation('success',{...d,checks:2,rechecks:2,recheckMs:7,exchangeMs:20,timeoutProof:'delayed'},started,started+40,false);
   finish('success','confirmed',{...d,checks:2});
   finish('interrupted','authorization');
   const confirmations=events('binding_confirmation');
   assert.deepEqual(confirmations.map(x=>[x.result,x.confirm_index]),[['denied',1],['success',2]]);
   assert.equal(confirmations[1].identity_confirm_ms,100);
+  const c=confirmations[1];
+  assert.deepEqual([c.timeout_checks,c.timeout_check_ms,c.exchange_cli_ms,c.timeout_proof],[2,7,20,'delayed']);
   assert.equal(outcomes(store).length,1);
   const [row]=outcomes(store);
   assert.equal(row.metric_id,confirmations[1].metric_id);
@@ -1322,4 +1328,40 @@ test('微信同一轮断线合并轮询错误，区分原因、半小时窗口�
   assert.doesNotMatch(JSON.stringify(rows),/private/);
   q.policyBlocked();
   assert.equal(events('binding_policy')[0].result,'repeat_blocked');
+});
+
+test('专题前后端校验只上报固定字段，不将拦截当作启动',async t=>{
+  const {store,start}=setup(t);
+  start('offline');
+  const server=createApp({store}).listen(0,'127.0.0.1');
+  t.after(()=>server.close());
+  await new Promise(resolve=>server.once('listening',resolve));
+  const post=(path,data)=>fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  assert.equal((await post('topic-validation',{code:'direction_control'})).status,200);
+  assert.equal((await post('topic-validation',{code:'private-secret'})).status,400);
+  assert.equal(events('setup_action').length,0);
+  const body={question:'private-secret',sources:Array.from({length:20},(_,i)=>String(i)+'x'.repeat(100))};
+  assert.equal((await post('topics',body)).status,400);
+  assert.equal((await post('topics',{question:'private\nsecret',sources:['web']})).status,400);
+  const rows=[...events('topic_validation'),...events('setup_action').filter(x=>x.result==='failed')];
+  assert.ok(rows.every(x=>x.failure_reason==='INVALID_INPUT'));
+  assert.deepEqual(rows.map(x=>[x.validation_field,x.validation_rule,x.validation_source]),[
+    ['question','control','client'],['sources','total_length','server'],['question','control','server']]);
+  assert.doesNotMatch(JSON.stringify(rows),/private|secret|xxxx/);
+});
+
+test('日报没有可识别错误码时保留本次执行阶段、上个步骤和交付状态',async t=>{
+  const {reportAttempt}=await import('../server/report-failure.mjs');
+  const {store,start}=setup(t);
+  start('offline');
+  const failed={...task,status:'failed',stage:'research',cloudOnly:true,topic:{window:{}},publication:{status:'pending'}};
+  const enter=reportAttempt(failed);
+  enter('research'); enter('receipt'); enter('verification');
+  store.save(failed,new TypeError('private-message'));
+  const [result]=outcomes(store);
+  assert.deepEqual([result.failure_source,result.last_completed_step,result.delivery_state,result.failure_kind,result.failure_reason],
+    ['verification','receipt','candidate','TypeError','REPORT_VERIFY_FAILED']);
+  assert.doesNotMatch(JSON.stringify(result),/private/);
 });
