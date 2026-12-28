@@ -1,3 +1,4 @@
+import { topicProblem, validateTopic } from '../server/topic-validation.mjs';
 import { englishPrompt, englishRange } from '../server/report-language.mjs';
 import { displayError, feishuRootName, storagePath, isEnglish, tr, dateLocale, workbenchFetch } from './locale.mjs';
 import { SubmissionError, RepairButton, retryLabel, useDriveCheck } from './RepairButton.jsx';
@@ -619,6 +620,12 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
  function submit(e){
    e.preventDefault();
    if(lock.current||!canSubmit)return;
+   const code=validateTopic({...research,prompt:generated});
+   if (code) {
+     setError(tr(topicProblem(code).message));
+     if (!scheduled) void api('/topic-validation',{method:'POST',body:JSON.stringify({code})}).catch(()=>{});
+     return;
+   }
    const windowError=scheduled?topicRangeError(range,time):'';
    if(windowError){setError(windowError);return;}
    if(!drive.check(error))return;
@@ -640,7 +647,7 @@ function TopicModal({task,scheduled=false,scope,onClose,onSaved}){
       {!scheduled&&!task&&<p>{tr("新主题默认开启每天 ")}{DEFAULT_TOPIC_DAILY_TIME}{tr("（北京时间）的日报，已有主题的设置不变。")}</p>}
      <form onSubmit={submit}>
        <fieldset disabled={Boolean(busy)||!prefs} className="industry-form-fields">
-         <label className="industry-field">{tr("调研方向")}<textarea aria-label={tr("调研方向")} placeholder={tr("如：最新大模型发布、最新 AI 行业政策")} required minLength={2} maxLength={200} value={question} onChange={e=>setQuestion(e.target.value)}/></label>
+         <label className="industry-field">{tr("调研方向")}<textarea aria-label={tr("调研方向")} placeholder={tr("如：最新大模型发布、最新 AI 行业政策")} required maxLength={200} value={question} onChange={e=>setQuestion(e.target.value)}/></label>
          {prefs&&<ChoiceGroup title={tr("数据源")} values={prefs.sources} legacy={savedPlan?.research?.sources??task?.topic.sources??[]} selected={sources} onChange={setSources} onAdd={value=>changeSource(value,'POST')} onRemove={value=>changeSource(value,'DELETE')}/>}
          <label className="industry-field">{tr("其他要求")}<textarea aria-label={tr("其他要求")} placeholder={tr("如：用表格呈现参数量、榜单排名和发布日期")} maxLength={2000} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
          {scheduled&&<>

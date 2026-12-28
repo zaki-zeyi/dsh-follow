@@ -19,6 +19,11 @@ test('FR05 专题追踪创建、提示预览、续聊、独立日报与页签隔
  await expect(direction).toHaveValue('');
  await expect(prompt).not.toBeEditable();
  await expect(prompt).toHaveValue(total('调研方向','全网'));
+ await direction.fill('芯片\n趋势');
+ const validation=page.waitForRequest('**/api/topic-validation');
+ await dialog.getByRole('button',{name:'启动',exact:true}).click();
+ await expect(dialog.getByText(/调研方向请写在一行内/)).toBeVisible();
+ expect((await validation).postDataJSON()).toEqual({code:'direction_control'});
  await direction.fill(question);
  await expect(prompt).toHaveValue(total(question,'全网'));
  await expect(dialog.getByText('报告按问题、结论、依据组织。',{exact:false})).toHaveCount(0);

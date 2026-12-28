@@ -429,16 +429,26 @@ export class FeishuBinding {
       throw conflict('app_mismatch','授权应用已发生变化，请重新扫码，未完成绑定');
     }
   }
-  async #checkAfterTimeout(flow) {
+  async #checkAfterTimeout(flow,kind='manual') {
+    this.#assertCurrent(flow);
+    if (flow.expires<=Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
+    const {details}=flow;
+    details.timeoutProof='unverified';
+    details.rechecks++;
+    const start=Date.now();
     // A timed-out exchange might already have written the token. A previous
     // session, a different profile or offline credentials cannot prove this.
-    const state=await this.status(flow.application,{allowDeferred:false,operation:'binding_complete'});
+    let state;
+    try { state=await this.status(flow.application,{allowDeferred:false,operation:'binding_complete'}); }
+    finally { details.recheckMs+=Date.now()-start; }
     this.#assertCurrent(flow,state);
+    if (flow.expires<=Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
     if (this.#scope(flow.application)!==this.#scope(this.applicationSnapshot())) {
       flow.details.reason='APP_MISMATCH_OR_MISSING';
       throw conflict('app_mismatch','当前应用已切换，无法自动确认之前的授权，请重新扫码');
     }
     if (state.bound && !flow.previouslyBound && flow.appId && state.appId===flow.appId && state.openId) {
+      details.timeoutProof=kind;
       flow.details.timeoutRecovered=true;
       return state;
     }
@@ -447,6 +457,16 @@ export class FeishuBinding {
       const failure=new ServiceError(428,state.error);
       failure.code=state.code===policyCode ? policyCode : 'FEISHU_CONFIRM_RECHECK';
       throw failure;
+    }
+    details.timeoutProof='pending';
+    // Only retry an inconclusive online read for a new binding. Never replay the device code.
+    if (kind==='immediate' && !flow.rebind && !flow.previouslyBound && flow.appId &&
+        !state.authenticated && !state.code && flow.expires-Date.now()>feishuVerifyTimeout+1500) {
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      this.#assertCurrent(flow);
+      if (this.#scope(flow.application)!==this.#scope(this.applicationSnapshot()))
+        throw conflict('app_mismatch','当前应用已切换，无法自动确认之前的授权，请重新扫码');
+      if (flow.expires-Date.now()>feishuVerifyTimeout) return this.#checkAfterTimeout(flow,'delayed');
     }
   }
   async #exchange(flow) {
@@ -465,12 +485,14 @@ export class FeishuBinding {
     try {
       const value=await this.json(['auth','login','--device-code',flow.deviceCode,'--json'],flow.application,
         {timeout:Math.min(remaining,feishuConfirmTimeout)},probe);
+      details.exchangeMs=Date.now()-started;
       if (value?.ok===false || value?.success===false || (typeof value?.code==='number' && value.code!==0)) {
         probe.responseKind='rejected';
         throw Object.assign(new Error('authorization rejected'),{stdout:JSON.stringify(value)});
       }
       flow.verifying=true;
     } catch (error) {
+      details.exchangeMs=Date.now()-started;
       const pending=/\bauthorization_pending\b/i.test([error.code,error.message,error.stderr,error.stdout].join(' '));
       const reason=pending && !isPolicyRestriction(error) ? 'AUTHORIZATION_PENDING' : classifyFeishuError(error);
       details.reason=reason;
@@ -479,7 +501,7 @@ export class FeishuBinding {
       if (reason==='TIMEOUT') {
         flow.uncertain=true;
         details.exchangeTimeouts=(details.exchangeTimeouts ?? 0)+1;
-        const recovered=await this.#checkAfterTimeout(flow);
+        const recovered=await this.#checkAfterTimeout(flow,'immediate');
         if (recovered) return recovered;
       }
       if (reason===policyCode) {
@@ -510,6 +532,7 @@ export class FeishuBinding {
       throw Object.assign(conflict('policy_restricted',policyMessage),{code:policyCode});
     }
     const started=Date.now(), details=flow.details;
+    Object.assign(details,{exchangeMs:undefined,rechecks:0,recheckMs:0,timeoutProof:undefined});
     details.waitMs ??= started-details.qrAt;
     details.checks=(details.checks ?? 0)+1;
     const verifying=flow.verifying;

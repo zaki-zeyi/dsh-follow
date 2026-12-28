@@ -72,6 +72,7 @@ for (const mode of ['图片被拦截', '仅返回二维码方格']) test(`微信
     await page.locator('.industry-top').getByRole('button', { name: '绑定微信' }).click();
     const qr = page.locator('svg[aria-label="个人微信绑定二维码"]');
     await expect(qr).toBeVisible();
+    await expect(page.getByText(/关闭后本次扫码将取消/)).toContainText(/二维码剩余 \d+ 秒/);
     const actual = await qr.evaluate(svg => {
       const size = svg.viewBox.baseVal.width - 8;
       const path = svg.querySelector('path');
@@ -98,6 +99,11 @@ test('工作台提示当前微信待补发和等待回复数量，更新状态�
   await expect(hint).toContainText('自动尝试补发其中 2 条');
   await hint.getByRole('button',{name:'查看微信补发状态'}).click();
   await expect(page.getByRole('dialog')).toContainText('共 3 条待补发，其中 2 条等待私聊回复');
+  delivery={pending:3,waitingReply:0,waitingAuthorization:3,oldestMinutes:65};
+  await page.reload();
+  await expect(hint).toContainText('微信授权已过期');
+  await expect(hint).toContainText('最早一条已等待 65 分钟');
+  await expect(hint).not.toContainText('私聊中给机器人');
   delivery=undefined;
   await page.reload();
   await expect(page.getByRole('button',{name:'已绑定微信',exact:true})).toBeVisible();
