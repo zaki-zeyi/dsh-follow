@@ -113,9 +113,11 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
         report_id:lookup(details.task)});
     });
   }
-  function modelGuard(result, delay) {
-    if (!['authentication','rate_limit','confirmed'].includes(result)) return;
-    event('model_guard',{result,backoff_ms:result==='rate_limit' && [300000,900000,1800000].includes(delay) ? delay : undefined});
+  function modelGuard(result, delay, cause, count) {
+    if (!['authentication','rate_limit','confirmed','network','network_recovered','network_changed'].includes(result)) return;
+    event('model_guard',{result,model_code:['NETWORK_ERROR','AI_TIMEOUT'].includes(cause)?cause:undefined,
+      consecutive_failures:[2,3,4].includes(count)?count:undefined,
+      backoff_ms:['rate_limit','network'].includes(result) && [300000,900000,1800000].includes(delay) ? delay : undefined});
   }
   function modelSelection(switched) {
     const failure=state('model-revision')?.failure;

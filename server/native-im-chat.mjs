@@ -22,6 +22,8 @@ export async function createNativeImChat(host, { nativeSessions, store, setting,
       && ownsSession(record.id) && nativeSessions.workspaceState().sessionIds.includes(id));
   };
   const channel = await attachNativeIm(host, definition, ownsSession);
+  if (channel.degraded) return {degraded:true,ownsSession:()=>false,ownsReplySource:()=>false,
+    pinCurrent:async()=>{},close:channel.dispose,ask:async()=>{throw new Error('Native IM channel unavailable');}};
   const lifecycle = new AbortController();
   let queue = Promise.resolve();
   const serial = work => {

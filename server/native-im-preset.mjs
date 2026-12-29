@@ -78,6 +78,7 @@ export async function attachNativeIm(ctx, definition, canChat) {
   const denial = `This ${label} session is unavailable.`;
   const presets = ctx.agentPresets;
   if (typeof canChat !== 'function' || !supportsNativeIm(ctx)) throw new Error(denial);
+  const init=definition.init ?? {};
   const states = new WeakMap();
   const live = new Set();
   let revision, enabled = false, stopCreated, stopFallback, logWatcher;
@@ -134,11 +135,23 @@ export async function attachNativeIm(ctx, definition, canChat) {
 
   function install(agent) {
     if (states.has(agent)) return;
+    const dispose = [];
+    try { register(agent, dispose); }
+    catch (error) {
+      states.delete(agent);
+      live.delete(agent);
+      for (const off of dispose.reverse()) {
+        try { off?.(); } catch { /* Session admission remains blocked. */ }
+      }
+      throw error;
+    }
+  }
+
+  function register(agent, dispose) {
     const scope = agent.ctx;
     const marks = new Map();
     const state = { marks, claim: undefined, switched: false };
     const isBridge = (message, mark) => mark !== undefined && bridgeText(message) === mark.text && mark.isCurrent() === true;
-    const dispose = [];
     // Registered on this agent's scope, never the global tool registry.
     // A desktop input or a stale invocation has no live IM authority.
     dispose.push(scope.tools.register(workbenchTool(definition.channel, async (command, exec) => {
@@ -208,6 +221,7 @@ export async function attachNativeIm(ctx, definition, canChat) {
     // Official DeepSeek adapters can upload the durable log separately from
     // model context (even rejected inbox items). Exclude this namespace before
     // any turn. The injection follows an optional provider across reloads.
+    init.step='log_exclusion';
     logWatcher = ctx.inject?.(['sessionLogDeepSeek'], function nativeImLogExclusion(scope) {
       scope.effect(() => {
         if (typeof scope.sessionLogDeepSeek.registerExclusion !== 'function') return;
@@ -221,8 +235,9 @@ export async function attachNativeIm(ctx, definition, canChat) {
       if (!logExclusionActive) throw new Error(denial);
     }
     // Unverified or inherited channel sessions cannot run as ordinary chats.
+    init.step='admission';
     stopFallback = ctx.on('agent/pre-step', ({ agent }, next) =>
-      relevant(agent) && !states.has(agent) ? Promise.resolve(reject()) : next(), { prepend: true });
+      relevant(agent) && (!enabled || !states.has(agent)) ? Promise.resolve(reject()) : next(), { prepend: true });
     // DSH awaits agent/created before releasing queued work on create and resume.
     stopCreated = ctx.on('agent/created', async ({ agent }) => {
       if (!relevant(agent)) return;
@@ -233,17 +248,35 @@ export async function attachNativeIm(ctx, definition, canChat) {
       const state = states.get(agent);
       if (canChat(agent.id) === true) discardUnverified(agent, state.marks);
     }, { prepend: true });
-    const lease = await presets.acquireScope(nativeImPreset);
+    init.step='preset';
+    let lease;
+    try { lease=await presets.acquireScope(nativeImPreset); }
+    catch {
+      init.retried=true;
+      await new Promise(resolve=>setTimeout(resolve,250));
+      lease=await presets.acquireScope(nativeImPreset);
+    }
     revision = lease.key;
     await lease[Symbol.asyncDispose]();
+    init.step='live_agents';
     // Hot reload must not install tools on a live legacy or unrelated agent.
     for (const agent of ctx.agents.list()) {
       if (isSessionId(agent.id) && agent.session.header.agentPreset === nativeImPreset) install(agent);
     }
     enabled = true;
+    init.result='ready';
   } catch (error) {
+    init.error=error?.name;
+    init.code=error?.code;
+    init.result='failed';
     for (const agent of live) states.get(agent)?.cleanup();
     stopCreated?.();
+    // Only isolate an optional channel after privacy and admission guards
+    // have been installed. Keep denying all its sessions until disposal.
+    if (definition.init && typeof stopFallback==='function' && ['preset','live_agents'].includes(init.step)) {
+      init.result='degraded';
+      return {degraded:true,async dispose(){ stopFallback(); await logWatcher?.dispose(); }};
+    }
     stopFallback?.();
     await Promise.allSettled([logWatcher?.dispose()]);
     throw error;

@@ -317,3 +317,38 @@ test('共享限流按模型跨会话与重启生效，并发失败只升一级�
   start(a,5);end(a,5,429);
   assert.equal(models.status().pause.retryAt,now+300000);
 });
+
+test('网络与超时共享暂停，迟到的结果不能放行，切换模型与重启隔离',async t=>{
+  const {models,store,host,bus,agent,start}=setup(t), a=agent('a'), b=agent('b');
+  const events=[];
+  store.telemetry={modelGuard:(...args)=>events.push(args)};
+  let now=2_000_000;
+  models.guard.now=()=>now;
+  const end=(owner,turn,code)=>bus.emit('session/event',owner.session,{type:'turn/end',data:{turn,
+    reason:code?{kind:'error',error:{code}}:{kind:'completed'}}});
+  await models.save(flash);
+  start(a,1); end(a,1,'ECONNRESET');
+  assert.equal(models.status().pause,undefined);
+  now+=16*60000;
+  start(a,2); end(a,2,'ETIMEDOUT');
+  assert.equal(models.status().pause,undefined);
+  start(b,1); start(a,3); end(a,3,'NETWORK_ERROR');
+  assert.deepEqual(models.status().pause,{reason:'network',retryAt:now+300000});
+  assert.throws(()=>models.guard.assertReady(),{code:'MODEL_NETWORK_PAUSED'});
+  end(b,1);
+  await models.save(pro);
+  assert.equal(models.status().pause,undefined);
+  await models.save(flash);
+  const reloaded=new WorkbenchModels(store,host,()=>false,true);
+  reloaded.guard.now=()=>now;
+  assert.equal(reloaded.status().pause.reason,'network');
+  reloaded.close();
+  for (const minutes of [5,15,30]) {
+    assert.equal(models.status().pause.retryAt,now+minutes*60000);
+    now+=minutes*60000;
+    assert.equal(models.guard.state().single,true);
+    start(a,4); end(a,4,minutes===30?undefined:'AI_TIMEOUT');
+  }
+  assert.equal(models.guard.state().single,false);
+  assert.deepEqual(events.map(x=>x[0]),['network','network','network','network_recovered']);
+});

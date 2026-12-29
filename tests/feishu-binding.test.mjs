@@ -528,3 +528,15 @@ test('首次确认超时后可读到迟到的在线凭证，不重复换码',asy
   assert.deepEqual([details.timeoutRecovered,details.rechecks,details.timeoutProof],[true,2,'delayed']);
   assert.ok(details.exchangeMs>=0 && details.recheckMs>=0);
 });
+
+test('飞书迟到授权在第三次短核验恢复，保留耗时且不重放设备码',async t=>{
+  const {binding,exchanges,results,probes}=confirmationFixture(t,{verify:n=>({
+    appId:selected.appId,identities:{user:{...localStatus.identities.user,verified:n===3}}})});
+  const {flowId}=await binding.start();
+  assert.equal((await binding.complete(flowId)).bound,true);
+  assert.equal(exchanges.length,1);
+  assert.equal(probes.length,4);
+  const details=results[0][2];
+  assert.deepEqual([details.recoveryMethod,details.rechecks,details.timeoutProof],['late',3,'late']);
+  assert.ok(details.recoveryMs>=3900);
+});

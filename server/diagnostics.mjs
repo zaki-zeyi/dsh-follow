@@ -7,7 +7,7 @@ import { researchFields, interruptReason } from './research-trace.mjs';
 import { modelCategory as categoryOf, timing, sessionFields, reportKind } from './health-metrics.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
-import { readdirSync } from 'node:fs';
+import { frames, storedFrames } from './diagnostic-stack.mjs';
 
 import { diagnosticFields, saveFields, networkFields } from './diagnostic-fields.mjs';
 // Only constants and typed measurements cross the diagnostic boundary.
@@ -47,10 +47,6 @@ const catalog = new Map([
   ['wechat.receive', ['wechat','receive','IM_RECEIVE_FAILED','微信消息接收失败','P2']],
   ['wechat.send', ['wechat','send','IM_SEND_FAILED','微信消息发送失败','P2']],
 ]);
-const knownFiles = new Set();
-try {
-  for (const name of readdirSync(new URL('.', import.meta.url))) if (/^[a-z0-9-]+\.mjs$/.test(name)) knownFiles.add(name);
-} catch { /* Omit frames if the source directory is unavailable. */ }
 const actions = new Set('receive verify command agent parse send confirm fallback sent queued running research dispatch saving report publish agent_delivery done failed ready interrupted retry schedule startup shutdown request write notify worker directory authorization registration cloud_read digest session'.split(' '));
 const features = new Set('task company topic analysis material briefing digest retry publish schedule feishu_chat wechat'.split(' '));
 const triggers = new Set(['manual','scheduled','feishu','wechat','system']);
@@ -61,17 +57,6 @@ export function taskModule(task) {
   return task.topicDigest ? 'digest' : task.briefing ? 'briefing' : task.internal ? 'material' :
     task.analysis ? 'analysis' : task.topic ? 'topic' : task.industry ? 'company' : 'task';
 }
-function frames(error) {
-  if (!(error instanceof Error)) return [];
-  const list = [];
-  for (const line of String(error.stack ?? '').slice(0,16384).split('\n').slice(1)) {
-    const m = line.match(/^\s+at .*[/\\]server[/\\]([a-z0-9-]+\.mjs):(\d{1,6}):(\d{1,6})\)?$/);
-    if (m && knownFiles.has(m[1])) list.push({ filename:m[1], lineno:+m[2], colno:+m[3], in_app:true, platform:'node' });
-    if (list.length === 10) break;
-  }
-  return list;
-}
-
 export const validRepairId=value=>typeof value==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 export function diagnostics(db, { now, emit, version, dshVersion }) {
   db.exec(`CREATE TABLE IF NOT EXISTS diagnostic_log(seq INTEGER PRIMARY KEY, at INTEGER, trace TEXT, body TEXT, bytes INTEGER);
@@ -118,7 +103,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     else if (error?.code === 'ENOSPC') { code='DISK_FULL'; message='磁盘空间不足'; }
     else if (['ECONNRESET','ENOTFOUND','EAI_AGAIN','ECONNREFUSED'].includes(error?.code)) { code='NETWORK_FAILED'; message='网络连接失败'; }
     const type = error instanceof Error ? (['TypeError','RangeError','SyntaxError','TimeoutError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'Error') : undefined;
-    const stack = frames(error);
+    const stack = name==='runtime.unexpected' ? storedFrames(details.previous?.errorFrames) : frames(error);
     const fields = diagnosticFields(details,error);
     if (fields.operation==='binding_status' && area==='feishu') {
       if (number(details.cliExitCode)<=255) fields.cli_exit_code=details.cliExitCode;
@@ -196,7 +181,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       ...(fields.directory_result ? [fields.directory_result,fields.directory_reason] : []),
       ...(fields.operation==='binding_status' ? [fields.cli_exit_code,fields.cli_response_kind] : []),fields.lookup_result,fields.create_result,fields.workspace_step,fields.workspace_error_kind,
       fields.network_error_code,fields.agent_failure_reason,fields.document_verification_step,fields.startup_step,fields.startup_code,fields.exit_context,fields.exit_evidence,fields.last_phase,fields.task_failure_stage,fields.model_http_status,fields.model_code,fields.turn_end,fields.failure_reason,fields.receipt_error,fields.receipt_last_error,fields.vendor_code,
-      number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind] : []),
+      number(status),...(name==='wechat.notification.failed' ? [fields.wechat_ret,fields.wechat_errcode,fields.delivery_reason,fields.report_kind,fields.wechat_ack,fields.send_network_code,fields.send_stage] : []),
       stack[0]?.filename,stack[0]?.lineno].join('|'));
     step(ctx,stage);
     const severity=name==='runtime.unexpected' && !['uncaught','exit_nonzero'].includes(fields.exit_evidence) ? 'P2' : priority;
@@ -253,6 +238,10 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
       send_stage:['before_request','not_connected','request','http_response','response_body','ack_check','acknowledged']
         .includes(details.stage) ? details.stage : undefined,
       send_elapsed_ms:number(details.elapsed),
+      send_network_code:details.networkCode ? networkFields({code:details.networkCode}).network_error_code : undefined,
+      send_response_type:['json','html','text','missing','other'].includes(details.responseType)?details.responseType:undefined,
+      send_parse_state:['parsed','invalid_json','timeout','interrupted'].includes(details.parseState)?details.parseState:undefined,
+      send_connection:['replaced','closed','connected','disconnected'].includes(details.connection)?details.connection:undefined,
       send_http_status:Number.isInteger(details.httpStatus) && details.httpStatus>=100 && details.httpStatus<=599 ? details.httpStatus : undefined,
       wechat_ack:['confirmed','implicit','invalid_json','invalid_body','invalid_code','missing_code','rejected',
         'timeout','aborted','body_interrupted','unconfirmed'].includes(details.ackState)?details.ackState:undefined,
@@ -450,13 +439,19 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function confirmationFields(details) {
     return {exchange_cli_ms:number(details.exchangeMs),timeout_check_ms:number(details.recheckMs),
       timeout_checks:number(details.rechecks),
-      timeout_proof:['immediate','delayed','manual','pending','unverified'].includes(details.timeoutProof) ? details.timeoutProof : undefined};
+      timeout_recovery_method:['immediate','delayed','late','manual','manual_exchange'].includes(details.recoveryMethod)?details.recoveryMethod:undefined,
+      timeout_recovery_ms:number(details.recoveryMs),
+      timeout_proof:['immediate','delayed','late','manual','pending','unverified'].includes(details.timeoutProof) ? details.timeoutProof : undefined};
   }
-  function binding(channel,rebind) {
+  function binding(channel,rebind,origin) {
     if (!['feishu','wechat'].includes(channel)) return;
     const start=now(), metric_id=randomUUID();
     let ended=false;
     const fields={...env,metric_id,channel,rebind:Boolean(rebind)};
+    if (channel==='wechat') {
+      fields.binding_entry=['toolbar','shortcut','backlog','dialog'].includes(origin?.entry)?origin.entry:undefined;
+      fields.binding_reopened=origin?.reopened===true;
+    }
     emit('binding_started',fields);
     const finish=guard((outcome,phase,details={}) => {
       if (ended || !['success','failed','expired','cancelled','interrupted'].includes(outcome)) return;
@@ -478,6 +473,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
           qr_scanned:details.scanned===true,
           qr_visible_ms:number(details.qrVisibleMs),
           qr_last_state:['waiting','scanned','verification'].includes(details.lastState) ? details.lastState : undefined,
+          binding_close_method:['escape','button'].includes(details.closeMethod)?details.closeMethod:undefined,
           binding_cancel_source:['dialog_close','cancel_scan','unbind','runtime_close'].includes(details.cancelSource)
             ? details.cancelSource : ['cancelled','interrupted'].includes(outcome)?'unknown':undefined,
           binding_failure_step:['request','network','invalid','render','rejected','login'].includes(details.failure)?details.failure:undefined,
@@ -733,6 +729,7 @@ function receiptFields(turn,success=false) {
   const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
   return {
     ...handoffFields(turn,trace,success),
+    receipt_step:['turn','inspect','supplement_check','supplement_send','supplement_wait'].includes(trace.step)?trace.step:undefined,
     ...(timeout && {
       delivery_timeout_observed:['model','tool','after_tool','after_output','receipt'].includes(timeout.observed) ? timeout.observed : 'unknown',
       delivery_observed_ms:ms(timeout.observedMs),

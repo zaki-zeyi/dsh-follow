@@ -185,3 +185,41 @@ test('新绑定落盘后首条消息尚未进入 DSH，重启后接着用空白�
   assert.match(f.messages[0],/旧问题.*旧答案.*下一条/s);
   assert.doesNotMatch(f.messages[0],/第一条/);
 });
+
+test('飞书标准模式不可用只隔离对应会话，工作台和微信保留，关闭后撤销拦截',async t=>{
+  const {startRuntime}=await import('../server/runtime.mjs');
+  const {mockHost}=await import('./fixtures/fake-native-host.mjs');
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'chat-recovery-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const host=mockHost(), guards=new Set(), on=host.on;
+  host.on=(name,fn,...args)=>{
+    if (name!=='agent/pre-step') return on(name,fn,...args);
+    guards.add(fn); return ()=>guards.delete(fn);
+  };
+  let leases=0;
+  host.agents={list:()=>[]};
+  host.sessionPersistence={stat:async()=>null};
+  host.agentPresets={definitions:new Map([['standard',{}]]),presetForSession:()=> 'standard',composedPreset:()=> 'standard',
+    async acquireScope(){
+      if (++leases<=2) throw new TypeError('private');
+      return {key:'ready',async [Symbol.asyncDispose]() {}};
+    }};
+  const runtime=await startRuntime({dataDir:dir,port:0,host,env:{RESEARCH_MODE:'native'},
+    binding:{applicationSnapshot:()=>({mode:'default'}),close(){}}});
+  try {
+    assert.equal(leases,3);
+    assert.equal(runtime.service.feishuConnection().state,'degraded');
+    assert.equal(runtime.service.wechatBinding.status().state,'unbound');
+    const permitted=async id=>{
+      const agent={id,session:{header:{}}};
+      for(const check of guards) if ((await check({agent},()=>true))?.kind==='reject') return false;
+      return true;
+    };
+    assert.equal(await permitted('session-feishu-12345678-1234-1234-1234-123456789abc'),false);
+    assert.equal(await permitted('ordinary'),true);
+  } finally {await runtime.close();}
+  assert.equal(guards.size,0);
+});

@@ -155,9 +155,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       await prepareWorkspace(nativeSessions,startup);
       if (supportsNativeIm(host)) {
         startup.step='feishu_chat';
-        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl);
+        feishuChat = await createFeishuNativeChat(host, service, workbenchUrl, startup.feishuChat={});
         startup.step='wechat_chat';
-        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl);
+        wechatChat = await createWeChatNativeChat(host, service, workbenchUrl, startup.wechatChat={});
       }
       startup.step='model_catalog';
       const enabled = workbenchModelsSupported ?? await supportsWorkbenchModels(host);
@@ -174,6 +174,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
           store.telemetry?.connection?.(details,service.wechatNotifications?.pendingSummary()?.pending);
         },
         diagnose: (name,error,operation,delayMs,cycleMs)=>store.telemetry?.channel?.(name,{operation,delayMs,cycleMs},error), async askAgent(text, options) {
+        if (wechatChat?.degraded) return '微信会话暂不可用，请重启工作台后重试。';
         store.telemetry?.active('wechat','wechat');
         const { signal, generation, messageId } = options, isCurrent = imActions.capture(options.isCurrent);
         const date = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
@@ -226,7 +227,9 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     startup.step='routes';
     server.on('request', createApp(service, { dist, libraryRun, libraryImportRun, analysisRun, publicationRun, health: { application: 'industry-research', version, dataIdentity: dataIdentity(dataDir), transport: researcher.transport ?? 'json' } }));
     terminalSockets = attachTerminalWebSocket(server, terminals);
-    if (nativeSessions) {
+    if (feishuChat?.degraded) {
+      service.feishuConnection=()=>({state:'degraded'});
+    } else if (nativeSessions) {
       startup.step='listener';
       privateReports = new FeishuPrivateReports(service, {
         askAgent: feishuChat?.ask ?? ((text, date, options) => askFeishuPrivateAgent(host, text, date, { ...options, route: workbenchModels.selectedRoute() })),

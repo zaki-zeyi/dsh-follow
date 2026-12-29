@@ -2,7 +2,7 @@ import { tr, dateLocale } from './locale.mjs';
 import React, { useEffect, useState } from 'react';
 
 const states = () => ({
-  connecting: tr('连接中'), connected: tr('已连接'), reconnecting: tr('重连中'),
+  degraded: tr('会话暂不可用，请重启工作台后重试'), connecting: tr('连接中'), connected: tr('已连接'), reconnecting: tr('重连中'),
   listening: tr('监听已启动，连接待确认'), authorization: tr('需重新授权'), unknown: tr('暂时无法检查'),
 });
 const reasons = () => ({
