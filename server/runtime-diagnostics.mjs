@@ -97,6 +97,17 @@ export function startupFields(details,error) {
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
   const duration=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   return {
+    ...Object.fromEntries(['feishu','wechat'].flatMap(key=>{
+      const init=details[key+'Chat'];
+      if (!init) return [];
+      return [
+        [key+'_chat_init',['ready','failed','degraded'].includes(init.result)?init.result:undefined],
+        [key+'_chat_step',['log_exclusion','admission','preset','live_agents'].includes(init.step)?init.step:undefined],
+        [key+'_chat_retried',init.retried===true],
+        [key+'_chat_error',init.error ? ['TypeError','RangeError','TimeoutError','AbortError'].includes(init.error)?init.error:'other':undefined],
+        [key+'_chat_code',codes.has(init.code)?init.code:undefined],
+      ];
+    })),
     registry_api_available:typeof details.registryReady==='boolean' ? details.registryReady : undefined,
     registration_present:typeof details.registrationPresent==='boolean' ? details.registrationPresent : undefined,
     workspace_elapsed_ms:duration(details.workspaceMs),
@@ -162,6 +173,9 @@ export function exitContext(previous,env) {
     exit_evidence==='exit_zero' ? 'process_normal' : 'unknown';
   const memory=value=>Number.isSafeInteger(value) && value>=0 && value<=1048576 ? value : undefined;
   return {exit_context,exit_evidence,exit_class,exit_origin,
+    uncaught_type:['TypeError','RangeError','SyntaxError','ReferenceError','TimeoutError','AggregateError','other'].includes(previous.errorType)?previous.errorType:undefined,
+    process_rss_delta_mib:memory(previous.rssMiB)!=null && memory(previous.initialRssMiB)!=null
+      ? previous.rssMiB-previous.initialRssMiB : undefined,
     process_rss_mib:memory(previous.rssMiB),process_heap_used_mib:memory(previous.heapMiB),
     process_peak_rss_mib:memory(previous.peakRssMiB),
     snapshot_source:Number.isSafeInteger(previous.exitAt) ? 'process' : previous.phase==='closing' ? 'closing' : 'heartbeat',

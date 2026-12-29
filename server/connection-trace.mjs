@@ -1,3 +1,4 @@
+import { frames } from './diagnostic-stack.mjs';
 import { uptime } from 'node:os';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -77,7 +78,16 @@ export function observeProcessExit(store,currentService=()=>undefined) {
     } catch {}
   };
   const onExit=code=>note({exitCode:code});
-  const onError=(_error,origin)=>note({uncaught:origin==='unhandledRejection' ? 'rejection' : 'exception'});
+  const onError=(error,origin)=>{
+    const fields={uncaught:origin==='unhandledRejection' ? 'rejection' : 'exception'};
+    try {
+      if (store.telemetry) {
+        fields.errorType=['TypeError','RangeError','SyntaxError','ReferenceError','TimeoutError','AggregateError'].includes(error?.name)?error.name:'other';
+        fields.errorFrames=frames(error);
+      }
+    } catch { /* Malformed error objects must not prevent exit. */ }
+    note(fields);
+  };
   process.on('exit',onExit);
   process.on('uncaughtExceptionMonitor',onError);
   return ()=>{
@@ -90,8 +100,10 @@ export function recordRuntimePhase(store,phase,service,source) {
     const previous=phase==='starting' ? null : store.setting('monitor-runtime-state');
     const lastAt=Date.now();
     const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
+    const snapshot=store.telemetry ? taskSnapshot(store,service) : {};
     const metrics=store.telemetry ? {
-      ...taskSnapshot(store,service),
+      ...snapshot,initialRssMiB:previous?.initialRssMiB ?? snapshot.rssMiB,
+      errorType:previous?.errorType,errorFrames:previous?.errorFrames,
       exitCode:previous?.exitCode,uncaught:previous?.uncaught,exitAt:previous?.exitAt,
       closeSource:previous?.closeSource ?? (['host_dispose','interrupt','terminate','runtime'].includes(source) ? source : undefined),
       closeRequested:phase==='closing' || previous?.closeRequested===true,

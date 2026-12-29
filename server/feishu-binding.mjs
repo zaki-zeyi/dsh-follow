@@ -186,7 +186,7 @@ export class FeishuBinding {
     this.#recentChecks.length = Math.min(12, this.#recentChecks.length);
     return row;
   }
-  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation } = {}) {
+  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation, lateProof=false } = {}) {
     if (this.preparingCLI) await this.preparingCLI;
     // Only share concurrent background probes. Interactive checks and QR
     // confirmation always bypass the pause and can immediately lift it.
@@ -195,7 +195,7 @@ export class FeishuBinding {
     const pending = this.#checks.get(key);
     if (background && pending?.background) return pending.promise;
     const started = Date.now(), probe = { responseKind:'no_output' };
-    const promise = this.#verify(application,background ? false : allowDeferred,probe);
+    const promise = this.#verify(application,background ? false : allowDeferred,probe,lateProof);
     const check = { promise, background };
     this.#checks.set(key,check);
     try {
@@ -226,9 +226,9 @@ export class FeishuBinding {
       if (this.#checks.get(key) === check) this.#checks.delete(key);
     }
   }
-  async #verify(application, allowDeferred, probe) {
+  async #verify(application, allowDeferred, probe,lateProof) {
     try {
-      const result = await this.json(['auth', 'status', '--json', '--verify'], application, undefined, probe);
+      const result = await this.json(['auth', 'status', '--json', '--verify'], application, lateProof?{timeout:5000}:undefined, probe);
       if (hasBindingRestriction(result)) {
         probe.responseKind='rejected';
         return { bound: false, available: false, code: policyCode, error: policyMessage };
@@ -439,7 +439,7 @@ export class FeishuBinding {
     // A timed-out exchange might already have written the token. A previous
     // session, a different profile or offline credentials cannot prove this.
     let state;
-    try { state=await this.status(flow.application,{allowDeferred:false,operation:'binding_complete'}); }
+    try { state=await this.status(flow.application,{allowDeferred:false,operation:'binding_complete',lateProof:kind==='late'}); }
     finally { details.recheckMs+=Date.now()-start; }
     this.#assertCurrent(flow,state);
     if (flow.expires<=Date.now()) throw conflict('expired','授权已过期，请重新获取个人授权二维码');
@@ -460,13 +460,15 @@ export class FeishuBinding {
     }
     details.timeoutProof='pending';
     // Only retry an inconclusive online read for a new binding. Never replay the device code.
-    if (kind==='immediate' && !flow.rebind && !flow.previouslyBound && flow.appId &&
-        !state.authenticated && !state.code && flow.expires-Date.now()>feishuVerifyTimeout+1500) {
-      await new Promise(resolve=>setTimeout(resolve,1000));
+    const late=kind==='delayed' && details.recheckMs<5000;
+    const wait=late?3000:1000, budget=late?5000:feishuVerifyTimeout;
+    if ((kind==='immediate' || late) && !flow.rebind && !flow.previouslyBound && flow.appId &&
+        !state.authenticated && !state.code && flow.expires-Date.now()>budget+wait+500) {
+      await new Promise(resolve=>setTimeout(resolve,wait));
       this.#assertCurrent(flow);
       if (this.#scope(flow.application)!==this.#scope(this.applicationSnapshot()))
         throw conflict('app_mismatch','当前应用已切换，无法自动确认之前的授权，请重新扫码');
-      if (flow.expires-Date.now()>feishuVerifyTimeout) return this.#checkAfterTimeout(flow,'delayed');
+      if (flow.expires-Date.now()>budget) return this.#checkAfterTimeout(flow,late?'late':'delayed');
     }
   }
   async #exchange(flow) {
@@ -500,6 +502,7 @@ export class FeishuBinding {
       this.#recordCheck('login_confirm',probe,reason,started);
       if (reason==='TIMEOUT') {
         flow.uncertain=true;
+        details.firstTimeoutAt ??= Date.now();
         details.exchangeTimeouts=(details.exchangeTimeouts ?? 0)+1;
         const recovered=await this.#checkAfterTimeout(flow,'immediate');
         if (recovered) return recovered;
@@ -550,6 +553,10 @@ export class FeishuBinding {
       });
       delete flow.details.reason;
       this.#assertCurrent(flow,state);
+      if (details.firstTimeoutAt!=null) {
+        details.recoveryMethod=recovered ? details.timeoutProof : 'manual_exchange';
+        details.recoveryMs=Date.now()-details.firstTimeoutAt;
+      }
       this.store?.telemetry?.bindingCheck?.(this.#scope(flow.application),{},false,true,true);
       recordTrace(this.store,'feishu.authorization.confirmed',{phase:'personal_authorization',status:'completed',appId:state.appId,flowId:flow.id});
       details.driveReady=state.importReady;

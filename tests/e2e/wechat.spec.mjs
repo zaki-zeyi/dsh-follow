@@ -18,8 +18,11 @@ test('bind, activate, push a published report, and disable WeChat', async ({ pag
     await dialog.getByRole('button', { name: '关闭微信绑定' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(entry).toBeFocused();
+    await expect(entry).toHaveAccessibleName('继续绑定微信');
+    const again=page.waitForRequest('**/api/wechat/bind');
     await entry.click();
     await expect(dialog.getByRole('img', { name: '个人微信绑定二维码' })).toBeVisible();
+    expect((await again).postDataJSON()).toMatchObject({entry:'toolbar',reopened:true});
     await page.getByRole('textbox', { name: '微信验证码' }).fill('123456');
     await page.getByRole('button', { name: '提交验证码' }).click();
     await expect(dialog.getByText('已绑定微信，可以在微信里与 DSH Agent 对话。')).toBeVisible();

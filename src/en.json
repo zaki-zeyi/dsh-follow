@@ -1,4 +1,11 @@
 {
+  "会话暂不可用，请重启工作台后重试": "Chat unavailable. Restart the workbench to try again.",
+  "继续绑定微信": "Continue linking WeChat",
+  "扫码绑定微信，接收报告通知并与助手私聊": "Scan to link WeChat, get report notifications and chat with the assistant.",
+  "已为你刷新二维码，旧码已取消。": "This is a new QR code. The previous code was canceled.",
+  "打开微信扫一扫，扫码后在手机上确认。": "Open Scan in WeChat, scan the code and confirm on your phone.",
+  "模型连续网络异常或超时，新调研暂停至 ": "Repeated network errors or timeouts. New research is paused until ",
+  "当前模型连续出现网络错误或超时，已暂缓调研。请稍后重试或切换模型。": "Repeated network errors or timeouts. Try again later or switch models.",
   "调研方向去掉首尾空格后应为 2 至 200 个字符。": "Enter a research topic of 2 to 200 characters, excluding leading and trailing spaces.",
   "调研方向请写在一行内，去掉换行、制表符等控制字符。": "Keep the research topic on one line and remove tabs and other control characters.",
   "请选择 1 至 60 个数据源。": "Choose 1 to 60 sources.",

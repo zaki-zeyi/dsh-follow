@@ -108,7 +108,7 @@ export class WeChatBinding {
     return job;
   }
 
-  async begin(rebind = false) {
+  async begin(rebind = false, origin) {
     this.status();
     if (this.#closed || (this.#state !== 'unbound' && !rebind)) throw new ServiceError(409, '请先停用当前微信绑定');
     const previous = this.#flow;
@@ -118,7 +118,7 @@ export class WeChatBinding {
     }
     previous?.controller.abort();
     const flow = { id: randomUUID(), controller: new AbortController(), deadline: Date.now() + qrLifetime };
-    flow.finish = this.binding?.('wechat',rebind);
+    flow.finish = this.binding?.('wechat',rebind,origin);
     if (flow.finish) flow.timeout = setTimeout(() => {
       if (flow.phase === 'verification') this.#endFlow(flow,'expired');
     },qrLifetime).unref();
@@ -172,9 +172,10 @@ export class WeChatBinding {
     return {ok:true};
   }
 
-  cancel(id,source) {
+  cancel(id,source,method) {
     if (this.#flow?.id === id) {
       this.#flow.cancelSource=source;
+      this.#flow.closeMethod=method;
       this.#endFlow(this.#flow,'cancelled');
       this.#flow.controller.abort();
       this.#flow = undefined;
@@ -189,7 +190,7 @@ export class WeChatBinding {
       step:scanned?'login_confirm':flow.phase?'await_scan':flow.reason==='render'?'qr_render':'login_start',
       render:flow.render,scanned,failure:flow.reason,qrAt:flow.qrAt,
       qrVisibleMs:flow.renderedAt ? (flow.scannedAt ?? Date.now())-flow.renderedAt : undefined,
-      lastState:flow.phase,
+      lastState:flow.phase,closeMethod:flow.closeMethod,
       cancelSource:phase==='interrupted'?'runtime_close':flow.cancelSource,
     });
     flow.phase = phase;
@@ -413,7 +414,10 @@ export class WeChatBinding {
   }
 
   async #send(account, context, text, signal, report, onFailure, onAck) {
-    if (signal.aborted || !this.canSend(account.id, report)) return false;
+    if (signal.aborted || !this.canSend(account.id, report)) {
+      onFailure?.({notConnected:true});
+      return false;
+    }
     let sent = false;
     try {
       const ack = await this.#track(this.api.send({ ...account, context }, text, signal));

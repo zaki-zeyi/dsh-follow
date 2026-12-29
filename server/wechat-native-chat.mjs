@@ -11,12 +11,12 @@ const definition = defineNativeImChannel({ channel: 'wechat', label: 'WeChat', t
   validContext: date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date),
 });
 
-export async function createWeChatNativeChat(host, service, url) {
+export async function createWeChatNativeChat(host, service, url, init) {
   const { nativeSessions, store } = service;
-  const native = await createNativeImChat(host, { nativeSessions, store, setting: 'wechat-native-session', definition: { ...definition, workspacePrompt: () => workspacePrompt(service, url) },
+  const native = await createNativeImChat(host, { nativeSessions, store, setting: 'wechat-native-session', definition: { ...definition, init, workspacePrompt: () => workspacePrompt(service, url) },
     activeScope: () => service.wechatBinding?.generation });
   return {
-    ownsSession: native.ownsSession,
+    degraded:native.degraded, ownsSession: native.ownsSession,
     replyRecovery: nativeReplyRecovery(host,store,native.ownsReplySource),
     pinCurrent: native.pinCurrent,
     ask(text, { signal, generation, isCurrent, date, resolveCommand, onAnswer }) {

@@ -146,7 +146,7 @@ export function hasTimedOutDelivery(task,meta) {
 
 export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause, beforeSupplement}) {
   const started = now(), deadline = started + timeoutMs;
-  const trace = {count:0, wait:0, method:'none'};
+  const trace = {count:0, wait:0, method:'none',step:'turn'};
   let originalResearch,observedTurn;
   function current(turn) {
     signal.throwIfAborted();
@@ -163,6 +163,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
     while (now() < deadline) {
       const {task,state} = current();
       observedTurn=state.turnSequence;
+      trace.step=trace.count?'supplement_wait':'turn';
       if (!state.lastTurnCompletedAt) {
         await pause(150,null,{signal});
         continue;
@@ -177,6 +178,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
       while (now() < deadline) {
         current(state.turnSequence);
         const elapsed = now() - start;
+        trace.step='inspect';
         const result = inspect(meta,task,trace.count === 2 && elapsed >= 5000);
         if (result.urlIssue) { trace.urlIssue=result.urlIssue; trace.urlDetail=result.urlDetail; }
         if (result.receipt) {
@@ -210,10 +212,12 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
         } else if (trace.count >= 2 || !beforeSupplement) {
           throw new Error('本轮未交付有效的完成回执，请在原会话核对结果');
         } else if (!guarded) {
+          trace.step='supplement_check';
           await beforeSupplement();
           guarded = true; // Read again after the asynchronous account check.
         } else {
           originalResearch ??= state.researchTrace;
+          trace.step='supplement_send';
           trace.count++;
           await sessions.send(meta.id, '第'+trace.count+'次补交。只使用本会话已有调研结果，仅按原格式补写本次 JSON 回执到 '+
             JSON.stringify(meta.deliveryPath)+'，requestId 固定为 '+meta.deliveryRequestId+

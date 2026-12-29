@@ -43,6 +43,8 @@ async function request(signal, path = '', method = 'GET', data) {
 
 export function WeChatBindingButton({ buttonRef, onBound, onDelivery }) {
   const [open, setOpen] = useState(false);
+  const [resume,setResume]=useState(false);
+  const entry=useRef('toolbar');
   const [name, setName] = useState('');
   useEffect(() => {
     if (open) { onDelivery?.(null); return; }
@@ -61,10 +63,13 @@ export function WeChatBindingButton({ buttonRef, onBound, onDelivery }) {
     return () => { clearInterval(timer); controller.abort(); };
   }, [open,onDelivery]);
   useEffect(() => { onBound?.(Boolean(name)); }, [name, onBound]);
-  const label = name ? tr('已绑定微信') : tr('绑定微信');
-  return <><button ref={buttonRef} type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + tr('，点击查看绑定信息') : label} onClick={() => setOpen(true)}>
+  const label = name ? tr('已绑定微信') : resume ? tr('继续绑定微信') : tr('绑定微信');
+  return <><button ref={buttonRef} type="button" className="industry-top-compact" aria-label={label} aria-haspopup="dialog" title={name ? label + tr('，点击查看绑定信息') : tr('扫码绑定微信，接收报告通知并与助手私聊')} onClick={event => {
+    entry.current=event.isTrusted?'toolbar':buttonRef?.current?.dataset.entry ?? 'shortcut';
+    setOpen(true);
+  }}>
     <MessageCircle size={14} aria-hidden="true"/><span className="industry-top-label">{label}</span>
-  </button>{open && createPortal(<WeChatDialog setName={setName} onClose={() => setOpen(false)}/>, document.body)}</>;
+  </button>{open && createPortal(<WeChatDialog entry={entry.current} resume={resume} setName={setName} onClose={cancelled => { setResume(cancelled===true);setOpen(false); }}/>, document.body)}</>;
 }
 
 function WeChatQr({ flow }) {
@@ -103,7 +108,7 @@ function WeChatQr({ flow }) {
   </svg>;
 }
 
-function WeChatDialog({ onClose, setName }) {
+function WeChatDialog({ onClose, setName, entry, resume }) {
   const [snapshot, setSnapshot] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [readFailed, setReadFailed] = useState(false);
   const activity = useRef(null);
@@ -122,7 +127,7 @@ function WeChatDialog({ onClose, setName }) {
         if (initial && state.state === 'unbound' && !state.userName && !active(state.flow)) {
           session.writing = true;
           setBusy(true);
-          state = await request(controller.signal, '/bind', 'POST', {});
+          state = await request(controller.signal, '/bind', 'POST', {entry,reopened:resume});
         }
         if (!controller.signal.aborted) { setSnapshot(state); setName(state.userName || ''); setReadFailed(false); }
       } catch {
@@ -146,7 +151,7 @@ function WeChatDialog({ onClose, setName }) {
     setError('');
     try {
       const state = await request(controller.signal, path, method, data);
-      if (!controller.signal.aborted) { setSnapshot(state); setName(state.userName || ''); setReadFailed(false); if (close) onClose(); }
+      if (!controller.signal.aborted) { setSnapshot(state); setName(state.userName || ''); setReadFailed(false); if (close) onClose(!state.userName); }
     } catch {
       if (!controller.signal.aborted) setError(tr('微信绑定操作未完成，请重试。'));
     } finally {
@@ -155,8 +160,8 @@ function WeChatDialog({ onClose, setName }) {
   }
 
   const state = snapshot?.state, flow = snapshot?.flow, pending = snapshot?.pendingReply;
-  const cancel = (close = false) => update('/cancel', 'POST', { id: flow.id, source:close?'dialog_close':'cancel_scan' }, close);
-  return <BindingDialog title={tr("绑定微信")} Icon={MessageCircle} closeLabel={tr("关闭微信绑定")} busy={busy} onClose={() => active(flow) ? cancel(true) : onClose()}>
+  const cancel = (close = false,method) => update('/cancel', 'POST', { id: flow.id, source:close?'dialog_close':'cancel_scan',method }, close);
+  return <BindingDialog title={tr("绑定微信")} Icon={MessageCircle} closeLabel={tr("关闭微信绑定")} busy={busy} onClose={event => active(flow) ? cancel(true,event?.key==='Escape'?'escape':'button') : onClose()}>
     <p className="modal-intro">{tr("连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。")}</p>
     <p role="status">{busy ? tr('正在处理微信绑定…') : failures()[flow?.reason] ?? phases()[flow?.state] ?? labels()[state] ?? (readFailed ? tr('微信绑定状态未知。') : tr('正在读取微信绑定状态…'))}</p>
     {!error && !readFailed && flow?.state === 'failed' && <RepairButton area="wechat" message={failures()[flow.reason] || phases().failed}/>}
@@ -175,6 +180,8 @@ function WeChatDialog({ onClose, setName }) {
     {snapshot?.userName && !active(flow) && <p>{tr("已绑定微信：")}{snapshot.userName}</p>}
     {snapshot?.userName && active(flow) && <p>{tr("当前绑定微信为")}{snapshot.userName}{tr("，新账号确认前仍保留原绑定。")}</p>}
     {flow?.state === 'waiting' && <p className="modal-intro">
+      {resume && !snapshot.userName && <strong>{tr('已为你刷新二维码，旧码已取消。')}</strong>}
+      {tr('打开微信扫一扫，扫码后在手机上确认。')}
       {tr('请保持此窗口打开，关闭后本次扫码将取消。')}
       {flow.remainingSeconds>0 && tr`二维码剩余 ${flow.remainingSeconds} 秒。`}
     </p>}
@@ -195,7 +202,7 @@ function WeChatDialog({ onClose, setName }) {
     {snapshot?.lastDelivery === 'sent' && <p>{tr("最近一次推送：已发送。")}</p>}
     {snapshot?.lastDelivery === 'failed' && <p>{tr("最近一次推送未确认送达。请在报告卡片查看重试状态或核对收件。")}</p>}
     <div className="modal-footer">
-      {(state === 'unbound' || snapshot?.userName) && !active(flow) && <button type="button" className="primary" disabled={busy} onClick={() => update('/bind', 'POST', snapshot.userName ? { rebind: true } : {})}>{snapshot.userName ? tr('重新绑定') : tr('获取二维码')}</button>}
+      {(state === 'unbound' || snapshot?.userName) && !active(flow) && <button type="button" className="primary" disabled={busy} onClick={() => update('/bind', 'POST', {entry:'dialog',reopened:!snapshot.userName,...(snapshot.userName?{rebind:true}:{})})}>{snapshot.userName ? tr('重新绑定') : tr('获取二维码')}</button>}
       {active(flow) && <button type="button" className="secondary" disabled={busy} onClick={() => cancel()}>{tr("取消扫码")}</button>}
       {state && !['unavailable', 'unbound'].includes(state) && <button type="button" className="secondary" disabled={busy} onClick={() => update('', 'DELETE', {})}>{tr("解绑微信")}</button>}
     </div>

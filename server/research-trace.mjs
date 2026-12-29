@@ -8,6 +8,7 @@ const label = (values,x) => typeof x === 'string' && x ? values.has(x) ? x : 'ot
 const count = n => Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
 
 // Correlation IDs live only for the current turn, never in terminal JSON.
+const lastCalls = new WeakMap();
 const pendingSearches = new WeakMap();
 const runningTools = new WeakMap();
 
@@ -90,6 +91,9 @@ export function observeResearch(meta,event,now=Date.now()) {
     trace.model=label(models,route?.model);
   } else if (type==='tool/call') {
     trace.tool=label(tools,data?.name);
+    trace.toolState='called';
+    if (typeof data?.callId==='string') lastCalls.set(trace,data.callId);
+    else lastCalls.delete(trace);
     // A fetch after a failed search is an observable follow-up, not proof of verified coverage.
     const kind=trace.tool==='web_search' ? 'search' : trace.tool==='web_fetch' && trace.searchFailed ? 'fetch' : null;
     if (!kind) return;
@@ -101,7 +105,14 @@ export function observeResearch(meta,event,now=Date.now()) {
     trace[kind+'Failed'] ??= 0;
     trace[kind+'Succeeded'] ??= 0;
     return true;
-  } else if (type==='tool/result') return recordSearch(trace,data?.message);
+  } else if (type==='tool/result') {
+    if (lastCalls.has(trace) && data?.message?.toolCallId===lastCalls.get(trace)) {
+      trace.toolState=data.message.isError || data.message.error ? 'error' :
+        data.message.isError===false ? 'success' : 'returned';
+      lastCalls.delete(trace);
+    }
+    return recordSearch(trace,data?.message);
+  }
   else if (type==='step/start') {
     trace.start=now;
     trace.attempts=0;
@@ -132,6 +143,7 @@ export function researchFields(terminal) {
       post_failure_fetch_last_error:searchReasons.has(trace.fetchReason) ? trace.fetchReason : undefined,
       search_last_error:searchReasons.has(trace.searchReason) ? trace.searchReason : undefined,
     } : {}),
+    last_tool_state:['called','error','success','returned'].includes(trace.toolState)?trace.toolState:undefined,
     last_tool:label(tools,trace.tool), model_step_ms:count(trace.elapsed), model_retry_count:count(trace.retries) };
 }
 

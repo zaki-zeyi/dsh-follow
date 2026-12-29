@@ -22,7 +22,7 @@ export function ModelPause({state, onResume, onChoose, pending}) {
   const auth = state.pause.reason === 'authentication';
   return <div className="industry-demo model-pause" role="alert">
     <span>{auth ? tr('模型连续鉴权失败，已暂停新调研。请检查 DSH 密钥或登录状态，确认修复后恢复，或切换模型。')
-      : <>{tr('模型限流，新调研暂停至 ')}{new Date(state.pause.retryAt).toLocaleTimeString(dateLocale())}{tr('。到时会先尝试一个待执行任务。')}</>}</span>
+      : <>{state.pause.reason==='network'?tr('模型连续网络异常或超时，新调研暂停至 '):tr('模型限流，新调研暂停至 ')}{new Date(state.pause.retryAt).toLocaleTimeString(dateLocale())}{tr('。到时会先尝试一个待执行任务。')}</>}</span>
     {auth && onResume && <button type="button" className="secondary" disabled={pending} onClick={onResume}>{tr('已检查配置，恢复调研')}</button>}
     {state.available && onChoose && <button type="button" className="secondary" onClick={onChoose}>{auth ? tr('检查模型设置') : tr('切换模型')}</button>}
   </div>;

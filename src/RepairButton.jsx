@@ -112,7 +112,7 @@ export function useDriveCheck(action,key,setError) {
 export function SubmissionError({ error, clear, drive }) {
   const actions=useContext(RepairActions);
   if (!error) return drive?.verified ? <p role="status">{tr('目录权限已确认，请核对内容并继续提交。')}</p> : null;
-  const model=['MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED'].includes(error.code);
+  const model=['MODEL_AUTH_PAUSED','MODEL_RATE_PAUSED','MODEL_NETWORK_PAUSED'].includes(error.code);
   return <div role="alert" className="industry-error">{displayError(error.message ?? error)}
     {error.code==='FEISHU_DRIVE_SCOPE_REQUIRED' && actions?.authorizeDrive &&
       <button type="button" className="secondary" onClick={drive?.authorize ?? (()=>actions.authorizeDrive(clear))}>{tr('补充飞书目录权限')}</button>}

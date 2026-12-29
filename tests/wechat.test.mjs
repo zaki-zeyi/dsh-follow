@@ -767,6 +767,9 @@ test('微信请求中断、响应正文异常和回执缺失均需核实，不�
     await api.report(task);
     assert.equal(status().wechat,'unknown');
     assert.deepEqual([events[0].stage,events[0].ackState],[stage,ackState]);
+    if (ackState==='timeout') assert.equal(events[0].networkCode,'ETIMEDOUT');
+    if (ackState==='invalid_json') assert.deepEqual([events[0].responseType,events[0].parseState],['text','invalid_json']);
+    if (ackState==='missing_code') assert.deepEqual([events[0].responseType,events[0].parseState],['json','parsed']);
     assert.doesNotMatch(JSON.stringify(events),/private/);
     tick(3600000);
     await api.recover();

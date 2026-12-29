@@ -44,24 +44,30 @@ export function createWeChatApi(fetchImpl = fetch) {
       const notConnected = ['ENETDOWN','ENETUNREACH','EHOSTUNREACH','ENOTFOUND','EAI_AGAIN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code);
       throw Object.assign(new Error('WeChat network unavailable'), { transient: true, notConnected, cause: error });
     });
+    const mime=response.headers?.get?.('content-type')?.split(';')[0]?.trim().toLowerCase();
+    const responseType=!mime?'missing':mime==='application/json'||mime.endsWith('+json')?'json':
+      mime==='text/html'?'html':mime==='text/plain'?'text':'other';
+    let parseState='parsed';
     const result = await response.json().catch(error => {
+      parseState=error instanceof SyntaxError?'invalid_json':error.name==='TimeoutError'?'timeout':'interrupted';
       if (response.ok) throw Object.assign(error, { httpStatus: response.status,
         ackState:error.name==='TimeoutError'?'timeout':error instanceof SyntaxError?'invalid_json':'body_interrupted',
-        sendStage:'response_body' });
+        sendStage:'response_body',responseType,parseState });
     });
     const numeric = value => /^-?\d{1,10}$/.test(String(value)) && ['number','string'].includes(typeof value) ? Number(value) : undefined;
-    const codes = { httpStatus:response.status, ret:numeric(result?.ret), errcode:numeric(result?.errcode) };
+    const responseInfo={httpStatus:response.status,responseType,parseState};
+    const codes = { ...responseInfo, ret:numeric(result?.ret), errcode:numeric(result?.errcode) };
     if (!response.ok) throw Object.assign(new Error('WeChat request failed'), { ...codes,sendStage:'http_response',
       expired: [401, 403].includes(response.status), transient: response.status >= 500,
       rejected: [400,401,403,404,405,413,415,422,429].includes(response.status) });
-    if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), { httpStatus:response.status,ackState:'invalid_body' });
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw Object.assign(new Error('Invalid WeChat response'), {...responseInfo,ackState:'invalid_body'});
     if (['ret','errcode'].some(key => key in result && codes[key] === undefined))
-      throw Object.assign(new Error('Invalid WeChat response code'), { httpStatus:response.status,ackState:'invalid_code' });
+      throw Object.assign(new Error('Invalid WeChat response code'), {...responseInfo,ackState:'invalid_code'});
     if (codes.ret || codes.errcode) throw Object.assign(new Error('WeChat rejected the request'), {
       ...codes, expired: [codes.ret,codes.errcode].includes(-14), rejected: true });
     // An empty response does not confirm a context-free first delivery.
     if (path === 'sendmessage' && !body.msg.context_token && codes.ret !== 0 && codes.errcode !== 0)
-      throw Object.assign(new Error('Unconfirmed WeChat send'), {httpStatus:response.status,ackState:'missing_code'});
+      throw Object.assign(new Error('Unconfirmed WeChat send'), {...responseInfo,ackState:'missing_code'});
     return result;
   }
   return {
