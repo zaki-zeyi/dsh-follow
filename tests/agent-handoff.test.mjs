@@ -205,6 +205,7 @@ test('Agent 失败只保存分类诊断，不能用已生成标记替代交付',
   await until(()=>!f.service.active.size);
   const trace=f.service.store.terminal(f.meta.id).receiptTrace;
   assert.equal(f.current().status,'failed');
+  assert.equal(trace.step,'inspect');
   assert.deepEqual([trace.agentStage,trace.agentReason,trace.generated],['feishu_write','permission',true]);
   assert.deepEqual(f.notices,[]);
 });

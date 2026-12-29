@@ -151,12 +151,14 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   wechatMutation('post', '/api/wechat/review', z.object({
     url:link, version:z.string().min(1).max(64), action:z.enum(['received','resend']),
   }).strict(), (_, {url,version,action}) => service.wechatNotifications.review(url,version,action));
-  wechatMutation('post', '/api/wechat/bind', empty.extend({ rebind: z.boolean().optional() }), (binding, { rebind }) => binding.begin(rebind));
+  wechatMutation('post', '/api/wechat/bind', empty.extend({ rebind:z.boolean().optional(),
+    entry:z.enum(['toolbar','shortcut','backlog','dialog']).optional(),reopened:z.boolean().optional() }),
+    (binding, {rebind,entry,reopened}) => binding.begin(rebind,{entry,reopened}));
   wechatMutation('post', '/api/wechat/verify', flowId.extend({ code: z.string().regex(/^\d{4,8}$/) }), (binding, { id, code }) => binding.verify(id, code));
   wechatMutation('post', '/api/wechat/qr-render', flowId.extend({ result:z.enum(['image','modules','failed']) }),
     (binding,{id,result})=>binding.recordQrRender(id,result));
-  wechatMutation('post', '/api/wechat/cancel', flowId.extend({source:z.enum(['dialog_close','cancel_scan']).optional()}),
-    (binding, { id,source }) => binding.cancel(id,source));
+  wechatMutation('post', '/api/wechat/cancel', flowId.extend({source:z.enum(['dialog_close','cancel_scan']).optional(),method:z.enum(['escape','button']).optional()}),
+    (binding, { id,source,method }) => binding.cancel(id,source,method));
   wechatMutation('delete', '/api/wechat', empty, binding => binding.unbind());
   app.get('/api/feishu-cli', async (_req, res, next) => { try {
     res.setHeader('Cache-Control', 'no-store');
@@ -861,9 +863,9 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
     const status = err instanceof z.ZodError ? 400 : err.status ?? 500;
     if (status===409) res.locals.conflictReason=err.code==='FEISHU_TASKS_BUSY' ? 'tasks_busy' : err.conflictReason ?? 'unknown';
     if (res.locals.feishuTrace) res.locals.feishuError=err;
-    else if (status>=500) service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
+    else if (status>=500 && err.code!=='MODEL_NETWORK_PAUSED') service.store?.telemetry?.failure("runtime.request",{httpStatus:status},err);
     res.status(status).json({
-      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_|MODEL_AUTH_PAUSED$|MODEL_RATE_PAUSED$|MODEL_CHECK_REQUIRED$)/.test(err.code)) ? { code: err.code } : {}),
+      ...((typeof err.code==='string'&&/^(?:LIBRARY_|LARK_|FEISHU_|MODEL_AUTH_PAUSED$|MODEL_RATE_PAUSED$|MODEL_NETWORK_PAUSED$|MODEL_CHECK_REQUIRED$)/.test(err.code)) ? { code: err.code } : {}),
       ...(_req.route?.path==='/api/feishu-binding' && err.code==='PERMISSION_DENIED' ? {code:'FEISHU_APP_ACCESS_DENIED'} : {}),
       ...(err.recovery ? { recovery: err.recovery } : {}),
       ...(err.code==='FEISHU_TASKS_BUSY' ? {blockers:err.blockers} : {}),

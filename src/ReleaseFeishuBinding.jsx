@@ -280,7 +280,7 @@ function Dialog({ title, children, onClose, busy, closeLabel = tr('关闭飞书�
   useEffect(() => { const previous = document.activeElement; first.current?.focus(); return () => previous?.focus(); }, []);
   useEffect(() => {
     function keyDown(e) {
-      if (e.key === 'Escape') { e.preventDefault(); if (!busy) onClose(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); if (!busy) onClose(e); return; }
       if (e.key !== 'Tab') return;
       const els = [...container.current.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled)')];
       if (!container.current.contains(document.activeElement) ||

@@ -1021,6 +1021,7 @@ test('PRD10545 公司日报按失败后 5、15、30 分钟重试，自动重试�
     runtime = await runtimeFor(dir,fixture,host,new Map(),new Set());
     const { service:s } = runtime;
     s.scheduledRecovery.now = () => now;
+    s.workbenchModels.guard.now = () => now;
     s.scheduledRecovery.nextInspection = now + 300000;
     s.binding.json = async args => {
       if (args[0] === 'auth') return { identities:{
@@ -1060,6 +1061,7 @@ test('PRD10545 公司日报按失败后 5、15、30 分钟重试，自动重试�
       await advance((n===2 ? 15 : 30)*60000);
       await failed();
       assert.equal(runtime.service.require(id).dailyRecovery.attempts,n);
+      assert.equal(runtime.service.workbenchModels.guard.state().pause?.retryAt,now+(n===2?5:15)*60000);
       assert.equal(sessions[n],sessions[1]);
     }
     for (let i=0;i<3;i++) await advance(300000);

@@ -314,3 +314,11 @@ GROUP BY route
 | 日报失败 | 对照 `service_result` 的 `metric=generation` 和 `error_summary` 的 `failure_source`、`last_completed_step`、`failure_kind`、`delivery_state`。执行步骤只定位抛错范围，需结合回执、模型和目录诊断。候选回执不等于已交付。 |
 | 飞书监听 | 看 `listener_issue`、`listener_exit_code`、`listener_config`。verified 表示启动前的授权检查通过，仍可能发生订阅、连接或配置错误。退出码本身不足以判定原因。 |
 | 上次退出 | 按 `snapshot_source` 区分心跳、关闭或退出现场。查看 `active_stage`、`last_completed_stage` 和进程常驻、堆已用与常驻峰值 `process_rss_mib`、`process_heap_used_mib`、`process_peak_rss_mib`。强制结束可能只留下上次心跳。进程级内存数值不能单独证明内存不足。 |
+
+## 0.13.226 故障定位
+
+- 启动时按 `feishu_chat_init` 和 `wechat_chat_init` 区分正常、停用聊天后继续启动和失败。同一前缀下的 `step`、`retried`、`error`、`code` 记录步骤、是否重试及受限错误分类。
+- `model_guard` 事件中，`network` 表示暂停，`network_recovered` 表示验证任务完成，`network_changed` 表示转为其他结果。结合 `model_code`、`backoff_ms` 和 `consecutive_failures` 查看原因和延迟。连续次数 4 代表 4 次及以上。
+- 微信绑定按 `binding_entry`、`binding_reopened` 分组，用同组已结束的绑定尝试计算成功占比，按 `binding_close_method` 区分按键和按钮关闭。重开标记只描述当前页面中的尝试，跨会话最终转化需按匿名实例和时间窗口另算。飞书以 `timeout_recovery_method` 区分即时、延迟、追加核验和手动恢复，`timeout_recovery_ms` 从本流程首次交换超时起算。
+- 微信推送结合 `send_stage`、`send_http_status`、`wechat_ack` 和新增的 `send_network_code`、`send_response_type`、`send_parse_state`、`send_connection` 定位故障。缺失回执无法证明对方未收到。日报结合 `last_tool_state`、`receipt_step` 查看最后工具是否返回，以及会话等待、检查回执和补交进度。
+- 异常退出时 `uncaught_type` 仅记录异常类别，栈位置最多保留 10 个服务端模块文件名和行列号。`process_rss_delta_mib` 是末次采样相对启动的进程常驻内存变化量，不能单独证明存在内存泄漏。以上新增字段不上传原始异常消息、绝对路径、响应正文、调用参数或授权凭据。

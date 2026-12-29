@@ -19,12 +19,16 @@ export class ModelGuard {
     const key = this.key();
     const state = this.store.setting(key) ?? {};
     const pause = state.authId ? { reason:'authentication', id:state.authId } :
-      state.until > this.now() ? { reason:'rate_limit', retryAt:state.until } : undefined;
-    return { key, pause, single:Boolean(state.auth || state.level) };
+      state.until > this.now() ? { reason:'rate_limit', retryAt:state.until } :
+      state.networkUntil > this.now() ? { reason:'network',retryAt:state.networkUntil } : undefined;
+    return { key, pause, single:Boolean(state.auth || state.level || state.networkUntil) };
   }
   assertReady() {
     const {pause} = this.state();
     if (!pause) return;
+    if (pause.reason==='network') throw Object.assign(new ServiceError(503,
+      '当前模型连续出现网络错误或超时，已暂缓调研。请稍后重试或切换模型。'),
+      {code:'MODEL_NETWORK_PAUSED',dispatchReason:'backoff'});
     const auth = pause.reason === 'authentication';
     throw Object.assign(new ServiceError(auth ? 409 : 429, auth
       ? '模型连续鉴权失败，已暂停新调研。请检查 DSH 密钥或登录状态，确认修复后恢复，或切换模型。'
@@ -34,8 +38,29 @@ export class ModelGuard {
   observe(category, startedAt) {
     const key = this.key(), now = this.now();
     const saved = this.store.setting(key);
-    if (!saved?.auth && !saved?.level && !['AUTHENTICATION_ERROR','RATE_LIMIT'].includes(category)) return;
+    const transient=['NETWORK_ERROR','AI_TIMEOUT'].includes(category);
+    if (!saved?.auth && !saved?.level && !saved?.networkCount && !transient &&
+        !['AUTHENTICATION_ERROR','RATE_LIMIT'].includes(category)) return;
     const state = {...saved};
+    // Ignore late results from the wave that caused the pause.
+    if (!state.networkUntil || (now>=state.networkUntil && startedAt>=state.networkUntil)) {
+      if (transient && !state.authId && !(state.until>now) && !(startedAt<state.until)) {
+        const prior=state.networkUntil || now-state.networkAt<=15*60000 ? state.networkCount ?? 0 : 0;
+        state.networkCount=Math.min(4,prior+1);
+        state.networkAt=now;
+        if (state.networkCount>=2) {
+          const delay=reportDelays[state.networkCount-2];
+          state.networkUntil=now+delay;
+          this.store.telemetry?.modelGuard?.('network',delay,category,state.networkCount);
+        }
+      } else if (!transient) {
+        if (state.networkUntil) this.store.telemetry?.modelGuard?.(
+          category==='completed'?'network_recovered':'network_changed',undefined,undefined,state.networkCount);
+        delete state.networkUntil;
+        delete state.networkCount;
+        delete state.networkAt;
+      }
+    }
     if (category === 'AUTHENTICATION_ERROR') {
       state.auth = Math.min(2,(state.auth ?? 0)+1);
       if (state.auth === 2 && !state.authId) {

@@ -1,5 +1,6 @@
 import { notificationDelays as delays } from './retry-policy.mjs';
 import { TOPIC_DIGEST_FOLDER } from './topics.mjs';
+import { networkFields } from './diagnostic-fields.mjs';
 import { reportKind } from './health-metrics.mjs';
 import { ServiceError } from './service-error.mjs';
 import { isNewReport } from './new-reports.mjs';
@@ -195,7 +196,14 @@ export class WeChatNotifications {
       const ackState=sent ? (ack?.ret!=null || ack?.errcode!=null?'confirmed':'implicit') :
         error?.ackState ?? (error?.rejected?'rejected':error?.name==='TimeoutError'?'timeout':
           error?.name==='AbortError'?'aborted':'unconfirmed');
+      let networkCode, connection;
+      try {
+        if (error) networkCode=networkFields(error).network_error_code;
+        connection=this.binding.generation!==generation?'replaced':this.service.closed?'closed':
+          this.binding.canSend(generation,true)?'connected':'disconnected';
+      } catch { /* Diagnostics must not prevent saving a confirmed delivery. */ }
       transport={ackState,elapsed:this.now()-started,httpStatus:error?.httpStatus,
+        networkCode,connection,responseType:error?.responseType,parseState:error?.parseState,
         stage:sent?'acknowledged':error?.sendStage ?? (error?.httpStatus || error?.rejected ? 'ack_check' :
           error?.notConnected?'not_connected':error?'request':'before_request')};
       if (!sent && (error?.notConnected || error?.expired)) {

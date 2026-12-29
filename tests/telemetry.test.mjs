@@ -428,12 +428,17 @@ test('模型分步耗时和重试仅保留公开枚举，下一轮清空上次�
   event('step/start',{},10);
   event('assistant/attempt',{stream:'private-stream'},20);
   event('assistant/message',{},42);
-  assert.deepEqual(researchFields(meta),{model_provider:'deepseek',model_name:'deepseek-chat',last_tool:'bash',
+  assert.deepEqual(researchFields(meta),{model_provider:'deepseek',model_name:'deepseek-chat',last_tool:'bash',last_tool_state:'called',
     model_step_ms:32,model_retry_count:1,host_error_code:undefined});
   event('turn/start');
   assert.equal(researchFields(meta).last_tool,undefined);
   event('request/header',{header:{config:{provider:'private-account',model:'private-model'}}});
-  event('tool/call',{name:'private-tool'});
+  event('tool/call',{name:'private-tool',callId:'private-call'});
+  event('tool/result',{message:{toolCallId:'private-earlier',isError:false}});
+  assert.equal(researchFields(meta).last_tool_state,'called');
+  event('tool/result',{message:{toolCallId:'private-call',isError:true}});
+  assert.equal(researchFields(meta).last_tool_state,'error');
+  assert.doesNotMatch(JSON.stringify(meta),/private-call/);
   const {store,start}=setup(t);
   const q=start('offline');
   q.task({...task,status:'failed',publication:{},terminalId:'binding',nativeSessionId:'session'},Error('private'),false,
@@ -823,11 +828,12 @@ test('超时后确认成功只产生一个绑定终态，保留超时数和再�
   const {start,store}=setup(t);
   const q=start('offline');
   const finish=q.binding('feishu',false);
-  finish('success','confirmed',{step:'identity_confirm',exchangeTimeouts:1,timeoutRecovered:true,confirmAttempts:2});
+  finish('success','confirmed',{step:'identity_confirm',exchangeTimeouts:1,timeoutRecovered:true,confirmAttempts:2,recoveryMethod:'late',recoveryMs:4500});
   finish('expired','authorization');
   const results=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'service_result:%'").all().map(row=>JSON.parse(row.data));
   assert.equal(results.length,1);
   const [row]=results;
+  assert.deepEqual([row.timeout_recovery_method,row.timeout_recovery_ms],['late',4500]);
   assert.deepEqual([row.result,row.exchange_timeouts,row.timeout_recovered,row.retry_count],['success',1,true,1]);
 });
 
@@ -1075,8 +1081,19 @@ test('配置与调度埋点可关联，恢复仅取实际调用，隐去账号�
   for(const action of ['shown','private-name','skipped','activated'])q.wechatGuide('private-account',action,200);
   assert.deepEqual(events('wechat_guide').map(x=>x.result),['shown','skipped','activated']);
   assert.equal(new Set(events('wechat_guide').map(x=>x.guide_id)).size,1);
-  q.push('wechat',false,'private-key',report,{ackState:'missing_code',result:'unknown'});
-  assert.equal(events('service_result')[0].wechat_ack,'missing_code');
+  q.push('wechat',false,'private-key',report,{ackState:'missing_code',result:'unknown',
+    responseType:'json',parseState:'parsed',networkCode:'private-code',connection:'replaced'});
+  const push=events('service_result')[0];
+  assert.deepEqual([push.wechat_ack,push.send_response_type,push.send_parse_state,push.send_connection],
+    ['missing_code','json','parsed','replaced']);
+  q.modelGuard('network',300000,'AI_TIMEOUT',2);
+  assert.equal(events('model_guard')[0].consecutive_failures,2);
+  q.binding('wechat',false,{entry:'shortcut',reopened:true})('cancelled','qr',{closeMethod:'escape'});
+  const binding=events('service_result').find(row=>row.metric==='binding');
+  assert.deepEqual([binding.binding_entry,binding.binding_reopened,binding.binding_close_method],['shortcut',true,'escape']);
+  q.startup({step:'ready',feishuChat:{result:'degraded',step:'preset',retried:true,error:'private-error'}});
+  const startup=events('service_result').find(row=>row.metric==='startup');
+  assert.deepEqual([startup.feishu_chat_init,startup.feishu_chat_step,startup.feishu_chat_error],['degraded','preset','other']);
   q.modelSelection(false);
   q.modelTurn('error',{status:402,message:'private-model'});
   q.modelSelection(true);
@@ -1275,7 +1292,8 @@ test('模型调用保留分类依据、状态码及重试来源，微信回执�
   const [attempt]=events('task_completed');
   assert.equal(attempt.model_validation,'failed');
   assert.deepEqual([attempt.retry_source,attempt.model_switched,attempt.model_error_source],['model_check',false,'provider_code']);
-  const transport={stage:'response_body',elapsed:191,httpStatus:200,ackState:'invalid_json',body:'private'};
+  const transport={stage:'response_body',elapsed:191,httpStatus:200,ackState:'invalid_json',body:'private',
+    responseType:'html',networkCode:'ECONNRESET',parseState:'invalid_json',connection:'disconnected'};
   q.retryStatus('wechat','private',input,{state:'unknown',transport});
   q.push('wechat',false,'private',input,{...transport,result:'unknown'});
   q.push('wechat',false,'private2',input,{stage:'private',elapsed:-1,httpStatus:12345,ackState:'private'});
@@ -1284,6 +1302,8 @@ test('模型调用保留分类依据、状态码及重试来源，微信回执�
   assert.equal(retry.delivery_trace_id,pushes[0].delivery_trace_id);
   for(const x of [pushes[0],retry]) assert.deepEqual([x.send_stage,x.send_elapsed_ms,x.send_http_status,x.wechat_ack],
     ['response_body',191,200,'invalid_json']);
+  for(const x of [pushes[0],retry]) assert.deepEqual([x.send_response_type,x.send_network_code,x.send_parse_state,x.send_connection],
+    ['html','ECONNRESET','invalid_json','disconnected']);
   assert.equal(pushes[1].send_http_status,undefined);
   assert.equal(pushes[1].send_elapsed_ms,undefined);
   assert.doesNotMatch(JSON.stringify([first,attempt,pushes,retry]),/private/);
@@ -1364,4 +1384,37 @@ test('日报没有可识别错误码时保留本次执行阶段、上个步骤�
   assert.deepEqual([result.failure_source,result.last_completed_step,result.delivery_state,result.failure_kind,result.failure_reason],
     ['verification','receipt','candidate','TypeError','REPORT_VERIFY_FAILED']);
   assert.doesNotMatch(JSON.stringify(result),/private/);
+});
+
+test('未捕获异常只保留工作台栈位置和内存差值，拒绝上报消息及外部路径',async t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const {recordRuntimeStart,observeProcessExit}=await import('../server/connection-trace.mjs');
+  recordRuntimeStart(store);
+  const before=new Set(process.listeners('uncaughtExceptionMonitor'));
+  const detach=observeProcessExit(store);
+  const err=new TypeError('private-message');
+  err.stack='TypeError: private-message\n    at privateFn (/private/server/runtime.mjs:42:6)\n    at /private/unknown.mjs:2:3';
+  try { process.listeners('uncaughtExceptionMonitor').find(fn=>!before.has(fn))(err,'uncaughtException'); }
+  finally { detach(); }
+  const previous=store.setting('monitor-runtime-state');
+  assert.doesNotMatch(JSON.stringify(previous),/private/);
+  previous.errorFrames.push({filename:'private.mjs',lineno:1,colno:2});
+  q.previousSession(previous);
+  const row=JSON.parse(store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'error_summary:%'").get().data);
+  assert.equal(row.uncaught_type,'TypeError');
+  assert.equal(row.process_rss_delta_mib,previous.rssMiB-previous.initialRssMiB);
+  assert.deepEqual(row.stack_trace.map(x=>[x.filename,x.lineno,x.colno]),[['runtime.mjs',42,6]]);
+  assert.doesNotMatch(JSON.stringify(row),/private|unknown.mjs/);
+});
+
+test('会话降级、扫码重新打开与失败子步骤均遵循白名单',t=>{
+  const {store,start}=setup(t), q=start('offline');
+  q.startup({step:'ready',feishuChat:{result:'degraded',step:'preset',retried:true,error:'private',code:'private'}});
+  q.binding('wechat',false,{entry:'toolbar',reopened:true})('cancelled','authorization',
+    {cancelSource:'dialog_close',closeMethod:'escape'});
+  const [boot,scan]=outcomes(store);
+  assert.deepEqual([boot.feishu_chat_init,boot.feishu_chat_step,boot.feishu_chat_retried,boot.feishu_chat_error],
+    ['degraded','preset',true,'other']);
+  assert.deepEqual([scan.binding_entry,scan.binding_reopened,scan.binding_close_method],['toolbar',true,'escape']);
+  assert.doesNotMatch(JSON.stringify([boot,scan]),/private/);
 });
