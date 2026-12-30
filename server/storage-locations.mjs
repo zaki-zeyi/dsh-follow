@@ -1,6 +1,7 @@
 import { refreshAnalysisLibrary } from './analysis.mjs';
 import { z } from 'zod';
-import { folderTokenFromUrl } from './feishu-folder.mjs';
+import { libraryReadError } from './library-errors.mjs';
+import { folderSettings, folderTokenFromUrl } from './feishu-folder.mjs';
 import { documentScope } from './document-deletion-state.mjs';
 import { importLibrary, library } from './industry.mjs';
 import { cloudPublications } from './cloud-publications.mjs';
@@ -14,6 +15,42 @@ const input = z.object({
   category: z.enum(['topics','daily','weekly','internal','analysis']).optional(), scope: z.string().min(1), topicId: z.uuid().optional(),
   folderUrl: z.string().trim().max(2000).nullable(),
 }).strict();
+
+// Only allow setup from the location dialog while the original scope is still
+// unresolved. A failed read must not replace the current global root.
+const setup = z.object({
+  scope: input.shape.scope, folderUrl: z.string().trim().min(1).max(2000),
+  targetUrl: input.shape.folderUrl,
+}).strict();
+
+export async function confirmLocationRoot(service, body, { libraryRun, language } = {}) {
+  const {scope, folderUrl, targetUrl} = setup.parse(body);
+  const {binding, store} = service;
+  const app = binding.applicationSnapshot();
+  const check = () => {
+    const current = service.feishuSettings();
+    if (current.folderToken || documentScope(current, binding.applicationSnapshot()) !== scope)
+      throw new ServiceError(409, '账号或目录已变化，请刷新后重试');
+    requireIdleBinding(service, '修改存储位置');
+  };
+  check();
+  const candidate = folderSettings({folderUrl}, language);
+  if (targetUrl !== null && !folderTokenFromUrl(targetUrl))
+    throw new ServiceError(400, '请提供独立的飞书文件夹链接（/drive/folder/…）');
+  if (candidate.folderToken === folderTokenFromUrl(targetUrl))
+    throw new ServiceError(400, '根目录和目标文件夹不能相同，请分别选择。');
+  const bound = await binding.requireBound(app, { allowDeferred:false });
+  check();
+  try {
+    await importLibrary(store, candidate, app, libraryRun, {
+      command:binding.command, driveAccess:bound ?? binding.driveAccess?.(app), rediscover:true,
+    });
+  } catch (error) { throw libraryReadError(error); }
+  check();
+  const canonical = new URL(folderUrl).origin + '/drive/folder/' + candidate.folderToken;
+  const root = service.setFeishuSettings({folderUrl:canonical}, language);
+  return {documentScope:documentScope(root, app)};
+}
 
 export async function changeLocation(service, body, { libraryRun, publicationRun } = {}) {
   const { scope, topicId, folderUrl, category } = input.parse(body);
@@ -38,9 +75,10 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
   if (entry && Object.entries(locations).some(([id, v]) => id !== key && v.token === token))
     throw new ServiceError(409, '该目录已用于其他资料，请选择独立文件夹');
   await binding.requireBound(app);
+  if ((topicId || category) && !root.folderToken)
+    throw Object.assign(new ServiceError(409, '请先确认当前飞书根目录'), {code:'FEISHU_ROOT_REQUIRED'});
   const next = { ...root, locations };
   if (topicId) {
-    if (!root.folderToken) throw new ServiceError(409, '请先确认当前飞书根目录再切换主题位置');
     const remote = await cloudPublications(service, 'topic');
     const cards = topicCards(service, remote.items);
     const card = cards.find(t => t.topic.topicId === topicId);
@@ -56,7 +94,6 @@ export async function changeLocation(service, body, { libraryRun, publicationRun
     if (locations[key] && !refreshed.items.some(t => t.topic.topicId === key && t.topicFolderToken === token))
       throw new ServiceError(409, '无法确认该主题的目标目录，请核对文件夹');
   } else if (category) {
-    if (!root.folderToken) throw new ServiceError(409, '请先确认当前飞书根目录');
     if (entry) locations[key] = entry;
     else delete locations[key];
     if (category === 'analysis') {

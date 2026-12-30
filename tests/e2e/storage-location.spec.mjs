@@ -24,6 +24,7 @@ test('主题详情单独切换位置，空文件夹可生成总报', async ({pag
   let changed=false;
   await page.route('**/api/config',async route=>{
     const response=await route.fetch(), config=await response.json();
+    config.feishuRoot.folderToken='ExistingRoot';
     if(changed) config.feishuRoot.locations={[topicId]:{url,question:topic.question}};
     await route.fulfill({json:config});
   });
@@ -75,4 +76,52 @@ test('存储位置宽屏同行、窄屏换行，长路径不溢出', async ({pag
   await page.setViewportSize({width:375,height:900});
   await page.locator('.storage-path strong').evaluate(el => {el.textContent='LongFolderName'.repeat(14);});
   expect(await page.locator('.storage-row').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+});
+
+for (const found of [true,false]) test('修改主题位置时'+(found?'自动发现根目录并使用新范围':'补设根目录，核对失败和重试都保留目标链接'),async({page})=>{
+  const url='https://example.feishu.cn/drive/folder/TopicsCustom';
+  const rootUrl='https://example.feishu.cn/drive/folder/RootCustom';
+  let opened=false, resolved=false, attempts=0;
+  const requests=[];
+  await page.route('**/api/config*',async route=>{
+    const response=await route.fetch({url:route.request().url().split('?')[0]}), config=await response.json();
+    if (opened && route.request().url().includes('resolveRootFor=') && found) resolved=true;
+    config.documentScope=resolved?'new-scope':'old-scope';
+    config.feishuRoot={rootName:'Existing',...(resolved?{folderToken:'RootCustom'}:{})};
+    await route.fulfill({json:config});
+  });
+  await page.route('**/api/storage-location/root',async route=>{
+    const body=route.request().postDataJSON();
+    requests.push(body);
+    if (++attempts===1) return route.fulfill({status:403,json:{error:'请检查访问权限'}});
+    resolved=true;
+    await route.fulfill({json:{documentScope:'new-scope'}});
+  });
+  await page.route('**/api/storage-location',async route=>{
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({json:{folderUrl:url}});
+  });
+  await page.goto('/?view=topic');
+  const edit=page.locator('.storage-row').getByRole('button',{name:'修改存储位置'});
+  await expect(edit).toBeVisible();
+  opened=true;
+  await edit.click();
+  const dialog=page.getByRole('dialog',{name:'修改存储位置'});
+  const target=dialog.getByLabel('飞书文件夹链接');
+  await target.fill(url);
+  if (found) {
+    await dialog.getByRole('button',{name:'保存并刷新'}).click();
+  } else {
+    await dialog.getByLabel('飞书根目录链接').fill(rootUrl);
+    const confirm=dialog.getByRole('button',{name:'设置根目录并保存位置'});
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toHaveText('请检查访问权限');
+    await expect(target).toHaveValue(url);
+    await expect(dialog.getByLabel('飞书根目录链接')).toHaveValue(rootUrl);
+    expect(requests).toEqual([{scope:'old-scope',folderUrl:rootUrl,targetUrl:url}]);
+    await confirm.click();
+  }
+  await expect(dialog).toBeHidden();
+  expect(requests.at(-1)).toEqual({scope:'new-scope',category:'topics',folderUrl:url});
+  expect(requests.length).toBe(found?1:3);
 });

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ResearchService } from '../server/service.mjs';
 import { Store } from '../server/store.mjs';
-import { changeLocation } from '../server/storage-locations.mjs';
+import { createApp } from '../server/app.mjs';
+import { changeLocation, confirmLocationRoot } from '../server/storage-locations.mjs';
 import { documentScope } from '../server/document-deletion-state.mjs';
 import { library, libraryKey } from '../server/industry.mjs';
 import { topicCards, topicFolderKey, topicDocumentKey } from '../server/topics.mjs';
@@ -132,5 +133,49 @@ test('weekly history and writes use the selected folder independently of daily',
     const task={feishuApp:app,feishuRoot:current,briefing:{kind}};
     await new FeishuDirectories(store,{run}).resolve(task);
     assert.equal(task.briefingLibrary.folderToken,token);
+  }
+});
+
+test('根目录缺失时核验并导入链接，在新作用域继续原来的主题位置保存', async t => {
+  const { service,run } = fixture(t);
+  const initial = service.setFeishuSettings({rootName:'Unresolved'});
+  const scope = documentScope(initial,app);
+  const server = createApp(service,{libraryImportRun:run,publicationRun:run}).listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const send = async (path,body) => {
+    const response = await fetch('http://127.0.0.1:'+server.address().port+'/api/storage-location'+path,{
+      method:path?'POST':'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    return {status:response.status,...await response.json()};
+  };
+  const location = {scope,category:'topics',folderUrl:folder('Themes')};
+  const blocked = await send('',location);
+  assert.equal(blocked.code,'FEISHU_ROOT_REQUIRED');
+  const setup = {scope,folderUrl:folder('Root')+'?share=secret',targetUrl:location.folderUrl};
+  assert.equal((await send('/root',{...setup,folderUrl:location.folderUrl+'?share=1'})).status,400);
+  assert.equal((await send('/root',{...setup,folderUrl:folder('Denied')})).status,502);
+  assert.deepEqual(service.feishuSettings(),initial);
+  const result = await send('/root',setup);
+  assert.equal(result.status,200);
+  assert.equal(service.feishuSettings().folderUrl,folder('Root'));
+  assert.equal(result.documentScope,documentScope(service.feishuSettings(),app));
+  assert.notEqual(result.documentScope,scope);
+  assert.equal((await send('/root',setup)).status,409);
+  assert.equal((await send('',location)).status,409);
+  assert.equal((await send('',{...location,scope:result.documentScope})).status,200);
+  assert.equal(service.feishuSettings().locations.topics.token,'Themes');
+});
+
+test('确认根目录期间账号或根目录变化时拒绝覆盖',async t=>{
+  for (const change of ['account','root']) {
+    const {service,run}=fixture(t);
+    const initial=service.setFeishuSettings({rootName:'Unresolved'});
+    const setup={scope:documentScope(initial,app),folderUrl:folder('Chosen'),targetUrl:folder('Themes')};
+    await assert.rejects(confirmLocationRoot(service,setup,{libraryRun:async (...args)=>{
+      if (change==='account') service.binding.applicationSnapshot=()=>({...app,ownerOpenId:'other'});
+      else service.setFeishuSettings({folderUrl:folder('OtherRoot')});
+      return run(...args);
+    }}),{status:409});
+    assert.equal(service.feishuSettings().folderToken,change==='account'?undefined:'OtherRoot');
   }
 });
