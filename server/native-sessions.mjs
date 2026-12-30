@@ -4,7 +4,7 @@ import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
 import { modelFailure, modelHttpStatus } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { newId } from './store.mjs';
@@ -37,24 +37,56 @@ export class NativeSessions {
     if (this.workspacePromise) return this.workspacePromise;
     // The host can remove or replace a registration while the plugin stays loaded.
     const cached = this.cachedWorkspace;
-    const savedId=cached?.id ?? this.store.setting('native-workspace')?.id;
-    const registered=cached && registry.get(cached.id);
-    try { probe.registrationPresent=Boolean(registered || (!cached && savedId && registry.get(savedId))); }
-    catch { /* A stale persisted id must not prevent reconciliation by path. */ }
-    if (cached && registered === cached) return cached;
+    if (cached && registry.get(cached.id) === cached &&
+        workspacePath(registry,cached) === this.cachedPath) return cached;
+    const saved = this.store.setting('native-workspace');
+    const savedId = cached?.id ?? saved?.id;
     this.cachedWorkspace = null;
     this.workspacePromise = (async () => {
       probe.step='directory';
-      const path = resolve(this.workRoot, 'workspace'); mkdirSync(path, { recursive: true });
-      probe.step='register';
-      const started=Date.now();
+      const path = resolve(this.workRoot, 'workspace');
+      if (!probe.lookupOnly) mkdirSync(path, { recursive: true });
+      // Native DSH uses realpath for its registry. Never select by title or by
+      // the session cwd. A stale id can now point at a different workspace.
+      const canonical = realpathSync.native(path);
+      const matches = directory => directory === path || directory === canonical;
+      probe.step='registry';
       let workspace;
-      probe.registerResult='rejected';
-      try {
-        workspace=await registry.create(path, workspaceTitle);
-        probe.registerResult=workspace?.id ? 'registered' : workspace == null ? 'empty' : 'missing_id';
-      } finally { probe.registerMs=Date.now()-started; }
+      probe.lookup = savedId ? 'missing' : 'no_id';
+      probe.registrationPresent = false;
+      if (savedId) {
+        try {
+          const candidate = registry.get(savedId);
+          if (candidate) {
+            probe.registrationPresent = true;
+            if (candidate.id !== savedId) probe.lookup = 'id_mismatch';
+            else if (!matches(workspacePath(registry,candidate))) probe.lookup = 'path_mismatch';
+            else if (saved?.path !== undefined && !matches(saved.path)) probe.lookup = 'saved_path_mismatch';
+            else {
+              probe.lookup = 'matched';
+              workspace = candidate;
+            }
+          }
+        } catch { probe.lookup = 'unavailable'; }
+      }
+      if (workspace) probe.registerResult='reused';
+      else {
+        // After an unclassified rejection only re-read the registry. Never
+        // repeat a write whose effect the host has not confirmed.
+        if (probe.lookupOnly) throw probe.originalError;
+        probe.step='register';
+        const started=Date.now();
+        probe.registerResult='rejected';
+        try {
+          workspace=await registry.create(path, workspaceTitle);
+          probe.registerResult=workspace?.id ? 'registered' : workspace == null ? 'empty' : 'missing_id';
+        } finally { probe.registerMs=Date.now()-started; }
+      }
       if (!workspace?.id) throw Object.assign(new ServiceError(503,'宿主工作区尚未就绪，请稍后重试'),{code:'workspace/not-ready'});
+      probe.step='validate';
+      const directory=workspacePath(registry,workspace);
+      probe.pathSource=workspace.defaultEnvironmentId===undefined?'path':'environment';
+      if (!matches(directory)) throw Object.assign(new ServiceError(503,'宿主返回的工作区目录不匹配，已停止接入。'),{code:'workspace/path-mismatch'});
       // create() reuses the canonical path without changing an existing title.
       // Rename the same host record so upgrades retain its ID and sessions.
       if (workspace.title !== workspaceTitle) {
@@ -63,7 +95,9 @@ export class NativeSessions {
         await workspace.setTitle(workspaceTitle);
       }
       probe.step='persist';
-      this.store.saveSetting('native-workspace', { id: workspace.id, path: workspacePath(registry, workspace), title: workspace.title });
+      if (workspacePath(registry,workspace)!==directory) throw Object.assign(new ServiceError(503,'宿主工作区目录已变更，请重新连接。'),{code:'workspace/path-mismatch'});
+      this.store.saveSetting('native-workspace', { id: workspace.id, path: directory, title: workspace.title });
+      this.cachedPath=directory;
       this.cachedWorkspace = workspace;
       return workspace;
     })().finally(() => { this.workspacePromise = null; });

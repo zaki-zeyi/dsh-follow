@@ -64,6 +64,7 @@ test('版本下方展示随插件打包的 QQ 群与客服微信二维码，窄�
 });
 
 test('PRD10605 联系我们直达反馈区，平台日志及窄屏也能键盘进入', async ({page}) => {
+  await page.route('**/api/health',route=>route.fulfill({json:{version:'0.13.227',startupDiagnosticId:'0123456789ab'}}));
   await page.goto('/?view=topic');
   const contact = page.getByRole('button', {name:'联系我们',exact:true});
   const feedback = page.getByRole('region', {name:'问题反馈与交流'});
@@ -80,6 +81,7 @@ test('PRD10605 联系我们直达反馈区，平台日志及窄屏也能键盘�
   await contact.click();
   await expect(feedback).toBeFocused();
   await expect(feedback.getByRole('img')).toHaveCount(2);
+  await expect(feedback.getByText('0123456789ab')).toBeVisible();
   await page.getByRole('tab',{name:'平台日志'}).click();
   await page.setViewportSize({width:480,height:600});
   await expect(contact).toBeInViewport();

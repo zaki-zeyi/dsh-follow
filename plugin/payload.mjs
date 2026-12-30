@@ -12,7 +12,7 @@ export const name = 'dsh-industry-research';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Retain the existing storage namespace and health protocol for upgrades.
 export const inject = ['webServer', 'connection', 'sessionController', 'permissionPresets', 'workspaceRegistry', 'agents', 'agentDefaultModel', 'sessionTitle', 'sessionPersistence', 'agentPresets'];
-export async function connectRuntime(config = {}, host) {
+export async function connectRuntime(config = {}, host, launch) {
   const dataDir = resolve(config.dataDir ?? resolve(process.env.DSH_HOME ?? resolve(homedir(), '.dsh'), 'industry-research'));
   const port = config.port ?? 0;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('调研服务端口无效');
@@ -27,7 +27,7 @@ export async function connectRuntime(config = {}, host) {
     }
   }
   const env = { ...process.env, RESEARCH_MODE: host && config.mode !== 'demo' ? 'native' : config.mode ?? 'codex', CODEX_MODEL: config.model ?? process.env.CODEX_MODEL, CODEX_COMMAND: config.command ?? process.env.CODEX_COMMAND };
-  const runtime = await startRuntime({ env, port, dataDir, host });
+  const runtime = await startRuntime({ env, port, dataDir, host, launch });
   return { ...runtime, owned: true };
 }
 // Project the in-progress turn only. The save handler owns the durable run.
@@ -39,15 +39,28 @@ export function sessionProgress(task, meta) {
 export function apply(ctx, config = {}) {
   let stopped = false, runtime, repair;
   let status = { state: 'starting', version };
-  const ready = connectRuntime(config, ctx).then(async result => {
-    if (stopped) return result.close();
-    runtime = result;
-    if (runtime.service?.nativeSessions) repair = createRepairAgent(ctx, runtime.service, version);
-    status = { state: 'ready', url: result.url, owned: result.owned, version };
-  }).catch(error => {
-    status = { state: 'error', message: error.message, version };
-    throw error;
-  });
+  // A failed workbench is a panel state. Do not reject DSH's plugin tree.
+  // The runtime still rolls back its own hooks, lock and HTTP server on failure.
+  async function start(source) {
+    const launch={source};
+    status={state:'starting',version};
+    try {
+      const result=await connectRuntime(config,ctx,launch);
+      if (stopped) { await result.close(); return; }
+      runtime=result;
+      if (runtime.service?.nativeSessions) repair=createRepairAgent(ctx,runtime.service,version);
+      status={state:'ready',url:result.url,owned:result.owned,version};
+    } catch {
+      if (runtime) {
+        try { await runtime.close(); } catch { /* The host must remain usable. */ }
+        runtime=undefined;
+      }
+      status={state:'error',version,isolated:true,incident:launch.incident,
+        workspace:launch.step==='workspace',
+        message:launch.step==='workspace'?'工作区接入失败，请稍后重新连接工作台。':'工作台启动失败，请查看插件日志并重新连接。'};
+    }
+  }
+  let ready;
   function registerAuthenticatedRoute(path, handler) {
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, auth: 'required', handler(req, res, peer) {
       res.setHeader('Cache-Control', 'no-store');
@@ -63,8 +76,16 @@ export function apply(ctx, config = {}) {
       return handler(req, res);
     } }));
   }
-  registerAuthenticatedRoute('/industry-research/status', (_req, res) => {
+  registerAuthenticatedRoute('/industry-research/status', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (req.method==='POST') {
+      if (stopped || req.headers?.['x-workbench-restart']!=='1') {
+        res.statusCode=403;
+        return res.end();
+      }
+      // Synchronously switches to "starting", coalescing concurrent clicks.
+      if (status.state==='error') ready=start('panel_retry');
+    }
     res.end(JSON.stringify(status));
   });
   registerAuthenticatedRoute('/industry-research/theme.css', (_req, res) => {
@@ -118,5 +139,6 @@ export function apply(ctx, config = {}) {
     }
   });
   ctx.effect(() => async () => { stopped = true; runtime?.beginShutdown?.('host_dispose'); await ready.catch(() => {}); await repair?.close(); await runtime?.close(); });
+  ready=start('plugin');
   return ready;
 }

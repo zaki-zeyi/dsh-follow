@@ -65,8 +65,8 @@ function hostVersion(env) {
   return 'unknown';
 }
 export function dataIdentity(path) { return createHash('sha256').update(resolve(path)).digest('hex'); }
-export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported, wechatApi } = {}) {
-  const startup={step:'lock',started:Date.now(),retries:0};
+export async function startRuntime({ env = process.env, port = Number(env.PORT ?? 3088), dataDir = resolve(env.DATA_DIR ?? './data'), dist = fileURLToPath(new URL('../dist', import.meta.url)), host, binding, directories, libraryRun, libraryImportRun, analysisRun, publicationRun, queuedDocuments, workbenchModelsSupported, wechatApi, launch } = {}) {
+  const startup={step:'lock',started:Date.now(),retries:0,source:launch?.source};
   dataDir = resolve(dataDir);
   await retryBusy(()=>mkdirSync(dataDir, { recursive: true }),startup);
   const lock = resolve(dataDir, '.runtime.lock');
@@ -254,11 +254,16 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
       beat();
       heartbeat=setInterval(beat,60000).unref();
       startup.step='ready';
-      store.telemetry.startup(startup);
+      service.startupDiagnosticId=store.telemetry.startup(startup)?.incident;
       store.telemetry.loaded();
     }
   } catch (error) {
-    store?.telemetry?.startup(startup,error);
+    const failed=store?.telemetry?.startup(startup,error);
+    if (launch) {
+      launch.step=startup.step;
+      launch.incident=failed?.incident;
+    }
+    const delivery=store?.telemetry?.flushStartup?.(failed?.uuid)?.catch(()=>{});
     clearInterval(heartbeat);
     removeExitObservers?.();
     if (store) recordRuntimeStop(store,'startup_failed');
@@ -267,7 +272,7 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     server.close();
     server.closeAllConnections();
     for (const dispose of [stopPrivateChats,()=>workbenchModels?.close(),()=>service?.close(),
-      ()=>service?.binding?.close(),()=>terminals?.close(),()=>nativeSessions?.close(),()=>store?.close()]) {
+      ()=>service?.binding?.close(),()=>terminals?.close(),()=>nativeSessions?.close(),()=>delivery,()=>store?.close()]) {
       try { await dispose(); } catch { /* Preserve the original startup error. */ }
     }
     release();

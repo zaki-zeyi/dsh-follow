@@ -1,5 +1,6 @@
 {
   "会话暂不可用，请重启工作台后重试": "Chat unavailable. Restart the workbench to try again.",
+  "反馈时可附上本次启动的诊断编号": "Include this startup diagnostic ID when reporting an issue",
   "继续绑定微信": "Continue linking WeChat",
   "扫码绑定微信，接收报告通知并与助手私聊": "Scan to link WeChat, get report notifications and chat with the assistant.",
   "已为你刷新二维码，旧码已取消。": "This is a new QR code. The previous code was canceled.",

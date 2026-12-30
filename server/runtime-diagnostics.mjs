@@ -5,13 +5,13 @@ const steps = new Set(('lock listen database settings host_session service works
   'model_catalog wechat_binding pin_sessions recovery schedules routes listener ready').split(' '));
 const codes = new Set(('ENOENT EPERM EACCES EBUSY EAGAIN EADDRINUSE ENOSPC EMFILE EIO EEXIST ECONNRESET ECONNREFUSED ' +
   'ETIMEDOUT ERR_SQLITE_ERROR ERR_MODULE_NOT_FOUND MODULE_NOT_FOUND ERR_INVALID_ARG_TYPE ERR_REQUIRE_ESM ' +
-  'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL workspace/not-found workspace/not-ready registry/not-ready workspace/unsupported ERR_NOT_READY EPIPE ERR_IPC_CHANNEL_CLOSED ENFILE ENOMEM').split(' '));
+  'ERR_DLOPEN_FAILED ABORT_ERR ENOTDIR EISDIR EROFS EINVAL SQLITE_BUSY SQLITE_LOCKED ERR_ACCESS_DENIED ERR_INVALID_ARG_VALUE ERR_REQUIRE_ASYNC_MODULE ERR_SERVER_ALREADY_LISTEN EADDRNOTAVAIL gateway/internal ELOOP ENAMETOOLONG ENODEV ENXIO EFTYPE UNKNOWN ECANCELED ERR_FS_EISDIR ERR_FS_FILE_TOO_LARGE ERR_INVALID_FILE_URL_PATH ENVIRONMENT_UNKNOWN ENVIRONMENT_RESOURCES_INVALID WORKSPACE_SESSION_OWNED workspace/path-mismatch workspace/not-found workspace/not-ready registry/not-ready workspace/unsupported ERR_NOT_READY EPIPE ERR_IPC_CHANNEL_CLOSED ENFILE ENOMEM').split(' '));
 
-const workspaceSteps = new Set(['registry','directory','register','rename','persist','attach','load_sessions']);
+const workspaceSteps = new Set(['registry','directory','register','validate','rename','persist','attach','load_sessions']);
 const workspaceKinds = new Set(['not_ready','missing','busy','permission','path','storage','timeout','unsupported','aborted','invalid_data','invalid_argument','unavailable','resource_limit','inconsistent','unknown']);
 
 const workspaceResponses = new Set(['plain_error','typed_error','opaque','status','known_code','other_code']);
-const workspaceDecisions = new Set(['retry_plain','retry_transient','attempt_limit','not_transient','unknown_code','host_status','unsafe_step','plain_retry_used','registry_missing']);
+const workspaceDecisions = new Set(['retry_plain','retry_transient','attempt_limit','not_transient','unknown_code','host_status','unsafe_step','plain_retry_used','registry_missing','lookup_only']);
 function rejectionType(error) {
   const code=error?.code ?? error?.cause?.code;
   if (code) return codes.has(code)?'known_code':'other_code';
@@ -34,6 +34,9 @@ function workspaceKind(error) {
   if (['SyntaxError','ZodError'].includes(error?.name)) return 'invalid_data';
   if (['ECONNRESET','ECONNREFUSED','EPIPE','ERR_IPC_CHANNEL_CLOSED'].includes(code)) return 'unavailable';
   if (['workspace/not-ready','registry/not-ready','ERR_NOT_READY'].includes(code)) return 'not_ready';
+  if (code==='workspace/path-mismatch' || code==='WORKSPACE_SESSION_OWNED') return 'inconsistent';
+  if (code==='ENVIRONMENT_UNKNOWN') return 'not_ready';
+  if (['ENVIRONMENT_RESOURCES_INVALID','ELOOP','ENAMETOOLONG','ENODEV','ENXIO','ERR_INVALID_FILE_URL_PATH'].includes(code)) return 'path';
   if (code==='workspace/not-found') return 'missing';
   if (code==='workspace/unsupported') return 'unsupported';
   if (['EBUSY','EAGAIN'].includes(code) || (code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode & 255))) return 'busy';
@@ -48,10 +51,11 @@ function workspaceKind(error) {
 // Registration reuses the canonical workspace path. A retry never creates a host session.
 export async function prepareWorkspace(sessions,startup) {
   const started=Date.now();
+  let lookupError;
   for (let attempt=0;;attempt++) {
-    const probe={};
+    const probe=lookupError ? {lookupOnly:true,originalError:lookupError} : {};
     try {
-      const workspace = await sessions.reconcileWorkspace(probe);
+      const workspace=await sessions.reconcileWorkspace(probe);
       if (attempt) startup.workspaceRecovered=true;
       startup.unboundSessions=probe.unbound;
       if (probe.unbound) {
@@ -60,13 +64,26 @@ export async function prepareWorkspace(sessions,startup) {
       }
       return workspace;
     } catch (error) {
+      if (lookupError && error===lookupError) throw error;
       const kind=workspaceKind(error);
       startup.workspaceStep=probe.step;
       startup.workspaceError=kind;
       startup.workspaceHostStatus=error?.status ?? error?.cause?.status;
       startup.workspaceHostCode=error?.code ?? error?.cause?.code;
-      startup.registryReady=probe.registryReady;
-      startup.registrationPresent=probe.registrationPresent;
+      startup.workspaceSyscall=error?.syscall ?? error?.cause?.syscall;
+      startup.workspaceCause=error?.cause?.code;
+      // A reload can make the original registration visible just after
+      // create rejected. A status-less unknown code permits one read, no write.
+      if (!attempt && probe.step==='register' && probe.lookup && probe.lookup!=='no_id' &&
+          kind==='unknown' && !startup.workspaceHostStatus && rejectionType(error)==='other_code') {
+        lookupError=error;
+        startup.workspaceRejection='other_code';
+        startup.workspaceRetryDecision='lookup_only';
+        startup.retries++;
+        startup.workspaceRetries=1;
+        await wait(200);
+        continue;
+      }
       // A plain rejection during host startup may race registry initialization.
       // Only recheck an unclassified, status-less create once. Reconciliation reuses the canonical path.
       const retryUnknown = probe.step==='register' && kind==='unknown' && !startup.workspaceHostStatus &&
@@ -74,6 +91,7 @@ export async function prepareWorkspace(sessions,startup) {
       const transient = retryUnknown || kind==='busy' ||
         (['registry','register','rename'].includes(probe.step) && ['not_ready','missing','timeout','unavailable'].includes(kind));
       startup.workspaceRejection=rejectionType(error);
+      if (startup.workspaceRetryDecision==='lookup_only') throw error;
       startup.workspaceRetryDecision=attempt>=2 ? 'attempt_limit' : retryUnknown ? 'retry_plain' :
         transient ? 'retry_transient' : probe.step!=='register' ? 'unsafe_step' :
         !probe.registryReady ? 'registry_missing' : startup.workspaceHostStatus ? 'host_status' :
@@ -85,15 +103,25 @@ export async function prepareWorkspace(sessions,startup) {
       await wait(attempt ? 600 : 150);
     } finally {
       startup.workspaceMs=Date.now()-started;
+      startup.registryReady=probe.registryReady;
+      startup.registrationPresent=probe.registrationPresent;
+      startup.workspaceLookup ??= probe.lookup;
+      if (probe.lookupOnly) startup.workspaceRecheck=probe.lookup;
+      startup.workspacePathSource=probe.pathSource;
       if (probe.registerResult) {
         startup.registerResult=probe.registerResult;
-        startup.registerMs=probe.registerMs;
+        if (probe.registerMs!=null) startup.registerMs=probe.registerMs;
       }
     }
   }
 }
 
 export function startupFields(details,error) {
+  const lookup=value=>['matched','id_mismatch','path_mismatch','saved_path_mismatch','unavailable','missing','no_id'].includes(value)?value:undefined;
+  const raw=details.workspaceHostCode;
+  const family = typeof raw!=='string' ? undefined : codes.has(raw) ? 'known' :
+    /^WORKSPACE_|^workspace\//.test(raw)?'workspace':/^ENVIRONMENT_|^environment\//.test(raw)?'environment':
+    /^ERR_/.test(raw)?'node':/^E[A-Z]{2,20}$/.test(raw)?'system':'other';
   const code=[error?.code,error?.cause?.code].find(x=>codes.has(x));
   const duration=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   return {
@@ -108,20 +136,28 @@ export function startupFields(details,error) {
         [key+'_chat_code',codes.has(init.code)?init.code:undefined],
       ];
     })),
+    startup_source:['plugin','panel_retry'].includes(details.source)?details.source:undefined,
+    startup_isolated:error && ['plugin','panel_retry'].includes(details.source)?true:undefined,
+    workspace_lookup:lookup(details.workspaceLookup),
+    workspace_recheck:lookup(details.workspaceRecheck),
+    workspace_host_code_family:family,
+    workspace_syscall:['realpath','mkdir','stat','lstat','readlink','open','read','write','rename','scandir','unlink','access'].includes(details.workspaceSyscall) ? details.workspaceSyscall : undefined,
+    workspace_cause_code:codes.has(details.workspaceCause)?details.workspaceCause:undefined,
+    workspace_path_source:['environment','path'].includes(details.workspacePathSource)?details.workspacePathSource:undefined,
     registry_api_available:typeof details.registryReady==='boolean' ? details.registryReady : undefined,
     registration_present:typeof details.registrationPresent==='boolean' ? details.registrationPresent : undefined,
     workspace_elapsed_ms:duration(details.workspaceMs),
     workspace_register_ms:duration(details.registerMs),
     workspace_rejection:workspaceResponses.has(details.workspaceRejection)?details.workspaceRejection:undefined,
     workspace_retry_decision:workspaceDecisions.has(details.workspaceRetryDecision)?details.workspaceRetryDecision:undefined,
-    workspace_register_result:['registered','missing_id','empty','rejected'].includes(details.registerResult) ? details.registerResult : undefined,
+    workspace_register_result:['registered','reused','missing_id','empty','rejected'].includes(details.registerResult) ? details.registerResult : undefined,
     workspace_host_status:Number.isInteger(details.workspaceHostStatus) && details.workspaceHostStatus>=400 &&
       details.workspaceHostStatus<=599 ? details.workspaceHostStatus : undefined,
     workspace_host_code:codes.has(details.workspaceHostCode) ? details.workspaceHostCode : undefined,
     workspace_step:workspaceSteps.has(details.workspaceStep) ? details.workspaceStep : undefined,
     workspace_error_kind:workspaceKinds.has(details.workspaceError) ? details.workspaceError : undefined,
     workspace_retries:[1,2].includes(details.workspaceRetries) ? details.workspaceRetries : undefined,
-    workspace_recovered:details.workspaceRetries ? details.workspaceRecovered===true : undefined,
+    workspace_recovered:details.workspaceRetries || details.workspaceRecheck ? details.workspaceRecovered===true : undefined,
     workspace_unbound_sessions:Number.isSafeInteger(details.unboundSessions) ? details.unboundSessions : undefined,
     startup_step:steps.has(details.step) ? details.step : 'unknown',
     startup_error_kind:error ? (['TypeError','SyntaxError','TimeoutError','RangeError','ServiceError','AggregateError'].includes(error.name) ? error.name : 'other') : undefined,

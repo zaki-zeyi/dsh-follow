@@ -7,24 +7,25 @@ import { PlatformLogs } from './RuntimeLogs.jsx';
 import { FeishuDiagnostics } from './FeishuDiagnostics.jsx';
 
 function VersionSettings({ feedbackRef }) {
-  const [version, setVersion] = useState(null);
+  const [health, setHealth] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
     fetch('/api/health', { cache: 'no-store', signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
-      .then(value => setVersion(value?.version ?? null)).catch(() => {});
+      .then(setHealth).catch(() => {});
     return () => controller.abort();
   }, []);
   return <>
     <section className="settings-card" aria-label={tr("版本信息")}>
       <div className="settings-card-heading"><div><h2>{tr("版本信息")}</h2><p>{tr("当前运行的资讯追踪平台版本")}</p></div><ShieldCheck size={22}/></div>
-      <div className="settings-version-number">{version ?? '—'}</div>
+      <div className="settings-version-number">{health?.version ?? '—'}</div>
       <p>{tr("通过 npm 安装的用户，可在 DSH「插件 → 已安装」中打开本插件的详情页更新。")}</p>
     </section>
     <section ref={feedbackRef} tabIndex={-1} className="settings-card settings-feedback" aria-labelledby="feedback-heading">
       <div className="settings-card-heading">
         <div><h2 id="feedback-heading">{tr("问题反馈与交流")}</h2><p>{tr("加入 QQ 群聊或客服微信，反馈问题，交流建议和使用心得。")}</p></div>
       </div>
+      {/^[0-9a-f]{12}$/.test(health?.startupDiagnosticId) && <p>{tr("反馈时可附上本次启动的诊断编号")} <code style={{userSelect:'all'}}>{health.startupDiagnosticId}</code></p>}
       <div className="feedback-channels">
         <figure><figcaption>{tr("QQ 群")}</figcaption><img src={qqGroup} alt={tr("资讯追踪平台交流 QQ 群二维码")}/></figure>
         <figure><figcaption>{tr("客服微信")}</figcaption><img src={wechatSupport} alt={tr("资讯追踪平台客服微信 DSH buddy 二维码")}/></figure>

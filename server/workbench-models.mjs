@@ -197,6 +197,7 @@ export class WorkbenchModels {
   }
 
   applyForTurn(agent, turn) {
+    if (agent?.session?.id == null) return;
     const start = this.#turns.get(String(agent.session.id));
     if (!start || start.turn !== turn || start.claimed) return;
     start.claimed = true;

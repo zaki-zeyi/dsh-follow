@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.226 isolates chat startup failures when session safeguards are active, pauses reports after repeated model timeouts or network failures, and improves WeChat and Feishu binding recovery. New diagnostics cover delivery, model recovery and unexpected exits.
+- v0.13.227 checks the saved DSH workspace ID and directory before reusing it. If News Tracker fails to start, reconnect from the panel and include the diagnostic ID in your support request when available.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

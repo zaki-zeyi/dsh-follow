@@ -58,7 +58,7 @@ export function taskModule(task) {
     task.analysis ? 'analysis' : task.topic ? 'topic' : task.industry ? 'company' : 'task';
 }
 export const validRepairId=value=>typeof value==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
-export function diagnostics(db, { now, emit, version, dshVersion }) {
+export function diagnostics(db, { now, emit, version, dshVersion, previousVersion }) {
   db.exec(`CREATE TABLE IF NOT EXISTS diagnostic_log(seq INTEGER PRIMARY KEY, at INTEGER, trace TEXT, body TEXT, bytes INTEGER);
     CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(at);
     CREATE TABLE IF NOT EXISTS diagnostic_group(fingerprint TEXT PRIMARY KEY, until_ms INTEGER, first_trace TEXT);
@@ -158,7 +158,7 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
     if (name==='runtime.start_failed') {
       code=base;
       message=description;
-      Object.assign(fields,startupFields(details,error));
+      Object.assign(fields,startupFields(details,error),{startup_diagnostic_id:ctx.id.replaceAll('-','').slice(0,12)});
     }
     if (name==='runtime.unexpected' && details.previous) {
       Object.assign(fields,exitContext(details.previous,env));
@@ -589,15 +589,20 @@ export function diagnostics(db, { now, emit, version, dshVersion }) {
   function startup(details,error) {
     const ctx=begin();
     const elapsed_ms=number(now()-details.started);
+    const incident=ctx.id.replaceAll('-','').slice(0,12);
     if (error) failure('runtime.start_failed',{...details,durationMs:elapsed_ms},error,ctx);
     const pending=state('startup-failure');
-    if (error && !pending) save('startup-failure',{at:now()});
+    if (error) save('startup-failure',{at:pending?.at ?? now(),incident});
     if (!error && pending) forget('startup-failure');
-    emit('service_result',{...env,next_start_recovery_ms:!error && pending ? number(now()-pending.at) : undefined,startup_recovered:details.retries>0 ? !error : undefined,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
+    const uuid=emit('service_result',{...env,startup_diagnostic_id:incident,
+      previous_version:previousVersion && safeVersion(previousVersion)!=='unknown' ? previousVersion : undefined,
+      previous_startup_failure_id:typeof pending?.incident==='string' && /^[0-9a-f]{12}$/.test(pending.incident) ? pending.incident : undefined,
+      next_start_recovery_ms:!error && pending ? number(now()-pending.at) : undefined,startup_recovered:details.retries>0 ? !error : undefined,metric:'startup',metric_id:ctx.id,trace_id:ctx.id,
       ...startupFields(details,error),...previousExit,
       restart_result:previousExit ? (error?'failed':'ready') : undefined,
       elapsed_ms,result:error?'failed':'success',retry_count:0});
     previousExit=undefined;
+    if (uuid) return {incident,uuid};
   }
   function previousSession(previous) {
     if (!previous || !['running','stopped'].includes(previous.status)) return;

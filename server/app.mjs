@@ -799,7 +799,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   } catch(e) { next(e instanceof ServiceError ? e : new ServiceError(404, 'Agent 尚未生成可显示的二维码，请在终端查看授权指引')); } });
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, ...health, ready: true, state: 'ready' });
+    res.json({ ok: true, ...health, ready: true, state: 'ready', startupDiagnosticId:service.startupDiagnosticId });
   });
   app.get('/api/tasks', (req, res, next) => { try {
     const limit = z.coerce.number().int().min(1).max(100).default(30).parse(req.query.limit);

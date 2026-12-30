@@ -63,7 +63,7 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
     key TEXT PRIMARY KEY, uuid TEXT, at TEXT, failure TEXT, version TEXT, attempt INTEGER DEFAULT 0
   )`);
   const insert = db.prepare('INSERT OR IGNORE INTO telemetry(key,uuid,at,failure,version) VALUES(?,?,?,?,?)');
-  const profile = db.prepare("SELECT uuid FROM telemetry WHERE key='profile'").get();
+  const profile = db.prepare("SELECT uuid,version FROM telemetry WHERE key='profile'").get();
   const id = profile?.uuid ?? randomUUID();
   if (!profile) {
     // An upgrade with existing archives must not be counted as a new activation.
@@ -98,10 +98,10 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
         WHERE key=? AND attempt=0`).run(data.retry_count ?? 0,key).changes) return;
       const result=db.prepare('INSERT OR IGNORE INTO telemetry(key,uuid,at,version,data,due) VALUES(?,?,?,?,?,?)')
         .run(key,uuid,new Date(at).toISOString(),version,JSON.stringify(data),due);
-      if (result.changes) schedule();
+      if (result.changes) { schedule(); return uuid; }
     } catch { /* Optional metrics. */ }
   }
-  const diag=diagnostics(db,{now,emit,version,dshVersion});
+  const diag=diagnostics(db,{now,emit,version,dshVersion,previousVersion:profile?.version});
   function prune() {
     const cutoff=new Date(now()-7*86400000).toISOString();
     db.prepare(`UPDATE telemetry SET at=NULL,uuid=NULL,data=NULL WHERE at<? AND key IN ('plugin_loaded:us','first_report_saved')`).run(cutoff);
@@ -123,12 +123,12 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
       body: JSON.stringify({ created_at: at, batch: [event] }),
     });
   }
-  async function drain() {
+  async function drain(priority) {
     timer = undefined;
     running = true;
     let delay = 0;
     try {
-      const row = next.get(now());
+      const row = priority ? db.prepare("SELECT * FROM telemetry WHERE uuid=? AND key LIKE 'service_result:%' AND at IS NOT NULL").get(priority) : next.get(now());
       if (!row) return;
       if (Date.parse(row.at)<now()-7*86400000) { prune(); return; }
       delay = Math.min(300000, 2000 * 2 ** Math.min(row.attempt, 8));
@@ -181,6 +181,16 @@ function createQueue(db, version, { send = postEvent, now = Date.now, dshVersion
   if (!deferred) loaded();
   return {
     ...diag, loaded,
+    // Give the failure metric one bounded opportunity before closing SQLite.
+    // The same UUID stays queued on interruption. Never wait for a busy sender.
+    async flushStartup(uuid) {
+      if (!uuid || running || controller.signal.aborted || pauseUntil>now()) return;
+      clearTimeout(timer);
+      let deadline;
+      try {
+        await Promise.race([drain(uuid),new Promise(done=>{deadline=setTimeout(done,650);})]);
+      } finally { clearTimeout(deadline); }
+    },
     // Never persist free text in the retry queue or link it to the usage profile.
     async shareResearch(kind,input) {
       if (controller.signal.aborted || !['topic','company'].includes(kind)) return;

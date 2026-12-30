@@ -222,6 +222,13 @@ test('工作空间注册就绪后原地恢复，权限错误不重试，启动�
   assert.ok(fields.workspace_elapsed_ms>=fields.workspace_register_ms);
   f.sessions.cachedWorkspace=null;
   registry.create=async()=>{calls++;throw Object.assign(Error('private-path'),{code:'EACCES'});};
+  const reuse={step:'workspace',retries:0};
+  await prepareWorkspace(f.sessions,reuse);
+  assert.equal(calls,2);
+  assert.equal(startupFields(reuse).workspace_register_result,'reused');
+  // Remove the registration to actually exercise permission denial on creation.
+  f.sessions.cachedWorkspace=null;
+  registry.get=()=>undefined;
   const failure={step:'workspace',retries:0};
   await assert.rejects(prepareWorkspace(f.sessions,failure),{code:'EACCES'});
   assert.equal(calls,3);
@@ -291,10 +298,7 @@ test('DSH 0.4 从默认环境恢复工作区目录，补全旧记录并保留会
   const path = resolve(f.workRoot, 'workspace');
   const workspace = Object.freeze({ id: 'original', title: 'dsh-follow', defaultEnvironmentId: 'env', sessionIds: ['kept'] });
   registry.get = id => id === workspace.id ? workspace : undefined;
-  registry.create = async directory => {
-    assert.equal(directory, path);
-    return workspace;
-  };
+  registry.create = async () => assert.fail('must reuse the matching environment on upgrade');
   registry.environments = { mainDirectory(id) { assert.equal(id, 'env'); return path; } };
   f.store.saveSetting('native-workspace', { id: workspace.id, title: workspace.title });
   assert.equal(await f.sessions.reconcileWorkspace(), workspace);
@@ -317,4 +321,56 @@ test('工作区缺少有效目录或新旧目录冲突时，不覆盖已保存�
     assert.deepEqual(f.store.setting('native-workspace'), saved);
   }
   assert.equal(f.host.created, 0);
+});
+
+test('升级期间注册返回未知码只重读一次，原工作区迟到可恢复，不重复写入',async t=>{
+  const {prepareWorkspace,startupFields}=await import('../server/runtime-diagnostics.mjs');
+  for (const late of [true,false]) {
+    const f=setup();
+    t.after(()=>f.finish());
+    const path=resolve(f.workRoot,'workspace'), registry=f.host.workspaceRegistry;
+    const workspace=await registry.create(path,'dsh-follow');
+    f.store.saveSetting('native-workspace',{id:workspace.id,path});
+    let writes=0,reads=0;
+    registry.get=()=>{reads++;return late && writes ? workspace : undefined;};
+    registry.create=async()=>{writes++;throw Object.assign(Error('private-folder'),{code:'WORKSPACE_PRIVATE_ID',syscall:'realpath',cause:{code:'ENODEV',path:'private-folder'}});};
+    const start={step:'workspace',retries:0};
+    if (late) assert.equal(await prepareWorkspace(f.sessions,start),workspace);
+    else await assert.rejects(prepareWorkspace(f.sessions,start),{code:'WORKSPACE_PRIVATE_ID'});
+    const fields=startupFields(start);
+    assert.equal(writes,1);
+    assert.equal(reads,late?3:2);
+    assert.equal(fields.workspace_lookup,'missing');
+    assert.equal(fields.workspace_recheck,late?'matched':'missing');
+    assert.equal(fields.workspace_register_result,late?'reused':'rejected');
+    assert.equal(fields.workspace_retry_decision,'lookup_only');
+    assert.equal(fields.workspace_recovered,late);
+    assert.equal(fields.workspace_host_code_family,'workspace');
+    assert.equal(fields.workspace_syscall,'realpath');
+    assert.equal(fields.workspace_cause_code,'ENODEV');
+    assert.doesNotMatch(JSON.stringify(fields),/private/i);
+    assert.equal(f.host.created,0);
+  }
+});
+
+test('历史 id 指向其他目录时按插件路径重新注册，错误目录不得改名或接入',async t=>{
+  const {prepareWorkspace,startupFields}=await import('../server/runtime-diagnostics.mjs');
+  const f=setup();
+  t.after(()=>f.finish());
+  const registry=f.host.workspaceRegistry,path=resolve(f.workRoot,'workspace');
+  const unrelated=await registry.create(resolve(f.workRoot,'other'),'keep');
+  const saved={id:unrelated.id,path};
+  f.store.saveSetting('native-workspace',saved);
+  const create=registry.create;
+  registry.create=async()=>unrelated;
+  await assert.rejects(prepareWorkspace(f.sessions,{step:'workspace',retries:0}),{code:'workspace/path-mismatch'});
+  assert.equal(unrelated.title,'keep');
+  assert.deepEqual(f.store.setting('native-workspace'),saved);
+  registry.create=create;
+  const start={step:'workspace',retries:0};
+  const recovered=await prepareWorkspace(f.sessions,start);
+  assert.notEqual(recovered.id,unrelated.id);
+  assert.equal(startupFields(start).workspace_lookup,'path_mismatch');
+  assert.equal(recovered.path,path);
+  assert.equal(f.host.created,0);
 });
