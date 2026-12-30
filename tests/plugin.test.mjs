@@ -391,7 +391,7 @@ test('修复原报告后进入这份报告的详情并轮询原任务，模型�
 
 test('工作区故障不向宿主抛错，认证后可单次重连，不泄漏路径或重复启动',async t=>{
   const {mockHost}=await import('./fixtures/fake-native-host.mjs');
-  const host=mockHost(), dataDir=temp(t), routes=new Map(), cleanups=[];
+  const host=mockHost(), dataDir=mkdtempSync(resolve(tmpdir(),'dsh-reconnect-')), routes=new Map(), cleanups=[];
   host.effect=fn=>cleanups.push(fn());
   host.webServer={register(route){routes.set(route.path,route);return ()=>routes.delete(route.path);}};
   host.connection={admit:()=>({rejection:401})};
@@ -401,7 +401,11 @@ test('工作区故障不向宿主抛错，认证后可单次重连，不泄漏�
     if (++calls===1) throw Object.assign(Error('private-path'),{code:'EACCES'});
     return create(...args);
   };
-  t.after(async()=>{for(const dispose of cleanups.reverse())await dispose?.();});
+  t.after(async()=>{
+    // Windows keeps the database locked until the restarted runtime closes.
+    try { for (const dispose of cleanups.reverse()) await dispose?.(); }
+    finally { rmSync(dataDir,{recursive:true,force:true}); }
+  });
   await assert.doesNotReject(apply(host,{dataDir}));
   const request=(method='GET',authorized=true,headers={'x-workbench-restart':'1'})=>{
     const res={statusCode:200,setHeader(){},end(value){if(value)this.body=JSON.parse(value);}};
@@ -422,7 +426,7 @@ test('工作区故障不向宿主抛错，认证后可单次重连，不泄漏�
   const ready=request().body;
   assert.equal(ready.state,'ready',ready.message);
   assert.equal(request('POST').body.url,ready.url);
-  assert.equal((await fetch(ready.url+'/api/health')).status,200);
+  assert.equal((await (await fetch(ready.url+'/api/health')).json()).ready,true);
   assert.equal(calls,2);
   assert.equal(host.created,0);
 });
