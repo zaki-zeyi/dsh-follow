@@ -322,3 +322,12 @@ GROUP BY route
 - 微信绑定按 `binding_entry`、`binding_reopened` 分组，用同组已结束的绑定尝试计算成功占比，按 `binding_close_method` 区分按键和按钮关闭。重开标记只描述当前页面中的尝试，跨会话最终转化需按匿名实例和时间窗口另算。飞书以 `timeout_recovery_method` 区分即时、延迟、追加核验和手动恢复，`timeout_recovery_ms` 从本流程首次交换超时起算。
 - 微信推送结合 `send_stage`、`send_http_status`、`wechat_ack` 和新增的 `send_network_code`、`send_response_type`、`send_parse_state`、`send_connection` 定位故障。缺失回执无法证明对方未收到。日报结合 `last_tool_state`、`receipt_step` 查看最后工具是否返回，以及会话等待、检查回执和补交进度。
 - 异常退出时 `uncaught_type` 仅记录异常类别，栈位置最多保留 10 个服务端模块文件名和行列号。`process_rss_delta_mib` 是末次采样相对启动的进程常驻内存变化量，不能单独证明存在内存泄漏。以上新增字段不上传原始异常消息、绝对路径、响应正文、调用参数或授权凭据。
+
+## 0.13.227 工作区启动故障
+
+在 PostHog 中选择 `service_result` 并筛选 `metric=startup`。按 `metric_id` 去重，`error_summary` 和 `$exception` 可用于下钻，不能与结果事件相加。
+
+- 启动失败页或“联系我们”中的 12 位 `startup_diagnostic_id` 取自这一次启动的随机追踪号。下次启动的 `previous_startup_failure_id` 指向最近一次失败。`next_start_recovery_ms` 从本轮首次失败计时。`startup_source` 区分插件加载和面板手动重连，`previous_version` 取自上次完成加载时的本地版本记录。
+- `workspace_lookup` 记录首次查找情况。`workspace_register_result=reused` 表示复用已核实的工作区。`workspace_path_source` 区分直接目录和默认环境。`workspace_retry_decision=lookup_only` 表示注册被拒绝后只复查保存的 ID，`workspace_recheck` 记录复查结果。未识别的宿主错误仅传 `workspace_host_code_family` 分类，已知错误可查 `workspace_host_code`，底层错误可查 `workspace_cause_code` 和 `workspace_syscall`。
+- `startup_isolated=true` 表示插件入口会接住服务启动错误。它不能证明 DSH 其他会话运行正常。普通 DSH 会话内容、工作区 ID、目录和原始错误文本不会通过这些字段上传。
+- 启动失败后会尝试优先发送启动结果，最多等 650 毫秒。队列忙、离线或上报未完成时保留本地事件，后续运行按原 UUID 补送。遥测关闭、存储未就绪或宿主更早退出时可能没有诊断编号。历史版本不会补齐新增字段。
