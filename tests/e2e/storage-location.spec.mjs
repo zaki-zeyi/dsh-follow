@@ -81,13 +81,14 @@ test('存储位置宽屏同行、窄屏换行，长路径不溢出', async ({pag
 for (const found of [true,false]) test('修改主题位置时'+(found?'自动发现根目录并使用新范围':'补设根目录，核对失败和重试都保留目标链接'),async({page})=>{
   const url='https://example.feishu.cn/drive/folder/TopicsCustom';
   const rootUrl='https://example.feishu.cn/drive/folder/RootCustom';
-  let opened=false, resolved=false, attempts=0;
+  let opened=false, resolved=false, saved=false, attempts=0;
   const requests=[];
   await page.route('**/api/config*',async route=>{
     const response=await route.fetch({url:route.request().url().split('?')[0]}), config=await response.json();
     if (opened && route.request().url().includes('resolveRootFor=') && found) resolved=true;
     config.documentScope=resolved?'new-scope':'old-scope';
     config.feishuRoot={rootName:'Existing',...(resolved?{folderToken:'RootCustom'}:{})};
+    if (saved) config.feishuRoot.locations={topics:{url,token:'TopicsCustom'}};
     await route.fulfill({json:config});
   });
   await page.route('**/api/storage-location/root',async route=>{
@@ -99,6 +100,7 @@ for (const found of [true,false]) test('修改主题位置时'+(found?'自动发
   });
   await page.route('**/api/storage-location',async route=>{
     requests.push(route.request().postDataJSON());
+    saved=true;
     await route.fulfill({json:{folderUrl:url}});
   });
   await page.goto('/?view=topic');
@@ -121,6 +123,9 @@ for (const found of [true,false]) test('修改主题位置时'+(found?'自动发
     expect(requests).toEqual([{scope:'old-scope',folderUrl:rootUrl,targetUrl:url}]);
     await confirm.click();
   }
+  // A hidden dialog also matches the gap between old and new documents.
+  // Wait until the reloaded workbench has read its new scope and destination.
+  await expect(page.getByRole('link',{name:'指定主题追踪文件夹',exact:true})).toHaveAttribute('href',url);
   await expect(dialog).toBeHidden();
   expect(requests.at(-1)).toEqual({scope:'new-scope',category:'topics',folderUrl:url});
   expect(requests.length).toBe(found?1:3);
