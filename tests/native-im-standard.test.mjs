@@ -220,6 +220,7 @@ test('飞书标准模式不可用只隔离对应会话，工作台和微信保�
     };
     assert.equal(await permitted('session-feishu-12345678-1234-1234-1234-123456789abc'),false);
     assert.equal(await permitted('ordinary'),true);
+    for (const guard of guards) assert.equal(await guard({agent:{id:'unrelated'}},()=>true),true);
   } finally {await runtime.close();}
   assert.equal(guards.size,0);
 });

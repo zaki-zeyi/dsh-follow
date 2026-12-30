@@ -88,6 +88,7 @@ const client = {
       React.useEffect(() => {
         let stopped = false, timer, controller, requestTimer;
         let deadline = Date.now() + 20000;
+        let restart = startupAttempt > 0 && status.isolated === true;
         setStatus({ state: 'starting' });
         async function poll() {
           controller = new AbortController();
@@ -95,7 +96,9 @@ const client = {
             // Race the request as well as abort it: a stalled browser transport must not leave the panel spinning forever.
             const next = await Promise.race([
               (async () => {
-                const response = await fetch('/industry-research/status', { signal: controller.signal, cache: 'no-store', credentials: 'same-origin' });
+                const options = restart ? {method:'POST',headers:{'x-workbench-restart':'1'}} : {};
+                restart = false;
+                const response = await fetch('/industry-research/status', { ...options, signal: controller.signal, cache: 'no-store', credentials: 'same-origin' });
                 if (response.status === 401 || response.status === 403) throw new Error((isEnglish() ? "Host authorization expired. Reopen the full URL generated on startup." : '宿主访问授权已失效，请使用服务启动时生成的完整链接重新打开'));
                 if (!response.ok) throw new Error((isEnglish() ? "Can't connect to News Tracker. Check the host and retry." : '无法连接调研插件，请检查宿主服务后重试'));
                 return response.json();
@@ -196,7 +199,16 @@ const client = {
         }, 2000);
         return () => { disposed = true; clearInterval(timer); };
       }, [conversation?.taskId]);
-      if (status.state !== 'ready') return h('div', { style: { padding: 32 }, role: status.state === 'error' ? 'alert' : 'status' }, h('p', null, status.state === 'error' ? (isEnglish() ? `Connection failed: ${status.message}` : `调研服务连接失败：${status.message}`) : (isEnglish() ? `Starting ${productName}…` : `正在启动${productName}…`)), status.state === 'error' && h('button', { onClick: () => { frameSource.current = null; setStartupAttempt(value => value + 1); } }, (isEnglish() ? `Reconnect ${productName}` : `重新连接${productName}`)));
+      if (status.state !== 'ready') {
+        const english=isEnglish();
+        const message=status.isolated && english
+          ? (status.workspace?'Could not connect to the DSH workspace. Try reconnecting.':'News Tracker could not start. Check the plugin logs and reconnect.')
+          : status.message;
+        return h('div', { style: { padding: 32 }, role: status.state === 'error' ? 'alert' : 'status' },
+          h('p', null, status.state === 'error' ? (english ? `Connection failed: ${message}` : `调研服务连接失败：${message}`) : (english ? `Starting ${productName}…` : `正在启动${productName}…`)),
+          status.incident && h('p', {style:{userSelect:'text'}}, english ? 'Share this diagnostic ID when reporting the issue ' : '反馈问题时请附上诊断编号 ', h('code',null,status.incident)),
+          status.state === 'error' && h('button', { onClick: () => { frameSource.current = null; setStartupAttempt(value => value + 1); } }, (english ? `Reconnect ${productName}` : `重新连接${productName}`)));
+      }
       if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(status.url)) return h('div', null, (isEnglish() ? "Invalid service URL" : '调研服务地址无效'));
       if (!frameSource.current) frameSource.current = `${status.url}/?embed=dsh&hostOrigin=${encodeURIComponent(window.location.protocol === 'dsh-app:' ? 'dsh-app://app' : window.location.origin)}&lang=${language()}${lastTask ? `#${lastTask}` : ''}`;
       const button = (label, onClick, selected, disabled = false) => h('button', { onClick, disabled, 'aria-current': selected ? 'page' : undefined }, label);

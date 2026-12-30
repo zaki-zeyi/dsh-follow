@@ -122,7 +122,7 @@ export async function attachNativeIm(ctx, definition, canChat) {
 
   // Standard is shared with ordinary DSH sessions. Only the reserved channel
   // namespace is ours. Block descendants from inheriting a verified chat.
-  const relevant = agent => isSessionId(agent.id) || isSessionId(agent.session.header.parentSession);
+  const relevant = agent => isSessionId(agent?.id) || isSessionId(agent?.session?.header?.parentSession);
 
   function discardUnverified(agent, marks) {
     // DSH can return inputs to the inbox after assembly fails. A recovered

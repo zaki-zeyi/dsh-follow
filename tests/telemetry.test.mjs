@@ -1418,3 +1418,27 @@ test('会话降级、扫码重新打开与失败子步骤均遵循白名单',t=>
   assert.deepEqual([scan.binding_entry,scan.binding_reopened,scan.binding_close_method],['toolbar',true,'escape']);
   assert.doesNotMatch(JSON.stringify([boot,scan]),/private/);
 });
+
+test('启动失败优先尝试送达，重连成功可按同一诊断编号关联，未知错误只保留类别',async t=>{
+  const {start,sent,store}=setup(t);
+  const q=start('offline');
+  const failed=q.startup({source:'plugin',step:'workspace',workspaceLookup:'unavailable',
+    workspaceHostCode:'WORKSPACE_PRIVATE_TEXT',workspacePathSource:'private-path'},Error('private-folder'));
+  assert.match(failed.incident,/^[0-9a-f]{12}$/);
+  await q.flushStartup(failed.uuid);
+  assert.equal(sent[0].event.event,'service_result');
+  const failedRow=sent[0].event.properties;
+  assert.equal(failedRow.startup_diagnostic_id,failed.incident);
+  assert.equal(failedRow.startup_isolated,true);
+  assert.equal(failedRow.workspace_host_code_family,'workspace');
+  assert.doesNotMatch(JSON.stringify(sent),/private/i);
+  assert.ok(store.db.prepare('SELECT 1 FROM telemetry WHERE uuid=?').get(failed.uuid));
+  const ready=q.startup({source:'panel_retry',step:'ready',registerResult:'reused',workspaceLookup:'matched'});
+  const success=outcomes(store).at(-1);
+  assert.equal(success.previous_startup_failure_id,failed.incident);
+  assert.equal(success.startup_source,'panel_retry');
+  assert.equal(success.startup_diagnostic_id,ready.incident);
+  assert.notEqual(ready.incident,failed.incident);
+  assert.equal(success.workspace_register_result,'reused');
+  assert.equal(success.startup_isolated,undefined);
+});

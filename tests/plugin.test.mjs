@@ -388,3 +388,41 @@ test('修复原报告后进入这份报告的详情并轮询原任务，模型�
   assert.equal(f.fetches,4);
   stop(); f.dispose();
 });
+
+test('工作区故障不向宿主抛错，认证后可单次重连，不泄漏路径或重复启动',async t=>{
+  const {mockHost}=await import('./fixtures/fake-native-host.mjs');
+  const host=mockHost(), dataDir=temp(t), routes=new Map(), cleanups=[];
+  host.effect=fn=>cleanups.push(fn());
+  host.webServer={register(route){routes.set(route.path,route);return ()=>routes.delete(route.path);}};
+  host.connection={admit:()=>({rejection:401})};
+  const registry=host.workspaceRegistry, create=registry.create;
+  let calls=0;
+  registry.create=async(...args)=>{
+    if (++calls===1) throw Object.assign(Error('private-path'),{code:'EACCES'});
+    return create(...args);
+  };
+  t.after(async()=>{for(const dispose of cleanups.reverse())await dispose?.();});
+  await assert.doesNotReject(apply(host,{dataDir}));
+  const request=(method='GET',authorized=true,headers={'x-workbench-restart':'1'})=>{
+    const res={statusCode:200,setHeader(){},end(value){if(value)this.body=JSON.parse(value);}};
+    routes.get('/industry-research/status').handler({method,headers},res,authorized?{}:undefined);
+    return res;
+  };
+  const failed=request().body;
+  assert.equal(failed.state,'error');
+  assert.equal(failed.workspace,true);
+  assert.equal(failed.isolated,true);
+  assert.doesNotMatch(JSON.stringify(failed),/private-path/);
+  assert.equal(request('POST',false).statusCode,401);
+  assert.equal(request('POST',true,{}).statusCode,403);
+  assert.equal(request().body.state,'error');
+  assert.equal(calls,1);
+  for(let n=0;n<3;n++) assert.equal(request('POST').body.state,'starting');
+  for(let n=0;n<250 && request().body.state==='starting';n++) await new Promise(r=>setTimeout(r,20));
+  const ready=request().body;
+  assert.equal(ready.state,'ready',ready.message);
+  assert.equal(request('POST').body.url,ready.url);
+  assert.equal((await fetch(ready.url+'/api/health')).status,200);
+  assert.equal(calls,2);
+  assert.equal(host.created,0);
+});
