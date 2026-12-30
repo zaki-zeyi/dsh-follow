@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.228 keeps your destination link while you confirm the Feishu root folder. Topic reports use the selected folder without falling back to the default path.
+- v0.13.229 keeps your destination link while you confirm the Feishu root folder. Topic reports use the selected folder without falling back to the default path.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 
