@@ -622,6 +622,9 @@ a.topic-digest-main:hover .topic-digest-label>h2{text-decoration:underline}
 .location-dialog p{font-size:13px;line-height:1.7;color:var(--tracking-muted)}
 .location-dialog p[role=alert]{color:#ae392b}
 .location-dialog input{display:block;width:100%;margin-top:8px;border:1px solid var(--tracking-line);border-radius:6px;padding:11px;font:inherit}
+.location-root{background:var(--tracking-soft,#f3f6fc);border-radius:8px;padding:14px;margin-top:16px}
+.location-root h3{font-size:15px;margin:0}
+.location-root p{margin:6px 0 12px}
 .location-dialog footer{display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-top:24px;flex-wrap:wrap}
 .location-dialog footer .location-edit{align-self:center;margin-right:auto}
 

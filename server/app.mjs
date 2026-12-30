@@ -2,7 +2,7 @@ import { folderVariants } from './default-folders.mjs';
 import { defaultFeishuRootName } from './product.mjs';
 import { createHash } from 'node:crypto';
 import { cardTask } from './native-progress.mjs';
-import { changeLocation } from './storage-locations.mjs';
+import { changeLocation, confirmLocationRoot } from './storage-locations.mjs';
 import { documentKind, documentDeletionInput } from './document-deletions.mjs';
 import { documentScope, documentRemoved, taskDocumentRemoved } from './document-deletion-state.mjs';
 import { topicDeletionInput } from './topic-deletions.mjs';
@@ -288,6 +288,16 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.delete('/api/document-deletions/:kind',async(req,res,next)=>{try{
     const result=await service.documentDeletions.remove(documentKind.parse(req.params.kind),documentDeletionInput.parse(req.body));res.status(result.status==='pending'?202:200).json(result);
   }catch(error){next(error);}});
+  app.post('/api/storage-location/root',track('root_import'), async (req, res, next) => {
+    try {
+      const result = await confirmLocationRoot(service, req.body, {
+        libraryRun:libraryImportRun ?? libraryRun, language:reportLanguage(req),
+      });
+      note(res,{changed:true,read:true});
+      service.store.telemetry?.ready?.('root');
+      res.json(result);
+    } catch (error) { note(res,{error}); next(error); }
+  });
   app.put('/api/storage-location',track('location'), async (req, res, next) => {
     try {
       res.json(await changeLocation(service, req.body, { libraryRun: libraryImportRun ?? libraryRun, publicationRun }));

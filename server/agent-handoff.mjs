@@ -19,8 +19,12 @@ export function handoffContext(task, meta, store) {
   const root = task.feishuRoot, locations = root.locations ?? {};
   const { topic, briefing, internal, analysis, industry, topicDigest } = task;
   const label = name => defaultFolderName(name, task.reportLanguage);
+  // A selected folder replaces the built-in role, even outside the root.
+  // Never send the default tree as a second candidate in this case.
+  const directTopic = topic && locations[topic.topicId]?.token;
+  const customTopics = (topic || topicDigest) && locations.topics?.token;
   const roles = [
-    ...(topic || topicDigest ? ['主题追踪'] : ['公司追踪','公司档案']),
+    ...(topic || topicDigest ? (customTopics || directTopic ? [] : ['主题追踪']) : ['公司追踪','公司档案']),
     ...(topic?.window || briefing?.kind === 'daily' ? ['日报'] : []),
     ...(topicDigest ? [TOPIC_DIGEST_FOLDER] : []),
     ...(briefing?.kind === 'weekly' ? ['周报'] : []),
@@ -55,7 +59,9 @@ export function handoffContext(task, meta, store) {
   }
   if (topic) {
     const daily = Boolean(topic.window);
-    context.主题 = { 名称:topic.question, 存储位置:[current.rootName,current.name,...(daily?[label('日报')]:[])],
+    const path = directTopic ? [] : customTopics ? [current.name] : [current.rootName,current.name];
+    if (daily) path.push(label('日报'));
+    context.主题 = { 名称:topic.question, 存储位置:path,
       初始总报标题:topicTotalTitle(topic.question), 初始总报:topicTotalDocument(store,task).url,
       本期日报:daily ? store.setting(topicDailyDocumentKey(task))?.url : undefined, 时间范围:topic.window?.display };
     const parent = locations.topics?.token ?? current.topicsFolderToken ?? store.setting(topicRootKey(task,current.rootName))?.folderToken;
@@ -97,12 +103,16 @@ export function handoffContext(task, meta, store) {
     context.分析报告索引格式 = { reports:[receipt.report] };
   }
   if (topicDigest) {
-    context.汇总 = { 存储位置:label('主题追踪')+' / '+label(TOPIC_DIGEST_FOLDER), 上级目录ID:locations.topics?.token,
+    context.汇总 = { 存储位置:customTopics ? label(TOPIC_DIGEST_FOLDER) : label('主题追踪')+' / '+label(TOPIC_DIGEST_FOLDER), 上级目录ID:locations.topics?.token,
       日期:topicDigest.date, 日报:topicDigest.sources };
     receipt.reportFolderToken = '汇总目录ID';
   }
   context.飞书.同用途默认目录 = Object.fromEntries(roles.map(name => [name, folderAliases[name]]));
-  context.飞书.目录规则 = '优先使用指定位置和已知目录 ID。核对当前父目录和旧位置中同用途的中英文目录，兼容公司档案的旧名全量信息、全量信息库及其他资料的旧名内部资料。已有目录原地复用，不改名、不移动。无法确认唯一位置时停止写入。缺少目录才按本次存储位置新建。用户自定名称和主题原名保持不变。';
+  if (customTopics || directTopic) {
+    const destination = topic ? context.主题 : context.汇总;
+    destination.存储起点 = directTopic ? '主题目录ID' : '上级目录ID';
+    context.飞书.目录规则 = '用户指定的存储起点 ID 是唯一目标起点，允许在工作台根目录之外，文件夹名称不限。存储位置仅列出该 ID 下的相对子目录，空路径代表直接写入起点。根目录ID只用于工作台归属及回执 folderToken，禁止从根目录推导、查找或新建默认路径。仅在指定范围内核对并复用已有目录和文档，缺少子目录时才按相对路径创建，兼容同用途的中英文默认目录。不得改名、移动或重复创建。指定 ID 不可访问、子目录 ID 不符或结果不唯一时停止写入，不回退到其他位置。';
+  } else context.飞书.目录规则 = '优先使用指定位置和已知目录 ID。核对当前父目录和旧位置中同用途的中英文目录，兼容公司档案的旧名全量信息、全量信息库及其他资料的旧名内部资料。已有目录原地复用，不改名、不移动。无法确认唯一位置时停止写入。缺少目录才按本次存储位置新建。用户自定名称和主题原名保持不变。';
   return { context, receipt };
 }
 

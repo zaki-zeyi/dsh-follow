@@ -521,3 +521,20 @@ test('DSH 原生任务收到英文默认路径、中英文对应关系和原有�
   assert.equal(context({internal:{directoryName:'公司档案'}}).原始资料.目录,'公司档案');
   assert.equal(internal.飞书.根目录ID,'Root');
 });
+
+test('指定主题目录优先于主题追踪位置，日报汇总仍以追踪位置为起点', t=>{
+  const f=fixture();
+  t.after(()=>f.close());
+  const {topic}=topicTask({question:'自定义主题',sources:['官网']});
+  const locations={topics:{token:'AllTopics'},[topic.topicId]:{token:'OneTopic'}};
+  const build=extra=>handoffContext(task({...extra,feishuRoot:{...root(),locations}}),{},f.store).context;
+  const total=build({topic}).主题;
+  assert.equal(total.存储起点,'主题目录ID');
+  assert.equal(total.主题目录ID,'OneTopic');
+  assert.deepEqual(total.存储位置,[]);
+  assert.deepEqual(build({topic:{...topic,window:{display:'today'}}}).主题.存储位置,['日报']);
+  const digest=build({topicDigest:{}}).汇总;
+  assert.equal(digest.存储起点,'上级目录ID');
+  assert.equal(digest.上级目录ID,'AllTopics');
+  assert.equal(digest.存储位置,'汇总日报');
+});

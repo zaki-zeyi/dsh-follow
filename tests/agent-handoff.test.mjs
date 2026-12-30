@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {startRuntime} from '../server/runtime.mjs';
 import {topicTask,topicDocumentKey,topicDailyDocumentKey,topicFolderKey,topicCloudPrompt} from '../server/topics.mjs';
+import {locationKey} from '../server/storage-locations.mjs';
 import {handoffContext,verifyHandoff} from '../server/agent-handoff.mjs';
 import {mockHost} from './fixtures/fake-native-host.mjs';
 import {parseHandoff} from '../scripts/fixtures/agent-result.mjs';
@@ -46,6 +47,7 @@ async function setup(t, options={}) {
     return {accepted:true};
   };
   const input=topicTask({question:'deepseek大模型发布',sources:['全网'],requirements:options.requirements??'制作成html方便我查看'},options.daily ? Date.now() : undefined);
+  if (options.locations) service.store.saveSetting(locationKey(service.feishuSettings(),app), options.locations);
   if (options.known) {
     const key=topicFolderKey({...input,feishuRoot:service.feishuSettings(),feishuApp:app});
     service.store.saveSetting(key,options.known);
@@ -462,4 +464,26 @@ test('同一个不可用模型不盲重试，明确验证只恢复原任务一�
   assert.equal(f.current().retryModelSwitched,true);
   fail();
   await until(()=>!f.service.active.size);
+});
+
+for (const daily of [false,true]) test('独立主题追踪目录是唯一写入起点，仍校验回执和实际文档目录：'+(daily?'日报':'总报'),async t=>{
+  const f=await setup(t,{daily,locations:{topics:{token:'External',url:'https://example.feishu.cn/drive/folder/External'}}});
+  const {context,service,meta}=f;
+  assert.equal(context.飞书.根目录ID,'root');
+  assert.equal(context.主题.存储起点,'上级目录ID');
+  assert.equal(context.主题.上级目录ID,'External');
+  assert.equal(context.飞书.同用途默认目录.主题追踪,undefined);
+  assert.deepEqual(context.主题.存储位置,[f.input.topic.question,...(daily?['日报']:[])]);
+  const {receipt,context:en}=handoffContext({...f.current(),reportLanguage:'en'},meta,service.store);
+  assert.equal(receipt.folderToken,'root');
+  assert.equal(receipt.topicRootFolderToken,'External');
+  assert.deepEqual(en.主题.存储位置,[f.input.topic.question,...(daily?['Daily Reports']:[])]);
+  const wrong={...receipt,topicRootFolderToken:'default',topicFolderToken:'subject',topicDailyFolderToken:daily?'daily':undefined,url};
+  await assert.rejects(verifyHandoff(service,f.current(),meta,wrong),/指定存储位置/);
+  assert.deepEqual(f.calls,[]);
+  f.write({topicRootFolderToken:'External',...(daily?{topicDailyFolderToken:'daily',reportFolderToken:'daily'}:{})});
+  f.end();
+  await until(()=>!service.active.size);
+  assert.equal(f.current().status,'ready',f.current().error);
+  assert.ok(f.calls.some(([op,token])=>op==='list' && token===(daily?'daily':'subject')));
 });
