@@ -214,6 +214,9 @@ export function exitContext(previous,env) {
       ? previous.rssMiB-previous.initialRssMiB : undefined,
     process_rss_mib:memory(previous.rssMiB),process_heap_used_mib:memory(previous.heapMiB),
     process_peak_rss_mib:memory(previous.peakRssMiB),
+    process_heap_percent:memory(previous.heapPercent)<=100 ? previous.heapPercent : undefined,
+    last_heartbeat_interval_ms:Number.isSafeInteger(previous.heartbeatIntervalMs) && previous.heartbeatIntervalMs>=0 &&
+      previous.heartbeatIntervalMs<=2147483647 ? previous.heartbeatIntervalMs : undefined,
     snapshot_source:Number.isSafeInteger(previous.exitAt) ? 'process' : previous.phase==='closing' ? 'closing' : 'heartbeat',
     had_active_tasks:Number.isSafeInteger(previous.active) ? previous.active>0 : undefined,
     last_completed_stage:['research','publish'].includes(previous.lastCompleted) ? previous.lastCompleted :

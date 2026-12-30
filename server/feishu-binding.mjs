@@ -1,5 +1,5 @@
 import { renderFeishuQr } from './feishu-qr.mjs';
-import { hasBindingRestriction, isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
+import { bindingRestrictionSource, isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
 import { observeFlow, recordTrace } from './connection-trace.mjs';
 import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
@@ -186,7 +186,7 @@ export class FeishuBinding {
     this.#recentChecks.length = Math.min(12, this.#recentChecks.length);
     return row;
   }
-  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation, lateProof=false } = {}) {
+  async status(application = this.applicationSnapshot(), { allowDeferred = true, background = false, operation, lateProof=false, bindingDetails } = {}) {
     if (this.preparingCLI) await this.preparingCLI;
     // Only share concurrent background probes. Interactive checks and QR
     // confirmation always bypass the pause and can immediately lift it.
@@ -200,12 +200,13 @@ export class FeishuBinding {
     this.#checks.set(key,check);
     try {
       const state = await promise;
+      if (bindingDetails && probe.policySource) bindingDetails.policySource=probe.policySource;
       if (!background && ['binding_status','binding_start','binding_complete'].includes(operation)) {
         const code = state.code ?? (state.verifyDeferred ? 'FEISHU_VERIFY_DEFERRED' : state.bound ? 'OK' :
           state.authenticated ? 'SCOPE_MISSING' : 'USER_AUTH_REQUIRED');
         const row = this.#recordCheck(operation, probe, code, started);
         if (operation==='binding_status' && this.#checks.get(key)===check && !state.verifyDeferred)
-          this.store?.telemetry?.bindingCheck?.(key,{...row,initialSetup:code==='LARK_CLI_NOT_FOUND' && this.command==='lark-cli' &&
+          this.store?.telemetry?.bindingCheck?.(key,{...row,policySource:probe.policySource,initialSetup:code==='LARK_CLI_NOT_FOUND' && this.command==='lark-cli' &&
             !application?.ownerOpenId && Boolean(this.ensureCLI) && defaultLarkAbsent()},state.available===false,state.bound);
       }
       if (this.#checks.get(key) === check) {
@@ -229,7 +230,8 @@ export class FeishuBinding {
   async #verify(application, allowDeferred, probe,lateProof) {
     try {
       const result = await this.json(['auth', 'status', '--json', '--verify'], application, lateProof?{timeout:5000}:undefined, probe);
-      if (hasBindingRestriction(result)) {
+      probe.policySource=bindingRestrictionSource(result);
+      if (probe.policySource) {
         probe.responseKind='rejected';
         return { bound: false, available: false, code: policyCode, error: policyMessage };
       }
@@ -264,7 +266,10 @@ export class FeishuBinding {
           catch { probe.responseKind='invalid_json'; }
         }
       }
-      if (isPolicyRestriction(error)) return { bound: false, available: false, code: policyCode, error: policyMessage };
+      if (isPolicyRestriction(error)) {
+        probe.policySource='cli';
+        return { bound: false, available: false, code: policyCode, error: policyMessage };
+      }
       // A pristine official CLI exits 3 with this structured config error. It
       // needs application registration, not CLI repair or a profile fallback.
       if (error.code === 3) {
@@ -354,12 +359,12 @@ export class FeishuBinding {
       details.cliMs=Date.now()-started;
       application = this.applicationSnapshot();
       details.step='identity_check';
-      state = await this.status(application,{operation:'binding_start'});
+      state = await this.status(application,{operation:'binding_start',bindingDetails:details});
       // Retry only a fast transport failure. Never retry policy, credential or identity problems.
       if (!state.available && ['FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)
           && Date.now()-started < 4000) {
         details.retried=true;
-        state=await this.status(application,{allowDeferred:false,operation:'binding_start'});
+        state=await this.status(application,{allowDeferred:false,operation:'binding_start',bindingDetails:details});
       }
     } catch (error) {
       if (details.step==='cli_check') details.cliMs=Date.now()-started;

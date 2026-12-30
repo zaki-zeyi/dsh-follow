@@ -2,7 +2,7 @@
 import { topicProblem } from './topic-validation.mjs';
 import { randomUUID } from 'node:crypto';
 import { documentsFor } from './report-documents.mjs';
-import { reportKind, modelFailure, modelHttpStatus } from './health-metrics.mjs';
+import { reportKind, modelFailure, modelHttpStatus, modelSignal } from './health-metrics.mjs';
 import { diagnosticFields } from './diagnostic-fields.mjs';
 
 const flag = value => typeof value==='boolean' ? value : undefined;
@@ -63,6 +63,8 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       after_root_change:!!row.rootRevision,after_model_change:!!row.modelRevision,
       write_access:metrics.document_verified && result==='success' ? 'verified' :
         metrics.failure_reason==='PERMISSION_DENIED' && metrics.ai_failure_stage==='feishu_write' ? 'denied' : 'unknown',
+      model_active_at_start:metrics.model_active_at_start,model_signal:metrics.model_signal,
+      model_code:metrics.model_code,model_error_source:metrics.model_error_source,model_http_status:metrics.model_http_status,
       failure_reason:metrics.failure_reason,failure_source:metrics.failure_source,last_completed_step:metrics.last_completed_step,
       failure_kind:metrics.failure_kind,delivery_state:metrics.delivery_state});
     save(reportKey(task.id),{...row,sequence:(row.sequence ?? 0)+1});
@@ -133,6 +135,7 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
     if (selection.pending) {
       event('model_first_call',{result:success?'success':'failed',switched:selection.switched,
         selection_id:selection.id,model_code:code,model_error_source:diagnostic?.source,
+        model_signal:diagnostic ? modelSignal(error) : undefined,
         model_http_status:diagnostic ? modelHttpStatus(error) : undefined,
         elapsed_ms:Number.isSafeInteger(selection.at)?Math.max(0,now()-selection.at):undefined});
       // A sequence of failed selections is one outage, resolved by an actual completed turn.

@@ -331,3 +331,10 @@ GROUP BY route
 - `workspace_lookup` 记录首次查找情况。`workspace_register_result=reused` 表示复用已核实的工作区。`workspace_path_source` 区分直接目录和默认环境。`workspace_retry_decision=lookup_only` 表示注册被拒绝后只复查保存的 ID，`workspace_recheck` 记录复查结果。未识别的宿主错误仅传 `workspace_host_code_family` 分类，已知错误可查 `workspace_host_code`，底层错误可查 `workspace_cause_code` 和 `workspace_syscall`。
 - `startup_isolated=true` 表示插件入口会接住服务启动错误。它不能证明 DSH 其他会话运行正常。普通 DSH 会话内容、工作区 ID、目录和原始错误文本不会通过这些字段上传。
 - 启动失败后会尝试优先发送启动结果，最多等 650 毫秒。队列忙、离线或上报未完成时保留本地事件，后续运行按原 UUID 补送。遥测关闭、存储未就绪或宿主更早退出时可能没有诊断编号。历史版本不会补齐新增字段。
+
+## 0.13.230 补发、授权和调研诊断
+
+- 微信返回 -2 时，推送结果和重试记录中的 `wechat_rejection_context` 区分无私聊上下文直发（direct）、带上下文发送（with_context）和未知情况。不能据此推断额度用尽。按 `retry_status.metric_id` 取最大 `sequence`，用 `reply_wait_reason` 区分本条被拒和先前拒收导致的排队。`rejected_after_reply` 标记补发被拒，`reply_rejection_count` 累计发生次数。微信接收恢复后，`first_network_stage` 和 `network_stage_changed` 说明断线期间的错误类型是否改变。
+- 飞书身份核验遇到 21001 时，`policy_source` 记录返回限制的用户身份、机器人身份、整体响应或 CLI 错误（user、bot、response、cli）。字段描述错误出现的位置，不能用于判定账号类型。
+- `report_progress` 中的 `model_active_at_start` 是提交执行时同一模型的活动调研数，包含本任务。它不能直接证明限流原因。`model_signal` 为固定错误类别，可结合 `model_error_source`、`model_code` 和 `model_http_status` 查看。报告重试按 `report_id` 取最新结果。
+- `process_heap_percent` 是宿主进程当前 V8 堆用量相对堆上限的百分比。`last_heartbeat_interval_ms` 为最近两次就绪心跳的间隔。结合 `exit_evidence` 判断，较长间隔也可能来自设备休眠，单独出现不能证明崩溃。

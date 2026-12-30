@@ -21,7 +21,13 @@ export function isPolicyRestriction(value, depth = 0) {
 }
 
 // A bot-only failure should not invalidate a verified personal document session.
-export function hasBindingRestriction(result) {
+export function bindingRestrictionSource(result) {
   const { user, bot } = result?.identities ?? {};
-  return isPolicyRestriction(result) || isPolicyRestriction(user) || (!user?.verified && isPolicyRestriction(bot));
+  if (isPolicyRestriction(user)) return 'user';
+  if (isPolicyRestriction(result)) return 'response';
+  if (!user?.verified && isPolicyRestriction(bot)) return 'bot';
+}
+
+export function hasBindingRestriction(result) {
+  return Boolean(bindingRestrictionSource(result));
 }
