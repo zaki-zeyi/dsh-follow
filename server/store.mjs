@@ -87,7 +87,7 @@ export class Store {
     this.telemetry?.runtime(event,details);
     const safe = {};
     details = { ...logMetadata(), ...details };
-    const allowed = ['appId','targetAppId','previousAppId','code','status','phase','profile','operation','scope','attempt','retryAt','taskId','killed','credentialStatus','operationId','durationMs','rollbackDurationMs','traceId','flowId','step','pluginVersion','instanceId','platform','arch','nativeCode','ret','errcode','requestId','httpStatus','version','candidateVersion','installedVersion','failedVersion','cached','automatic','percent','bytesReceived','bytesTotal'];
+    const allowed = ['registrationStep','policySource','appId','targetAppId','previousAppId','code','status','phase','profile','operation','scope','attempt','retryAt','taskId','killed','credentialStatus','operationId','durationMs','rollbackDurationMs','traceId','flowId','step','pluginVersion','instanceId','platform','arch','nativeCode','ret','errcode','requestId','httpStatus','version','candidateVersion','installedVersion','failedVersion','cached','automatic','percent','bytesReceived','bytesTotal'];
     for (const key of allowed) {
       const value = details[key];
       if (typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) safe[key] = value;
@@ -105,6 +105,14 @@ export class Store {
   close() { this.telemetry?.close(); this.db.close(); }
   saveTerminal(meta) { this.db.prepare('INSERT INTO terminals VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(meta.id, meta.taskId, JSON.stringify(meta)); }
   terminal(id) { const row = this.db.prepare('SELECT body FROM terminals WHERE id=?').get(id); return row ? JSON.parse(row.body) : null; }
+  // Startup routing needs only identifiers, never all historical receipts in memory.
+  interruptedTerminals() {
+    return this.db.prepare("SELECT body FROM terminals WHERE json_extract(body,'$.agent') IS NOT 'dsh-native' AND json_extract(body,'$.status') IN ('created','running')").all().map(row=>JSON.parse(row.body));
+  }
+  nativeSessionIndex() {
+    return this.db.prepare(`SELECT id,json_extract(body,'$.sessionId') AS sessionId
+      FROM terminals WHERE json_extract(body,'$.agent')='dsh-native' ORDER BY rowid`).iterate();
+  }
   terminalList() { return this.db.prepare('SELECT body FROM terminals').all().map(row => JSON.parse(row.body)); }
   terminalFrame(id, data) { const r = this.db.prepare('INSERT INTO terminal_frames(terminal_id,body) VALUES(?,?)').run(id, JSON.stringify(data)); return { ...data, seq: Number(r.lastInsertRowid) }; }
   terminalFrames(id) { return this.db.prepare('SELECT seq,body FROM terminal_frames WHERE terminal_id=? ORDER BY seq').all(id).map(r => ({ ...JSON.parse(r.body), seq: r.seq })); }

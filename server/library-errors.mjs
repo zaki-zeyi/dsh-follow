@@ -9,7 +9,22 @@ export function checkDriveAccess(identity) {
   // Older profiles do not expose this bit. In that case let Drive decide.
   if (identity?.importReady === false && !identity.verifyDeferred) throw driveScopeError();
 }
-export function libraryReadError(error, {listing=false}={}) {
+export function libraryReadError(error, options) {
+  const result=classifyLibraryRead(error,options);
+  if (error!==result) {
+    let code=error?.nativeCode ?? error?.code;
+    for (const value of [error?.stdout,error?.stderr]) {
+      if (typeof value!=='string' || value.length>65536) continue;
+      try {
+        const body=JSON.parse(value);
+        code=body?.error?.code ?? body?.code ?? code;
+      } catch { /* No structured vendor result. */ }
+    }
+    if (/^[1-9][0-9]{2,8}$/.test(String(code))) result.nativeCode=String(code);
+  }
+  return result;
+}
+function classifyLibraryRead(error, {listing=false}={}) {
   if (error instanceof LibraryRefreshError) return error;
   if (error?.code === 'ENOENT') return new LibraryRefreshError('LARK_CLI_UNAVAILABLE', '未找到 Lark CLI，请检查安装路径；本地已同步记录保留');
   if (error?.killed || error?.code === 'ETIMEDOUT') return new LibraryRefreshError('LIBRARY_TIMEOUT', '读取飞书索引超时，请稍后重试；本地已同步记录保留');

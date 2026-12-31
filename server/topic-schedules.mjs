@@ -192,13 +192,13 @@ export class TopicSchedules {
       else await this.reportReady(task);
     }
   }
-  save(id,input,reportLanguage) {
+  save(id,input,reportLanguage,info={}) {
     const scope=this.scope();
     return this.#enqueue(()=>{
       this.#assertScope(scope);
       topicScheduleInput.parse(input);
       this.#cancelPending(id);
-      return this.commit(id,input,scope,{reportLanguage});
+      return this.commit(id,input,scope,{reportLanguage,info});
     });
   }
   cancelPendingReport(task) {
@@ -225,7 +225,10 @@ export class TopicSchedules {
     assertTopicAvailable(this.service,{topicId:id});
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
     info.reason='host_unavailable';
-    if(!this.schedule)throw Object.assign(new Error('当前宿主未启用官方 Schedule 服务'),{status:503});
+    const schedule=this.schedule;
+    if (!schedule) throw new ServiceError(503,'当前宿主未启用官方 Schedule 服务');
+    const endpoint=this.service.briefingSchedules?.endpointFile;
+    if (v.enabled && !endpoint) throw new ServiceError(503,'工作台定时任务服务尚未就绪，请稍后重试');
     info.reason='authorization';
     const bound=v.enabled?await this.service.binding.requireBound(undefined,
       info.phase==='after_root'?{allowDeferred:false,background:true}:undefined):null;
@@ -236,8 +239,38 @@ export class TopicSchedules {
     info.reason='session';
     const key=scope+':'+id,old=this.all()[key]??{};
     let sessionId=old.sessionId;
-    if(v.enabled&&!sessionId){sessionId=(await this.service.nativeSessions.createHostSession()).sessionId;const r=await this.host.sessionController.resolveAgent(sessionId);this.host.permissionPresets.set(r.agent.session,'danger-full-access');}
-    if(v.enabled)await this.service.nativeSessions.bindSession(sessionId);
+    info.hadRecord=!!old.record?.id;
+    if (v.enabled) {
+      try {
+        const sessions=this.service.nativeSessions;
+        info.sessionStep='preflight';
+        if (!sessions?.bindSession || (!sessionId && (!sessions.createHostSession ||
+            !this.host?.sessionController?.resolveAgent || !this.host?.permissionPresets?.set)))
+          throw new ServiceError(503,'宿主会话服务尚未就绪，请稍后重新设置主题日报');
+        if (!sessionId) {
+          info.sessionStep='create';
+          sessionId=(await sessions.createHostSession())?.sessionId;
+          if (!sessionId) throw new ServiceError(503,'宿主没有返回会话，请检查工作台后重试');
+          info.sessionStep='resolve';
+          const resolved=await this.host.sessionController.resolveAgent(sessionId);
+          if (!resolved?.agent?.session) throw new ServiceError(503,'宿主会话未就绪，尚未设置主题日报');
+          info.sessionStep='preset';
+          await this.host.permissionPresets.set(resolved.agent.session,'danger-full-access');
+        }
+        info.sessionStep='bind';
+        await sessions.bindSession(sessionId);
+        info.sessionStep='ready';
+      } catch (error) {
+        info.hostError=error;
+        if (error instanceof ServiceError) throw error;
+        throw new ServiceError(503,'未能连接主题日报会话，请检查宿主工作区后重试。原定时配置已保留');
+      }
+      // Authorization and host setup can yield while the active location changes.
+      if (scope!==this.scope()) {
+        info.reason='scope_changed';
+        this.#assertScope(scope);
+      }
+    }
     assertTopicAvailable(this.service,{topicId:id});
 
     const plan={...v,topicId:id,scope,sessionId,storage,enabled:false};
@@ -249,9 +282,7 @@ export class TopicSchedules {
     if (v.enabled && old.legacyTrigger) plan.legacyTrigger = old.legacyTrigger;
     const persist=()=>this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:plan});
     if(v.enabled){
-      const endpoint=this.service.briefingSchedules.endpointFile;
       const prompt=`使用 Node.js 读取 ${JSON.stringify(endpoint)} 的 url，向该 url 加 /api/topics/trigger/${id} 发起 POST，Content-Type application/json，body ${JSON.stringify({scope})}。若提醒中含 occurrence_at，将该时间原样加为 body 的 scheduledFor。请求超时设为 30 秒，只发送一次。无论成功、超时或返回错误，简述结果并立即结束本轮。不要自行调研，不要修复环境、重复请求或询问用户。`;
-      const schedule = this.schedule;
       if (newOnly) {
         this.#assertScope(scope);
         if (this.service.closed) throw new ServiceError(503,'工作台正在停止，请稍后重试');
@@ -259,8 +290,10 @@ export class TopicSchedules {
       }
       try {
         info.reason='host_save';
+        info.hostOperation=old.record?.id ? (typeof schedule.edit==='function'?'update':'replace') : 'create';
         info.hostCalled=true;
         plan.record=await saveHostSchedule(schedule,sessionId,{title:(plan.reportLanguage==='en'?'Daily topic report · ':'专题日报 · ')+v.research.question,prompt,daily:{time:v.time+':00',time_zone:'Asia/Shanghai'}},old.record);
+        info.hostConfirmed=true;
         if (newOnly && scope !== this.scope()) {
           info.reason='scope_changed';
           // The old-scope callback cannot trigger a report. Remove its host
@@ -268,12 +301,25 @@ export class TopicSchedules {
           await removeHostSchedule(schedule,sessionId,plan.record.id).catch(() => {});
           throw Object.assign(new Error('保存日报期间飞书目录或账号已变化'),{status:409});
         }
-      } catch(error){this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:Object.keys(old).length?{...old,sessionId}:{...v,topicId:id,scope,sessionId,storage,enabled:false}});this.service.store.runtimeLog('topic.schedule.failed',{phase:'schedule_save',code:typeof error.code==='string'?error.code:'SCHEDULE_SAVE_FAILED'},'error');throw scheduleFailure(error);}
+      } catch(error) {
+        info.hostError=error;
+        const preserved=Object.keys(old).length ? {...old,sessionId} : {...v,topicId:id,scope,sessionId,storage,enabled:false};
+        this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:preserved});
+        this.service.store.runtimeLog('topic.schedule.failed',{phase:'schedule_save',
+          code:typeof error?.code==='string'?error.code:'SCHEDULE_SAVE_FAILED'},'error');
+        throw scheduleFailure(error);
+      }
     }
-    if(!v.enabled&&old.record){try{await removeHostSchedule(this.schedule,sessionId,old.record.id);}catch(error){throw scheduleFailure(error);}}
+    if (!v.enabled && old.record) {
+      info.reason='host_remove'; info.hostOperation='delete'; info.hostCalled=true;
+      try { await removeHostSchedule(schedule,sessionId,old.record.id); info.hostConfirmed=true; }
+      catch(error) { info.hostError=error; throw scheduleFailure(error); }
+    }
     plan.enabled=v.enabled;
     plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();
+    info.reason='persist';
     persist();
+    info.reason='confirmed';
     return this.get(id);
   }
   #dispatching = new Map();
@@ -480,30 +526,38 @@ export class TopicSchedules {
   #assertScope(scope){
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新核对专题'),{status:409});
   }
-  async #disable(id,scope,{deleting=false}={}){
+  async #disable(id,scope,{deleting=false,info={}}={}){
     this.#assertScope(scope);
     const key=scope+':'+id,old=this.all()[key];
     this.#cancelPending(id);
     if(!old||(!deleting&&!old.enabled))return;
     if(!deleting)assertTopicAvailable(this.service,{topicId:id});
+    info.hadRecord=!!old.record?.id;
     if(old.record){
+      info.reason='host_unavailable';
       const schedule=this.schedule;
       if(!schedule||!old.sessionId||!old.record.id)
         throw Object.assign(new Error('无法停止专题日报，请检查宿主自动化服务后重试'),{status:503});
-      try{await removeHostSchedule(schedule,old.sessionId,old.record.id);}catch{
+      info.reason='host_remove'; info.hostOperation='delete'; info.hostCalled=true;
+      try { await removeHostSchedule(schedule,old.sessionId,old.record.id); info.hostConfirmed=true; }
+      catch(error) {
+        info.hostError=error;
         throw Object.assign(new Error(deleting?'停止专题日报失败，尚未删除飞书文件，请重试':'关闭每日追踪失败，原有定时配置已保留，请重试'),{status:503});
       }
     }
     // Persist against the original scope even if it switched during host removal.
     // No research, document, session or task state is changed.
+    info.reason='persist';
     const {record,...saved}=old;
     this.service.store.saveSetting('topic-schedules',{...this.all(),[key]:{...saved,enabled:false,nextRunAt:null}});
   }
-  stop(id,scope){
+  stop(id,scope,info={}){
     z.string().uuid().parse(id);
     return this.#enqueue(async()=>{
-      await this.#disable(id,scope);
+      await this.#disable(id,scope,{info});
+      info.reason='scope_changed';
       this.#assertScope(scope);
+      info.reason='confirmed';
       return this.get(id);
     });
   }

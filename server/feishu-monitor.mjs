@@ -1,4 +1,4 @@
-import { hasBindingRestriction, isPolicyRestriction, policyCode } from './feishu-policy.mjs';
+import { bindingRestrictionSource, hasBindingRestriction, isPolicyRestriction, policyCode } from './feishu-policy.mjs';
 import { randomUUID } from 'node:crypto';
 import { traceContext, nativeDiagnostic } from './connection-trace.mjs';
 
@@ -78,7 +78,7 @@ export function installFeishuMonitor(binding) {
       }
       const signature = JSON.stringify([traceContext()?.traceId, profile, value?.appId, value?.dpopKeyStatus, value?.identities, code]);
       if (phase !== 'identity_check' || signature !== lastIdentity) {
-        log('feishu.connection.finished', { phase, operationId, profile, durationMs: Date.now() - started, code, ...nativeDiagnostic(value), status: rejected ? 'failed' : code !== 'OK' ? 'attention' : 'completed', appId: value?.appId }, rejected ? 'error' : code !== 'OK' ? 'warn' : 'info');
+        log('feishu.connection.finished', { phase, operationId, profile, policySource:phase==='identity_check'?bindingRestrictionSource(value):undefined, durationMs: Date.now() - started, code, ...nativeDiagnostic(value), status: rejected ? 'failed' : code !== 'OK' ? 'attention' : 'completed', appId: value?.appId }, rejected ? 'error' : code !== 'OK' ? 'warn' : 'info');
         if (phase === 'identity_check') lastIdentity = signature;
       }
       return raw;
@@ -96,7 +96,7 @@ export function installFeishuMonitor(binding) {
       /账号.*不一致/.test(result.error ?? '') ? 'ACCOUNT_MISMATCH' : result.missingScopes?.length ? 'SCOPE_MISSING' : result.available === false ? 'CLI_CHECK_FAILED' : 'USER_AUTH_REQUIRED';
     const signature = JSON.stringify([traceContext()?.traceId,result.appId, code]);
     if (signature !== lastBinding) {
-      log(result.verifyDeferred ? 'feishu.verify.deferred' : 'feishu.monitor.check', { phase: 'binding_validation', appId: result.appId, code, status: result.verifyDeferred ? 'attention' : result.bound ? 'ok' : 'error' }, code === 'OK' ? 'info' : 'warn');
+      log(result.verifyDeferred ? 'feishu.verify.deferred' : 'feishu.monitor.check', { phase: 'binding_validation', appId: result.appId, policySource:result.policySource, code, status: result.verifyDeferred ? 'attention' : result.bound ? 'ok' : 'error' }, code === 'OK' ? 'info' : 'warn');
       lastBinding = signature;
     }
     return result;

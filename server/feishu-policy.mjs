@@ -1,6 +1,9 @@
 export const policyCode = 'FEISHU_POLICY_RESTRICTED';
 export const policyTitle = '当前账号受到飞书安全策略限制。';
 export const policyAdvice = '如果您使用的是豆包个人账号，建议使用原手机号创建免费的飞书个人和企业账号，切换账号后重新绑定。';
+export const botPolicyTitle = '飞书机器人身份验证受限。';
+export const botPolicyAdvice = '请检查当前应用的机器人能力、权限和发布状态，然后重新检查绑定。个人授权状态尚未确认。';
+export const botPolicyMessage = botPolicyTitle + botPolicyAdvice;
 export const policyMessage = policyTitle + policyAdvice;
 
 // The SDK returns {code, description}. CLI failures may be JSON on either

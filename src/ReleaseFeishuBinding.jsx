@@ -2,7 +2,7 @@ import { displayError, tr } from './locale.mjs';
 import { RepairButton } from './RepairButton.jsx';
 import { FeishuConnection } from './ChatConnection.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { policyCode, policyTitle, policyAdvice, policyMessage } from '../server/feishu-policy.mjs';
+import { botPolicyTitle, botPolicyAdvice, policyCode, policyTitle, policyAdvice, policyMessage } from '../server/feishu-policy.mjs';
 import { Library, X } from 'lucide-react';
 import { newConnectionTrace, connectionEvent, tracedConnectionRequest } from './connection-trace.mjs';
 import { DiagnosticsToggle } from './FeishuDiagnostics.jsx';
@@ -12,7 +12,8 @@ export function canRebind(code) {
   return code === 'APP_MISMATCH_OR_MISSING' || code === policyCode || code === 'AUTH_EXPIRED';
 }
 
-function PolicyAlert() {
+function PolicyAlert({bot=false}) {
+  if (bot) return <div className="form-error binding-policy-error" role="alert"><strong>{tr(botPolicyTitle)}</strong>{tr(botPolicyAdvice)}<RepairButton area="feishu"/></div>;
   return <div className="form-error binding-policy-error" role="alert"><strong>{policyTitle}</strong>{policyAdvice}<RepairButton area="feishu"/></div>;
 }
 
@@ -95,6 +96,19 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
       else if (repair) { const value = await api('/feishu-binding'); setState(value); onStatus?.(value); if (value.bound && onRepaired) await onRepaired(value); }
       else { setState({ appId: application.appId }); await authorize(); }
     }}/>;
+  if ((error || state)?.policySource==='bot') return <Dialog title={tr('绑定飞书')} onClose={onClose} busy={busy}>
+    <PolicyAlert bot/>
+    <div className="modal-footer">
+      <button className="secondary" disabled={busy} onClick={()=>openRegistration('replace')}>{tr('更换应用')}</button>
+      <button className="primary" disabled={busy} onClick={async()=>{
+        setBusy(true);
+        try {
+          const value=await api('/feishu-binding');
+          setError(''); setState(value); onStatus?.(value);
+        } catch(e) { setError(e); } finally { setBusy(false); }
+      }}>{tr("重新检查绑定")}</button>
+    </div>
+  </Dialog>;
   if (state?.code === policyCode || error?.code === policyCode) return <Dialog title={tr("绑定飞书")} onClose={onClose} busy={busy}>
     <PolicyAlert/>
     <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>
@@ -132,7 +146,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     if (!live.current) return false;
     if (current.bound === true) { onBound(current); return false; }
     const canReplace = allowRebind && canRebind(current.code);
-    if (current.bound !== false || (current.available === false && !canReplace)) throw Object.assign(new Error(current.error ?? tr('无法确认飞书绑定状态')), { code: current.code });
+    if (current.bound !== false || (current.available === false && !canReplace)) throw Object.assign(new Error(current.error ?? tr('无法确认飞书绑定状态')), { code: current.code,policySource:current.policySource });
     return true;
   }
   async function personal(action = 'resume') {
@@ -171,11 +185,12 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
   if (step === 'registration') return <Registration trace={trace} onClose={onClose} initialState={registrationState} onSaved={application => {
     setState({ appId: application.appId }); setStep('personal');
   }} onRetry={onRetry} beforeRefresh={() => checkBeforeChange({ allowRebind: true })}/>;
-  const policyBlocked = binding.code === policyCode || error?.code === policyCode;
+  const botRestricted=(error || binding)?.policySource==='bot';
+  const policyBlocked = !botRestricted && (binding.code === policyCode || error?.code === policyCode);
   if (step === 'mismatch') return <Dialog title={tr("需要确认飞书应用")} onClose={onClose}>
-    {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert/> :
+    {error ? <BindingError error={error}/> : binding.code === policyCode ? <PolicyAlert bot={botRestricted}/> :
       <p role="alert">{displayError(binding.error || tr('当前应用配置与绑定记录不一致。'))}<RepairButton area="feishu"/></p>}
-    {!policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">{tr("修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。")}</p>}
+    {!botRestricted && !policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">{tr("修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。")}</p>}
     {policyBlocked && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
     <div className="modal-footer">{!policyBlocked && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? tr('切换账号重新绑定') : binding.code==='AUTH_EXPIRED' ? tr('重新绑定飞书') : tr('更换应用')}</button></div>
   </Dialog>;
@@ -265,7 +280,7 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
 }
 
 function BindingError({error,onLocateTask,onOpenTask,cliHelp=true}) {
-  if (error?.code === policyCode || error === policyMessage || error?.message === policyMessage) return <PolicyAlert/>;
+  if (error?.code === policyCode || error === policyMessage || error?.message === policyMessage) return <PolicyAlert bot={error?.policySource==='bot'}/>;
   const reasons={queued:tr('排队中'),researching:tr('调研中'),waiting_save:tr('等待保存'),uploading:tr('上传中'),upload_pending:tr('上传待确认'),finishing:tr('正在收尾')};
   const blockers=(onLocateTask || onOpenTask) && error?.code==='FEISHU_TASKS_BUSY' ? error.blockers??[] : [];
   return <div className="form-error binding-task-error" role="alert"><p>{displayError(typeof error==='string'?error:error.message)}</p>
@@ -337,7 +352,7 @@ export function DriveAuthorization({ onClose, onVerified }) {
     <p>{tr('请用当前飞书账号扫码，允许读取云盘目录。返回后请核对内容并再次提交。')}</p>
     {expired ? <ExpiredAuthorization/> : error?.code!==policyCode && flow?.authorizationUrl && <PersonalQr state={flow} trace={trace.current}/>}
     {busy && <p role="status">{flow ? tr('正在核验，请稍候…') : tr('正在生成个人授权二维码…')}</p>}
-    {error && !expired && (error.code===policyCode ? <PolicyAlert/> :
+    {error && !expired && (error.code===policyCode ? <PolicyAlert bot={error.policySource==='bot'}/> :
       <p role="alert" className="form-error">{displayError(error.message)}</p>)}
     <div className="workbench-model-actions">
       <button type="button" disabled={busy} onClick={onClose}>{tr('取消')}</button>

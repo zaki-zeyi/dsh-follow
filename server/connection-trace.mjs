@@ -59,6 +59,15 @@ function taskSnapshot(store,service) {
       const {rss,heapUsed}=process.memoryUsage();
       resources.rssMiB=Math.round(rss/1048576);
       resources.heapMiB=Math.round(heapUsed/1048576);
+      const sessions=service?.nativeSessions;
+      resources.indexedSessions=sessions?.bySession?.size;
+      resources.deliveryTimers=sessions?.pendingDeliveries?.size;
+      resources.turnWaiters=sessions?.turnWaiters?.size;
+      resources.turnTraces=sessions?.turnTraces?.size;
+      resources.pollChecks=sessions?.pollStats?.checks;
+      resources.pollMaxMs=sessions?.pollStats?.maxMs;
+      resources.processTimers=process.getActiveResourcesInfo?.().filter(type=>type==='Timeout').length;
+      resources.processListeners=process.eventNames().reduce((n,event)=>n+process.listenerCount(event),0);
       const limit=getHeapStatistics().heap_size_limit;
       if (limit>0) resources.heapPercent=Math.min(100,Math.round(100*heapUsed/limit));
       resources.peakRssMiB=Math.round(process.resourceUsage().maxRSS/1024);
@@ -106,7 +115,9 @@ export function recordRuntimePhase(store,phase,service,source) {
     const snapshot=store.telemetry ? taskSnapshot(store,service) : {};
     const metrics=store.telemetry ? {
       heartbeatIntervalMs:phase==='ready' && previous?.phase==='ready' ? lastAt-previous.lastAt : previous?.heartbeatIntervalMs,
-      ...snapshot,initialRssMiB:previous?.initialRssMiB ?? snapshot.rssMiB,
+      ...snapshot,initialHeapMiB:previous?.initialHeapMiB ?? snapshot.heapMiB,
+      previousHeapMiB:previous?.heapMiB, lastPressureAt:previous?.lastPressureAt,
+      initialRssMiB:previous?.initialRssMiB ?? snapshot.rssMiB,
       errorType:previous?.errorType,errorFrames:previous?.errorFrames,
       exitCode:previous?.exitCode,uncaught:previous?.uncaught,exitAt:previous?.exitAt,
       closeSource:previous?.closeSource ?? (['host_dispose','interrupt','terminate','runtime'].includes(source) ? source : undefined),
@@ -115,6 +126,15 @@ export function recordRuntimePhase(store,phase,service,source) {
       systemUptime:Math.floor(uptime()),pid:process.pid,processStart:previous?.processStart ?? Math.round(lastAt-process.uptime()*1000),
       dshVersion:store.telemetry.env?.dsh_version,
     } : {};
+    if (phase==='ready' && store.telemetry) {
+      const stats=service?.nativeSessions?.pollStats;
+      if (stats) stats.checks=stats.maxMs=0;
+      // Rate-limit pressure samples even if the host oscillates around the threshold.
+      if (snapshot.heapPercent>=80 && (!metrics.lastPressureAt || lastAt-metrics.lastPressureAt>=900000)) {
+        metrics.lastPressureAt=lastAt;
+        store.telemetry.pressure?.(metrics);
+      }
+    }
     store.saveSetting('monitor-runtime-state',{status,instanceId,...metrics});
   } catch { /* Optional monitoring. */ }
 }

@@ -181,6 +181,19 @@ export async function retryBusy(operation, startup) {
   }
 }
 
+export function resourceFields(snapshot) {
+  const count=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
+  const delta=base=>count(snapshot.heapMiB)!=null && count(base)!=null ? snapshot.heapMiB-base : undefined;
+  return {
+    process_heap_delta_mib:delta(snapshot.initialHeapMiB),
+    process_heap_interval_delta_mib:delta(snapshot.previousHeapMiB),
+    process_timer_count:count(snapshot.processTimers),process_listener_count:count(snapshot.processListeners),
+    indexed_session_count:count(snapshot.indexedSessions),delivery_timer_count:count(snapshot.deliveryTimers),
+    turn_waiter_count:count(snapshot.turnWaiters),turn_trace_count:count(snapshot.turnTraces),
+    delivery_poll_count:count(snapshot.pollChecks),delivery_poll_max_ms:count(snapshot.pollMaxMs),
+  };
+}
+
 export function exitContext(previous,env) {
   const known = value=>typeof value==='string' && value!=='unknown' && /^v?\d+\.\d+\.\d+/.test(value);
   const plugin_changed=known(previous.version) && known(env.plugin_version) ? previous.version!==env.plugin_version : undefined;
@@ -208,7 +221,7 @@ export function exitContext(previous,env) {
     exit_evidence==='uncaught' ? 'uncaught' : exit_evidence==='exit_nonzero' ? 'process_error' :
     exit_evidence==='exit_zero' ? 'process_normal' : 'unknown';
   const memory=value=>Number.isSafeInteger(value) && value>=0 && value<=1048576 ? value : undefined;
-  return {exit_context,exit_evidence,exit_class,exit_origin,
+  return {...resourceFields(previous),exit_context,exit_evidence,exit_class,exit_origin,
     uncaught_type:['TypeError','RangeError','SyntaxError','ReferenceError','TimeoutError','AggregateError','other'].includes(previous.errorType)?previous.errorType:undefined,
     process_rss_delta_mib:memory(previous.rssMiB)!=null && memory(previous.initialRssMiB)!=null
       ? previous.rssMiB-previous.initialRssMiB : undefined,
