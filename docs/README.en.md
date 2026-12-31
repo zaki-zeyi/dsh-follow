@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.232 checks company profiles against the selected Feishu folder. Starting company tracking adds missing companies to active daily and weekly schedules while preserving other settings.
+- v0.13.233 keeps company cards up to date when research finishes during a page reload. It also checks profiles against the selected Feishu folder. Starting company tracking adds missing companies to active daily and weekly schedules while preserving other settings.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

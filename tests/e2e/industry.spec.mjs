@@ -394,3 +394,30 @@ test('旧公司档案可分渠道补发，微信在确认前不发送', async ({
   await expect(card.getByText('飞书已推送，微信已推送')).toBeVisible();
   expect(requests).toEqual([{id,url},{url,version:row.version,action:'resend'}]);
 });
+
+test('刷新页面时调研恰好完成，首次任务快照之后显示最新本地卡片，不重复查询飞书', async ({page}) => {
+  const createdAt = new Date().toISOString();
+  const companies = Array.from({length:17}, (_,i) => ({
+    name:'刷新验收公司'+i, url:'https://example.feishu.cn/docx/Company'+i,
+    dimensions:['融资'], updatedAt:createdAt, added:1,
+  }));
+  let finish, completed = false, remoteReads = 0;
+  const waiting = new Promise(resolve => { finish = resolve; });
+  await page.route(/\/api\/industry\/library(\?|$)/, route => {
+    if (new URL(route.request().url()).searchParams.has('refresh')) remoteReads++;
+    return route.fulfill({json:{companies:completed ? companies : companies.slice(0,2), syncedAt:createdAt}});
+  });
+  await page.route('**/api/tasks?limit=100', async route => {
+    await waiting;
+    return route.fulfill({json:{items:[],activeCompanies:[],cardRevision:'finished'}});
+  });
+  const initialRefresh = page.waitForResponse(response => response.url().includes('/api/industry/library?refresh=true'));
+  await page.goto('/?view=library');
+  const cards = page.getByRole('tabpanel',{name:'公司档案'}).locator('.industry-company');
+  try {
+    await (await initialRefresh).finished();
+    completed = true;
+  } finally { finish(); }
+  await expect(cards).toHaveCount(17);
+  expect(remoteReads).toBe(1);
+});
