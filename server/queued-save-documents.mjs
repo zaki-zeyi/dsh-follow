@@ -1,3 +1,5 @@
+import { documentToken } from './document-token.mjs';
+export { documentToken };
 import { saveError } from './diagnostic-fields.mjs';
 import { classifyFeishuError } from './feishu-monitor.mjs';
 import { listDriveFolder } from './industry.mjs';
@@ -11,17 +13,6 @@ export const plainXml = value => value.replace(/<[^>]*>/g, '').replace(/&(amp|lt
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'",
 })[entity]);
 export const jsonBlock = value => '<pre lang="json"><code>' + escapeXml(JSON.stringify(value)) + '</code></pre>';
-export function documentToken(url, kind) {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.port &&
-      /(^|\.)(feishu\.cn|larksuite\.com)$/.test(parsed.hostname)) {
-      const match = /^\/(docx|docs|wiki)\/([\w-]+)\/?$/.exec(parsed.pathname);
-      if (match && (!kind || match[1] === kind)) return match[2];
-    }
-  } catch {}
-}
-
 const documentSteps = new Map([['+create','create'],['+fetch','fetch'],['+update','update'],
   ['+upload','upload'],['+update-title','rename']]);
 

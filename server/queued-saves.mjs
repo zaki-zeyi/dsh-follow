@@ -1,3 +1,4 @@
+import { verifyQueuedTarget } from './report-storage.mjs';
 import { waitReason } from './retry-policy.mjs';
 import { analysisMarkdown } from './analysis-gaps.mjs';
 import { saveError } from './diagnostic-fields.mjs';
@@ -445,6 +446,10 @@ export class QueuedSaves {
         return;
       }
       const dependency = job.depends && this.store.saveJobs(task.id).find(candidate => candidate.id === job.depends);
+      if (this.service.nativeSessions?.guardStorage && !task.topicDigest) {
+        await verifyQueuedTarget(this.service, task, job, this.resolvedUrl(job));
+        this.check(job, task);
+      }
       saveStep = 'write';
       const result = await this.write(job, task, payload, dependency?.result);
       saveStep = 'commit';

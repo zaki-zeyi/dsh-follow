@@ -1,3 +1,4 @@
+import { checkStorageWrite } from './report-storage.mjs';
 import { folderVariants } from './default-folders.mjs';
 import { defaultFeishuRootName } from './product.mjs';
 import { createHash } from 'node:crypto';
@@ -15,7 +16,7 @@ import { createTopicLookup, cloudPublications, mergePublicationCards, publicatio
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { driveScopeCode, libraryReadError } from './library-errors.mjs';
-import { companyLibraryCards, activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
+import { ensureLibraryScope, companyLibraryCards, activeCompanyCards, retryableCompanyCards, refreshLibrary, importLibrary, preferences, preferencesSchema, library, sharedCompanyCards, companyTaskInput, libraryKey, companyOptions, addCompanyOption, removeCompanyOption, preferenceOptions, addPreferenceOption, removePreferenceOption } from './industry.mjs';
 import { refreshAnalysisLibrary, analysisLibrary, analysisKey, analysisTaskInput, analysisTaskCards } from './analysis.mjs';
 import { createRequire } from 'node:module';
 const express = createRequire(import.meta.url)('express');
@@ -240,6 +241,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(addPreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
+    if (req.query.refresh !== 'true') await ensureLibraryScope(service.store, root, app);
     const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { driveAccess: service.binding?.driveAccess?.(app), command: service.binding?.command })) : library(service.store, root, app);
     res.json(companyLibraryCards(service.store, root, app, index));
   } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', operation: 'library' }, 'error'); next(safe); } });
@@ -829,6 +831,13 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.post('/api/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(req.body, key, { reportLanguage:reportLanguage(req) })); } catch(e) { next(e); } });
   app.get('/api/tasks/:id', (req, res, next) => { try { const t = cardTask(service.store, service.require(req.params.id)); res.json(service.cloudOnly ? { task: { ...t, autoDaily:t.topic && !t.topic.window ? service.topicSchedules?.autoDailyResult?.(t) : undefined, report: null, reports: [], draft: '', localPublication: undefined }, events: [] } : { task: t, events: service.store.events(req.params.id) }); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/write-lock',async(req,res,next)=>{try{const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);if(service.queuedSaves)throw new ServiceError(409,'保存协议已更新，请从工作台重试本任务');res.json(await service.cloudWrites.acquire(req.params.id,requestId));}catch(e){next(e);}});
+  app.post('/api/tasks/:id/storage-target', async (req,res,next) => {
+    try {
+      const input = z.object({requestId:z.string().uuid(), terminalId:z.string().uuid(),
+        action:z.enum(['create','folder','update']), target:z.string().max(2048), name:z.string().max(500).optional()}).strict().parse(req.body);
+      res.json(await checkStorageWrite(service, req.params.id, input));
+    } catch (error) { next(error); }
+  });
   app.post('/api/tasks/:id/write-operation',(req,res,next)=>{try{const input=z.object({requestId:z.string().uuid(),terminalId:z.string().uuid(),action:z.enum(['begin','finish']),operationId:z.string().uuid().optional(),leaseId:z.string().uuid().optional()}).strict().parse(req.body);res.json(service.cloudWrites.operation(req.params.id,input));}catch(e){next(e);}});
   app.post('/api/tasks/:id/retry', async (req, res, next) => { try { const stage = z.enum(['research', 'publish']).parse(req.body.stage); if (service.cloudOnly) await service.binding.requireBound(); res.status(202).json(service.retry(req.params.id, stage,{verifyModel:req.body.verifyModel===true})); } catch(e) { next(e); } });
   app.post('/api/tasks/:id/publish', (req, res, next) => { try { res.status(202).json(service.publishToFeishu(req.params.id)); } catch(e) { next(e); } });

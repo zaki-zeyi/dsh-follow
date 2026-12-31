@@ -14,7 +14,7 @@ import { topicMetadata, upgradeFlatDaily, rememberTopic, assertTopicAvailable } 
 import {CloudWrites} from './cloud-writes.mjs';
 import { briefingInput, briefingKey } from './briefings.mjs';
 import { RESEARCH_TIMEOUT_MS } from './cloud-research.mjs';
-import { industryInputSchema, preferences, DEFAULT_COMPANIES, library, mergeCompanyDelivery } from './industry.mjs';
+import { industryInputSchema, preferences, DEFAULT_COMPANIES, library, ensureLibraryScope, mergeCompanyDelivery } from './industry.mjs';
 import { analysisInputSchema, analysisLibrary, mergeAnalysisDelivery, missingAnalysisSources } from './analysis.mjs';
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
@@ -131,6 +131,10 @@ export class ResearchService {
     const bound = this.cloudOnly ? await this.binding.requireBound(undefined, metadata.scheduled ? {allowDeferred:false,background:true} : undefined) : null;
     if (this.cloudOnly && metadata.requireDrive && !(key && this.store.request(key))) checkDriveAccess(bound);
     if (this.cloudOnly && !this.store.setting('feishu') && !(key && this.store.request(key))) await this.discoverFeishuRoot(undefined,bound);
+    if (this.cloudOnly && input.analysis && !(key && this.store.request(key))) {
+      const app = this.binding.applicationSnapshot?.();
+      await ensureLibraryScope(this.store, this.feishuSettings(app), app);
+    }
     if (reportApp && bound?.openId) {
       const selected = this.binding.applicationSnapshot?.();
       if ((reportApp.appId && bound.appId && reportApp.appId !== bound.appId) || (reportApp.ownerOpenId && reportApp.ownerOpenId !== bound.openId)
@@ -263,8 +267,12 @@ export class ResearchService {
         const route=this.active.get(id)?.modelKey;
         if (route && this.store.telemetry) run.modelActive=[...this.active.values()].filter(job=>job.modelKey===route).length;
         t.runs.push(run); this.save(t);
-        if (t.briefing) { t.briefingLibrary = this.store.setting(briefingKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); }
-        if (t.internal) { t.internalFolders = this.store.setting(internalFolderKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
+        if (t.nativeSession && (t.industry || t.briefing || t.internal || t.analysis)) {
+          await ensureLibraryScope(this.store, t.feishuRoot, t.feishuApp);
+          signal.throwIfAborted();
+        }
+        if (t.briefing) { t.briefingLibrary = this.reportFolderCache(t, briefingKey(t)); t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); }
+        if (t.internal) { t.internalFolders = this.reportFolderCache(t, internalFolderKey(t)); t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
         if (t.industry) {
           t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp);
           // Refresh the agent's links on every attempt, but compare against the
@@ -287,6 +295,7 @@ export class ResearchService {
               || (t.notificationApp?.appId && identity.appId !== t.notificationApp.appId))) {
             throw new ServiceError(428, '请恢复定时任务的原飞书账号后继续');
           }
+          if (this.nativeSessions?.guardStorage) this.assertStorageLocation(t);
           enter('workspace');
           const pendingRoot=this.store.setting(folderCacheKey(t.feishuRoot));if(!this.directories&&(this.researcher.transport!=='dsh-native'||(pendingRoot?.owner&&!pendingRoot.folderToken&&pendingRoot.owner!==t.id&&!this.active.has(pendingRoot.owner))))this.prepareCloudRoot(t); this.save(t); }
         const priorTerminalId = t.terminalId;
@@ -423,10 +432,13 @@ export class ResearchService {
     }
   }
   assertStorageLocation(t) {
-    const keys = t.topic ? ['topics', t.topic.topicId] : t.analysis ? ['analysis','library']
+    const keys = t.topic ? ['topics', t.topic.topicId] : t.topicDigest ? ['topics'] : t.analysis ? ['analysis','library']
       : t.internal ? ['internal','library'] : t.briefing ? [t.briefing.kind,'library'] : t.industry ? ['library'] : [];
-    const current = this.feishuSettings().locations;
-    if (keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
+    const settings = this.feishuSettings();
+    const current = settings.locations;
+    if ((t.feishuRoot && (settings.rootName !== t.feishuRoot.rootName ||
+        (t.feishuRoot.folderToken && t.feishuRoot.folderToken !== settings.folderToken))) ||
+      keys.some(key => t.feishuRoot?.locations?.[key]?.token !== current?.[key]?.token))
       throw new ServiceError(409, '该任务属于其他存储位置，请切回原目录后重试');
   }
   retry(id, stage, { privateBriefing = false, dailyRecovery, resume = false, repair, verifyModel=false, retrySource } = {}) {
@@ -547,12 +559,20 @@ export class ResearchService {
     this.save(t);
     this.event(t.id, 'system', delivery.url ? '飞书保存和核对已完成。' : '本轮没有待写入的公司事实。');
   }
+  reportFolderCache(task, key) {
+    const record = this.store.setting(key);
+    // Legacy schedule keys can be shared by different URLs with the same
+    // display name. Only carry a known child into its original root.
+    if (!record || (record.rootFolderToken && record.rootFolderToken !== task.feishuRoot.folderToken) ||
+        (this.nativeSessions?.guardStorage && !record.rootFolderToken)) return {};
+    return record;
+  }
   rememberBriefing(t, delivery, direct = false) {
     if (!t.briefing) return;
     assertDocumentAvailable(this,t);
     if (delivery.noUpdates && delivery.partial) throw new Error('资料缺口不能标记为全部无更新');
     if (delivery.status === 'published' && !delivery.noUpdates && !delivery.partial && !direct && (!delivery.libraryFolderToken || !delivery.manifestUrl || !delivery.companies?.length)) throw new Error('日报/周报尚未完成公司档案增量同步');
-    const key=briefingKey(t), prior=this.store.setting(key) ?? {};
+    const key=briefingKey(t), prior=this.reportFolderCache(t, key);
     if (prior.folderToken && delivery.reportFolderToken && prior.folderToken !== delivery.reportFolderToken) throw new Error('日报/周报子目录不一致');
     if (delivery.status === 'published' && !delivery.reportFolderToken) throw new Error('日报/周报交付缺少子目录');
     if (delivery.reportFolderToken) this.store.saveSetting(key,{...prior,rootFolderToken:t.feishuRoot.folderToken,folderToken:delivery.reportFolderToken});
@@ -561,7 +581,7 @@ export class ResearchService {
     if (!t.internal) return;
     assertDocumentAvailable(this,t);
     normalizeInternalDelivery(t,delivery);
-    const key = internalFolderKey(t), prior = this.store.setting(key) ?? {};
+    const key = internalFolderKey(t), prior = this.reportFolderCache(t, key);
     if (prior.transcriptFolderToken && delivery.reportFolderToken && prior.transcriptFolderToken !== delivery.reportFolderToken) throw new Error('内部解析资料子目录不一致');
     if (prior.sourceFolderToken && delivery.sourceFolderToken && prior.sourceFolderToken !== delivery.sourceFolderToken) throw new Error('原始内部资料子目录不一致');
     for (const field of ['materialFolderToken', 'minutesFolderToken']) if (prior[field] && delivery[field] && prior[field] !== delivery[field]) throw new Error('内部资料子目录不一致');
@@ -573,6 +593,7 @@ export class ResearchService {
       ...(delivery.sourceFolderToken ? { sourceFolderToken: delivery.sourceFolderToken } : {}),
     };
     if (Object.keys(next).length) {
+      if (t.feishuRoot.folderToken) next.rootFolderToken = t.feishuRoot.folderToken;
       t.internalFolders = next;
       this.store.saveSetting(key, next);
     }

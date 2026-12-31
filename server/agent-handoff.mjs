@@ -1,3 +1,4 @@
+import { verifyStoragePath } from './report-storage.mjs';
 import { defaultFolderName, folderAliases } from './default-folders.mjs';
 import { materialFolderName, isDefaultMaterialDirectory, DEFAULT_MATERIAL_DIRECTORY } from './material-directory-names.mjs';
 import { outputLanguage } from './report-language.mjs';
@@ -52,7 +53,7 @@ export function handoffContext(task, meta, store) {
     if (!analysis) {
       Object.assign(receipt, { libraryFolderToken:'公司档案目录ID', manifestUrl:'公司索引链接', companies:[company] });
       context.公司索引格式 = { companies:[{...company,updatedAt:'ISO 8601 时间'}] };
-      if (library?.folderToken) receipt.libraryFolderToken = library.folderToken;
+      if (context.公司档案.文件夹ID) receipt.libraryFolderToken = context.公司档案.文件夹ID;
       if (library?.manifestUrl) receipt.manifestUrl = library.manifestUrl;
       if (industry) receipt.url = '首份公司档案链接';
     }
@@ -112,7 +113,8 @@ export function handoffContext(task, meta, store) {
     const destination = topic ? context.主题 : context.汇总;
     destination.存储起点 = directTopic ? '主题目录ID' : '上级目录ID';
     context.飞书.目录规则 = '用户指定的存储起点 ID 是唯一目标起点，允许在工作台根目录之外，文件夹名称不限。存储位置仅列出该 ID 下的相对子目录，空路径代表直接写入起点。根目录ID只用于工作台归属及回执 folderToken，禁止从根目录推导、查找或新建默认路径。仅在指定范围内核对并复用已有目录和文档，缺少子目录时才按相对路径创建，兼容同用途的中英文默认目录。不得改名、移动或重复创建。指定 ID 不可访问、子目录 ID 不符或结果不唯一时停止写入，不回退到其他位置。';
-  } else context.飞书.目录规则 = '优先使用指定位置和已知目录 ID。核对当前父目录和旧位置中同用途的中英文目录，兼容公司档案的旧名全量信息、全量信息库及其他资料的旧名内部资料。已有目录原地复用，不改名、不移动。无法确认唯一位置时停止写入。缺少目录才按本次存储位置新建。用户自定名称和主题原名保持不变。';
+  } else context.飞书.目录规则 = '仅在当前根目录 ID 下存储。明确指定的独立文件夹只用于对应类别，禁止回退到其他位置。不得搜索整个云盘或使用其他根目录、历史任务中的目录、快捷方式。已有目录 ID 仅作线索，写入前逐层核对真实父目录和文档归属。仅在当前根目录直属或其公司追踪子目录内兼容同用途的中英文公司目录，兼容公司档案的旧名全量信息、全量信息库及其他资料的旧名内部资料。已有目录原地复用，不改名、不移动。无法确认唯一位置时停止写入。缺少目录才按本次存储位置新建。用户自定名称和主题原名保持不变。';
+  context.飞书.写入 = '使用上述命令，目录用 drive +create-folder --folder-token 上级ID --name 名称，文档用 docs +create --parent-token 目录ID 或 docs +update --doc 文档链接，上传用 drive +upload --folder-token 目录ID。仅新建工作台根目录时省略上级ID。';
   return { context, receipt };
 }
 
@@ -269,6 +271,14 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
         }
       }
     }
+    if (service.directories?.list) {
+      check.step = 'directory';
+      try { await readBack(() => verifyStoragePath(service, task, proposed, parent)); }
+      catch (error) {
+        if (error.diagnosticCause === 'DIRECTORY_MISMATCH') throw directoryMismatch(check,'root',error);
+        throw error;
+      }
+    }
     async function verifyDocument(url,parent) {
       signal?.throwIfAborted();
       if (!parent) throw new Error('回执缺少文档所在目录');
@@ -289,9 +299,9 @@ export async function verifyHandoff(service, task, meta, receipt, signal, rechec
           const id = documentToken(url);
           const found = folders.get(parent).some(file => {
             if (!id) return false;
-            if (primary && correction && (file.shortcut_info || (file.type && !['doc','docx','wiki'].includes(file.type)) ||
-                (file.parent_token && file.parent_token !== parent))) return false;
-            return (file.shortcut_info?.target_token ?? file.token ?? documentToken(file.url)) === id;
+            if (file.shortcut_info || (file.type && !['doc','docx','wiki'].includes(file.type)) ||
+                (file.parent_token && file.parent_token !== parent)) return false;
+            return (file.token ?? documentToken(file.url)) === id;
           });
           if (found) break;
           folders.delete(parent);

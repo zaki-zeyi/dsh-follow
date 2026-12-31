@@ -210,6 +210,8 @@ export class NativeSessions {
     if (task.cloudOnly) { meta.workflow = 'cloud-only'; meta.targetFolderToken = task.feishuRoot.folderToken; meta.reportPath = undefined; meta.deliveryRequestId = newId(); meta.deliveryPath = resolve(cwd, `delivery-${meta.deliveryRequestId}.json`); }
     if (task.cloudOnly && this.agentHandoff) {
       meta.agentHandoff = true;
+      if (this.guardStorage) meta.storageGuard = { taskId:task.id, terminalId:id, requestId:meta.deliveryRequestId,
+        endpointFile:resolve(this.workRoot, 'briefing-endpoint.json'), profile:task.feishuApp?.profile };
       delete meta.promptPath;
     } else if (task.cloudOnly && this.queuedSaving) {
       meta.queuedSavePath = resolve(cwd, 'queued-save-client.mjs');

@@ -1,3 +1,4 @@
+import { documentToken } from './document-token.mjs';
 import { canonicalDocumentUrl, documentRemoved, documentDeletionState } from './document-deletion-state.mjs';
 import { larkExec as defaultExec, runLark } from './lark-cli.mjs';
 import { companyReceiptSchema } from './agent-delivery.mjs';
@@ -104,8 +105,30 @@ export function libraryKey(root, app) {
   const token=rootToken(root);
   return token ? 'industry-library-root:' + createHash('sha256').update(JSON.stringify([app?.profile ?? 'default',app?.appId ?? '',token])).digest('hex') : libraryNamespaceKey(root,app);
 }
+// Direct-delivery installations must re-establish pre-upgrade associations
+// from Drive once. A receipt's root stamp alone was never proof of ancestry.
+const scopedLibraries = new WeakMap();
+export function requireLibraryScope(store, directories, run) {
+  scopedLibraries.set(store, {directories, run, pending:new Map()});
+}
+export async function ensureLibraryScope(store, root, app) {
+  const scope = scopedLibraries.get(store);
+  if (!scope || !rootToken(root)) return;
+  const key = libraryKey(root,app);
+  const cached = store.setting(key) ?? (!root.locations?.library && store.setting(libraryNamespaceKey(root,app)));
+  if (!cached || cached.verifiedScope === key) return;
+  if (!scope.pending.has(key)) {
+    const {directories,run} = scope;
+    const job = importLibrary(store,root,app,run ?? directories.run,{command:directories.command,rediscover:true})
+      .finally(() => scope.pending.delete(key));
+    scope.pending.set(key,job);
+  }
+  await scope.pending.get(key);
+}
 export function library(store, root, app) {
   const key=libraryKey(root,app), token=rootToken(root), exact=store.setting(key);
+  if (scopedLibraries.has(store) && exact?.verifiedScope !== key)
+    return {companies:[],folderToken:root.locations?.library?.token ?? null};
   if(exact)return {...exact,companies:exact.companies.filter(c=>!documentRemoved(store,root,app,c.url))};
   if (root.locations?.library) return { companies: [], folderToken: root.locations.library.token };
   const legacy=token && store.setting(libraryNamespaceKey(root,app));
@@ -150,6 +173,7 @@ export function sharedCompanyCards(store, root, app) {
     const legacy = store.setting(libraryNamespaceKey(root, app));
     if (legacy?.rootFolderToken === token) cache = legacy;
   }
+  if (scopedLibraries.has(store) && cache?.verifiedScope !== libraryKey(root,app)) return {companies:[]};
   const companies = [], names = new Set(), urls = new Set();
   if (cache?.manifestUrl) urls.add(canonicalDocumentUrl(cache.manifestUrl));
   for (const entry of Array.isArray(cache?.companies) ? cache.companies : []) {
@@ -180,14 +204,14 @@ export function mergeCompanyDelivery(store, task, delivery, {preserveExisting=fa
   }
   const byName = new Map(current.companies.map(c => [c.name, c]));
   for (const c of delivery.companies ?? []) {if(preserveExisting&&byName.has(c.name))continue;byName.set(c.name, { ...c, dimensions: [...new Set([...(byName.get(c.name)?.dimensions ?? []), ...c.dimensions])], updatedAt: c.updatedAt ?? new Date().toISOString(), taskId: task.id });}
-  store.saveSetting(key, { rootFolderToken:rootToken(task.feishuRoot), folderToken: delivery.libraryFolderToken, manifestUrl: delivery.manifestUrl ?? current.manifestUrl, companies: [...byName.values()] });
+  store.saveSetting(key, { ...(scopedLibraries.has(store) && {verifiedScope:key}), rootFolderToken:rootToken(task.feishuRoot), folderToken: delivery.libraryFolderToken, manifestUrl: delivery.manifestUrl ?? current.manifestUrl, companies: [...byName.values()] });
 }
 export function companyTaskInput(input) { const v = industryInputSchema.parse(input); return { direction: `更新${LIBRARY_DIRECTORY} · ${v.companies.length} 家公司`, sources: v.sources.join('、'), prompt: v.prompt ?? industryPrompt(v), industry: v }; }
 
 // Read a known manifest document; never enumerate a user's Drive.
 const timestamp = z.string().datetime({ offset: true });
 const manifestCompanySchema = companyReceiptSchema.extend({ updatedAt: timestamp, taskId: z.string().uuid().optional() });
-export function parseLibraryManifest(content) {
+export function parseLibraryManifest(content, {folderDocumentIds} = {}) {
   let value;
   try {
     const text = String(content ?? '').trim();
@@ -197,7 +221,22 @@ export function parseLibraryManifest(content) {
   } catch { throw new LibraryRefreshError('LIBRARY_INVALID_JSON', '公司索引不是有效 JSON，请在原会话修复索引；本地已同步记录保留'); }
   const parsed = z.object({ companies: z.array(manifestCompanySchema).max(1000) }).safeParse(value);
   if (!parsed.success) throw new LibraryRefreshError('LIBRARY_INVALID_SCHEMA', '公司索引字段格式不正确，请在原会话核对公司链接、维度和日期；本地已同步记录保留');
-  const companies = parsed.data.companies;
+  let companies = parsed.data.companies;
+  if (folderDocumentIds) {
+    // Imported indexes may contain duplicate rows or links copied from a
+    // previous location. Only merge rows proven to describe the same file.
+    const entries = new Map();
+    for (const company of companies) {
+      const id = documentToken(company.url);
+      if (!folderDocumentIds.has(id)) continue;
+      const previous = entries.get(id);
+      if (previous && previous.name !== company.name)
+        throw new LibraryRefreshError('LIBRARY_DUPLICATES', '同一档案对应多个公司名称，请先核对公司索引');
+      const latest = previous && Date.parse(previous.updatedAt) > Date.parse(company.updatedAt) ? previous : company;
+      entries.set(id, {...latest,dimensions:[...new Set([...(previous?.dimensions ?? []),...company.dimensions])]});
+    }
+    companies = [...entries.values()];
+  }
   if (new Set(companies.map(c => c.name)).size !== companies.length || new Set(companies.map(c => c.url)).size !== companies.length) throw new LibraryRefreshError('LIBRARY_DUPLICATES', '公司索引存在重复公司或文档，请在原会话核对；本地已同步记录保留');
   return companies.map(c => ({ ...c, updatedAt: new Date(c.updatedAt).toISOString() }));
 }
@@ -256,16 +295,18 @@ function companiesFromFiles(files) {
   }
   return companies;
 }
-function relatedTaskId(store, root, app, name, url) {
+function relatedTaskId(store, root, app, name, url, tasks = store.list?.()) {
   const key = libraryKey(root, app);
-  return store.list?.().find(task => task.industry?.companies?.includes(name) && libraryKey(task.feishuRoot, task.feishuApp) === key
+  return tasks?.find(task => task.industry?.companies?.includes(name) && libraryKey(task.feishuRoot, task.feishuApp) === key
     && (task.publication?.url===url || task.industryLibrary?.companies?.some(c=>c.name===name&&c.url===url)))?.id;
 }
 function mergeImportedCompanies(store, root, app, before, latest, imported) {
+  let tasks;
+  const related = company => relatedTaskId(store,root,app,company.name,company.url,tasks ??= store.list?.() ?? []);
   const companies=imported.map(company=>{
     const previous=latest.find(c=>c.name===company.name && c.url===company.url);
-    if(!previous)return {...company,taskId:relatedTaskId(store,root,app,company.name,company.url)};
-    return {...previous,...company,taskId:previous.taskId??relatedTaskId(store,root,app,company.name,company.url),
+    if(!previous)return {...company,taskId:related(company)};
+    return {...previous,...company,taskId:previous.taskId??related(company),
       dimensions:[...new Set([...(previous.dimensions??[]),...(company.dimensions??[])])]};
   });
   // Preserve only deliveries made while this read was in flight. Pre-existing
@@ -274,28 +315,39 @@ function mergeImportedCompanies(store, root, app, before, latest, imported) {
   for(const c of latest)if(!names.has(c.name)&&!before.some(old=>JSON.stringify(old)===JSON.stringify(c)))companies.push(c);
   return companies;
 }
-async function discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken } = {}) {
+async function discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken, directories } = {}) {
+  const list = async token => {
+    const listing = directories ? {files:await directories.list(app,token), truncated:false} :
+      await listDriveFolder(run, app, token, { command });
+    if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
+    listing.files = listing.files.filter(file => !file.shortcut_info && (!file.parent_token || file.parent_token === token));
+    return listing;
+  };
   let libraryFolderToken = selectedToken ?? null;
   if (!libraryFolderToken) {
-    const { flat, nested } = await companyTrackingChildren(async token => {
-      const listing = await listDriveFolder(run, app, token, { command });
-      if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
-      return listing.files;
-    }, root.folderToken);
+    const { flat, nested } = await companyTrackingChildren(async token => (await list(token)).files, root.folderToken);
     const selected = selectLibraryFolder([...flat, ...nested], knownToken);
     if (selected) libraryFolderToken = driveToken(selected);
   }
-  const listing = libraryFolderToken ? await listDriveFolder(run, app, libraryFolderToken, { command }) : { files: [], truncated: false };
-  if (listing.truncated) throw new LibraryRefreshError('LIBRARY_TOO_LARGE', '公司目录读取未完成，已保留当前目录缓存，请缩小目录后重试');
+  const listing = libraryFolderToken ? await list(libraryFolderToken) : { files: [], truncated: false };
   const indexes = listing.files.filter(file => isCompanyDocument(file) && cleanFileName(file.name) === '公司索引');
   if(indexes.length > 1)throw new LibraryRefreshError('LIBRARY_INDEX_AMBIGUOUS','信息库存在多个【公司索引】，请先核对；本地记录保留',409);
   const index = indexes[0];
   if (!index) return { imported: companiesFromFiles(listing.files), indexFound: false, manifestUrl: null, libraryFolderToken, listing };
   const manifestUrl = String(index.url);
-  const imported = parseLibraryManifest(await fetchDocumentContent(run, app, manifestUrl, { command }));
+  const folderDocumentIds = directories && new Set(listing.files.filter(isCompanyDocument)
+    .map(file => file.token ?? documentToken(file.url)).filter(Boolean));
+  folderDocumentIds?.delete(documentToken(manifestUrl));
+  const imported = parseLibraryManifest(await fetchDocumentContent(run, app, manifestUrl, { command }), {folderDocumentIds});
   return { imported, indexFound: true, manifestUrl, libraryFolderToken, listing };
 }
 export async function importLibrary(store, root, app, run = defaultExec, { command, driveAccess, rediscover = false, libraryFolderToken: selectedToken } = {}) {
+  const directories = scopedLibraries.get(store)?.directories;
+  if (directories) {
+    // A caller's cached/guessed token must never replace the configured location.
+    rediscover = true;
+    selectedToken = root?.locations?.library?.token;
+  }
   selectedToken ??= root?.locations?.library?.token;
   if (!root?.folderToken && !selectedToken) return { status: 'skipped', imported: 0, total: library(store, root, app).companies.length, libraryFolderFound: false, indexFound: false, message: '设置已保存。目录将在首次调研时创建，创建后请再次点击“保存设置并导入”。' };
   const key = libraryKey(root, app), current = library(store, root, app);
@@ -320,7 +372,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
   }
   if (imported === undefined) {
     checkDriveAccess(driveAccess);
-    ({ imported, indexFound, manifestUrl, libraryFolderToken, listing } = await discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken: current.folderToken }));
+    ({ imported, indexFound, manifestUrl, libraryFolderToken, listing } = await discoverLibrary(run, app, root, { command, libraryFolderToken: selectedToken, knownToken: directories ? undefined : current.folderToken, directories }));
   }
   imported=imported.filter(c=>!documentRemoved(store,root,app,c.url));
   const syncedAt = new Date().toISOString();
@@ -329,6 +381,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
   const companies = mergeImportedCompanies(store, root, app, current.companies, latest.companies, imported).filter(c=>!documentRemoved(store,root,app,c.url));
   const saved = store.saveSetting(key, {
     ...current,
+    ...(directories && {verifiedScope:key}),
     folderToken: libraryFolderToken ?? null,
     manifestUrl: manifestUrl ?? null,
     ...(root.folderToken ? { rootFolderToken: root.folderToken } : {}),
@@ -342,7 +395,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
 }
 export async function refreshLibrary(store, root, app, run = defaultExec, { command, driveAccess } = {}) {
   const key = libraryKey(root, app), current = library(store, root, app);
-  if (!current.manifestUrl) {
+  if (scopedLibraries.has(store) || !current.manifestUrl) {
     if (!rootToken(root) && !root.locations?.library) return current;
     const summary = await importLibrary(store, root, app, run, { driveAccess, command });
     return { ...summary, ...library(store, root, app) };

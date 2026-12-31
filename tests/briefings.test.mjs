@@ -409,3 +409,43 @@ test('授权恢复不得跨账号、手选根目录、已绑定的旧目录或�
   service.binding.requireBound=async()=>{plan.enabled=false;savePlan();return bound;};
   await blocked('plan_changed');
 });
+
+test('PRD11607 启动只调研选中公司，分别补齐已启用计划且不重新注册、不覆盖原配置',async()=>{
+  const f=await setup();try{
+    const s=f.service.briefingSchedules,{kind,...original}=input;
+    const research={...original,requirements:'仅统计已核验的融资'};
+    await s.save({kind:'daily',time:'08:05',enabled:true,research:{...research,companies:['甲','乙']}});
+    await s.save({kind:'weekly',time:'14:20',weekday:3,enabled:true,research:{...research,companies:['甲']}});
+    const before=f.service.store.setting('briefing-schedule');
+    const post=async(companies,key)=> (await fetch(f.url+'/api/industry/tasks',{method:'POST',
+      headers:{'Content-Type':'application/json','Idempotency-Key':key,'X-Start-Briefing-Schedules':'true'},
+      body:JSON.stringify({companies,dimensions:['技术路线'],sources:['全网'],requirements:'仅限本次'})})).json();
+    const result=await post(['乙','丙','丙'],'batch');
+    assert.deepEqual(result.industry.companies,['乙','丙']);
+    assert.deepEqual(result.autoBriefings,{daily:'expanded',weekly:'expanded',added:{daily:1,weekly:2}});
+    assert.equal((await post(['乙','丙','丙'],'batch')).autoBriefings,undefined);
+    assert.deepEqual((await post(['丙'],'same')).autoBriefings,{daily:'unchanged',weekly:'unchanged'});
+    const after=f.service.store.setting('briefing-schedule');
+    for(const kind of ['daily','weekly']) {
+      assert.deepEqual(after.plans[kind],{...before.plans[kind],research:{...research,companies:['甲','乙','丙']}});
+    }
+    assert.deepEqual(after.records,before.records);
+    assert.equal(f.records.size,2);
+    await s.stop('weekly');
+    const stopped=s.get('weekly');
+    await Promise.all([post(['丁'],'more-a'),post(['戊'],'more-b')]);
+    assert.deepEqual(s.get('weekly'),stopped);
+    assert.deepEqual(new Set(s.get('daily').research.companies),new Set(['甲','乙','丙','丁','戊']));
+  }finally{await f.close();}
+});
+
+test('追踪计划超过容量时保留原计划，不截断公司名单',async()=>{
+  const f=await setup();try{
+    const s=f.service.briefingSchedules,{kind,...research}=input;
+    const companies=Array.from({length:60},(_,i)=>'公司'+i);
+    await s.save({kind:'daily',time:'09:30',enabled:true,research:{...research,companies}});
+    const result=await s.enableDefaults({feishuRoot:f.service.feishuSettings(),feishuApp:{mode:'default'},industry:research});
+    assert.deepEqual(result,{daily:'unconfirmed',weekly:'enabled'});
+    assert.deepEqual(s.get('daily').research.companies,companies);
+  }finally{await f.close();}
+});
