@@ -109,7 +109,7 @@ export class WeChatNotifications {
     return state === 'expired' ? 'authorization' : this.awaitingReply(generation) ? 'reply' : 'network';
   }
 
-  // A concurrent first-send probe can defer other reports before its rejection
+  // An in-flight send can defer other reports before its rejection
   // is known. Mark only unsent, current-account entries, once per wait.
   markReplyQueue(owner) {
     const {store}=this.service;
@@ -154,7 +154,7 @@ export class WeChatNotifications {
       if (!previous && store.setting(key)) return;
       if (guard?.() === false) return;
       const online = this.canDeliver(generation);
-      if (manual && this.probing===generation) return;
+      if (manual && this.sendingGeneration===generation) return;
       if (!online && this.binding.generation !== generation) return;
       // Claim synchronously. If interrupted after this commit, the outcome stays unknown.
       row = store.transaction(() => {
@@ -166,10 +166,14 @@ export class WeChatNotifications {
           // The user approved only this document and this binding, not the entire task.
           store.saveSetting(previous.route, { generation });
         } else if (previous ? !old || previous.version !== (old.version ?? old.attemptedAt) : old) return;
-        // Only one first attempt can be in flight. Persist other links before yielding.
-        if (!online || this.probing===generation) {
+        // Even a previously accepted conversation can reach its limit mid-batch.
+        // Persist deferred links before yielding, but never claim them as sent.
+        if (!online || this.sendingGeneration===generation) {
           if (online) {
-            if (!old) store.saveSetting(key,{status:'pending',queuedAt,version:randomUUID()});
+            if (!old) {
+              store.saveSetting(key,{status:'pending',queuedAt,version:randomUUID()});
+              this.deferredGeneration=generation;
+            }
             return;
           }
           const paused = this.waitingFor(generation);
@@ -186,7 +190,10 @@ export class WeChatNotifications {
     const replyId = this.binding.replyId;
     let scanPending=true;
     this.active.add(key);
-    if (hasContext===false) this.probing=generation;
+    this.sendingGeneration=generation;
+    if (this.wave?.generation!==generation || this.wave.replyId!==replyId)
+      this.wave={generation,replyId,sent:0};
+    const wave=this.wave;
     try {
       let sent = false, error, ack;
       const started=this.now();
@@ -202,7 +209,7 @@ export class WeChatNotifications {
         connection=this.binding.generation!==generation?'replaced':this.service.closed?'closed':
           this.binding.canSend(generation,true)?'connected':'disconnected';
       } catch { /* Diagnostics must not prevent saving a confirmed delivery. */ }
-      transport={ackState,elapsed:this.now()-started,httpStatus:error?.httpStatus,
+      transport={priorSent:wave.sent,ackState,elapsed:this.now()-started,httpStatus:error?.httpStatus,
         networkCode,connection,responseType:error?.responseType,parseState:error?.parseState,
         stage:sent?'acknowledged':error?.sendStage ?? (error?.httpStatus || error?.rejected ? 'ack_check' :
           error?.notConnected?'not_connected':error?'request':'before_request')};
@@ -216,6 +223,7 @@ export class WeChatNotifications {
         metric(paused,attempt ?? 0);
         return true;
       }
+      if (sent) wave.sent++;
       const details = sent ? {} : failureDetails(error);
       const wait = needsReply(details);
       if (wait) {
@@ -246,9 +254,13 @@ export class WeChatNotifications {
       return true;
     } finally {
       this.active.delete(key);
-      if (hasContext===false && this.probing===generation) {
-        this.probing=undefined;
-        if (!this.recovery && !this.service.closed && scanPending) queueMicrotask(()=>void this.recover().catch(()=>{}));
+      if (this.sendingGeneration===generation) {
+        this.sendingGeneration=undefined;
+        if (!this.recovery && !this.service.closed && scanPending &&
+            (this.deferredGeneration===generation || replyId!==this.binding.replyId)) {
+          this.deferredGeneration=undefined;
+          queueMicrotask(()=>void this.recover(replyId!==this.binding.replyId?'reply':'timer').catch(()=>{}));
+        }
       }
     }
   }
@@ -392,7 +404,7 @@ export class WeChatNotifications {
   }
 
   async recover(trigger='timer') {
-    if (this.probing || this.recovery || this.service.closed || this.service.offline?.()) return;
+    if (this.sendingGeneration || this.recovery || this.service.closed || this.service.offline?.()) return;
     const {replyId, generation:owner} = this.binding;
     if (!owner) return;
     if (this.awaitingReply(owner)) {
@@ -439,5 +451,9 @@ export class WeChatNotifications {
     })();
     try { await this.recovery; } finally { this.recovery = undefined; }
     if (!this.service.closed && changed()) await this.recover(this.binding.generation===owner?'reply':'connected');
+    else if (!this.service.closed && this.deferredGeneration===owner) {
+      this.deferredGeneration=undefined;
+      await this.recover('timer');
+    }
   }
 }

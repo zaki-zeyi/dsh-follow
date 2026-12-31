@@ -1480,3 +1480,58 @@ test('微信同一上下文状态下连续补发被拒仍可见，策略限制�
   assert.deepEqual([last.process_heap_percent,last.last_heartbeat_interval_ms],[75,90001]);
   assert.doesNotMatch(JSON.stringify(outcomes(store)),/private/);
 });
+
+test('飞书登记纳入绑定口径，失败、刷新和个人确认分别结算一次，埋点不含应用资料',async t=>{
+  const {FeishuBinding}=await import('../server/feishu-binding.mjs');
+  const {applicationRunner,registrationRunner}=await import('./fixtures/fake-feishu-application.mjs');
+  const {store,start}=setup(t);
+  start('offline');
+  const sdk=registrationRunner(),cli=applicationRunner();
+  const b=new FeishuBinding({store,run:cli.run,registerApp:sdk.registerApp});
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  try {
+    b.registration.start();
+    sdk.pending[0].reject(Object.assign(new Error('private-token'),{code:'ECONNRESET'}));
+    await b.registration.work;
+    assert.equal(b.registration.snapshot().status,'failed');
+    assert.equal(events('feishu_registration')[0].failure_reason,'NETWORK_ERROR');
+    const result=events('service_result').filter(row=>row.metric==='binding');
+    assert.equal(result.length,1);
+    assert.equal(result[0].binding_phase,'registration');
+    assert.equal(result[0].metric_id,events('binding_started')[0].metric_id);
+    assert.equal(events('error_summary').find(x=>x.code==='REGISTRATION_FAILED').registration_step,result[0].binding_step);
+    b.registration.start({refresh:true});
+    sdk.approve();
+    await b.registration.work;
+    assert.equal(b.registration.snapshot().status,'completed');
+    const flow=await b.start();
+    await b.complete(flow.flowId);
+    const outcomes=events('service_result').filter(row=>row.metric==='binding');
+    assert.deepEqual(outcomes.map(x=>x.result),['failed','success']);
+    assert.equal(events('binding_started').length,2);
+    assert.equal(outcomes[1].includes_registration,true);
+    assert.doesNotMatch(JSON.stringify([...events('feishu_registration'),...outcomes,...events('error_summary')]),/private-token|cli_scanned|fixture-secret|ou_scanned/);
+  } finally { b.close(); }
+});
+
+test('高堆内存、手动主题计划、索引和微信限流诊断只接受类别与计数',async t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  q.pressure({initialHeapMiB:50,heapMiB:140,previousHeapMiB:160,heapPercent:90,indexedSessions:600,pollMaxMs:7,
+    processListeners:10,turnTraces:'private-path',session:'private-id'});
+  const [sample]=events('runtime_pressure');
+  assert.deepEqual([sample.process_heap_delta_mib,sample.process_heap_interval_delta_mib,sample.indexed_session_count,sample.delivery_poll_max_ms],[90,-20,600,7]);
+  q.action('topic_plan')(503,{phase:'manual',hostCalled:false,reason:'session',sessionStep:'resolve',
+    hostError:Object.assign(new TypeError('private-path'),{code:'private-code'})});
+  const plan=events('setup_action').at(-1);
+  assert.deepEqual([plan.plan_session_step,plan.plan_error_kind,plan.plan_error_code,plan.host_called],['resolve','TypeError','other',false]);
+  q.failure('wechat.agent',{cooldownMs:300000},{turnFailure:'RATE_LIMIT'});
+  const {libraryReadError}=await import('../server/library-errors.mjs');
+  const safe=libraryReadError({stdout:'{"error":{"code":99991679,"message":"private-path"}}'});
+  store.runtimeLog('feishu.index.failed',{code:safe.code,operation:'library',nativeCode:safe.nativeCode,refresh:true});
+  const errors=events('error_summary');
+  const ai=errors.find(x=>x.code==='AI_CALL_FAILED'),index=errors.find(x=>x.code==='INDEX_FAILED');
+  assert.deepEqual([ai.model_code,ai.model_cooldown_ms],['RATE_LIMIT',300000]);
+  assert.deepEqual([index.index_kind,index.failure_reason,index.vendor_code],['library','FEISHU_DOCUMENT_DENIED','99991679']);
+  assert.doesNotMatch(JSON.stringify([sample,plan,...errors]),/private-/);
+});

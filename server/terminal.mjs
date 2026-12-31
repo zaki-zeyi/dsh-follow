@@ -35,7 +35,7 @@ export class TerminalManager {
   get permissions() { return TERMINAL_PERMISSIONS; }
   constructor(store, config = {}) {
     this.store = store; this.config = config; this.live = new Map(); this.bus = new EventEmitter(); this.turnMonitors = new Map(); this.finishTimers = new Map(); this.dshScreens = new Set(); this.initialPrompts = new Map();
-    for (const meta of store.terminalList()) if (meta.agent !== 'dsh-native' && ['created', 'running'].includes(meta.status)) { meta.status = 'interrupted'; store.saveTerminal(meta); }
+    for (const meta of store.interruptedTerminals?.() ?? store.terminalList()) if (meta.agent !== 'dsh-native' && ['created', 'running'].includes(meta.status)) { meta.status = 'interrupted'; store.saveTerminal(meta); }
   }
   get(id) { const meta = this.store.terminal(id); if (!meta) throw new ServiceError(404, '终端不存在'); return meta; }
   create(task, { resumeId, resumeLast = false, collectReport = false } = {}) {

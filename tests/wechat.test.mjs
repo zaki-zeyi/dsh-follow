@@ -891,3 +891,37 @@ test('证书失败延长重连间隔，普通网络抖动维持快速恢复',asy
   assert.equal(reconnectDelay(100,()=>1,tls),300000);
   assert.equal(reconnectDelay(1,()=>0,{cause:{code:'ENOTFOUND'}}),1000);
 });
+
+test('已有私聊时六条并发报告也逐条发送，拒收后暂停，换回复后继续且不重复成功项',async t=>{
+  const sent=[],metrics=[];
+  let active=0,peak=0;
+  const {api,task,store,binding}=deliveryFixture(t,async(_,message)=>{
+    peak=Math.max(peak,++active);
+    sent.push(message);
+    await pause(1);
+    active--;
+    if (sent.length===2) throw Object.assign(Error('rejected'),{rejected:true,ret:-2});
+    return true;
+  });
+  binding.hasContext=true;
+  binding.replyId='old';
+  const tasks=Array.from({length:6},(_,i)=>({...task,id:'item'+i,
+    publication:{...publication,url:'https://fixture.feishu.cn/docx/Batch'+i}}));
+  for (const item of tasks) store.save(item);
+  store.telemetry={close(){},runtime(){},push:(_c,_ok,_key,_task,details)=>metrics.push(details.priorSent)};
+  await Promise.all(tasks.map(item=>api.report(item)));
+  await until(()=>api.awaitingReply('original') && !api.recovery);
+  assert.equal(peak,1);
+  assert.equal(sent.length,2);
+  assert.deepEqual(metrics,[0,1]);
+  assert.equal(api.pendingSummary(true).waitingReply,5);
+  await api.recover();
+  assert.equal(sent.length,2);
+  binding.replyId='new';
+  await api.recover('reply');
+  assert.equal(sent[2],sent[1]);
+  assert.equal(sent.length,7);
+  assert.equal(new Set(sent).size,6);
+  assert.equal(metrics[2],0);
+  assert.equal(api.pendingSummary(),undefined);
+});

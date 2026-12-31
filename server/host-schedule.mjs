@@ -5,7 +5,7 @@ import { ServiceError } from './service-error.mjs';
 const modern = schedule => typeof schedule.edit === 'function';
 export async function removeHostSchedule(schedule,sessionId,id){
   const result=modern(schedule)?await schedule.edit({id,action:'delete'},sessionId):await schedule.delete({sessionId,id});
-  if(result?.code&&result.code!=='schedule_not_found')throw new ServiceError(409,'定时任务已在宿主中发生变化，请刷新后重试');
+  if(result?.code&&result.code!=='schedule_not_found')throw Object.assign(new ServiceError(409,'定时任务已在宿主中发生变化，请刷新后重试'),{scheduleCode:result.code});
   return result;
 }
 export async function saveHostSchedule(schedule,sessionId,input,previous){
@@ -14,7 +14,7 @@ export async function saveHostSchedule(schedule,sessionId,input,previous){
     const kind=input.weekly?'weekly':'daily';
     const patch={title,prompt:input.prompt,timing:{kind,[kind]:input[kind]},target:{kind:'session',sessionId},active:true};
     const result=previous?.id?await schedule.edit({id:previous.id,action:'update',patch},sessionId):await schedule.create({title,prompt:input.prompt,timing:patch.timing,target:patch.target},sessionId);
-    if(result?.code)throw new ServiceError(409,'定时任务已被修改或删除，请刷新宿主自动化任务后重试');
+    if(result?.code)throw Object.assign(new ServiceError(409,'定时任务已被修改或删除，请刷新宿主自动化任务后重试'),{scheduleCode:result.code});
     if(!result?.id)throw new ServiceError(503,'宿主未确认定时任务保存成功，请检查自动化任务后重试');
     return result;
   }

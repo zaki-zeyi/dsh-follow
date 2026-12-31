@@ -198,9 +198,14 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
         let output;
         try { output = await askWeChat(text, { ...options, date, isCurrent, resolveCommand: calls.resolveCommand }); }
         catch(error) {
-          if (!signal.aborted) store.telemetry?.failure('wechat.agent',{},error,store.telemetry.begin('wechat'));
+          const limited=error?.turnFailure==='RATE_LIMIT';
+          const pause=limited && workbenchModels.guard.state().pause;
+          const cooldownMs=pause?.reason==='rate_limit' ? Math.max(0,pause.retryAt-Date.now()) : undefined;
+          if (!signal.aborted) store.telemetry?.failure('wechat.agent',{cooldownMs},error,store.telemetry.begin('wechat'));
           if (!signal.aborted && isCurrent()) {
-            const reply = [contextNotice('wechat', error), calls.interruptedReply].filter(Boolean).join('\n');
+            const notice=limited ? (cooldownMs ? '当前模型触发限流，请约 '+Math.ceil(cooldownMs/60000)+' 分钟后再试。' :
+              '当前模型触发限流，请稍后再试。') : contextNotice('wechat', error);
+            const reply = [notice, calls.interruptedReply].filter(Boolean).join('\n');
             if (reply) return reply;
           }
           throw error;

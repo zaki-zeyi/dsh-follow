@@ -18,7 +18,8 @@ test('数百个历史会话只建一次索引，空闲零查询，续聊只访�
       workspaceId:'workspace-1', activity:'waiting_input', deliveryRequestId:randomUUID(),
       deliveryPath:resolve(f.dir, 'old-' + i), lastTurnReason:'completed', agentHandoff:true});
   }
-  const list = t.mock.method(store, 'terminalList'), read = t.mock.method(store, 'terminal');
+  t.mock.method(store,'terminalList',()=>assert.fail('must not materialize terminal history'));
+  const list = t.mock.method(store, 'nativeSessionIndex'), read = t.mock.method(store, 'terminal');
   const get = t.mock.method(store, 'get'), save = t.mock.method(store, 'saveTerminal');
   t.mock.timers.enable({apis:['setInterval','setTimeout']});
   const sessions = new NativeSessions(store, host, {workRoot});

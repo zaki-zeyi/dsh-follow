@@ -33,7 +33,7 @@ function fixture(t){
     if(state.fail && text.includes(state.fail)) return {ok:false,error:{code:429,message:'Too many requests'}};
     return {ok:true,data:{message_id:'om_test'}};
   }};
-  s.wechatNotifications=new WeChatNotifications(s,{canSend:()=>true,send:async(_,text)=>{wx.push(text);return true;}});
+  s.wechatNotifications=new WeChatNotifications(s,{generation:task.wechatGeneration,hasContext:true,canSend:id=>id===task.wechatGeneration,send:async(_,text)=>{wx.push(text);return true;}});
   s.documentNotifications=new DocumentNotifications(s);
   s.notifications=new BriefingNotifications(s);
   t.after(async()=>{await s.close();store.close();});

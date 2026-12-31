@@ -1,3 +1,4 @@
+import { modelCategory } from './health-metrics.mjs';
 import { recentConversation, withHistory } from './native-im-history.mjs';
 import { workspacePath } from './native-workspace-path.mjs';
 import { randomUUID } from 'node:crypto';
@@ -189,7 +190,12 @@ export async function followNativeImTurn(host, agent, input, signal, onAnswer) {
             resolve(answer);
           } else if (((admitted && userCount === 1) || userCount === 0) && isContextFailure(data.reason, failedCompression)) {
             reject(Object.assign(new Error('Native IM context overflow'), { code: overflowCode, executed }));
-          } else reject(new Error('Native IM turn did not finish in isolation'));
+          } else {
+            const error=new Error('Native IM turn did not finish in isolation');
+            if (data.reason.kind==='error' && ((admitted && userCount===1) || userCount===0))
+              error.turnFailure=modelCategory(data.reason.error);
+            reject(error);
+          }
         }
       });
       signal.addEventListener('abort', abort, { once: true });

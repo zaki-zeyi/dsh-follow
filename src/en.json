@@ -1,4 +1,6 @@
 {
+  "飞书机器人身份验证受限。": "Feishu bot verification is restricted.",
+  "请检查当前应用的机器人能力、权限和发布状态，然后重新检查绑定。个人授权状态尚未确认。": "Check the app’s bot features, permissions and publication status, then check the connection again. Personal authorization has not been verified.",
   "会话暂不可用，请重启工作台后重试": "Chat unavailable. Restart the workbench to try again.",
   "反馈时可附上本次启动的诊断编号": "Include this startup diagnostic ID when reporting an issue",
   "继续绑定微信": "Continue linking WeChat",
