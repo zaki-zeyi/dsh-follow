@@ -283,7 +283,11 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   }
   async function load({ refreshConfig = true } = {}) {
     if (dataPaused) return;
-    try { await Promise.all([refreshConfig && loadConfig(), loadIndex(), loadTasks(), loadCompanyCatalog()]); } finally { setLoading(false); }
+    // A report can finish while the first task snapshot is in flight. Read
+    // local cards after that snapshot so we never pair its final revision with
+    // a pre-delivery index. The Feishu refresh still runs independently.
+    try { await Promise.all([refreshConfig && loadConfig(), loadTasks().then(loadIndex), loadCompanyCatalog()]); }
+    finally { setLoading(false); }
   }
   async function refreshCompanies() {
     if (syncLock.current) return tr('索引正在读取，请稍后重试');
