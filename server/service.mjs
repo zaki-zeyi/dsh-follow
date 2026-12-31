@@ -805,6 +805,7 @@ export class ResearchService {
       else if (t.report && t.publication.owner === 'agent' && t.publication.requestId && t.publication.status === 'publishing') { t.publication.status = 'failed'; t.publication.error = '服务重启导致上传中断，报告已保留，请点击重试上传，由 Agent 先核对已有文档。'; this.save(t); }
       else if (t.report && t.autoUpload && t.publication.status === 'not_requested') this.enqueue(t.id, 'publish');
       else if (t.report && ['publishing', 'pending'].includes(t.publication.status)) this.enqueue(t.id, 'publish');
+      this.nativeSessions?.restoreDelivery?.(t);
       if (t.status === 'ready' && t.publication?.status === 'published' && t.notification?.status !== 'sent'
         && (!this.feishuRecovery || !t.notification) && (recoverStandaloneNotice || t.scheduled && (t.briefing || t.topic?.window))) notificationsToRetry.push(t.id);
     }
