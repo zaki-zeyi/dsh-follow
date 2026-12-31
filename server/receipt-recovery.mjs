@@ -165,7 +165,8 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
       observedTurn=state.turnSequence;
       trace.step=trace.count?'supplement_wait':'turn';
       if (!state.lastTurnCompletedAt) {
-        await pause(150,null,{signal});
+        if (sessions.waitForTurn) await sessions.waitForTurn(meta.id, signal);
+        else await pause(150,null,{signal});
         continue;
       }
       if (state.lastTurnReason !== 'completed' || state.activity !== 'waiting_input') {

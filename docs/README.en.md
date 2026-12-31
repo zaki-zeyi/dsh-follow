@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.230 prioritizes rejected WeChat notifications after a reply, limits concurrent research after network errors, and clarifies Feishu account restrictions.
+- v0.13.231 reduces idle CPU usage by removing repeated scans of past sessions. DSH events wake active research tasks, and the save queue wakes as soon as new work arrives.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 
