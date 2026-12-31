@@ -342,7 +342,11 @@ export function IndustryApp({ initialConfig, initialBinding, initialTab, restore
   const companyTracked = ({autoBriefings, ...task}) => {
     const names = status => [['daily',tr('日报')],['weekly',tr('周报')]].filter(([key]) => autoBriefings?.[key] === status).map(([,label]) => label).join('、');
     const enabled = names('enabled'), unconfirmed = names('unconfirmed');
-    setBriefingNotice([enabled && tr`已启用公司${enabled}定时追踪。`, unconfirmed && tr`本次调研已提交，但未确认启用公司${unconfirmed}；可在对应的追踪设置中手动开启。`].filter(Boolean).join(''));
+    const count = task.industry?.companies?.length;
+    setBriefingNotice([autoBriefings && count && tr`本次调研选择了${count}家公司。`,
+      autoBriefings?.added?.daily && tr`日报新增${autoBriefings.added.daily}家公司。`,
+      autoBriefings?.added?.weekly && tr`周报新增${autoBriefings.added.weekly}家公司。`,
+      enabled && tr`已启用公司${enabled}定时追踪。`, unconfirmed && tr`本次调研已提交，但未确认启用公司${unconfirmed}；可在对应的追踪设置中手动开启。`].filter(Boolean).join(''));
     setModal(''); open(task); load();
   };
   const back = () => { setCardTarget(null); setSelected(null); location.hash = ''; load(); };
@@ -699,7 +703,7 @@ function ResearchModal({ onClose, onCreated, kind, companyCatalog, onLoadCompany
       <header><span><Sparkles size={18}/> {scheduled ? tr('定时任务') : tr('新一轮调研')}</span><button disabled={editingDisabled} aria-label={tr("关闭调研配置")} onClick={onClose}><X size={20}/></button></header>
       <h2 id="research-modal-title">{scheduled ? briefingActionLabel(kind) : START_COMPANY_TRACKING()}</h2>
       <p>{tr("选择研究范围，已有资料将自动去重合并。单次调研超过 ")}{RESEARCH_TIMEOUT_MINUTES}{tr(" 分钟未完成时标记失败，已完成文档保留。")}</p>
-      {!scheduled && <p>{tr("在 DSH 提交本次调研时，尚未设置的公司日报和周报将自动启用（北京时间每天 10:00、每周五 10:00）。已有计划不变。")}</p>}
+      {!scheduled && <p>{tr("在 DSH 提交本次调研时，尚未设置的公司日报和周报将自动启用（北京时间每天 10:00、每周五 10:00）。已开启的计划只补入未包含的公司，保留其他设置。已关闭的计划保持关闭。")}</p>}
       <form onSubmit={submit}><fieldset disabled={editingDisabled || !prefs || !companyCatalog} className="industry-form-fields">
         {scheduled&&<>
           <label className="industry-field">{tr("发送时间（北京时间）")}<input type="time" required value={time} onChange={e=>changeTiming(setTime)(e.target.value)}/></label>

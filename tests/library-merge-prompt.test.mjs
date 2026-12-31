@@ -60,7 +60,7 @@ test('PRD6771 公司调研、日报、周报、其他资料默认提示词使用
   }
   assert.match(internalMaterialPrompt({}), /合并保存到飞书云盘【公司档案】对应的公司资料中/);
   assert.doesNotMatch(internalMaterialPrompt({}), /全量信息库/);
-  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘【公司档案】中。并呈现本次更新摘要`;
+  const expected = `帮我对【后摩智能】在【全网】进行【融资】的调研，并满足【无其他要求】，自动去重合并保存到飞书云盘当前【存储位置】的【公司档案】中，并呈现本次更新摘要`;
   assert.equal(industryPrompt(input), expected);
   assert.equal(companyTaskInput(input).prompt, expected);
   assert.equal(companyTaskInput({...input,prompt:'自定义：只补融资并保留来源链接。'}).prompt, '自定义：只补融资并保留来源链接。');
