@@ -160,10 +160,12 @@ function WeChatDialog({ onClose, setName, entry, resume }) {
   }
 
   const state = snapshot?.state, flow = snapshot?.flow, pending = snapshot?.pendingReply;
+  const waiting=snapshot?.delivery?.waitingReply>0 && !active(flow) && !readFailed;
+  const rejected=snapshot?.delivery?.rejectedCount;
   const cancel = (close = false,method) => update('/cancel', 'POST', { id: flow.id, source:close?'dialog_close':'cancel_scan',method }, close);
   return <BindingDialog title={tr("绑定微信")} Icon={MessageCircle} closeLabel={tr("关闭微信绑定")} busy={busy} onClose={event => active(flow) ? cancel(true,event?.key==='Escape'?'escape':'button') : onClose()}>
     <p className="modal-intro">{tr("连接个人微信后，可与 DSH Agent 私聊，并接收新建报告的标题和链接。")}</p>
-    <p role="status">{busy ? tr('正在处理微信绑定…') : failures()[flow?.reason] ?? phases()[flow?.state] ?? labels()[state] ?? (readFailed ? tr('微信绑定状态未知。') : tr('正在读取微信绑定状态…'))}</p>
+    <p role="status">{busy ? tr('正在处理微信绑定…') : failures()[flow?.reason] ?? phases()[flow?.state] ?? (waiting && state==='waiting_message' ? tr('微信已绑定，报告推送正在等待私聊消息。') : labels()[state]) ?? (readFailed ? tr('微信绑定状态未知。') : tr('正在读取微信绑定状态…'))}</p>
     {!error && !readFailed && flow?.state === 'failed' && <RepairButton area="wechat" message={failures()[flow.reason] || phases().failed}/>}
     {(error || readFailed) && <p className="form-error" role="alert">{error || tr('暂时无法读取微信绑定状态，正在重试。')}<RepairButton area="wechat"/></p>}
     {guide && <div className="binding-hint">
@@ -175,6 +177,8 @@ function WeChatDialog({ onClose, setName, entry, resume }) {
     </div>}
     {snapshot?.delivery?.pending>0 && !active(flow) && <p role="status">
       {tr`共 ${snapshot.delivery.pending} 条待补发，其中 ${snapshot.delivery.waitingReply} 条等待私聊回复。`}
+      {waiting && rejected>0 && rejected<snapshot.delivery.waitingReply &&
+        tr`其中 ${rejected} 条被微信拒收，其余 ${snapshot.delivery.waitingReply-rejected} 条已暂缓发送。`}
       {snapshot.delivery.waitingAuthorization>0 ? tr('微信授权已过期，请用原账号重新扫码绑定。') : snapshot.delivery.waitingReply>0 ? tr('微信要求先回复。请用原绑定账号私聊机器人，待发送的报告将自动补发。') : tr('连接可用时会自动重试。')}
     </p>}
     {snapshot?.userName && !active(flow) && <p>{tr("已绑定微信：")}{snapshot.userName}</p>}

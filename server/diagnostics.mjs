@@ -4,7 +4,7 @@ import { startupFields, exitContext } from './runtime-diagnostics.mjs';
 import { modelPause } from './native-model-failure.mjs';
 import { gapReason } from './report-coverage.mjs';
 import { researchFields, interruptReason } from './research-trace.mjs';
-import { modelCategory as categoryOf, timing, sessionFields, reportKind } from './health-metrics.mjs';
+import { modelCategory as categoryOf, safeModelSignal, timing, sessionFields, reportKind } from './health-metrics.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 import { frames, storedFrames } from './diagnostic-stack.mjs';
@@ -122,6 +122,8 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
       fields.listener_signal=['SIGKILL','SIGTERM','SIGINT','SIGABRT','SIGHUP','SIGPIPE','SIGSEGV'].includes(details.signal) ? details.signal : undefined;
     }
     if (name === 'wechat.receive') Object.assign(fields,networkFields(error,details));
+    if (name==='feishu.auth.failed' && fields.failure_reason==='FEISHU_POLICY_RESTRICTED')
+      fields.policy_source=policySource(details.policySource);
     if (name==='cloud.save.retry' || name==='cloud.save.stopped') {
       Object.assign(fields,saveFields(details));
       fields.save_recovery_result=details.retryState==='exhausted' ? 'exhausted' : details.retryState==='stopped' ? 'stopped' : 'waiting';
@@ -235,6 +237,10 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
   function wechatTransport(details) {
     if (!details) return {};
     return {
+      ...(['direct','with_context','unknown'].includes(details.rejectionContext) ? {
+        wechat_rejection_context:details.rejectionContext,
+        rejected_after_reply:details.afterReply===true,
+      } : {}),
       send_stage:['before_request','not_connected','request','http_response','response_body','ack_check','acknowledged']
         .includes(details.stage) ? details.stage : undefined,
       send_elapsed_ms:number(details.elapsed),
@@ -258,9 +264,11 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     const key = 'recovery:'+hash(channel+':'+id);
     const last = state(key);
     const count = number(attempts) ?? 0;
+    const rejectedAgain=channel==='wechat' && status==='reply' && transport?.afterReply===true &&
+      ['direct','with_context','unknown'].includes(transport?.rejectionContext);
     const waitReason=channel==='wechat' && status==='reply' ?
       ['current_rejected','prior_rejection'].includes(replyReason) ? replyReason : 'unknown' : last?.waitReason;
-    if (last?.status === status && last.count === count && last.manual === manual && last.waitReason===waitReason &&
+    if (!rejectedAgain && last?.status === status && last.count === count && last.manual === manual && last.waitReason===waitReason &&
         !(channel==='wechat' && typeof hasContext==='boolean' && last.hasContext!==hasContext)) return;
     const at = now(), start = last?.start ?? at;
     const replySince = last?.replySince ?? (status==='reply' ? at : undefined);
@@ -271,7 +279,8 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     const delivered = ['success','no_updates'].includes(status);
     const first = last?.first ?? (waitReason==='current_rejected' ? 'failed' : paused ? undefined : delivered ? 'success' :
       status === 'unknown' ? 'unknown' : 'failed');
-    const row = {retried:(!manual && (count>0 || retriedAfterReply)) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
+    const row = {replyRejections:(number(last?.replyRejections) ?? 0)+Number(rejectedAgain),
+      retried:(!manual && (count>0 || retriedAfterReply || rejectedAgain)) || Boolean(last?.retried),metric_id:last?.metric_id ?? randomUUID(),sequence:(last?.sequence ?? 0)+1,
       start,status,count,first,manual,waitReason,hasContext:typeof hasContext==='boolean' ? hasContext : undefined,replySince,replyWait,offline:status === 'network' || Boolean(last?.offline),
       unknown:status === 'unknown' || Boolean(last?.unknown),
       exhausted:status === 'exhausted' || Boolean(last?.exhausted)};
@@ -295,7 +304,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
       first_result:first,was_offline:row.offline,was_unknown:row.unknown,was_exhausted:row.exhausted,
       manual,was_retried:row.retried,auto_recovered:delivered && !manual && (count>0 || retriedAfterReply) && !row.exhausted,
       ...(channel==='wechat' && replySince!=null ? {waited_for_reply:true,
-        reply_wait_ms:replyWait,reply_wait_reason:waitReason,
+        reply_wait_ms:replyWait,reply_wait_reason:waitReason,reply_rejection_count:row.replyRejections,
         reply_resume:resumed ? manual ? 'manual' : retriedAfterReply ? 'retry' :
           waitReason==='prior_rejection' ? 'deferred' : 'unknown' : undefined,
         reply_delivery_result:status} : {}),
@@ -325,6 +334,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     const status=turn?.modelHttpStatus;
     return {
       ...execution.fields,failure_reason:reason,turn_end:fixed.turn_end,...retryFields(task),
+      model_signal:model ? safeModelSignal(turn.modelSignal) : undefined,
       model_error_source:model && ['host_code','nested_code','provider_code','message','http_status','provider_finish','unknown']
         .includes(turn.modelErrorSource) ? turn.modelErrorSource : undefined,
       task_failure_stage:actions.has(task.stage) ? task.stage : 'unknown',
@@ -443,6 +453,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
       timeout_recovery_ms:number(details.recoveryMs),
       timeout_proof:['immediate','delayed','late','manual','pending','unverified'].includes(details.timeoutProof) ? details.timeoutProof : undefined};
   }
+  const policySource=value=>['user','bot','response','cli'].includes(value) ? value : undefined;
   function binding(channel,rebind,origin) {
     if (!['feishu','wechat'].includes(channel)) return;
     const start=now(), metric_id=randomUUID();
@@ -468,6 +479,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
         after_policy:outcome==='success' && pending ? Boolean(pending.policy) : undefined,
         qr_confirm_ms:outcome==='success' && Number.isSafeInteger(details.qrAt) ? number(now()-details.qrAt) : undefined,
         binding_phase,binding_outcome:outcome,binding_step,
+        policy_source:channel==='feishu' && details.reason==='FEISHU_POLICY_RESTRICTED' ? policySource(details.policySource) : undefined,
         ...(channel==='wechat' ? {
           qr_render_result:['image','modules','failed'].includes(details.render)?details.render:'unobserved',
           qr_scanned:details.scanned===true,
@@ -529,7 +541,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
         return;
       }
       const setup=['LARK_CLI_NOT_FOUND','LARK_CLI_INCOMPATIBLE'].includes(reason);
-      const prior=failure(setup?'feishu.cli.required':'feishu.auth.failed',{operation:'binding_status',durationMs:row.durationMs,
+      const prior=failure(setup?'feishu.cli.required':'feishu.auth.failed',{operation:'binding_status',durationMs:row.durationMs,policySource:row.policySource,
         cliExitCode:row.cliExitCode,responseKind:row.responseKind},{code:row.code});
       save(key,{prior,firstFailure:now()});
       if (reason==='FEISHU_POLICY_RESTRICTED') save('binding-policy',{key});
@@ -574,7 +586,8 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     const last = channels.get(key);
     if (name.endsWith('.reset') || name.endsWith('.restored')) {
       if (last && name.endsWith('.restored')) recover(key==='wechat'
-        ? {...last.prior,receive_failures:last.count} : last.prior,last.count,last.ctx.start);
+        ? {...last.prior,receive_failures:last.count,first_network_stage:last.firstStage,
+          network_stage_changed:last.changed} : last.prior,last.count,last.ctx.start);
       channels.delete(key);
       return;
     }
@@ -583,7 +596,9 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     const count=(last?.count ?? 0)+1;
     const retryState=key==='wechat' && number(details.delayMs)!==undefined ? 'waiting' : undefined;
     const prior=failure(name,{...details,retryState,attempt:count-1},error,ctx);
-    channels.set(key,{ctx,count,prior});
+    const firstStage=last?.firstStage ?? prior?.network_error_stage;
+    channels.set(key,{ctx,count,prior,firstStage,changed:Boolean(last?.changed ||
+      (prior?.network_error_stage && firstStage!==prior.network_error_stage))});
   }
   let previousExit;
   function startup(details,error) {

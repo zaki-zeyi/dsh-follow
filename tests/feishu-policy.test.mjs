@@ -47,3 +47,20 @@ test('21001 覆盖授权发起、确认和身份核验，不允许超时降级�
     await assert.rejects(binding.requireBound(),restricted);
   }
 });
+
+test('飞书身份核验限制来源明确，只记录类别，已核验的用户不受机器人限制影响',async t=>{
+  const records=[];
+  let result;
+  const store={setting:()=>({mode:'default'}),telemetry:{binding:()=> (_o,_p,details)=>records.push(details)}};
+  const binding=new FeishuBinding({store,run:async()=>result});
+  t.after(()=>binding.close());
+  for(const source of ['bot','user','response']) {
+    const denied={code:21001,message:'private'};
+    result=source==='response'?denied:{identities:{[source]:denied}};
+    await assert.rejects(binding.start({rebind:true}),{code:policyCode});
+    assert.equal(records.at(-1).policySource,source);
+    assert.doesNotMatch(JSON.stringify(records),/private/);
+  }
+  result={identities:{user:{verified:true},bot:{code:21001}}};
+  assert.notEqual((await binding.status()).code,policyCode);
+});

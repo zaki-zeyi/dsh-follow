@@ -7,7 +7,7 @@ for (const [category, codes] of Object.entries({
   RATE_LIMIT:'RATE_LIMIT_EXCEEDED TOO_MANY_REQUESTS RATE_LIMIT RATE_LIMITED',
   CONTEXT_LENGTH_EXCEEDED:'CONTEXT_WINDOW_EXCEEDED CONTEXT_OVERFLOW CONTEXT_LENGTH_EXCEEDED PROMPT_TOO_LONG',
   AI_TIMEOUT:'TIMEOUT AI_TIMEOUT REQUEST_TIMEOUT ETIMEDOUT UND_ERR_CONNECT_TIMEOUT UND_ERR_HEADERS_TIMEOUT UND_ERR_BODY_TIMEOUT DEADLINE_EXCEEDED',
-  NETWORK_ERROR:'NETWORK_ERROR TRANSPORT ECONNRESET ECONNREFUSED EAI_AGAIN ENOTFOUND FETCH_FAILED ENETUNREACH EHOSTUNREACH EPIPE UND_ERR_SOCKET',
+  NETWORK_ERROR:'NETWORK_ERROR TRANSPORT TRANSPORT_ERROR CONNECTION_ERROR ENETDOWN ECONNABORTED ECONNRESET ECONNREFUSED EAI_AGAIN ENOTFOUND FETCH_FAILED ENETUNREACH EHOSTUNREACH EPIPE UND_ERR_SOCKET',
   MODEL_NOT_FOUND:'MODEL_NOT_FOUND UNKNOWN_MODEL',
   SERVER_ERROR:'SERVER_ERROR INTERNAL_SERVER_ERROR SERVICE_UNAVAILABLE OVERLOADED_ERROR BAD_GATEWAY',
   CONTENT_FILTER:'CONTENT_FILTER CONTENT_POLICY_VIOLATION',
@@ -22,7 +22,7 @@ export function hostErrorCode(code) {
 
 export function modelHttpStatus(error) {
   const message=typeof error?.message==='string' ? error.message.slice(0,1024) : '';
-  for (const item of [error,error?.response,error?.cause,error?.cause?.response,error?.error]) {
+  for (const item of [error,error?.response,error?.cause,error?.cause?.response,error?.error,error?.cause?.cause,error?.response?.data?.error]) {
     for (const value of [item?.status,item?.statusCode,item?.httpStatus,item?.status_code]) {
       if (Number.isInteger(value) && value>=400 && value<=599) return value;
       if (typeof value==='string' && /^[45]\d\d$/.test(value)) return Number(value);
@@ -36,11 +36,15 @@ export function modelCategory(error) { return modelFailure(error).category; }
 
 export function modelFailure(error) {
   const lookup = code => typeof code==='string' ? categories.get(code.toUpperCase()) : undefined;
-  const known=lookup(error?.code) ?? lookup(error?.cause?.code) ?? lookup(error?.error?.code) ??
+  const inner=lookup(error?.cause?.code) ?? lookup(error?.error?.code) ??
     lookup(error?.response?.data?.error?.code) ?? lookup(error?.cause?.cause?.code);
+  const outer=lookup(error?.code);
+  // A transport wrapper often hides a provider response or a precise socket failure.
+  const transport=outer==='NETWORK_ERROR' && /^TRANSPORT(?:_ERROR)?$/i.test(error.code);
+  const known=transport ? inner : outer ?? inner;
   const message=typeof error?.message==='string' ? error.message.slice(0,1024) : '';
   if (/预扣费额度失败|余额不足|额度不足|额度(?:已)?耗尽|insufficient[ _-](balance|quota)/i.test(message)) return {category:'QUOTA_EXCEEDED',source:'message'};
-  if (known) return {category:known,source:lookup(error?.code) ? 'host_code' : 'nested_code'};
+  if (known) return {category:known,source:outer && !transport ? 'host_code' : 'nested_code'};
   const finish=message.match(/^\s*Provider finish_reason:\s*(content_filter|length)\s*$/i);
   if (finish) return {category:finish[1].toLowerCase()==='length' ? 'OUTPUT_LIMIT' : 'CONTENT_FILTER',source:'provider_finish'};
   const nested=message.match(/"code"\s*:\s*"([a-z_]{3,64})"/i);
@@ -56,8 +60,31 @@ export function modelFailure(error) {
   if (error?.name==='TimeoutError' || /^(?:request |connection )?(?:timed out|timeout)\b/i.test(message)) return {category:'AI_TIMEOUT',source:'message'};
   if (/^(?:fetch failed|socket hang up|network error|connection reset by peer)\b/i.test(message)) return {category:'NETWORK_ERROR',source:'message'};
   if (/^(?:rate limit exceeded|too many requests)\b/i.test(message)) return {category:'RATE_LIMIT',source:'message'};
+  if (transport || /^(?:(?:deepseek|anthropic|openai) (?:messages|responses|chat completions) )?transport failed\b/i.test(message))
+    return {category:'NETWORK_ERROR',source:transport?'host_code':'message'};
   if (error?.code==='MISSING_CODE') return {category:'MISSING_CODE',source:'unknown'};
   return {category:error?.code==='PI_AI_ERROR' ? 'PI_AI_ERROR' : error?.code ? 'OTHER' : 'MISSING_CODE',source:'unknown'};
+}
+
+// Keep only a bounded signal for otherwise opaque errors. No message fragments or custom codes.
+const modelSignals=new Set(['timeout','dns','reset','tls','transport','empty_output','invalid_json','stream_closed','nested','unclassified']);
+export function safeModelSignal(signal) {
+  return modelSignals.has(signal) ? signal : undefined;
+}
+export function modelSignal(error) {
+  if (!error) return;
+  for (let e=error,i=0;e && i<5;e=e.cause,i++) {
+    if (['ENOTFOUND','EAI_AGAIN','EAI_FAIL'].includes(e.code)) return 'dns';
+    if (['ECONNRESET','EPIPE','UND_ERR_SOCKET'].includes(e.code)) return 'reset';
+    if (e.name==='TimeoutError' || categories.get(e.code)==='AI_TIMEOUT') return 'timeout';
+    if (['CERT_HAS_EXPIRED','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE','ERR_TLS_CERT_ALTNAME_INVALID'].includes(e.code)) return 'tls';
+  }
+  const text=typeof error.message==='string'?error.message.slice(0,1024):'';
+  if (/^(?:empty (?:response|output)|no (?:output|content) returned)\b/i.test(text)) return 'empty_output';
+  if (/^(?:invalid json|unexpected end of json input)\b/i.test(text)) return 'invalid_json';
+  if (/^(?:stream (?:closed|interrupted)|premature close)\b/i.test(text)) return 'stream_closed';
+  if (modelCategory(error)==='NETWORK_ERROR') return 'transport';
+  return error.cause || error.error || error.response ? 'nested' : 'unclassified';
 }
 
 export function reportKind(t) {
@@ -79,6 +106,7 @@ export function timing(t, now) {
     task_age_ms:created>=0 && created<=now ? now-created : undefined,
     backlog_days:created>=0 && created<=start && start<=now ? day(start)-day(created) : undefined,
     execution_ms:valid && !t.resumeReason ? end-start : undefined,
+    model_active_at_start:Number.isSafeInteger(run?.modelActive) && run.modelActive>0 ? Math.min(1000,run.modelActive) : undefined,
     run_number:t.runs?.length || undefined,
     report_kind:reportKind(t),
   };

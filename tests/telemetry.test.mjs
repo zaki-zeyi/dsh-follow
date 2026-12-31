@@ -1344,7 +1344,8 @@ test('微信同一轮断线合并轮询错误，区分原因、半小时窗口�
   assert.deepEqual(rows.map(r=>r.occurrences),[1,2,1,1,1]);
   assert.equal(new Set(rows.slice(0,4).map(r=>r.trace_id)).size,1);
   assert.notEqual(rows[4].trace_id,rows[0].trace_id);
-  assert.equal(events('error_recovered')[0].receive_failures,5);
+  const [restored]=events('error_recovered');
+  assert.deepEqual([restored.receive_failures,restored.first_network_stage,restored.network_stage_changed],[5,'dns',true]);
   assert.doesNotMatch(JSON.stringify(rows),/private/);
   q.policyBlocked();
   assert.equal(events('binding_policy')[0].result,'repeat_blocked');
@@ -1441,4 +1442,41 @@ test('启动失败优先尝试送达，重连成功可按同一诊断编号关�
   assert.notEqual(ready.incident,failed.incident);
   assert.equal(success.workspace_register_result,'reused');
   assert.equal(success.startup_isolated,undefined);
+});
+
+test('识别嵌套传输故障、模型并发及未知错误信号，保留结构化超时和限流',async t=>{
+  const {modelFailure,modelSignal}=await import('../server/health-metrics.mjs');
+  const {store,start}=setup(t),q=start('offline');
+  assert.deepEqual(modelFailure({code:'TRANSPORT',cause:{code:'ETIMEDOUT'}}),{category:'AI_TIMEOUT',source:'nested_code'});
+  assert.equal(modelFailure({code:'TRANSPORT',cause:{response:{status:429}}}).category,'RATE_LIMIT');
+  assert.equal(modelFailure({code:'PRIVATE',message:'DeepSeek Messages transport failed'}).category,'NETWORK_ERROR');
+  assert.equal(modelSignal({message:'stream interrupted: private'}),'stream_closed');
+  const input={...task,cloudOnly:true,nativeSession:true,status:'failed',stage:'research',topic:{},publication:{status:'pending'},
+    terminalId:'private-terminal',nativeSessionId:'private-session',runs:[{modelActive:3}]};
+  q.created(input);
+  q.task(input,undefined,false,{taskId:task.id,id:input.terminalId,sessionId:input.nativeSessionId,agent:'dsh-native',
+    lastTurnReason:'error',modelCategory:'NETWORK_ERROR',modelSignal:modelSignal({cause:{code:'ENOTFOUND',message:'private'}})});
+  const data=store.db.prepare("SELECT data FROM telemetry WHERE key LIKE 'report_progress:%' ORDER BY rowid DESC LIMIT 1").get().data;
+  const row=JSON.parse(data);
+  assert.deepEqual([row.model_active_at_start,row.model_code,row.model_signal],[3,'NETWORK_ERROR','dns']);
+  assert.doesNotMatch(data,/private/);
+});
+
+test('微信同一上下文状态下连续补发被拒仍可见，策略限制来源与退出资源有边界',t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  const wait={state:'reply',replyReason:'current_rejected',hasContext:true};
+  q.retryStatus('wechat','private',task,wait);
+  q.retryStatus('wechat','private',task,wait);
+  q.retryStatus('wechat','private',task,{...wait,transport:{rejectionContext:'with_context',afterReply:true}});
+  q.retryStatus('wechat','private',task,{state:'success',hasContext:true});
+  assert.deepEqual(events('retry_status').map(r=>r.reply_rejection_count),[0,1,1]);
+  assert.equal(events('retry_status')[1].rejected_after_reply,true);
+  for(const policySource of ['user','bot','response','cli','private'])
+    q.binding('feishu',false)('failed','setup',{step:'identity_check',reason:'FEISHU_POLICY_RESTRICTED',policySource});
+  assert.deepEqual(outcomes(store).map(r=>r.policy_source),['user','bot','response','cli',undefined]);
+  q.previousSession({status:'running',phase:'ready',heapPercent:75,heartbeatIntervalMs:90001});
+  const last=outcomes(store).at(-1);
+  assert.deepEqual([last.process_heap_percent,last.last_heartbeat_interval_ms],[75,90001]);
+  assert.doesNotMatch(JSON.stringify(outcomes(store)),/private/);
 });

@@ -48,6 +48,8 @@
   "建议先在微信私聊中给机器人发一句「你好」，方便接收报告。跳过后仍会尝试推送。": "Send the bot a private message in WeChat to help it deliver reports. If you skip this step, delivery will still be attempted.",
   "暂时跳过": "Skip for now",
   "查看微信补发状态": "View pending WeChat deliveries",
+  "微信已绑定，报告推送正在等待私聊消息。": "WeChat is connected. Send a direct message to resume notifications.",
+  "其中 {} 条被微信拒收，其余 {} 条已暂缓发送。": "WeChat rejected {} notifications. The other {} have been deferred.",
   "共 {} 条待补发，其中 {} 条等待私聊回复。": "{} notifications pending, {} waiting for a direct message.",
   "重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。": "Scanning again will not remove the restriction. Switch to an eligible Feishu account and link it.",
   "回执目录与目标目录不一致，已停止自动重试。请核对飞书中的报告和目标目录后再手动重试。": "The receipt folder does not match the destination. Automatic retries stopped. Check the Feishu report and folder before retrying manually.",
