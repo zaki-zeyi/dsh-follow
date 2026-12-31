@@ -1,12 +1,11 @@
 import { workspacePath } from './native-workspace-path.mjs';
-import { canContinue } from './native-progress.mjs';
+import { canContinue, freshContinuation } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
 import { modelFailure, modelHttpStatus, modelSignal } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, realpathSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { newId } from './store.mjs';
 import { executionPrompt, parseReport } from './report.mjs';
 import { uploadPrompt } from './upload-prompt.mjs';
@@ -24,9 +23,18 @@ export class NativeSessions {
     this.paused = paused;
     this.turnTraces = new Map();
     this.store = store; this.host = host; this.workRoot = workRoot; this.bySession = new Map(); this.boundSessionIds = new Set(); this.closed = false;
-    for (const meta of store.terminalList()) if (meta.agent === 'dsh-native') this.bySession.set(meta.sessionId, meta.id);
+    this.pollMs = pollMs;
+    this.pendingDeliveries = new Map();
+    this.turnWaiters = new Map();
+    for (const meta of store.terminalList()) if (meta.agent === 'dsh-native') this.indexTerminal(meta);
     this.disposeEvent = host.on('session/event', (session, event) => this.observeEvent(String(session.id), event));
-    this.timer = setInterval(() => this.observeDeliveries(), pollMs); this.timer.unref();
+  }
+  // Keep the event routing index independent of the much smaller set of pending receipts.
+  indexTerminal({sessionId, id}) {
+    const ids = this.bySession.get(sessionId) ?? [];
+    if (ids.length) this.stopWatching(ids.at(-1));
+    ids.push(id);
+    this.bySession.set(sessionId, ids);
   }
   get(id) { const meta = this.store.terminal(id); if (!meta || meta.agent !== 'dsh-native') throw new ServiceError(404, '宿主会话绑定不存在'); return meta; }
   async workspace(probe = {}) {
@@ -131,7 +139,7 @@ export class NativeSessions {
   async reconcileWorkspace(probe = {}) {
     await this.workspace(probe);
     probe.step='load_sessions';
-    const sessions = new Set(this.store.terminalList().filter(v => v.agent === 'dsh-native').map(v => v.sessionId));
+    const sessions = new Set(this.bySession.keys());
     for(const plan of Object.values(this.store.setting('topic-schedules')??{}))if(plan.sessionId)sessions.add(plan.sessionId);
     const schedule = this.store.setting('briefing-schedule'); if (schedule?.sessionId) sessions.add(schedule.sessionId);
     const failures = [];
@@ -139,7 +147,9 @@ export class NativeSessions {
       try {
         const workspace = await this.bindSession(sessionId,probe);
         probe.step='persist';
-        for (const meta of this.store.terminalList().filter(v => v.agent === 'dsh-native' && v.sessionId === sessionId)) {
+        for (const id of this.bySession.get(sessionId) ?? []) {
+          const meta = this.get(id);
+          if (meta.workspaceId === workspace.id && !meta.workspaceBindingError) continue;
           meta.workspaceId = workspace.id; delete meta.workspaceBindingError; this.store.saveTerminal(meta);
         }
       } catch (error) {
@@ -147,7 +157,8 @@ export class NativeSessions {
         probe.attachError=error;
         probe.step='persist';
         failures.push(sessionId);
-        for (const meta of this.store.terminalList().filter(v => v.agent === 'dsh-native' && v.sessionId === sessionId)) {
+        for (const id of this.bySession.get(sessionId) ?? []) {
+          const meta = this.get(id);
           meta.workspaceBindingError = '原会话工作目录不匹配或已不可访问，工作区归属未更改'; this.store.saveTerminal(meta);
         }
       }
@@ -214,18 +225,20 @@ export class NativeSessions {
         throw new ServiceError(409, '原会话状态已变化，请核对后重试');
       task.nativeSessionId = sessionId;
     }
-    this.store.saveTerminal(meta); this.bySession.set(sessionId, id); return meta;
+    this.store.saveTerminal(meta); this.indexTerminal(meta); return meta;
   }
   async send(id, text, requestId = newId()) {
     const meta = this.get(id); meta.activity = 'working'; meta.lastTurnReason = null; meta.lastTurnErrorCode = null; meta.modelCategory = null; meta.lastTurnCompletedAt = null; this.turnTraces.delete(id);
     if (this.store.telemetry) observeResearch(meta,{type:'turn/start'});
     else delete meta.researchTrace;
     meta.lastSubmittedAt = new Date().toISOString(); this.store.saveTerminal(meta);
+    this.watchActive(meta);
     try {
       const receipt = await this.host.sessionController.prompt({ sessionId: meta.sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai' }, new AbortController().signal);
       if (receipt?.accepted === false) throw new Error('Host rejected prompt');
     } catch (cause) {
       const latest = this.get(id);
+      this.stopWatching(id);
       latest.activity = 'waiting_input';
       this.store.saveTerminal(latest);
       throw Object.assign(new ServiceError(503, '宿主会话未接受指令，请检查 DSH 模型配置后重试'), { cause });
@@ -234,7 +247,9 @@ export class NativeSessions {
   cancel(id) { this.host.sessionController.cancel({ sessionId: this.get(id).sessionId }); }
   observeEvent(sessionId, event) {
     if (this.paused) return;
-    const id = this.bySession.get(sessionId); if (!id || this.closed) return;
+    const bindings = this.bySession.get(sessionId);
+    const id = bindings?.at(-1); if (!id || this.closed) return;
+    if (!this.store.telemetry && event.type !== 'turn/start' && event.type !== 'turn/end') return;
     const meta = this.get(id);
     if (this.store.telemetry && ['turn/start','request/context','request/header','tool/call','tool/result','step/start','assistant/attempt','assistant/message'].includes(event.type)) {
       try {
@@ -248,8 +263,10 @@ export class NativeSessions {
     if (event.type === 'turn/start') {
       // A real new turn in the same serial host session confirms that older
       // bindings are no longer writing, even if their turn/end event was lost.
-      for (const prior of this.store.terminalList()) {
-        if (prior.id === id || prior.agent !== 'dsh-native' || prior.sessionId !== sessionId || prior.activity !== 'working') continue;
+      for (const priorId of bindings) {
+        if (priorId === id) continue;
+        const prior = this.get(priorId);
+        if (prior.activity !== 'working') continue;
         prior.activity = 'waiting_input'; prior.lastTurnReason = 'superseded';
         prior.lastTurnCompletedAt = new Date().toISOString();
         this.store.saveTerminal(prior);
@@ -265,8 +282,11 @@ export class NativeSessions {
       meta.routeRevision=selected?.routeRevision ?? selected?.revision ?? null;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
       meta.lastTurnStartedAt = new Date().toISOString();
-      try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'), meta.agentHandoff ? this.store.get(meta.taskId) : undefined)); }
-      catch { meta.turnInitialDeliveryKey = null; }
+      meta.turnInitialDeliveryKey = null;
+      if (meta.deliveryPath) {
+        try { meta.turnInitialDeliveryKey = JSON.stringify(parseAgentDelivery(readFileSync(meta.deliveryPath, 'utf8'), meta.agentHandoff ? this.store.get(meta.taskId) : undefined)); }
+        catch { /* No valid receipt at the start of this turn. */ }
+      }
     }
     else if (event.type === 'turn/end') {
       meta.researchTrace=this.turnTraces.get(id) ?? meta.researchTrace;
@@ -285,11 +305,15 @@ export class NativeSessions {
     }
     else return;
     this.store.saveTerminal(meta);
-    if (event.type === 'turn/end' && meta.agentHandoff) this.observeDeliveries(id);
+    if (event.type === 'turn/start') this.watchActive(meta);
+    else {
+      this.turnWaiters.get(id)?.();
+      if (meta.deliveryRequestId) this.observeDeliveries(id);
+    }
     if (event.type === 'turn/end' && meta.deliveryRequestId && !meta.agentHandoff) {
       // A receipt may have been observed while the turn was still working.
       // Reconcile it again now that completion is known, even if its bytes match.
-      this.observeDeliveries(id); const latest = this.get(id);
+      const latest = this.get(id);
       const accepted = latest.queuedSavePath && this.store.get(meta.taskId)?.queuedSave?.requestId === latest.deliveryRequestId;
       if (!accepted && (!latest.delivery || latest.delivery.requestId !== latest.deliveryRequestId || latest.delivery.status === 'publishing')) {
         this.onDelivery?.(meta.taskId, id, { requestId: latest.deliveryRequestId, status: 'failed', error: latest.queuedSavePath
@@ -313,30 +337,102 @@ export class NativeSessions {
     const path = meta.pendingPromptPath; meta.pendingPromptPath = null; this.store.saveTerminal(meta);
     void this.send(id, `请读取 ${path}，按照该文件中的用户上传要求执行。本次只上传已有报告，不重新调研。`).catch(() => this.onDelivery?.(meta.taskId, id, { requestId: meta.deliveryRequestId, status: 'failed', error: '宿主会话未接受上传指令，报告已保留，请重试。' }));
   }
-  observeDeliveries(completedId) {
-    if (this.paused) return;
-    for (const id of this.bySession.values()) {
-      const meta = this.get(id); if (!meta.deliveryRequestId || !meta.deliveryPath) continue;
-      if (meta.agentHandoff) {
-        // Active runs verify their own result. A manual retry in the original
-        // conversation has no active runner, so reconcile only a newer turn.
-        if (meta.lastTurnReason !== 'completed' || meta.reviewedTurn === meta.turnSequence || !canContinue(this.store.get(meta.taskId))) continue;
-      }
-      let receipt; try { const text = readFileSync(meta.deliveryPath, 'utf8'); if (text.length > 524288) continue; receipt = parseAgentDelivery(text, meta.agentHandoff ? this.store.get(meta.taskId) : undefined); } catch { continue; }
-      // A completed host retry can publish while the previous service run is
-      // still unwinding. Its first callback cannot reconcile an active task;
-      // replay the valid receipt after that run exits instead of losing it.
-      const task = this.store.get(meta.taskId);
-      const retryNeedsReconciliation = canContinue(task)
-        && task.terminalId === id && receipt.status === 'published'
-        && meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed';
-      if (meta.agentHandoff && (meta.turnSequence <= (task?.runs.at(-1)?.failedTurnSequence ?? 0) ||
-          meta.turnInitialDeliveryKey === JSON.stringify(receipt) || meta.reviewedTurn === meta.turnSequence)) continue;
-      if (receipt.requestId !== meta.deliveryRequestId || JSON.stringify(receipt) === meta.deliveryKey && id !== completedId && !retryNeedsReconciliation) continue;
-      meta.deliveryKey = JSON.stringify(receipt); meta.delivery = receipt; this.store.saveTerminal(meta); this.onDelivery?.(meta.taskId, id, receipt);
-    }
+  // The active researcher owns its turn. Usually turn/end wakes it immediately,
+  // with a short fallback only while that researcher is actually waiting.
+  waitForTurn(id, signal) {
+    signal.throwIfAborted();
+    if (this.closed) throw new ServiceError(503, '工作台正在关闭');
+    return new Promise(resolve => {
+      const wake = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', wake);
+        this.turnWaiters.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(wake, this.pollMs);
+      this.turnWaiters.set(id, wake);
+      signal.addEventListener('abort', wake, {once:true});
+    });
   }
-  close() { this.closed = true; clearInterval(this.timer); this.disposeEvent?.(); }
+  stopWatching(id) {
+    clearTimeout(this.pendingDeliveries.get(id)?.timer);
+    this.pendingDeliveries.delete(id);
+  }
+  watchActive(meta) {
+    this.stopWatching(meta.id);
+    // Modern handoffs are read by waitHandoff, after the turn completes.
+    if (!meta.agentHandoff && meta.deliveryRequestId && meta.deliveryPath)
+      this.watchDelivery(meta.id, this.pollMs);
+  }
+  watchDelivery(id, delay) {
+    if (this.closed) return;
+    this.stopWatching(id);
+    const timer = setTimeout(() => this.checkDelivery(id), delay);
+    timer.unref();
+    this.pendingDeliveries.set(id, {timer, delay});
+  }
+  // Called once during service recovery, using the existing task snapshot.
+  restoreDelivery(task) {
+    if (!task.nativeSession || !task.terminalId) return;
+    if (!canContinue(task) && !(task.report && task.publication?.owner === 'agent' &&
+        ['failed','awaiting_authorization','publishing'].includes(task.publication.status))) return;
+    this.checkDelivery(task.terminalId, false, task);
+  }
+  observeDeliveries(completedId) {
+    if (completedId) this.checkDelivery(completedId, true);
+    else for (const id of [...this.pendingDeliveries.keys()]) this.checkDelivery(id);
+  }
+  checkDelivery(id, turnEnded = false, restoredTask) {
+    const previous = this.pendingDeliveries.get(id);
+    this.stopWatching(id);
+    if (this.closed || this.paused) return;
+    const meta = this.store.terminal(id);
+    if (!meta?.deliveryRequestId || !meta.deliveryPath || this.bySession.get(meta.sessionId)?.at(-1) !== id) return;
+    const task = restoredTask ?? this.store.get(meta.taskId);
+    if (task?.terminalId !== id || task.id !== meta.taskId) return;
+    // An interrupted turn persisted as working is not an active host turn.
+    if (restoredTask && meta.activity === 'working' && task.cloudOnly) return;
+    const ended = Date.parse(meta.lastTurnCompletedAt);
+    const continuation = meta.activity === 'waiting_input' && meta.lastTurnReason === 'completed' &&
+      freshContinuation(task, meta, ended);
+    if (meta.agentHandoff && (!continuation || meta.reviewedTurn === meta.turnSequence)) return;
+    const working = meta.activity === 'working';
+    const retry = () => {
+      // A delayed or partially written file needs a local recheck, not a new
+      // research attempt. Never keep a lost turn on the fast timer forever.
+      const since = working ? Date.parse(meta.lastTurnStartedAt ?? meta.lastSubmittedAt) : ended;
+      if (Date.now() - since > RESEARCH_TIMEOUT_MS || !Number.isFinite(since)) return;
+      if (working) this.watchDelivery(id, this.pollMs);
+      else if (continuation || (!task.cloudOnly && meta.lastTurnReason === 'completed'))
+        this.watchDelivery(id, previous ? Math.min(30_000, previous.delay * 2) : this.pollMs);
+    };
+    let receipt;
+    try {
+      const text = readFileSync(meta.deliveryPath, 'utf8');
+      if (text.length > 524288) return retry();
+      receipt = parseAgentDelivery(text, meta.agentHandoff ? task : undefined);
+    } catch { return retry(); }
+    const key = JSON.stringify(receipt);
+    if (receipt.requestId !== meta.deliveryRequestId || (continuation && meta.turnInitialDeliveryKey === key)) return retry();
+    const changed = key !== meta.deliveryKey;
+    if (changed) {
+      meta.deliveryKey = key;
+      meta.delivery = receipt;
+      this.store.saveTerminal(meta);
+    }
+    // The previous run may still be unwinding when a successful host retry
+    // finishes. Keep only this receipt pending until it can be reconciled.
+    const completedRetry = continuation && receipt.status === 'published';
+    if (completedRetry && this.isTaskActive?.(task.id)) return retry();
+    if (changed || turnEnded || completedRetry) this.onDelivery?.(meta.taskId, id, receipt);
+    if (receipt.status === 'publishing' || receipt.status === 'awaiting_authorization') retry();
+  }
+  close() {
+    this.closed = true;
+    this.disposeEvent?.();
+    for (const id of this.pendingDeliveries.keys()) this.stopWatching(id);
+    for (const wake of this.turnWaiters.values()) wake();
+  }
 }
 
 export class NativeResearcher {
@@ -368,7 +464,7 @@ export class NativeResearcher {
         if (state.lastTurnReason === 'error') throw new Error('宿主 DSH 会话本轮执行失败，请在原生会话查看详情或修正模型配置后重试；会话和草稿已保留');
         if (report && state.activity === 'waiting_input') return report;
         if (state.lastTurnCompletedAt && state.lastTurnReason !== 'error') throw invalid ?? new Error('本轮会话已结束，但未生成完整报告；请查看原生会话或重试，历史记录已保留');
-        await delay(150, null, { signal });
+        await this.sessions.waitForTurn(meta.id, signal);
       }
       cancel(); throw Object.assign(new Error('等待宿主会话报告超时；会话与草稿已保留'),{code:'AI_TIMEOUT'});
     } finally { signal.removeEventListener('abort', cancel); }

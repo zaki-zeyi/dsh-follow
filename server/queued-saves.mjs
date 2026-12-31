@@ -18,6 +18,7 @@ import { companyResource, saveDigest, validateSavePayload } from './queued-save-
 import { ServiceError } from './service-error.mjs';
 
 const maxSaveFailures = 10;
+const idleCheckMs = 30_000;
 const jobRef = ref => 'save-resource:' + ref;
 const stamp = () => new Date().toISOString();
 const nextStatus = (step,note) => saveError(new ServiceError(503, note),step,
@@ -44,8 +45,7 @@ export class QueuedSaves {
   }
 
   start() {
-    this.timer = setInterval(() => this.pump(), this.retryMs);
-    this.timer.unref();
+    this.started = true;
     this.wake();
   }
 
@@ -301,9 +301,11 @@ export class QueuedSaves {
 
   pumpDraftCleanup() {
     if (this.cleanup) return;
-    const pending = this.store.nextDraftCleanup(Date.now());
+    const pending = this.store.nextDraftCleanup(Number.MAX_SAFE_INTEGER);
     if (!pending) return;
     const { key, cleanup } = pending;
+    const wait = cleanup.nextAt - Date.now();
+    if (wait > 0) return wait;
     this.cleanup = this.cleanDraft(key, cleanup).catch(() => {
       this.store.runtimeLog('cloud.save.draft_cleanup_worker_failed', { taskId: cleanup.researchTaskId }, 'error');
     }).finally(() => {
@@ -357,8 +359,19 @@ export class QueuedSaves {
   }
 
   pump() {
-    if (this.closed || this.service.offline?.()) return;
-    this.pumpDraftCleanup();
+    if (this.closed) return;
+    // Submissions, completions and reconnects wake the queue immediately.
+    // Keep a slow safety check for persisted jobs even when the queue is idle.
+    const next = this.service.offline?.() ? idleCheckMs : this.dispatchDue();
+    if (!this.started || this.closed) return;
+    clearTimeout(this.timer);
+    const delay = this.running.size || this.cleanup ? Math.min(this.retryMs, next) : next;
+    this.timer = setTimeout(() => this.wake(), delay);
+    this.timer.unref();
+  }
+
+  dispatchDue() {
+    let next = Math.min(idleCheckMs, this.pumpDraftCleanup() ?? idleCheckMs);
     const byTask = new Map();
     const reserved = new Set([...this.running.values()].flatMap(run => this.keys(run.job)));
     for (const job of this.store.saveJobs()) {
@@ -372,7 +385,10 @@ export class QueuedSaves {
       const keys = this.keys(job);
       const busy = keys.some(key => reserved.has(key));
       for (const key of keys) reserved.add(key);
-      if (busy || (job.nextAt ?? 0) > Date.now() || this.service.binding.backgroundPaused?.(task.feishuApp)) continue;
+      if (busy) continue;
+      const wait = (job.nextAt ?? 0) - Date.now();
+      if (wait > 0) { next = Math.min(next, wait); continue; }
+      if (this.service.binding.backgroundPaused?.(task.feishuApp)) continue;
       const promise = this.run(job, task).catch(() => {
         this.store.runtimeLog('cloud.save.worker_failed', { taskId: task.id }, 'error');
       }).finally(() => {
@@ -381,6 +397,7 @@ export class QueuedSaves {
       });
       this.running.set(job.id, { job, promise });
     }
+    return next;
   }
 
   check(job, task, url = this.resolvedUrl(job)) {
@@ -748,7 +765,7 @@ export class QueuedSaves {
 
   async close() {
     this.closed = true;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     await Promise.allSettled([this.cleanup, ...[...this.running.values(), ...this.submissions.values()].map(run => run.promise)]);
   }
 }
