@@ -146,8 +146,10 @@ test('微信私聊引导可跳过，被拒绝后告知可用原账号私聊恢�
   await dialog.getByRole('button',{name:'暂时跳过'}).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(()=>events).toEqual(['shown','skipped']);
-  status={...status,guide:false,delivery:{pending:2,waitingReply:2}};
+  status={...status,guide:false,delivery:{pending:2,waitingReply:2,rejectedCount:1}};
   await entry.click();
   await expect(dialog.getByText(/待发送的报告将自动补发/)).toBeVisible();
+  await expect(dialog).toContainText('1 条被微信拒收，其余 1 条已暂缓发送');
+  await expect(dialog).not.toContainText('直接尝试推送');
   await expect(dialog.getByRole('button',{name:'暂时跳过'})).toHaveCount(0);
 });

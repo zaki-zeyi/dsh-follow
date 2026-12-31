@@ -352,3 +352,20 @@ test('网络与超时共享暂停，迟到的结果不能放行，切换模型�
   assert.equal(models.guard.state().single,false);
   assert.deepEqual(events.map(x=>x[0]),['network','network','network','network_recovered']);
 });
+
+test('单次传输失败后限为单任务，旧任务迟到成功不清除探测，正常完成或窗口结束恢复并发',async t=>{
+  const {models}=setup(t);
+  const guard=models.guard;
+  let now=10000;
+  guard.now=()=>now;
+  guard.observe('NETWORK_ERROR',now-100);
+  assert.equal(guard.state().single,true);
+  assert.doesNotThrow(()=>guard.assertReady());
+  guard.observe('completed',now-50);
+  assert.equal(guard.state().single,true);
+  guard.observe('completed',now);
+  assert.equal(guard.state().single,false);
+  guard.observe('AI_TIMEOUT',now);
+  now+=15*60000+1;
+  assert.equal(guard.state().single,false);
+});

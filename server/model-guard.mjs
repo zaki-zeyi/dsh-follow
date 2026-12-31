@@ -21,7 +21,9 @@ export class ModelGuard {
     const pause = state.authId ? { reason:'authentication', id:state.authId } :
       state.until > this.now() ? { reason:'rate_limit', retryAt:state.until } :
       state.networkUntil > this.now() ? { reason:'network',retryAt:state.networkUntil } : undefined;
-    return { key, pause, single:Boolean(state.auth || state.level || state.networkUntil) };
+    // After one transient error allow the next report to probe, without blocking submission.
+    const probing=state.networkCount===1 && this.now()-state.networkAt<=15*60000;
+    return { key, pause, single:Boolean(state.auth || state.level || state.networkUntil || probing) };
   }
   assertReady() {
     const {pause} = this.state();
@@ -53,7 +55,7 @@ export class ModelGuard {
           state.networkUntil=now+delay;
           this.store.telemetry?.modelGuard?.('network',delay,category,state.networkCount);
         }
-      } else if (!transient) {
+      } else if (!transient && !(startedAt<state.networkAt)) {
         if (state.networkUntil) this.store.telemetry?.modelGuard?.(
           category==='completed'?'network_recovered':'network_changed',undefined,undefined,state.networkCount);
         delete state.networkUntil;

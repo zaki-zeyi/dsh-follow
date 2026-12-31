@@ -1,4 +1,5 @@
 import { frames } from './diagnostic-stack.mjs';
+import { getHeapStatistics } from 'node:v8';
 import { uptime } from 'node:os';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -58,6 +59,8 @@ function taskSnapshot(store,service) {
       const {rss,heapUsed}=process.memoryUsage();
       resources.rssMiB=Math.round(rss/1048576);
       resources.heapMiB=Math.round(heapUsed/1048576);
+      const limit=getHeapStatistics().heap_size_limit;
+      if (limit>0) resources.heapPercent=Math.min(100,Math.round(100*heapUsed/limit));
       resources.peakRssMiB=Math.round(process.resourceUsage().maxRSS/1024);
     } catch { /* An exit observer must not interfere with shutdown. */ }
   }
@@ -102,6 +105,7 @@ export function recordRuntimePhase(store,phase,service,source) {
     const status=['stopped','startup_failed'].includes(phase) ? 'stopped' : 'running';
     const snapshot=store.telemetry ? taskSnapshot(store,service) : {};
     const metrics=store.telemetry ? {
+      heartbeatIntervalMs:phase==='ready' && previous?.phase==='ready' ? lastAt-previous.lastAt : previous?.heartbeatIntervalMs,
       ...snapshot,initialRssMiB:previous?.initialRssMiB ?? snapshot.rssMiB,
       errorType:previous?.errorType,errorFrames:previous?.errorFrames,
       exitCode:previous?.exitCode,uncaught:previous?.uncaught,exitAt:previous?.exitAt,

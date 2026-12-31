@@ -1,3 +1,4 @@
+import { networkFields } from './diagnostic-fields.mjs';
 import { ChatHealth } from './chat-health.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,9 +10,10 @@ import { createWeChatApi, trustedWeChatUrl, weChatBase } from './wechat-ilink.mj
 import { WeChatChat } from './wechat-chat.mjs';
 
 // Fast recovery for a short interruption. Spread retries across clients during an outage.
-export function reconnectDelay(failures, random = Math.random) {
-  const base = Math.min(240_000, 1000 * 2 ** Math.min(8, failures - 1));
-  return failures <= 2 ? base : Math.round(base * (1 + random() / 4));
+export function reconnectDelay(failures, random = Math.random, error) {
+  const tls=error && networkFields(error).network_error_stage==='tls';
+  const base = Math.min(240_000, (tls ? 30_000 : 1000) * 2 ** Math.min(8, failures - 1));
+  return !tls && failures <= 2 ? base : Math.round(base * (1 + random() / 4));
 }
 
 const qrLifetime = 5 * 60_000;
@@ -381,7 +383,7 @@ export class WeChatBinding {
         this.#state = 'offline';
         connected = false;
         timeouts = 0;
-        const delay = reconnectDelay(++failures);
+        const delay = reconnectDelay(++failures,Math.random,error);
         this.diagnose?.('wechat.receive', error, operation, delay, Date.now()-cycleStart);
         await sleep(delay, undefined, { signal }).catch(() => {});
       }

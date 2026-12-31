@@ -851,3 +851,43 @@ test('微信积压按原账号统计，授权过期优先，重启后保留等�
   assert.deepEqual([rows.at(-1).state,rows.at(-1).queueMs,rows.at(-1).recoveryTrigger],['success',126000,'connected']);
   store.telemetry=undefined;
 });
+
+test('私聊恢复先重试实际被拒的报告，区分排队和再次拒收，不重复直发',async t=>{
+  const sent=[],push=[];
+  const {api,task,store,binding,tick}=deliveryFixture(t,async(_,text)=>{
+    sent.push(text.split('\n')[0]);
+    if (sent.length<=2) throw Object.assign(Error('private'),{rejected:true,ret:-2});
+    return true;
+  });
+  binding.hasContext=false;
+  const other={...task,id:'other',direction:'后续报告',createdAt:'2026-12-16',
+    publication:{...publication,url:'https://fixture.feishu.cn/docx/Other'}};
+  store.save(other);
+  store.telemetry={close(){},runtime(){},push:(_c,_sent,_key,_t,d)=>push.push(d)};
+  await api.report(task);
+  tick(1000);
+  await api.report(other);
+  assert.equal(api.pendingSummary(true).rejectedCount,1);
+  assert.equal(api.pendingSummary(true).waitingReply,2);
+  assert.equal(push[0].rejectionContext,'direct');
+  binding.hasContext=true;
+  binding.replyId='first';
+  assert.equal(api.pendingSummary(true).waitingReply,0);
+  await api.recover('reply');
+  await api.recover('timer');
+  assert.deepEqual(sent,[task.direction,task.direction]);
+  assert.equal(push[1].rejectionContext,'with_context');
+  assert.equal(push[1].afterReply,true);
+  binding.replyId='second';
+  await api.recover('reply');
+  assert.deepEqual(sent.slice(2),[task.direction,other.direction]);
+  assert.equal(api.pendingSummary(),undefined);
+});
+
+test('证书失败延长重连间隔，普通网络抖动维持快速恢复',async()=>{
+  const {reconnectDelay}=await import('../server/wechat-binding.mjs');
+  const tls={cause:{code:'SELF_SIGNED_CERT_IN_CHAIN'}};
+  assert.equal(reconnectDelay(1,()=>0,tls),30000);
+  assert.equal(reconnectDelay(100,()=>1,tls),300000);
+  assert.equal(reconnectDelay(1,()=>0,{cause:{code:'ENOTFOUND'}}),1000);
+});

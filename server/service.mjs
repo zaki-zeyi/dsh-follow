@@ -259,7 +259,10 @@ export class ResearchService {
           Boolean(t.topicDigest || t.topic?.window || t.briefing?.kind === 'daily');
         t.status = 'running'; t.stage = dispatchingRetry ? 'dispatch' : 'research'; t.error = null;
         t.mode = this.mode === 'native' && !t.nativeSession ? (t.mode ?? 'codex') : this.mode;
-        const run = { id: newId(), ...(t.cloudOnly ? { feishuApp: t.feishuApp ?? { mode: 'default' } } : {}), startedAt: new Date().toISOString(), sessionId: null, status: 'running' }; t.runs.push(run); this.save(t);
+        const run = { id: newId(), ...(t.cloudOnly ? { feishuApp: t.feishuApp ?? { mode: 'default' } } : {}), startedAt: new Date().toISOString(), sessionId: null, status: 'running' };
+        const route=this.active.get(id)?.modelKey;
+        if (route && this.store.telemetry) run.modelActive=[...this.active.values()].filter(job=>job.modelKey===route).length;
+        t.runs.push(run); this.save(t);
         if (t.briefing) { t.briefingLibrary = this.store.setting(briefingKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); }
         if (t.internal) { t.internalFolders = this.store.setting(internalFolderKey(t)) ?? {}; t.industryLibrary = library(this.store, t.feishuRoot, t.feishuApp); this.save(t); }
         if (t.industry) {

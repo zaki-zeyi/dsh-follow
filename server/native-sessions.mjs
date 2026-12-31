@@ -2,7 +2,7 @@ import { workspacePath } from './native-workspace-path.mjs';
 import { canContinue } from './native-progress.mjs';
 import { handoffPrompt } from './agent-handoff.mjs';
 import { observeResearch } from './research-trace.mjs';
-import { modelFailure, modelHttpStatus } from './health-metrics.mjs';
+import { modelFailure, modelHttpStatus, modelSignal } from './health-metrics.mjs';
 import { modelIssue, turnErrorCode } from './native-model-failure.mjs';
 import { mkdirSync, realpathSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -260,6 +260,7 @@ export class NativeSessions {
       delete meta.receiptTrace;
       delete meta.modelHttpStatus;
       delete meta.modelErrorSource;
+      delete meta.modelSignal;
       const selected=this.store.setting('workbench-model');
       meta.routeRevision=selected?.routeRevision ?? selected?.revision ?? null;
       meta.turnSequence = (meta.turnSequence ?? 0) + 1;
@@ -280,6 +281,7 @@ export class NativeSessions {
       const failure=reason?.kind==='error' ? modelFailure(reason.error) : undefined;
       meta.modelCategory=failure?.category ?? null;
       meta.modelErrorSource=failure?.source;
+      meta.modelSignal=failure && this.store.telemetry ? modelSignal(reason.error) : undefined;
     }
     else return;
     this.store.saveTerminal(meta);

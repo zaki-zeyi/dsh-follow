@@ -169,7 +169,7 @@ export class WeChatNotifications {
         // Only one first attempt can be in flight. Persist other links before yielding.
         if (!online || this.probing===generation) {
           if (online) {
-            if (!old) store.saveSetting(key,{status:'pending',version:randomUUID()});
+            if (!old) store.saveSetting(key,{status:'pending',queuedAt,version:randomUUID()});
             return;
           }
           const paused = this.waitingFor(generation);
@@ -218,6 +218,10 @@ export class WeChatNotifications {
       }
       const details = sent ? {} : failureDetails(error);
       const wait = needsReply(details);
+      if (wait) {
+        transport.rejectionContext=hasContext===false ? 'direct' : hasContext===true ? 'with_context' : 'unknown';
+        transport.afterReply=needsReply(previous?.row) || previous?.row?.paused==='reply';
+      }
       const delay = !wait && delays[row.attempt];
       const status = sent ? 'sent' : !error?.rejected ? 'unknown' : delay ? 'retrying' : 'failed';
       store.saveSetting(key, { ...row, status, ...details, version:randomUUID(),
@@ -323,7 +327,7 @@ export class WeChatNotifications {
       AND (json_extract(body,'$.status') IN ('pending','retrying') OR
         (json_extract(body,'$.status')='failed' AND json_extract(body,'$.code')='rejected'
          AND (json_extract(body,'$.ret')=-2 OR json_extract(body,'$.errcode')=-2))) LIMIT 1`).get()) return;
-    const pending=new Set(), reply=new Set();
+    const pending=new Set(), reply=new Set(), rejected=new Set();
     let oldest=this.now();
     const expired=this.binding.status?.()?.state==='expired';
     for (const {generation,row,url,event} of this.records()) {
@@ -333,9 +337,13 @@ export class WeChatNotifications {
       const key=attemptKey(owner,event,canonicalDocumentUrl(url));
       pending.add(key);
       if (Number.isSafeInteger(row.queuedAt)) oldest=Math.min(oldest,row.queuedAt);
-      if (!expired && (waiting || this.waitingFor(owner)==='reply')) reply.add(key);
+      if (!expired && this.awaitingReply(owner)) {
+        reply.add(key);
+        if (waiting) rejected.add(key);
+      } else if (!expired && waiting && !this.binding.replyId) reply.add(key);
     }
     if (pending.size) return {pending:pending.size,waitingReply:reply.size,
+      ...(detailed && reply.size ? {rejectedCount:rejected.size} : {}),
       ...(detailed ? {waitingAuthorization:expired?pending.size:0,oldestMinutes:Math.max(0,Math.floor((this.now()-oldest)/60000))} : {})};
   }
 
@@ -355,7 +363,7 @@ export class WeChatNotifications {
           code:notice.diagnostic?.code, reason:notice.error, retryCount:notice.retryCount,
           retryAt:notice.retryAt, review:notice.review,
         }} : {}),
-        ...(status === 'failed' && needsReply(row) ? {awaitingReply:true} : {}),
+        ...(status === 'failed' && needsReply(row) && (!this.binding.replyId || this.awaitingReply(generation)) ? {awaitingReply:true} : {}),
         ...(item.feishuTaskId ? {feishuTaskId:item.feishuTaskId} : {}),
         recipientLabel:status === 'missing' && connected ? this.binding.status?.().userName : undefined,
         code:row?.errcode || row?.ret || (row?.httpStatus >= 400 ? row.httpStatus : undefined), reason:row?.code });
@@ -399,7 +407,19 @@ export class WeChatNotifications {
     if (!fresh && !this.service.store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'wechat-attempt:*' AND (json_extract(body,'$.status')='pending' OR json_extract(body,'$.retryAt')<=?) LIMIT 1").get(this.now())) return;
     this.recovery = (async () => {
       let complete=true;
-      for (const item of this.records()) {
+      // On a new reply give explicitly rejected reports the first chance. A newer
+      // deferred report must not consume that opportunity. send() rechecks ownership,
+      // version and document validity before each claim.
+      const queue=fresh ? [] : this.records();
+      if (fresh) {
+        for (const item of this.records()) {
+          if (item.generation===owner && item.row && (item.row.status==='pending' || item.row.status==='retrying' ||
+            (item.row.status==='failed' && needsReply(item.row)))) queue.push(item);
+        }
+        queue.sort((a,b)=>Number(needsReply(b.row))-Number(needsReply(a.row)) ||
+          (a.row.queuedAt ?? 0)-(b.row.queuedAt ?? 0));
+      }
+      for (const item of queue) {
         const {generation,event,title,url,guard,task,row} = item;
         if (this.service.closed || changed() || !this.canDeliver(owner)) return;
         if (!row || generation!==owner) continue;

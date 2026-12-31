@@ -88,3 +88,18 @@ test('个人授权拒绝与超时分别引导补权限、原二维码再确认',
   expect(ids[0]).toBeTruthy();
   expect(ids[1]).toBe(ids[0]);
 });
+
+test('应用登记遇到飞书安全策略限制时隐藏旧码并提供换号入口', async ({page}) => {
+  const flow=await firstRunFixture(page);
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  const qr=dialog.getByAltText('飞书账号登录与应用绑定二维码');
+  await expect(qr).toBeVisible();
+  flow.registration={status:'failed',failureCode:policy.code,error:policy.error};
+  await expect(dialog.getByText(/重复扫码无法解除账号限制/)).toBeVisible();
+  await expect(qr).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'重新检查绑定'})).toHaveCount(0);
+  await click(dialog,'切换账号重新绑定');
+  await expect(qr).toBeVisible();
+});

@@ -249,16 +249,18 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
     }, 1000);
     return () => { live.current = false; clearInterval(timer); };
   }, []);
+  const restricted=error?.code===policyCode || state?.failureCode===policyCode || state?.error===policyMessage;
   return <Dialog title={repairPrivateReports ? tr('补充 Agent 私聊权限') : repairBot ? tr('确认应用权限更新') : tr('扫码登录并绑定应用')} onClose={close} busy={busy || state?.status === 'saving'}>
     {repairPrivateReports ? <p className="modal-intro">{tr("用原绑定账号扫码，确认当前应用的单聊接收权限。此操作不更换应用，也不需要重新进行个人授权。")}</p>
       : repairBot ? <p className="modal-intro">{tr("在飞书确认当前应用的机器人发送消息权限并发布。此操作不更换应用或个人账号。")}</p>
       : action === 'replace' ? <p className="modal-intro">{tr("请用当前飞书账号扫码，选择或创建要更换的应用，再完成个人文档授权。")}</p>
       : action === 'rebind' ? <p className="modal-intro">{tr("请用要绑定的飞书账号扫码，选择该账号的应用，再用同一账号完成个人文档授权。")}</p>
       : <p className="modal-intro">{tr("1. 扫码登录要使用的飞书账号。")}<br/>{tr("2. 在飞书页面选择已有应用或创建新应用并确认。")}<br/>{tr("3. 返回工作台，继续个人文档授权。")}</p>}
-    {state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">{tr("打开飞书应用绑定页")}</a><QrImage phase="registration" state={state} trace={trace} alt={tr("飞书账号登录与应用绑定二维码")}/></div>}
+    {!restricted && state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">{tr("打开飞书应用绑定页")}</a><QrImage phase="registration" state={state} trace={trace} alt={tr("飞书账号登录与应用绑定二维码")}/></div>}
     {!error && (!state || state.status === 'initializing') && <p role="status">{tr("正在生成应用绑定二维码…")}</p>}{state?.status === 'saving' && <p role="status">{tr("正在保存应用配置…")}</p>}
     {(error || state?.error) && <BindingError error={error || state.error} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
-    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>{tr("取消")}</button>{onRetry && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>{tr("重新获取应用绑定二维码")}</button></div>
+    {restricted && !repairBot && !repairPrivateReports && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
+    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>{tr("取消")}</button>{onRetry && !restricted && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>{restricted && !repairBot && !repairPrivateReports ? tr('切换账号重新绑定') : tr("重新获取应用绑定二维码")}</button></div>
   </Dialog>;
 }
 
@@ -333,7 +335,7 @@ export function DriveAuthorization({ onClose, onVerified }) {
       onKeyDown={event=>event.stopPropagation()} onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>
     <h2 id="drive-authorization-title">{tr('补充飞书目录权限')}</h2>
     <p>{tr('请用当前飞书账号扫码，允许读取云盘目录。返回后请核对内容并再次提交。')}</p>
-    {expired ? <ExpiredAuthorization/> : flow?.authorizationUrl && <PersonalQr state={flow} trace={trace.current}/>}
+    {expired ? <ExpiredAuthorization/> : error?.code!==policyCode && flow?.authorizationUrl && <PersonalQr state={flow} trace={trace.current}/>}
     {busy && <p role="status">{flow ? tr('正在核验，请稍候…') : tr('正在生成个人授权二维码…')}</p>}
     {error && !expired && (error.code===policyCode ? <PolicyAlert/> :
       <p role="alert" className="form-error">{displayError(error.message)}</p>)}
