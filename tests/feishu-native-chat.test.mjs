@@ -107,3 +107,11 @@ test('压缩失败时区分尚未执行的输入和已有工具操作，混合�
   f.emit('turn/end', { turn: 3, reason });
   await assert.rejects(mixed, /did not finish/);
 });
+
+test('原生私聊传出限流类别，丢弃供应商原文并清理监听器',async()=>{
+  const f=fixture(),work=f.start();
+  f.emit('turn/start',{turn:1}); f.claim(1); f.emit('user/message',f.input);
+  f.emit('turn/end',{turn:1,reason:{kind:'error',error:{status:429,message:'private-token'}}});
+  await assert.rejects(work,e=>e.turnFailure==='RATE_LIMIT' && !JSON.stringify(e).includes('private'));
+  assert.equal(f.bus.listenerCount('session/event'),0);
+});

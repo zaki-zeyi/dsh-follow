@@ -26,13 +26,18 @@ export class NativeSessions {
     this.pollMs = pollMs;
     this.pendingDeliveries = new Map();
     this.turnWaiters = new Map();
-    for (const meta of store.terminalList()) if (meta.agent === 'dsh-native') this.indexTerminal(meta);
+    this.pollStats = {checks:0, maxMs:0};
+    const index = store.nativeSessionIndex?.() ?? store.terminalList().filter(meta => meta.agent === 'dsh-native');
+    for (const meta of index) this.indexTerminal(meta);
     this.disposeEvent = host.on('session/event', (session, event) => this.observeEvent(String(session.id), event));
   }
   // Keep the event routing index independent of the much smaller set of pending receipts.
   indexTerminal({sessionId, id}) {
     const ids = this.bySession.get(sessionId) ?? [];
-    if (ids.length) this.stopWatching(ids.at(-1));
+    if (ids.length) {
+      this.stopWatching(ids.at(-1));
+      this.turnTraces.delete(ids.at(-1));
+    }
     ids.push(id);
     this.bySession.set(sessionId, ids);
   }
@@ -251,9 +256,10 @@ export class NativeSessions {
     if (this.paused) return;
     const bindings = this.bySession.get(sessionId);
     const id = bindings?.at(-1); if (!id || this.closed) return;
-    if (!this.store.telemetry && event.type !== 'turn/start' && event.type !== 'turn/end') return;
+    const traceEvent=this.store.telemetry && ['turn/start','request/context','request/header','tool/call','tool/result','step/start','assistant/attempt','assistant/message'].includes(event.type);
+    if (!traceEvent && event.type!=='turn/start' && event.type!=='turn/end') return;
     const meta = this.get(id);
-    if (this.store.telemetry && ['turn/start','request/context','request/header','tool/call','tool/result','step/start','assistant/attempt','assistant/message'].includes(event.type)) {
+    if (traceEvent) {
       try {
         meta.researchTrace=this.turnTraces.get(id) ?? meta.researchTrace;
         // A published receipt can arrive before turn/end.
@@ -369,7 +375,15 @@ export class NativeSessions {
   watchDelivery(id, delay) {
     if (this.closed) return;
     this.stopWatching(id);
-    const timer = setTimeout(() => this.checkDelivery(id), delay);
+    const timer = setTimeout(() => {
+      if (!this.store.telemetry) return this.checkDelivery(id);
+      const start=performance.now();
+      try { this.checkDelivery(id); }
+      finally {
+        this.pollStats.checks++;
+        this.pollStats.maxMs=Math.max(this.pollStats.maxMs,Math.ceil(performance.now()-start));
+      }
+    }, delay);
     timer.unref();
     this.pendingDeliveries.set(id, {timer, delay});
   }
@@ -432,6 +446,7 @@ export class NativeSessions {
   close() {
     this.closed = true;
     this.disposeEvent?.();
+    this.turnTraces.clear();
     for (const id of this.pendingDeliveries.keys()) this.stopWatching(id);
     for (const wake of this.turnWaiters.values()) wake();
   }

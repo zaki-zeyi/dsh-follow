@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FeishuBinding } from '../server/feishu-binding.mjs';
-import { isPolicyRestriction, policyCode, policyMessage } from '../server/feishu-policy.mjs';
+import { botPolicyMessage, isPolicyRestriction, policyCode, policyMessage } from '../server/feishu-policy.mjs';
 import { applicationRunner } from './fixtures/fake-feishu-application.mjs';
 
 test('21001 仅匹配明确的错误字段或带标签的错误码', () => {
@@ -43,8 +43,10 @@ test('21001 覆盖授权发起、确认和身份核验，不允许超时降级�
   const flow = await binding.start();
   await assert.rejects(binding.complete(flow.flowId),restricted);
   for (failure of ['status','bot']) {
-    assert.deepEqual(await binding.status(),{bound:false,available:false,code:policyCode,error:policyMessage});
-    await assert.rejects(binding.requireBound(),restricted);
+    const bot=failure==='bot';
+    const message=bot?botPolicyMessage:policyMessage;
+    assert.deepEqual(await binding.status(),{bound:false,available:false,code:policyCode,error:message,...(bot?{policySource:'bot'}:{})});
+    await assert.rejects(binding.requireBound(),{code:policyCode,message});
   }
 });
 

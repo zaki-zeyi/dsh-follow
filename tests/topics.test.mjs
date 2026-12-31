@@ -854,3 +854,32 @@ test('research sharing applies without a prompt to new users and users who previ
     assert.equal(shared.length,4);
   } finally {await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('手动设置日报时宿主会话异常保留原计划，分类到具体步骤，不重放创建',async()=>{
+ const values=new Map(), root={rootName:'研究',folderToken:'Root'};
+ const service={store:{setting:k=>values.get(k),saveSetting:(k,v)=>values.set(k,v),runtimeLog(){}},
+   feishuSettings:()=>root,binding:{requireBound:async()=>({})},
+   nativeSessions:{createHostSession:async()=>({sessionId:'session'}),bindSession:async()=>{}},
+   briefingSchedules:{endpointFile:'/tmp/endpoint'}};
+ let writes=0;
+ const host={sessionController:{resolveAgent:async()=>{throw Object.assign(new TypeError('private path'),{code:'workspace/not-ready'});}},
+   permissionPresets:{set(){}},schedule:{create:async()=>{writes++;return {id:'record'};}}};
+ const plans=new TopicSchedules(service,host);
+ const request={time:'09:00',research:input};
+ const info={phase:'manual',hostCalled:false};
+ await assert.rejects(plans.save(id,request,'zh',info),e=>e.status===503 && !e.message.includes('private'));
+ assert.equal(info.sessionStep,'resolve');
+ assert.equal(info.hostError.code,'workspace/not-ready');
+ assert.equal(writes,0);
+ host.sessionController.resolveAgent=async()=>({agent:{session:{}}});
+ await plans.save(id,request,'zh',info);
+ assert.equal(info.hostConfirmed,true);
+ assert.equal(writes,1);
+ service.nativeSessions.bindSession=async()=>{throw new Error('private path');};
+ const next={phase:'manual',hostCalled:false};
+ await assert.rejects(plans.save(id,{...request,time:'10:00'},'zh',next),{status:503});
+ assert.equal(next.sessionStep,'bind');
+ assert.equal(next.hadRecord,true);
+ assert.equal(plans.get(id).time,'09:00');
+ assert.equal(writes,1);
+});

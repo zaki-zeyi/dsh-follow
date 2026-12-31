@@ -1,5 +1,5 @@
 import { renderFeishuQr } from './feishu-qr.mjs';
-import { bindingRestrictionSource, isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
+import { botPolicyMessage, bindingRestrictionSource, isPolicyRestriction, policyCode, policyMessage } from './feishu-policy.mjs';
 import { observeFlow, recordTrace } from './connection-trace.mjs';
 import { FeishuRegistration } from './feishu-registration.mjs';
 import { installFeishuMonitor, classifyFeishuError, verificationTransportCode } from './feishu-monitor.mjs';
@@ -233,6 +233,8 @@ export class FeishuBinding {
       probe.policySource=bindingRestrictionSource(result);
       if (probe.policySource) {
         probe.responseKind='rejected';
+        if (probe.policySource==='bot')
+          return {bound:false,available:false,code:policyCode,policySource:'bot',error:botPolicyMessage};
         return { bound: false, available: false, code: policyCode, error: policyMessage };
       }
       if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0)) {
@@ -319,6 +321,7 @@ export class FeishuBinding {
     }
     if (this.registration.busy) throw new ServiceError(428, '飞书应用绑定二维码仍在等待扫码，请完成扫码或取消该窗口后再启动调研');
     const error = new ServiceError(428, state.error ?? '请先完成扫码登录和应用绑定，再启动调研');
+    if (state.policySource==='bot') error.policySource='bot';
     if ([policyCode,'FEISHU_CHECK_TIMEOUT','FEISHU_CHECK_NETWORK_ERROR'].includes(state.code)) error.code = state.code;
     if (!options?.background) error.diagnosticCause = state.code ?? (state.error?.includes('账号不一致')
       ? 'ACCOUNT_MISMATCH' : state.authenticated ? 'SCOPE_MISSING' : 'USER_AUTH_REQUIRED');
@@ -344,6 +347,8 @@ export class FeishuBinding {
       if ((blocked?.state.code===policyCode && blocked.until>Date.now()) ||
           (this.flow?.policyUntil>Date.now() && this.#scope(this.flow.application)===scope)) {
         this.store?.telemetry?.policyBlocked?.();
+        if (blocked?.state.policySource==='bot' && blocked.until>Date.now())
+          throw Object.assign(new ServiceError(503,botPolicyMessage),{code:policyCode,policySource:'bot'});
         throw Object.assign(new ServiceError(503,policyMessage),{code:policyCode});
       }
     }
@@ -352,6 +357,7 @@ export class FeishuBinding {
   }
   async startOnce(rebind = false) {
     let application, state;
+    const begin=()=>this.registration.takeBinding(application?.appId) ?? this.store?.telemetry?.binding?.('feishu',rebind);
     const details={ step:'cli_check', retried:false };
     const started=Date.now();
     try {
@@ -369,18 +375,21 @@ export class FeishuBinding {
     } catch (error) {
       if (details.step==='cli_check') details.cliMs=Date.now()-started;
       else details.identityMs=Date.now()-started-details.cliMs;
-      this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:error.code});
+      begin()?.('failed','setup',{...details,reason:error.code});
       throw error;
     }
     details.identityMs=Date.now()-started-details.cliMs;
-    if (state.bound && !rebind) return state;
+    if (state.bound && !rebind) {
+      this.registration.takeBinding(application?.appId)?.('success','confirmed',details);
+      return state;
+    }
     if (!state.available || state.code === 'APP_MISMATCH_OR_MISSING')
-      this.store?.telemetry?.binding?.('feishu',rebind)?.('failed','setup',{...details,reason:state.code});
-    if (!state.available) throw Object.assign(new ServiceError(503, state.error), { code: state.code });
+      begin()?.('failed','setup',{...details,reason:state.code});
+    if (!state.available) throw Object.assign(new ServiceError(503, state.error), { code: state.code,policySource:state.policySource });
     if (state.code === 'APP_MISMATCH_OR_MISSING') throw conflict('app_mismatch',state.error);
     if (!rebind && this.flow && this.flow.expires > Date.now()) return this.publicFlow();
     this.clear();
-    const finish = this.store?.telemetry?.binding?.('feishu',rebind);
+    const finish = begin();
     const loginAt=Date.now();
     try {
       details.step='login_start';
@@ -460,6 +469,7 @@ export class FeishuBinding {
     if (state.available===false || state.code==='ACCOUNT_MISMATCH') {
       flow.details.reason=state.code ?? 'ACCOUNT_MISMATCH';
       const failure=new ServiceError(428,state.error);
+      failure.policySource=state.policySource;
       failure.code=state.code===policyCode ? policyCode : 'FEISHU_CONFIRM_RECHECK';
       throw failure;
     }
@@ -537,6 +547,8 @@ export class FeishuBinding {
     const flow = this.flow;
     if (flow.policyUntil>Date.now()) {
       this.store?.telemetry?.policyBlocked?.();
+      if (flow.details.policySource==='bot')
+        throw Object.assign(conflict('policy_restricted',botPolicyMessage),{code:policyCode,policySource:'bot'});
       throw Object.assign(conflict('policy_restricted',policyMessage),{code:policyCode});
     }
     const started=Date.now(), details=flow.details;
@@ -579,7 +591,10 @@ export class FeishuBinding {
         error.code==='FEISHU_FLOW_STALE' ? 'stale' : 'failed';
       // A denied QR may be for a replacement account. Never apply its
       // policy result to the active listener or another QR.
-      if (result==='policy') flow.policyUntil=Date.now()+60_000;
+      if (result==='policy') {
+        flow.policyUntil=Date.now()+60_000;
+        flow.details.policySource=error.policySource;
+      }
       flow.confirmation?.(result,details,started,proofAt,verifying);
       throw error;
     }).finally(() => {

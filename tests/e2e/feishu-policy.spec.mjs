@@ -103,3 +103,16 @@ test('应用登记遇到飞书安全策略限制时隐藏旧码并提供换号�
   await click(dialog,'切换账号重新绑定');
   await expect(qr).toBeVisible();
 });
+
+test('机器人单独受限时保留重新检查入口，不要求更换个人账号',async({page})=>{
+  const flow=await firstRunFixture(page);
+  flow.identity={bound:false,available:false,code:policy.code,policySource:'bot'};
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('飞书机器人身份验证受限');
+  await expect(dialog.getByText(/豆包|切换账号/)).toHaveCount(0);
+  flow.identity=bound;
+  await click(dialog,'重新检查绑定');
+  await expect(dialog.getByText(/飞书机器人身份验证受限/)).toHaveCount(0);
+});

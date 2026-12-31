@@ -12,6 +12,22 @@ const reason = (status,error) => diagnosticFields({},error).failure_reason ??
     429:'RATE_LIMIT',503:'UNAVAILABLE'}[status] ?? 'UNKNOWN_ERROR');
 const day = at => new Date(at+28800000).toISOString().slice(0,10);
 
+function topicPlanFields(details,ok) {
+  const error=details.hostError ?? details.error;
+  const code=error?.scheduleCode ?? error?.code ?? error?.cause?.code;
+  const status=error?.status ?? error?.cause?.status;
+  return {
+    plan_session_step:['preflight','create','resolve','preset','bind','ready'].includes(details.sessionStep)?details.sessionStep:undefined,
+    plan_host_operation:['create','update','replace','delete'].includes(details.hostOperation)?details.hostOperation:undefined,
+    plan_had_record:flag(details.hadRecord),plan_host_confirmed:flag(details.hostConfirmed),
+    plan_error_kind:ok?undefined:['ServiceError','TypeError','RangeError','SyntaxError','TimeoutError','AbortError','ZodError','Error'].includes(error?.name)?error.name:'other',
+    plan_error_code:['schedule_not_found','session/not-found','workspace/not-found','workspace/not-ready','registry/not-ready',
+      'WORKSPACE_SESSION_OWNED','ERR_NOT_READY','ERR_SQLITE_ERROR','EACCES','EPERM','ENOENT','ETIMEDOUT','ECONNRESET','ENOSPC','EBUSY']
+      .includes(code)?code:code?'other':undefined,
+    plan_error_status:Number.isInteger(status) && status>=400 && status<=599 ? status : undefined,
+  };
+}
+
 export function operationMetrics({state,save,hash,now,emit,env,guard}) {
   const event = (name,fields) => emit(name,{...env,...fields});
   const reportKey = id => 'operation-report:'+hash(id);
@@ -101,9 +117,10 @@ export function operationMetrics({state,save,hash,now,emit,env,guard}) {
       const result=auto && details.plan==='waiting_root'?'pending':auto && details.plan==='skipped'?'skipped':ok?'success':'failed';
       event('setup_action',{action,action_id:id,result,
         ...(action==='topic' ? validationFields(details.validation,'server') : {}),
+        ...(action==='topic_plan' ? topicPlanFields(details,ok) : {}),
         plan_phase:auto || details.phase==='manual' ? details.phase : undefined,
         plan_reason:['root_pending','unverified','scope_changed','existing','deleted','manual','cancelled','precheck',
-          'host_unavailable','authorization','session','host_save','confirmed'].includes(details.reason) ? details.reason : undefined,
+          'host_unavailable','authorization','session','host_save','host_remove','persist','confirmed'].includes(details.reason) ? details.reason : undefined,
         host_called:flag(details.hostCalled),root_ready:flag(details.rootReady),
         root_wait_ms:Number.isSafeInteger(details.waitMs) && details.waitMs>=0 ? details.waitMs : undefined,
         elapsed_ms:Math.max(0,now()-start),http_status:!auto && Number.isInteger(status) && status>=100 && status<600 ? status : undefined,
