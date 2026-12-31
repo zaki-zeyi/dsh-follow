@@ -1,3 +1,4 @@
+import { verifyStoragePath } from './report-storage.mjs';
 import { assertDocumentAvailable } from './document-deletion-state.mjs';
 import { readFileSync } from 'node:fs';
 import { agentPublication, parseAgentDelivery } from './agent-delivery.mjs';
@@ -30,6 +31,10 @@ export class InternalReconciliation {
     normalizeInternalDelivery(t,receipt);
     if(!receipt.libraryFolderToken||!receipt.manifestUrl||!receipt.companies?.length)throw new ServiceError(409,'没有可验证的信息库同步结果，请在原会话补齐');
     await s.binding.requireBound(t.feishuApp);
+    if (s.directories?.list) {
+      s.assertStorageLocation(t);
+      await verifyStoragePath(s,t,receipt,receipt.reportFolderToken);
+    }
     await this.read(receipt.url,t.feishuApp);
     const minutes=await this.read(receipt.minutesUrl,t.feishuApp);
     if(!minutes.includes(receipt.url))throw new ServiceError(409,'会议纪要缺少对应逐字稿引用，未恢复任务状态');

@@ -145,10 +145,11 @@ export class BriefingSchedules {
   }
   enableDefaults(task) {
     const {prompt: _oneOffPrompt, ...research} = task.industry;
-    const assertCurrent = () => {
+    const assertCurrent = kind => {
       const app = this.service.binding.applicationSnapshot(), root=this.service.feishuSettings();
       const before=task.feishuRoot;
       if (['mode','appId','profile','ownerOpenId'].some(field=>app[field]!==task.feishuApp[field]) ||
+        ['library',kind].some(key=>root.locations?.[key]?.token!==before.locations?.[key]?.token) ||
         root.rootName!==before.rootName || root.folderUrl!==before.folderUrl ||
         (before.folderToken && root.folderToken!==before.folderToken)) {
         throw Object.assign(new Error('飞书绑定或存储目录已变化'), {status:409});
@@ -158,12 +159,25 @@ export class BriefingSchedules {
       const outcome = {};
       for (const kind of ['daily','weekly']) {
         const saved = this.service.store.setting('briefing-schedule') ?? {};
-        if (Object.hasOwn(saved.plans ?? {}, kind) || saved.records?.[kind] || Object.hasOwn(saved, kind) || Object.hasOwn(saved, 'enabled')) {
-          outcome[kind] = 'unchanged';
-          continue;
-        }
         try {
-          await this.commitOne({kind,time:defaultTime,weekday:5,enabled:true,research}, assertCurrent, task.reportLanguage);
+          assertCurrent(kind);
+          if (Object.hasOwn(saved.plans ?? {}, kind) || saved.records?.[kind] || Object.hasOwn(saved, kind) || Object.hasOwn(saved, 'enabled')) {
+            const plan = this.get(kind);
+            outcome[kind] = 'unchanged';
+            if (!plan.enabled) continue;
+            const before = new Set(plan.research.companies.map(name => name.trim()));
+            const companies = [...new Set([...before, ...research.companies])];
+            if (companies.length === before.size) continue;
+            // The host trigger reads the current plan at dispatch. Do not reset
+            // activation, reschedule the trigger or replay today's report.
+            const merged = { ...plan.research, companies: industryInputSchema.shape.companies.parse(companies) };
+            const updated = { kind, time: plan.time, weekday: plan.weekday, enabled: true, ...saved.plans?.[kind], research: merged };
+            this.service.store.saveSetting('briefing-schedule', { ...saved, plans: { ...saved.plans, [kind]: updated } });
+            outcome[kind] = 'expanded';
+            (outcome.added ??= {})[kind] = companies.length - before.size;
+            continue;
+          }
+          await this.commitOne({kind,time:defaultTime,weekday:5,enabled:true,research}, () => assertCurrent(kind), task.reportLanguage);
           outcome[kind] = 'enabled';
         } catch (error) {
           this.service.store.runtimeLog('briefing.schedule.auto_enable.failed',{kind,taskId:task.id, code:error.code??'BRIEFING_SCHEDULE_FAILED'},'warn');

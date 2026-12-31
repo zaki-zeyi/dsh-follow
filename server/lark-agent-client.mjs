@@ -3,11 +3,11 @@ import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { larkLaunch } from './lark-launch.mjs';
-import { isReadOnlyLarkRequest } from './lark-write-policy.mjs';
+import { storageOperation, isReadOnlyLarkRequest } from './lark-write-policy.mjs';
 
 // This file and the launcher are copied together. Resolve configuration relative
 // to the script, while CLI input/output paths remain relative to the caller cwd.
-const { command, args = [], managedFolders, platformWrites, writeGuard } = JSON.parse(readFileSync(new URL('./lark-agent-config.json', import.meta.url), 'utf8'));
+const { command, args = [], managedFolders, platformWrites, writeGuard, storageGuard } = JSON.parse(readFileSync(new URL('./lark-agent-config.json', import.meta.url), 'utf8'));
 const request = process.argv.slice(2);
 const drive = request.indexOf('drive');
 if (managedFolders && drive >= 0 && (request[drive+1] === '+create-folder' || request[drive+1] === 'files' && ['create_folder','create-folder'].includes(request[drive+2]))) {
@@ -28,6 +28,19 @@ async function guard(action, operationId) {
 }
 let operationId;
 try {
+  if (storageGuard) {
+    const operation = storageOperation(request, storageGuard.profile);
+    if (operation) {
+      const {taskId, terminalId, requestId, endpointFile} = storageGuard;
+      const {url} = JSON.parse(readFileSync(endpointFile,'utf8'));
+      const response = await fetch(url+'/api/tasks/'+taskId+'/storage-target', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({terminalId, requestId, ...operation}), signal:AbortSignal.timeout(60000)
+      });
+      const value = await response.json();
+      if (!response.ok || value.ok !== true) throw new Error(value.error ?? '无法核对本次存储位置');
+    }
+  }
   if(writeGuard&&!readOnly){
     if(writeGuard.leasePath)leaseId=JSON.parse(readFileSync(writeGuard.leasePath,'utf8')).leaseId;
     operationId=randomUUID();await guard('begin',operationId);

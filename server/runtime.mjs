@@ -1,3 +1,4 @@
+import { requireLibraryScope } from './industry.mjs';
 import { networkCheck } from './retry-policy.mjs';
 import { retryBusy, prepareWorkspace } from './runtime-diagnostics.mjs';
 import { DocumentNotifications } from './document-notifications.mjs';
@@ -129,6 +130,10 @@ export async function startRuntime({ env = process.env, port = Number(env.PORT ?
     // Keep read-only verification and recovery for previously accepted drafts.
     // New DSH tasks are written directly by the user's Agent.
     service.directories = directories ?? (service.cloudOnly && !binding ? new FeishuDirectories(store, { command: service.binding.command, binding:service.binding }) : undefined);
+    if (nativeSessions && service.directories?.list) {
+      nativeSessions.guardStorage = true;
+      requireLibraryScope(store, service.directories, libraryImportRun ?? libraryRun);
+    }
     if (nativeSessions && service.directories && (queuedDocuments || !binding)) {
       const documents = queuedDocuments ?? new QueuedSaveDocuments(service.binding.command);
       service.queuedSaves = new QueuedSaves(service, documents);
