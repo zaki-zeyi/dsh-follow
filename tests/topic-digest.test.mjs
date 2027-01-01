@@ -1096,3 +1096,30 @@ test('automatic topic reports and their digest inherit English from their plans 
   await digest.tick();
   assert.equal(f.store.get(digest.manualStatus(f.scope).taskId).reportLanguage,'en');
 });
+
+test('调度延迟就绪只写一次，修改时间范围后核实旧日报，下一期才按新范围生成',async t=>{
+  const {service,scope,store,old,files,documents,trigger,control}=await movedTopic(t);
+  const url=reportUrl('Previous');
+  files.Daily.push({type:'docx',name:old.direction,url});
+  documents.reports.set(url,'原文');
+  const plans=service.topicSchedules.all(),plan=plans[scope+':'+IDs[1]];
+  plan.sessionId='session';
+  store.saveSetting('topic-schedules',plans);
+  let writes=0;
+  service.nativeSessions={bindSession:async()=>{}};
+  service.topicSchedules.host={get:()=>undefined,schedule:{create:async()=>({id:String(++writes)})}};
+  setTimeout(()=>{service.briefingSchedules={endpointFile:'endpoint'};},30);
+  const info={};
+  const result=await service.topicSchedules.save(IDs[1],{time:'11:00',lookbackDays:2,research:plan.research},'zh',info);
+  assert.equal(writes,1);
+  assert.equal(result.periodChanged,true);
+  assert.equal(info.readinessGap,'endpoint');
+  assert.equal(info.endpointReady,true);
+  await service.topicSchedules.catchUpMissed(control.now);
+  const source=await trigger(1);
+  assert.equal(source.publication.url,url);
+  assert.deepEqual(source.topic.window,old.topic.window);
+  assert.equal(store.list().length,2);
+  const next=await trigger(1,'2026-11-27');
+  assert.equal(Date.parse(next.topic.window.end)-Date.parse(next.topic.window.start),172800000);
+});

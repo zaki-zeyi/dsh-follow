@@ -1,4 +1,7 @@
 {
+  "飞书在保存应用凭据时返回安全策略限制（21001）。请检查应用是否已发布、账号是否有权使用该应用。工作台未切换应用。": "Feishu blocked credential storage under its security policy (21001). Check app publication and account access. The selected app has not changed.",
+  "日报设置已保存。如今天已有原时段日报，将保留原文档，新时段从下一期生效。": "Settings saved. If today’s report already exists for the previous period, it will be kept and the new period will start with the next issue.",
+  "继续个人授权": "Continue personal authorization",
   "飞书机器人身份验证受限。": "Feishu bot verification is restricted.",
   "请检查当前应用的机器人能力、权限和发布状态，然后重新检查绑定。个人授权状态尚未确认。": "Check the app’s bot features, permissions and publication status, then check the connection again. Personal authorization has not been verified.",
   "会话暂不可用，请重启工作台后重试": "Chat unavailable. Restart the workbench to try again.",

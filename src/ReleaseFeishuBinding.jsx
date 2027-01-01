@@ -98,6 +98,7 @@ export function ReleaseFeishuBinding({ onClose, onBound, onStatus, onRepaired, r
     }}/>;
   if ((error || state)?.policySource==='bot') return <Dialog title={tr('绑定飞书')} onClose={onClose} busy={busy}>
     <PolicyAlert bot/>
+    {state?.canAuthorizePersonal && <button className="primary" disabled={busy} onClick={()=>authorize()}>{tr('继续个人授权')}</button>}
     <div className="modal-footer">
       <button className="secondary" disabled={busy} onClick={()=>openRegistration('replace')}>{tr('更换应用')}</button>
       <button className="primary" disabled={busy} onClick={async()=>{
@@ -154,11 +155,11 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
     lock.current = true; setBusy(true); setError(null);
     try {
       if (action === 'refresh' && !await checkBeforeChange()) return;
-      const next = action === 'complete' ? await api('/feishu-binding/complete', { flowId: state.flowId }) : await api('/feishu-binding', action === 'refresh' ? { rebind: true } : {});
+      const next = action === 'complete' ? await api('/feishu-binding/complete', { flowId: state.flowId }) : await api('/feishu-binding', action === 'refresh' || action === 'continue' ? { rebind: true } : {});
       if (!live.current) return;
       if (next.bound === true) { onBound(next); return; }
       if (!next.flowId || !next.authorizationUrl) throw new Error(next.error ?? tr('未能获取个人授权二维码，请重试'));
-      setState(next);
+      setState(next); setStep('personal');
     } catch (e) {
       if (live.current) {
         if (e.code === policyCode) setStep('mismatch');
@@ -192,6 +193,7 @@ export function OnDemandBinding({ binding, registration, onBound, onRetry, onClo
       <p role="alert">{displayError(binding.error || tr('当前应用配置与绑定记录不一致。'))}<RepairButton area="feishu"/></p>}
     {!botRestricted && !policyBlocked && binding.code!=='AUTH_EXPIRED' && <p className="modal-intro">{tr("修复当前应用配置后重新检查，或选择更换应用并重新扫码。工作台不会自动切换应用。")}</p>}
     {policyBlocked && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
+    {botRestricted && binding.canAuthorizePersonal && <button className="primary" disabled={busy} onClick={()=>personal('continue')}>{tr('继续个人授权')}</button>}
     <div className="modal-footer">{!policyBlocked && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy} onClick={replaceApplication}>{policyBlocked ? tr('切换账号重新绑定') : binding.code==='AUTH_EXPIRED' ? tr('重新绑定飞书') : tr('更换应用')}</button></div>
   </Dialog>;
   return <Dialog title={tr("完成个人文档授权")} onClose={onClose}>
@@ -264,6 +266,7 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
     }, 1000);
     return () => { live.current = false; clearInterval(timer); };
   }, []);
+  const credentialsBlocked=!error && state?.failureCode===policyCode && state.failureStep==='credential_storage';
   const restricted=error?.code===policyCode || state?.failureCode===policyCode || state?.error===policyMessage;
   return <Dialog title={repairPrivateReports ? tr('补充 Agent 私聊权限') : repairBot ? tr('确认应用权限更新') : tr('扫码登录并绑定应用')} onClose={close} busy={busy || state?.status === 'saving'}>
     {repairPrivateReports ? <p className="modal-intro">{tr("用原绑定账号扫码，确认当前应用的单聊接收权限。此操作不更换应用，也不需要重新进行个人授权。")}</p>
@@ -273,9 +276,9 @@ function Registration({ action, onClose, onSaved, trace, repairBot = false, repa
       : <p className="modal-intro">{tr("1. 扫码登录要使用的飞书账号。")}<br/>{tr("2. 在飞书页面选择已有应用或创建新应用并确认。")}<br/>{tr("3. 返回工作台，继续个人文档授权。")}</p>}
     {!restricted && state?.status === 'awaiting_scan' && <div className="binding-qr"><a className="doc-link" href={state.authorizationUrl} target="_blank" rel="noreferrer">{tr("打开飞书应用绑定页")}</a><QrImage phase="registration" state={state} trace={trace} alt={tr("飞书账号登录与应用绑定二维码")}/></div>}
     {!error && (!state || state.status === 'initializing') && <p role="status">{tr("正在生成应用绑定二维码…")}</p>}{state?.status === 'saving' && <p role="status">{tr("正在保存应用配置…")}</p>}
-    {(error || state?.error) && <BindingError error={error || state.error} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
-    {restricted && !repairBot && !repairPrivateReports && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
-    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>{tr("取消")}</button>{onRetry && !restricted && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>{restricted && !repairBot && !repairPrivateReports ? tr('切换账号重新绑定') : tr("重新获取应用绑定二维码")}</button></div>
+    {credentialsBlocked ? <p role="alert">{tr("飞书在保存应用凭据时返回安全策略限制（21001）。请检查应用是否已发布、账号是否有权使用该应用。工作台未切换应用。")}</p> : (error || state?.error) && <BindingError error={error || state.error} onLocateTask={onLocateTask} onOpenTask={onOpenTask}/>}
+    {restricted && !credentialsBlocked && !repairBot && !repairPrivateReports && <p>{tr('重复扫码无法解除账号限制。请切换到可用的飞书账号后重新绑定。')}</p>}
+    <div className="modal-footer"><button className="secondary" disabled={busy || state?.status === 'saving'} onClick={close}>{tr("取消")}</button>{onRetry && !restricted && <button className="secondary" disabled={busy} onClick={onRetry}>{tr("重新检查绑定")}</button>}<button className="primary" disabled={busy || (!error && (!state || ['initializing', 'saving', 'completed'].includes(state.status)))} onClick={() => start(true)}>{restricted && !credentialsBlocked && !repairBot && !repairPrivateReports ? tr('切换账号重新绑定') : tr("重新获取应用绑定二维码")}</button></div>
   </Dialog>;
 }
 

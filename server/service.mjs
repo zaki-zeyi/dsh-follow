@@ -449,6 +449,9 @@ export class ResearchService {
     const selected=retryResearch && this.store.setting('workbench-model');
     const switched=previousTurn?.routeRevision!==undefined ?
       previousTurn.routeRevision!==(selected?.routeRevision ?? selected?.revision ?? null) : undefined;
+    const quotaHold=retryResearch && (t.reportRetry?.state==='quota' || modelPause(t,previousTurn)==='quota');
+    if (quotaHold && (resume || dailyRecovery) && !dailyRecovery?.modelChanged)
+      throw new ServiceError(409,pauseMessage('quota'));
     const missing=retryResearch && t.reportRetry?.state==='model_missing' && modelPause(t,previousTurn)==='model_missing';
     if (missing && !switched && !dailyRecovery && !verifyModel && !privateBriefing && retrySource!=='digest') {
       throw Object.assign(new ServiceError(409,'上次调用未找到模型。请切换模型，或检查配置后再用原任务验证。'),{code:'MODEL_CHECK_REQUIRED'});
@@ -498,6 +501,7 @@ export class ResearchService {
         dailyRecovery?.modelChanged?(retrySource ?? 'model_switch'):dailyRecovery?'scheduled':
         missing && verifyModel?'model_check':retrySource ?? 'manual';
       t.retryModelSwitched=switched;
+      t.retryAfterQuota=Boolean(quotaHold);
       t.status = 'queued'; t.stage = 'queued'; t.error = null;
     }
     this.save(t); this.event(id, 'system', stage === 'publish' ? '仅重试保存报告，复用已生成内容。' : t.cloudOnly ? '重试当前任务，保留历史会话和执行记录。' : '重新执行调研，保留上次会话与草稿。'); this.enqueue(id, stage, repair); return this.require(id);
