@@ -13,6 +13,7 @@ import { canRetryTopicDaily } from './topic-defaults.mjs';
 import { defaultDigestPrompt } from './topic-digest-prompt.mjs';
 import { dailySaveProgress } from './daily-save-progress.mjs';
 import { createTopicLookup, cloudPublications, mergePublicationCards, publicationCacheKey } from './cloud-publications.mjs';
+import { refreshIndex } from './index-refresh.mjs';
 import { createScopedSync, SYNC_TTL_MS } from './sync-once.mjs';
 import { briefingTask } from './briefings.mjs';
 import { driveScopeCode, libraryReadError } from './library-errors.mjs';
@@ -242,7 +243,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.delete('/api/industry/preference-options/:field', (req, res, next) => { try { res.json(removePreferenceOption(service.store, req.params.field, req.body)); } catch (e) { next(e); } });
   app.get('/api/industry/library', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.();
     if (req.query.refresh !== 'true') await ensureLibraryScope(service.store, root, app);
-    const index = req.query.refresh === 'true' ? await indexSync.run(libraryKey(root,app),{},()=>library(service.store,root,app),()=>refreshLibrary(service.store, root, app, libraryRun, { driveAccess: service.binding?.driveAccess?.(app), command: service.binding?.command })) : library(service.store, root, app);
+    const index = req.query.refresh === 'true' ? await refreshIndex(service,indexSync,'library',root,app,libraryKey,library,checkScope=>refreshLibrary(service.store, root, app, libraryRun, { checkScope, driveAccess: service.binding?.driveAccess?.(app), command: service.binding?.command })) : library(service.store, root, app);
     res.json(companyLibraryCards(service.store, root, app, index));
   } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', refresh:req.query.refresh==='true', httpStatus:safe.status, nativeCode:safe.nativeCode, operation: 'library' }, 'error'); next(safe); } });
   const reportLanguage = req => req.get('X-Workbench-Language') === 'en' ? 'en' : 'zh';
@@ -584,10 +585,11 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   function checkTopicScheduleScope(req) {
     if(req.query.scope!==undefined && req.query.scope!==service.topicSchedules.scope()) throw new ServiceError(409,'飞书目录或账号已变化，请重新核对专题');
   }
-  app.get('/api/topics/:id/schedule',(req,res,next)=>{try{
+  app.get('/api/topics/:id/schedule',async(req,res,next)=>{try{
     z.string().uuid().parse(req.params.id);
     checkTopicScheduleScope(req);
-    res.json(service.topicSchedules.get(req.params.id));
+    const plans=service.topicSchedules;
+    res.json(plans.forEditor ? await plans.forEditor(req.params.id) : plans.get(req.params.id));
   }catch(e){next(e);}});
   app.put('/api/topics/:id/schedule',track('topic_plan'),async(req,res,next)=>{try{
     note(res,{phase:'manual',reason:'precheck',hostCalled:false,task:service.topicSchedules.planTask?.(req.params.id)});
@@ -677,7 +679,7 @@ export function createApp(service, { dist = resolve('dist'), health = {}, librar
   app.put('/api/briefings/schedule',track('company_plan'),async(req,res,next)=>{try{res.json(await service.briefingSchedules.save(req.body,reportLanguage(req)));}catch(e){next(e);}});
   app.delete('/api/briefings/schedule',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.query.kind);res.json(await service.briefingSchedules.stop(kind));}catch(e){next(e);}});
   app.post('/api/briefings/trigger/:kind',async(req,res,next)=>{try{const kind=z.enum(['daily','weekly']).parse(req.params.kind);res.status(202).json(await service.briefingSchedules.trigger(kind));}catch(e){next(e);}});
-  app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await indexSync.run(analysisKey(root,app),{},()=>analysisLibrary(service.store,root,app),()=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', refresh:req.query.refresh==='true', httpStatus:safe.status, nativeCode:safe.nativeCode, operation: 'analysis' }, 'error'); next(safe); } });
+  app.get('/api/analysis/reports', async (req, res, next) => { try { res.setHeader('Cache-Control', 'no-store'); const root = service.feishuSettings(), app = service.binding?.applicationSnapshot?.(); const library = req.query.refresh === 'true' ? await refreshIndex(service,indexSync,'analysis',root,app,analysisKey,analysisLibrary,checkScope=>refreshAnalysisLibrary(service.store, root, app, analysisRun, { checkScope, command: service.binding?.command })) : analysisLibrary(service.store, root, app); res.json(analysisTaskCards(service.store, library, root, app)); } catch (e) { const safe = libraryReadError(e); service.store.runtimeLog('feishu.index.failed', { code: safe.code, phase: 'cloud_read', refresh:req.query.refresh==='true', httpStatus:safe.status, nativeCode:safe.nativeCode, operation: 'analysis' }, 'error'); next(safe); } });
   app.post('/api/analysis/tasks', async (req, res, next) => { try { const key = req.headers['idempotency-key']; if (key) z.string().min(1).max(100).parse(key); res.status(202).json(await service.createAuthorized(analysisTaskInput(req.body), key, { reportLanguage:reportLanguage(req), replayGeneratedFeature:'analysis' })); } catch (e) { next(e); } });
   app.get('/api/ai-settings', (_req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); res.setHeader('Cache-Control', 'no-store'); res.json(service.aiSettings.get()); });
   app.put('/api/ai-settings', (req, res) => { if (!service.aiSettings) return res.status(503).json({ error: 'AI 配置尚未启用' }); try { const input = z.object({ agent: z.enum(['codex', 'dsh']) }).strict().parse(req.body); res.json(service.aiSettings.save(input)); } catch (error) { res.status(400).json({ error: error instanceof z.ZodError ? 'AI 配置字段无效' : error.message }); } });

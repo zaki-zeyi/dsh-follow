@@ -233,8 +233,16 @@ export class FeishuBinding {
       probe.policySource=bindingRestrictionSource(result);
       if (probe.policySource) {
         probe.responseKind='rejected';
-        if (probe.policySource==='bot')
-          return {bound:false,available:false,code:policyCode,policySource:'bot',error:botPolicyMessage};
+        if (probe.policySource==='bot') {
+          // Only offer a new QR for a known named app. This is never proof of login.
+          const user=result.identities.user;
+          const eligible=isRegisteredFeishuApplication(application) && result.appId===application.appId &&
+            result.ok!==false && Number(result.code ?? 0)===0 && !result.error && !result.verifyError &&
+            !['error','verify_failed'].includes(user?.status) && !user?.error &&
+            (!user?.openId || user.openId===application.ownerOpenId);
+          return {bound:false,available:false,code:policyCode,policySource:'bot',error:botPolicyMessage,
+            ...(eligible ? {canAuthorizePersonal:true,appId:application.appId} : {})};
+        }
         return { bound: false, available: false, code: policyCode, error: policyMessage };
       }
       if (result?.ok === false || (typeof result?.code === 'number' && result.code !== 0)) {
@@ -382,6 +390,11 @@ export class FeishuBinding {
     if (state.bound && !rebind) {
       this.registration.takeBinding(application?.appId)?.('success','confirmed',details);
       return state;
+    }
+    if (rebind && state.canAuthorizePersonal && state.policySource==='bot' &&
+        this.#scope(application)===this.#scope(this.applicationSnapshot())) {
+      details.personalContinuation=true;
+      state={...state,available:true};
     }
     if (!state.available || state.code === 'APP_MISMATCH_OR_MISSING')
       begin()?.('failed','setup',{...details,reason:state.code});

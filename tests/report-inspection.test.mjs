@@ -196,3 +196,11 @@ test('仅回环和链路本地地址时等待联网，系统查询异常不阻�
   assert.equal(networkCheck(()=>({en:[{address:'192.168.0.2'}]}))(),false);
   assert.equal(networkCheck(()=>{throw Error('unavailable');})(),false);
 });
+
+test('额度不足暂停在原会话记录丢失时仍跨重启有效',async()=>{
+  const f=setup();
+  f.add('paused',{industry:{companies:['测试']},reportRetry:{state:'quota',attempts:0}});
+  f.restart();
+  await f.advance(30*60000);
+  assert.deepEqual(f.calls,[]);
+});

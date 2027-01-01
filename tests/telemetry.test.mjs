@@ -1235,6 +1235,8 @@ test('超时有独立错误类型，核对回执前不接受仍在执行的任�
   store.save({...running,status:'failed'},error);
   const [row]=outcomes(store);
   assert.equal(row.failure_reason,'DELIVERY_TIMEOUT');
+  assert.deepEqual([row.handoff_phase,row.handoff_last_tool,row.handoff_tool_age_ms,row.handoff_idle_ms],
+    ['tool','other',141,141]);
   assert.deepEqual([row.delivery_timeout_observed,row.delivery_pending_tools,row.delivery_observed_ms],['tool',1,146]);
   assert.deepEqual([row.delivery_timeout_phase,row.delivery_timeout_receipt,row.delivery_timeout_activity,
     row.delivery_idle_ms,row.delivery_limit_ms,row.delivery_wait_ms],['turn','missing','working',141,100,151]);
@@ -1534,4 +1536,25 @@ test('高堆内存、手动主题计划、索引和微信限流诊断只接受�
   assert.deepEqual([ai.model_code,ai.model_cooldown_ms],['RATE_LIMIT',300000]);
   assert.deepEqual([index.index_kind,index.failure_reason,index.vendor_code],['library','FEISHU_DOCUMENT_DENIED','99991679']);
   assert.doesNotMatch(JSON.stringify([sample,plan,...errors]),/private-/);
+});
+
+test('凭据、调度、改期、索引和额度诊断仅上报枚举及计数',t=>{
+  const {store,start}=setup(t),q=start('offline');
+  const events=name=>store.db.prepare('SELECT data FROM telemetry WHERE key LIKE ? ORDER BY rowid').all(name+':%').map(r=>JSON.parse(r.data));
+  q.registration('failed',{step:'credential_storage',reason:'FEISHU_POLICY_RESTRICTED',
+    nativeCode:21001,credentialStep:'profile_list',profileConflict:true,lookupRetried:true,cliExitCode:'private',appId:'private'});
+  const r=events('feishu_registration')[0];
+  assert.deepEqual([r.vendor_code,r.credential_step,r.lookup_retried,r.credential_exit],['21001','profile_list',true,'other']);
+  q.binding('feishu',true)('success','confirmed',{personalContinuation:true});
+  assert.equal(events('service_result').at(-1).personal_continuation,true);
+  q.action('topic_plan')(200,{readinessGap:'schedule',scheduleReady:true,endpointReady:true,readinessChecks:2,periodChanged:true});
+  assert.equal(events('setup_action').at(-1).readiness_rechecks,2);
+  q.periodRetained();
+  q.indexRefresh('analysis','manifest','recovered');
+  q.indexRefresh('analysis','private','failed');
+  assert.equal(events('topic_period_retained').length,1);
+  assert.equal(events('index_refresh_conflict').length,1);
+  q.retryStatus('report','private',{...task,retrySource:'manual',retryAfterQuota:true},{state:'quota',attempts:0});
+  assert.deepEqual(events('retry_status').map(r=>[r.retry_initiator,r.retry_after_quota]),[['user',true]]);
+  assert.doesNotMatch(JSON.stringify(events('%')),/private/);
 });

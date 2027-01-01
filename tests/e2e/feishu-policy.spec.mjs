@@ -116,3 +116,24 @@ test('机器人单独受限时保留重新检查入口，不要求更换个人�
   await click(dialog,'重新检查绑定');
   await expect(dialog.getByText(/飞书机器人身份验证受限/)).toHaveCount(0);
 });
+
+test('已确认应用遇到机器人单独受限可主动继续个人授权',async({page})=>{
+  const flow=await firstRunFixture(page);
+  flow.identity={bound:false,available:false,code:policy.code,policySource:'bot',appId:bound.appId,canAuthorizePersonal:true};
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  await click(dialog,'继续个人授权');
+  await expect(dialog.getByAltText('绑定飞书授权二维码')).toBeVisible();
+});
+
+test('保存应用凭据时被拒绝会显示原阶段和权限提示',async({page})=>{
+  const flow=await firstRunFixture(page);
+  await page.goto('/');
+  await click(page,'绑定飞书');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByAltText('飞书账号登录与应用绑定二维码')).toBeVisible();
+  flow.registration={status:'failed',failureStep:'credential_storage',failureCode:policy.code,error:policy.error};
+  await expect(dialog.getByRole('alert')).toContainText('保存应用凭据');
+  await expect(dialog.getByText(/豆包|重复扫码无法解除/)).toHaveCount(0);
+});

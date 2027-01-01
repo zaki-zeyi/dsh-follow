@@ -53,6 +53,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  const [query,setQuery]=useState(''),[modal,setModal]=useState(() => initialIntent === 'topic-create' ? {key} : null),[deleting,setDeleting]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(()=>firstAction.current || restricted ? null : selectedTopics.get(selectionKey)??null);
  const [batchRetry, setBatchRetry] = useState(null);
  const [restrictedFailures, setRestrictedFailures] = useState(0);
+ const [periodNotice,setPeriodNotice]=useState(null);
  const [autoDailyNotice, setAutoDailyNotice] = useState(null);
  const [historyKey, setHistoryKey] = useState(initialIntent === 'digest-history' ? key : null);
  const historyOpen = historyKey === key && Boolean(config?.topicScope);
@@ -93,7 +94,10 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
  function scheduleChanged(id, plan) {
    const current=store.get(key).items.find(item=>item.topic.topicId===id);
    if(current)store.replaceItem(key,current.id,{id:current.id,schedule:plan,autoDaily:undefined});
-   if(currentKey.current===key)setAutoDailyNotice(null);
+   if(currentKey.current===key){
+     setAutoDailyNotice(null);
+     setPeriodNotice(plan?.periodChanged ? {key,id,date:deliveryDate} : null);
+   }
    return store.reload(key,loaders,{supersede:true});
  }
  async function toggleDaily(group, enabled) {
@@ -169,6 +173,7 @@ export function Topics({setup,onLocationChange,restricted,requireFeishu,initialI
     await onLocationChange();
     await store.reload(key, loaders, {supersede:true});
   }} root={config?.feishuRoot} detail={Boolean(selected)} topicPath={topic?.topicPath} syncedAt={state.syncedAt}/>}
+  {periodNotice && periodNotice.key===key && periodNotice.date===deliveryDate && (!selected || selected===periodNotice.id) && <p role="status">{tr("日报设置已保存。如今天已有原时段日报，将保留原文档，新时段从下一期生效。")}</p>}
   {topic?.autoDaily?.status==='waiting_root'&&<p role="status">{tr("首次总报保存并核对目录后，将尝试开启主题日报。")}</p>}
   {topic?.autoDaily?.status==='pending'&&<p role="status">{tr("调研已提交，正在后台设置每日 ")}{topic.autoDaily.time}{tr(" 的主题日报…")}</p>}
   {selected&&(topic?.autoDaily?.status==='unconfirmed'||(autoDailyNotice?.scope===selectionKey&&autoDailyNotice.topicId===selected))&&!topic?.schedule?.enabled&&<p className="industry-error" role="alert">{tr("调研已提交，未能确认启用主题日报，可在「设置日报」中手动开启。")}</p>}
