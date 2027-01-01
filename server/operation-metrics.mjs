@@ -17,6 +17,10 @@ function topicPlanFields(details,ok) {
   const code=error?.scheduleCode ?? error?.code ?? error?.cause?.code;
   const status=error?.status ?? error?.cause?.status;
   return {
+    schedule_ready:flag(details.scheduleReady),endpoint_ready:flag(details.endpointReady),
+    readiness_gap:['schedule','endpoint','both'].includes(details.readinessGap) ? details.readinessGap : undefined,
+    readiness_rechecks:[1,2,3].includes(details.readinessChecks) ? details.readinessChecks : undefined,
+    period_changed:flag(details.periodChanged),
     plan_session_step:['preflight','create','resolve','preset','bind','ready'].includes(details.sessionStep)?details.sessionStep:undefined,
     plan_host_operation:['create','update','replace','delete'].includes(details.hostOperation)?details.hostOperation:undefined,
     plan_had_record:flag(details.hadRecord),plan_host_confirmed:flag(details.hostConfirmed),

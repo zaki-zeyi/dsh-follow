@@ -185,6 +185,8 @@ export class ScheduledRecovery {
     // Snapshot eligible failures at confirmation even when the first fresh
     // report is already running. Revalidate admission on dispatch and retry.
     if (!snapshot && !t.queuedSave && this.attempts(t) < retryLimit && s.researchWaiting?.()) return false;
+    // Terminal history can be compacted while a persisted quota hold remains.
+    if (!modelChange && !t.queuedSave && t.reportRetry?.state==='quota') return false;
     if (t.terminalId && modelPause(t,s.store.terminal(t.terminalId)) && !modelChange) return false;
     if (!this.inRetryWindow(t)) return false;
     if (s.gapChecks?.has(t.id) || s.active.has(t.id) || s.queue.some(j => j.id === t.id) || s.queuedSaves?.submissions?.has(t.id)) return false;

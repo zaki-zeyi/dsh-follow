@@ -127,6 +127,7 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
     }
     if (name === 'wechat.receive') Object.assign(fields,networkFields(error,details));
     if (name==='feishu.registration.failed') {
+      Object.assign(fields,credentialFields(details));
       fields.registration_step=registrationStep(details.registrationStep ?? details.phase);
       fields.failure_reason=diagnosticFields({},{code:details.code}).failure_reason;
     }
@@ -330,7 +331,9 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
   function retryFields(task) {
     const source=task?.retrySource;
     if (!['manual','model_check','auth_restore','assistant','feishu','restart','model_switch','scheduled','batch','digest'].includes(source)) return {};
-    return {retry_source:source, model_switched:typeof task.retryModelSwitched==='boolean'?task.retryModelSwitched:undefined};
+    return {retry_source:source,retry_after_quota:typeof task.retryAfterQuota==='boolean'?task.retryAfterQuota:undefined,
+      retry_initiator:['scheduled','restart','auth_restore','model_switch'].includes(source)?'automatic':
+        source==='assistant'?'assistant':'user', model_switched:typeof task.retryModelSwitched==='boolean'?task.retryModelSwitched:undefined};
   }
   function taskFailureFields(task,turn,error) {
     const receipt=receiptFields(turn);
@@ -468,11 +471,17 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
       timeout_proof:['immediate','delayed','late','manual','pending','unverified'].includes(details.timeoutProof) ? details.timeoutProof : undefined};
   }
   const policySource=value=>['user','bot','response','cli'].includes(value) ? value : undefined;
+  function credentialFields(d) {
+    if (!['profile_add','profile_list','config_init'].includes(d.credentialStep)) return {};
+    return {credential_step:d.credentialStep,profile_conflict:d.profileConflict===true,
+      lookup_retried:d.lookupRetried===true,credential_exit:d.cliExitCode==null ? undefined :
+        Number.isInteger(d.cliExitCode) ? 'exit' : ['ENOENT','EACCES','EPERM','ETIMEDOUT'].includes(d.cliExitCode) ? d.cliExitCode : 'other'};
+  }
   const registrationStep=step=>['temp_directory','qr_request','qr_validation','qr_generation','await_scan',
     'app_validation','credential_storage','binding_commit'].includes(step) ? step : undefined;
   function registration(outcome,details) {
     if (!['success','failed','expired','cancelled','interrupted'].includes(outcome)) return;
-    emit('feishu_registration',{...env,result:outcome,registration_step:registrationStep(details.step),
+    emit('feishu_registration',{...env,...credentialFields(details),result:outcome,registration_step:registrationStep(details.step),
       elapsed_ms:number(details.registrationMs),repair:details.repair===true,
       ...diagnosticFields(details,{code:details.reason})});
   }
@@ -502,6 +511,8 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
         after_policy:outcome==='success' && pending ? Boolean(pending.policy) : undefined,
         qr_confirm_ms:outcome==='success' && Number.isSafeInteger(details.qrAt) ? number(now()-details.qrAt) : undefined,
         binding_phase,binding_outcome:outcome,binding_step:binding_phase==='registration' ? registrationStep(details.step) : binding_step,
+        personal_continuation:details.personalContinuation===true || undefined,
+        ...credentialFields(details),
         policy_source:channel==='feishu' && details.reason==='FEISHU_POLICY_RESTRICTED' ? policySource(details.policySource) : undefined,
         ...(channel==='wechat' ? {
           qr_render_result:['image','modules','failed'].includes(details.render)?details.render:'unobserved',
@@ -761,6 +772,12 @@ export function diagnostics(db, { now, emit, version, dshVersion, previousVersio
       Object.assign(record.ctx,{repairId,repairStart:now()});
       save(key,record);
     }),
+    periodRetained:guard(()=>emit('topic_period_retained',{...env,result:'verified_previous'})),
+    indexRefresh:guard((kind,cause,result)=>{
+      if (['analysis','library'].includes(kind) && ['folder','manifest','scope','unchanged'].includes(cause) &&
+          ['recovered','failed','scope_changed'].includes(result))
+        emit('index_refresh_conflict',{...env,index_kind:kind,index_change:cause,result,rechecked:['folder','manifest'].includes(cause)});
+    }),
     ...ops,registration:guard(registration),cliSetup:guard(cliSetup), retryStatus:guard(retryStatus), startup:guard(startup), binding:guard(binding), bindingCheck:guard(bindingCheck), submission:guard(submission), push:guard(push), previousSession:guard(previousSession), authorization:guard(authorization), channel:guard(channel), fallback:guard(fallback), step:guard(step), failure:guard(failure), runtime:guard(runtime), task:guard(task), retry:guard(retry),
     prune:guard(prune), env, feature:guard((module,trigger) => {
       if(features.has(module) && triggers.has(trigger)) emit('feature_used',{...env,module,trigger});
@@ -773,10 +790,19 @@ function receiptFields(turn,success=false) {
   const trace = turn?.receiptTrace;
   if (!trace) return {};
   const timeout=trace.timeout;
+  const progress=trace.progress && researchFields({researchTrace:trace.progress});
   const ms=n=>Number.isSafeInteger(n) && n>=0 && n<=2147483647 ? n : undefined;
   const method = ['format_repair','delayed_read','ai_resubmit','feishu_readback'].includes(trace.method) ? trace.method : 'none';
   return {
     ...handoffFields(turn,trace,success),
+    ...(trace.progress && {
+      handoff_phase:['model','tool','after_tool','after_output'].includes(trace.progress.stage)?trace.progress.stage:'unknown',
+      handoff_last_tool:progress.last_tool,
+      handoff_tool_state:progress.last_tool_state,
+      handoff_pending_tools:ms(trace.progress.pending),handoff_live_trace:trace.progress.live===true,
+      handoff_model_age_ms:ms(trace.progress.modelAge),handoff_tool_age_ms:ms(trace.progress.toolAge),
+      handoff_idle_ms:ms(trace.progress.idle),handoff_elapsed_ms:ms(trace.progress.elapsed),
+    }),
     receipt_step:['turn','inspect','supplement_check','supplement_send','supplement_wait'].includes(trace.step)?trace.step:undefined,
     ...(timeout && {
       delivery_timeout_observed:['model','tool','after_tool','after_output','receipt'].includes(timeout.observed) ? timeout.observed : 'unknown',

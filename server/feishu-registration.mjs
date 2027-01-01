@@ -43,8 +43,8 @@ export class FeishuRegistration {
     const code=f.failureCode ?? (outcome==='expired' ? 'AUTH_EXPIRED' :
       outcome==='cancelled' ? 'CANCELLED' : error ? classifyFeishuError(error) : undefined);
     const native=nativeDiagnostic(error?.response?.data ?? error);
-    const details={step:f.step,reason:code,registrationMs:Date.now()-f.started,
-      nativeCode:/^[1-9][0-9]{2,8}$/.test(String(native.nativeCode))?native.nativeCode:undefined,repair:!!f.repairBot};
+    const details={...f.credentials,cliExitCode:f.step==='credential_storage' ? error?.code : undefined,step:f.step,reason:code,registrationMs:Date.now()-f.started,
+      nativeCode:code===policyCode ? 21001 : /^[1-9][0-9]{2,8}$/.test(String(native.nativeCode))?native.nativeCode:undefined,repair:!!f.repairBot};
     this.binding.store.telemetry?.registration?.(outcome,details);
     if (outcome!=='success') {
       f.finish?.(outcome,'registration',details);
@@ -53,7 +53,7 @@ export class FeishuRegistration {
     if (outcome==='failed') recordTrace(this.binding.store,'feishu.registration.failed',{
       phase:f.step==='qr_generation' ? 'qr_generation' : 'app_registration',
       registrationStep:f.step,status:'failed',code,flowId:f.id,durationMs:details.registrationMs,
-      nativeCode:details.nativeCode},'error');
+      ...f.credentials,nativeCode:details.nativeCode},'error');
   }
   expire(f) {
     if (!active(f)) return;
@@ -65,7 +65,7 @@ export class FeishuRegistration {
   snapshot() {
     const f = this.flow; if (!f) return { status: 'idle' };
     if (active(f) && f.expires <= Date.now()) this.expire(f);
-    return { flowId: f.id, status: f.status, ...(f.failureCode ? { failureCode: f.failureCode } : {}), ...(f.repairBot ? {updatingApp:true,appId:f.targetAppId} : {}), ...(f.url ? { authorizationUrl: f.url } : {}), expiresAt: new Date(f.expires).toISOString(), ...(f.appId ? { appId: f.appId } : {}), ...(f.error ? { error: f.error } : {}) };
+    return { flowId: f.id, status: f.status, ...(f.failureCode ? { failureCode: f.failureCode, failureStep:f.step } : {}), ...(f.repairBot ? {updatingApp:true,appId:f.targetAppId} : {}), ...(f.url ? { authorizationUrl: f.url } : {}), expiresAt: new Date(f.expires).toISOString(), ...(f.appId ? { appId: f.appId } : {}), ...(f.error ? { error: f.error } : {}) };
   }
   start({ refresh = false, repairBot = false, repairPrivateReports = false } = {}) {
     if (!this.binding.store) throw new ServiceError(503, '当前服务未启用飞书绑定配置');
@@ -163,7 +163,8 @@ export class FeishuRegistration {
       }
       f.step='credential_storage'; f.status = 'saving'; this.binding.configuring = true;
       try {
-        const profile = await saveFeishuProfile(this.binding, result.client_id, result.client_secret);
+        f.credentials={};
+        const profile = await saveFeishuProfile(this.binding, result.client_id, result.client_secret, f.credentials);
         if (this.flow !== f || f.controller.signal.aborted) return;
         // Do not select the app until both the official page and local credential storage succeed.
         let previousAppId; try { previousAppId = this.binding.applicationSnapshot()?.appId; } catch {}

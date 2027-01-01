@@ -72,7 +72,7 @@ Scan a code above or select **Contact us** at the bottom of the sidebar to repor
 
 ## Latest release
 
-- v0.13.234 sends WeChat reports one at a time, pauses on a reply requirement, distinguishes Feishu bot restrictions from personal authorization issues, and improves diagnostics for topic schedules and high memory usage.
+- v0.13.235 allows personal authorization for eligible apps with bot-only restrictions, preserves verified daily reports after period changes, and improves scheduling, index refreshes and quota handling.
 
 - [View the latest release notes and download the installation files](https://github.com/zaki-zeyi/dsh-follow/releases/latest).
 

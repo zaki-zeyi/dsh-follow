@@ -209,7 +209,7 @@ async function discoverAnalysisIndex(root, app, run, command, knownToken) {
   return { folderToken, manifestUrl };
 }
 
-export async function refreshAnalysisLibrary(store, root, app, run = defaultExec, { command } = {}) {
+export async function refreshAnalysisLibrary(store, root, app, run = defaultExec, { command, checkScope } = {}) {
   const key = analysisKey(root, app), current = analysisLibrary(store, root, app);
   const found = current.manifestUrl ? current : await discoverAnalysisIndex(root, app, run, command, current.rootFolderToken === root.folderToken ? current.folderToken : undefined);
   if (!found.manifestUrl) return current;
@@ -224,6 +224,7 @@ export async function refreshAnalysisLibrary(store, root, app, run = defaultExec
   try { response = JSON.parse(stdout); } catch { throw new LibraryRefreshError('LIBRARY_INVALID_RESPONSE', 'Lark CLI 返回格式异常，请检查 CLI 后重试；本地已同步记录保留'); }
   if (!response.ok) throw analysisReadError({ stdout });
   const remote = parseAnalysisManifest(response.data?.document?.content);
+  checkScope?.();
   const latest = analysisLibrary(store, root, app);
   if (latest.manifestUrl !== current.manifestUrl || latest.folderToken !== current.folderToken) throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间友商分析报告索引已改变，请刷新重试；本地记录保留', 409);
 

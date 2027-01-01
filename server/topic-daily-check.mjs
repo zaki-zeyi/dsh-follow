@@ -3,8 +3,8 @@ import { driveToken, driveType, matchingFolders, matchingDefaultFolders } from '
 import { listDriveFolder } from './industry.mjs';
 import { documentToken } from './queued-save-documents.mjs';
 import { ServiceError } from './service-error.mjs';
-import { topicDailyDocumentKey, topicDeletionState, topicFolderKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
-import { readTopicMinuteTitle } from './topic-window.mjs';
+import { topicScheduleDate, topicDailyDocumentKey, topicDeletionState, topicFolderKey, topicFolderRecord, topicTotalDocument } from './topics.mjs';
+import { readTopicMinuteTitle, topicMinuteWindow } from './topic-window.mjs';
 
 function conflict(reason, message) {
   throw Object.assign(new ServiceError(409, message), {dispatchReason:reason});
@@ -36,7 +36,7 @@ function samePeriod(file, window) {
 
 // Read only the selected topic and its daily subfolder. Never guess a new
 // identity from the title of a different folder or write into an old folder.
-export async function inspectDaily(service, plan, input, state, publicationRun) {
+export async function inspectDaily(service, plan, input, state, publicationRun, scheduledFor) {
   const { root, app } = state, { store } = service;
   if (!service.cloudOnly || !root.folderToken || (!service.directories?.list && !publicationRun)) return;
   const bound = await service.binding.requireBound(app, { allowDeferred:false, background:true });
@@ -72,7 +72,22 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
   }
   if (topicDeletionState(store,root,app,plan.topicId,folderToken)) conflict('deleted', '专题已删除或正在删除');
   const files = dailyFolderToken ? await list(dailyFolderToken) : [];
-  const matches = files.filter(f => ['doc','docx'].includes(driveType(f)) && samePeriod(f,input.topic.window));
+  // Only reuse the exact previous period from an edit on this delivery day.
+  // A different window or multiple matching documents still require review.
+  const delivery=new Date(scheduledFor);
+  const priorPeriod=plan.periodEdit && topicScheduleDate(delivery)===plan.periodEdit.day
+    ? topicMinuteWindow(delivery,plan.periodEdit.range) : undefined;
+  let previousWindow;
+  const matches = files.filter(f => {
+    if (!['doc','docx'].includes(driveType(f))) return false;
+    const precise=readTopicMinuteTitle((f.name ?? '').trim());
+    if (priorPeriod && precise?.reportDate===priorPeriod.reportDate &&
+        precise.start===priorPeriod.start && precise.end===priorPeriod.end) {
+      previousWindow=priorPeriod;
+      return true;
+    }
+    return samePeriod(f,input.topic.window);
+  });
   if (matches.length > 1) conflict('duplicate_report', '当前目录存在多份同一期日报，请先核对');
   const target = { ...previous, rootFolderToken:root.folderToken, topicsFolderToken:parent ?? root.folderToken,
     folderToken, dailyFolderToken };
@@ -82,6 +97,8 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
     return { target };
   }
   const url = matches[0].url;
+  if (previousWindow && known && documentToken(known)!==documentToken(url))
+    conflict('period_conflict','已有日报与原文档不一致，请核对后再试');
   if (!documentToken(url) || documentToken(url) === document || documentRemoved(store,root,app,url) ||
       topicDeletionState(store,root,app,plan.topicId,folderToken,url))
     conflict('invalid_link', '已有日报的链接或删除状态无法确认');
@@ -89,7 +106,7 @@ export async function inspectDaily(service, plan, input, state, publicationRun) 
   if (documentRemoved(store,root,app,url) || topicDeletionState(store,root,app,plan.topicId,folderToken,url))
     conflict('deletion_changed', '日报删除状态已变化，请刷新后重试');
   if (!body?.trim()) conflict('empty_document', '已有日报正文为空，暂不能纳入汇总');
-  return { target, receipt: { url, direction:input.direction, question:input.topic.question, window:input.topic.window, folderToken,
+  return { target, previousWindow, receipt: { url, direction:previousWindow ? matches[0].name : input.direction, question:input.topic.question, window:previousWindow ?? input.topic.window, folderToken,
     dailyFolderToken, openId:bound.openId, appId:bound.appId } };
 }
 
@@ -98,6 +115,6 @@ export function rememberDaily(store, state, input, checked, scheduledFor) {
   const task = { ...input, feishuRoot:state.root, feishuApp:state.app };
   store.saveSetting(topicFolderKey(task), target);
   if (!receipt) return;
-  store.saveSetting(topicDailyDocumentKey(task),{url:receipt.url});
+  store.saveSetting(topicDailyDocumentKey({...task,topic:{...task.topic,window:receipt.window}}),{url:receipt.url});
   store.saveSetting(state.receiptKey,{...receipt,scheduledFor:new Date(scheduledFor).toISOString()});
 }

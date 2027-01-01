@@ -148,6 +148,14 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
   const started = now(), deadline = started + timeoutMs;
   const trace = {count:0, wait:0, method:'none',step:'turn'};
   let originalResearch,observedTurn;
+  function snapshot(state,at) {
+    const live=sessions.turnTraces?.get(meta.id);
+    const research=live ?? state.researchTrace;
+    const age=value=>Number.isSafeInteger(value) && value>=started && value<=at ? at-value : undefined;
+    trace.progress={stage:research?.activity,tool:research?.tool,toolState:research?.toolState,
+      pending:research?.pendingTools,live:Boolean(live),modelAge:age(research?.lastModelAt),
+      toolAge:age(research?.lastToolAt),idle:age(research?.progressAt),elapsed:at-started};
+  }
   function current(turn) {
     signal.throwIfAborted();
     const task = sessions.store.get(meta.taskId), state = sessions.get(meta.id);
@@ -189,6 +197,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
           if (result.repaired) trace.error ??= 'invalid_format';
           return {cloudDelivery:result.receipt, requireReadback:result.candidate};
         }
+        if (result.error==='agent_failed') snapshot(state,now());
         trace.error ??= result.error;
         trace.last = result.error;
         if (result.missing) trace.missing=result.missing;
@@ -242,6 +251,7 @@ export async function waitHandoff(sessions, meta, {signal, timeoutMs, now, pause
       return {cloudDelivery:result.receipt,requireReadback:result.candidate};
     }
     const at=now();
+    snapshot(state,at);
     const research=sessions.turnTraces?.get(meta.id) ?? state.researchTrace;
     const last=research?.progressAt;
     const activityAt=research?.activityAt;

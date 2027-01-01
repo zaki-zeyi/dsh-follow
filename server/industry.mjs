@@ -341,7 +341,7 @@ async function discoverLibrary(run, app, root, { command, libraryFolderToken: se
   const imported = parseLibraryManifest(await fetchDocumentContent(run, app, manifestUrl, { command }), {folderDocumentIds});
   return { imported, indexFound: true, manifestUrl, libraryFolderToken, listing };
 }
-export async function importLibrary(store, root, app, run = defaultExec, { command, driveAccess, rediscover = false, libraryFolderToken: selectedToken } = {}) {
+export async function importLibrary(store, root, app, run = defaultExec, { command, driveAccess, checkScope, rediscover = false, libraryFolderToken: selectedToken } = {}) {
   const directories = scopedLibraries.get(store)?.directories;
   if (directories) {
     // A caller's cached/guessed token must never replace the configured location.
@@ -376,6 +376,7 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
   }
   imported=imported.filter(c=>!documentRemoved(store,root,app,c.url));
   const syncedAt = new Date().toISOString();
+  checkScope?.();
   const latest=library(store,root,app);
   if(latest.manifestUrl!==current.manifestUrl||latest.folderToken!==current.folderToken)throw new LibraryRefreshError('LIBRARY_CHANGED','同步期间公司目录已变化，请刷新重试',409);
   const companies = mergeImportedCompanies(store, root, app, current.companies, latest.companies, imported).filter(c=>!documentRemoved(store,root,app,c.url));
@@ -393,11 +394,11 @@ export async function importLibrary(store, root, app, run = defaultExec, { comma
   const source = indexFound ? '公司索引' : '公司文档';
   return { status: 'completed', imported: imported.length, total: saved.companies.length, libraryFolderFound: Boolean(libraryFolderToken), indexFound, syncedAt, ...(listing ? { truncated: listing.truncated } : {}), message: `已从${source}导入 ${imported.length} 家公司${saved.companies.length > imported.length ? `，当前共收录 ${saved.companies.length} 家` : ''}。` };
 }
-export async function refreshLibrary(store, root, app, run = defaultExec, { command, driveAccess } = {}) {
+export async function refreshLibrary(store, root, app, run = defaultExec, { command, driveAccess, checkScope } = {}) {
   const key = libraryKey(root, app), current = library(store, root, app);
   if (scopedLibraries.has(store) || !current.manifestUrl) {
     if (!rootToken(root) && !root.locations?.library) return current;
-    const summary = await importLibrary(store, root, app, run, { driveAccess, command });
+    const summary = await importLibrary(store, root, app, run, { driveAccess, checkScope, command });
     return { ...summary, ...library(store, root, app) };
   }
   const args = [...(app?.profile ? ['--profile', app.profile] : []), 'docs', '+fetch', '--doc', current.manifestUrl, '--doc-format', 'markdown', '--as', 'user'];
@@ -407,7 +408,7 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   } catch (e) {
     const error = libraryReadError(e);
     if (error.code === 'LIBRARY_DOCUMENT_DELETED' && rootToken(root)) {
-      await importLibrary(store, root, app, run, { driveAccess, command, rediscover: true });
+      await importLibrary(store, root, app, run, { driveAccess, checkScope, command, rediscover: true });
       return library(store, root, app);
     }
     throw error;
@@ -417,7 +418,7 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   if (!response.ok) {
     const error = libraryReadError({ stdout });
     if (error.code === 'LIBRARY_DOCUMENT_DELETED' && rootToken(root)) {
-      await importLibrary(store, root, app, run, { driveAccess, command, rediscover: true });
+      await importLibrary(store, root, app, run, { driveAccess, checkScope, command, rediscover: true });
       return library(store, root, app);
     }
     throw error;
@@ -425,6 +426,7 @@ export async function refreshLibrary(store, root, app, run = defaultExec, { comm
   const remote = parseLibraryManifest(response.data?.document?.content);
   // A task may deliver another company while the remote fetch is in flight. Merge
   // against the latest local index and retain entries newer than this snapshot.
+  checkScope?.();
   const latest = library(store, root, app);
   if (latest.manifestUrl !== current.manifestUrl || latest.folderToken !== current.folderToken) throw new LibraryRefreshError('LIBRARY_CHANGED', '同步期间公司索引已改变，请刷新重试；本地记录保留', 409);
   const localByName = new Map(latest.companies.map(c => [c.name, c]));

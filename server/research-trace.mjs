@@ -85,6 +85,8 @@ export function observeResearch(meta,event,now=Date.now()) {
   if (['step/start','tool/call','tool/result','assistant/message','assistant/attempt','request/context','request/header'].includes(type))
     observeActivity(trace,type,data,now);
   if (['step/start','tool/call','tool/result','assistant/message'].includes(type)) trace.progressAt=now;
+  if (type==='tool/call' || type==='tool/result') trace.lastToolAt=now;
+  if (type==='assistant/attempt' || type==='assistant/message') trace.lastModelAt=now;
   if (type==='request/context' || type==='request/header') {
     const route=type==='request/context' ? data : data?.header?.config;
     trace.provider=label(providers,route?.provider);

@@ -40,11 +40,39 @@ export const topicScheduleInput=z.object({
 });
 export class TopicSchedules {
   constructor(service,host,{publicationRun}={}){this.service=service;this.host=host;this.publicationRun=publicationRun;this.chain=Promise.resolve();}
-  get schedule(){return typeof this.host?.get==='function'?this.host.get('schedule'):this.host?.schedule;}
+  get schedule(){
+    try { return (typeof this.host?.get==='function' ? this.host.get('schedule') : undefined) ?? this.host?.schedule; }
+    catch (error) {
+      if (!['ERR_NOT_READY','registry/not-ready','workspace/not-ready'].includes(error?.code)) throw error;
+    }
+  }
+  async #discover(scope,enabled,info) {
+    let schedule=this.schedule, endpoint=this.service.briefingSchedules?.endpointFile;
+    // Retry only discovery. A failed host write can already have created a record.
+    for (const delay of [150,450,900]) {
+      if (!enabled || (schedule && endpoint)) break;
+      info.readinessGap ??= schedule ? 'endpoint' : endpoint ? 'schedule' : 'both';
+      info.readinessChecks=(info.readinessChecks ?? 0)+1;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      this.#assertScope(scope);
+      if (this.service.closed) throw new ServiceError(503,'工作台正在停止，请稍后重试');
+      schedule=this.schedule;
+      endpoint=this.service.briefingSchedules?.endpointFile;
+    }
+    info.scheduleReady=!!schedule;
+    info.endpointReady=!!endpoint;
+    return {schedule,endpoint};
+  }
+  async forEditor(id) {
+    const scope=this.scope();
+    if (!this.schedule) await this.#discover(scope,true,{});
+    this.#assertScope(scope);
+    return this.get(id);
+  }
   scope(){return topicScope(this.service.feishuSettings(),this.service.binding?.applicationSnapshot?.());}
   all(){return this.service.store.setting('topic-schedules')??{};}
   get(id){
-    const {bindingIdentity: _identity, topicReference: _reference, legacyTrigger: _trigger, retiredByRebind: _retired, ...p} =
+    const {periodEdit:_edit,bindingIdentity: _identity, topicReference: _reference, legacyTrigger: _trigger, retiredByRebind: _retired, ...p} =
       this.all()[this.scope()+':'+id]??{topicId:id,time:DEFAULT_TOPIC_DAILY_TIME,enabled:false};
     const storage=p.research?(topicStoragePlacement(this.service,id)??p.storage??{rootName:LEGACY_TOPIC_FOLDER,flat:false}):undefined;
     const {prompt: _legacyPrompt, ...research} = p.research ?? {};
@@ -225,9 +253,9 @@ export class TopicSchedules {
     assertTopicAvailable(this.service,{topicId:id});
     if(scope!==this.scope())throw Object.assign(new Error('飞书目录或账号已变化，请重新设置'),{status:409});
     info.reason='host_unavailable';
-    const schedule=this.schedule;
+    const {schedule,endpoint}=await this.#discover(scope,v.enabled,info);
+    this.#assertScope(scope);
     if (!schedule) throw new ServiceError(503,'当前宿主未启用官方 Schedule 服务');
-    const endpoint=this.service.briefingSchedules?.endpointFile;
     if (v.enabled && !endpoint) throw new ServiceError(503,'工作台定时任务服务尚未就绪，请稍后重试');
     info.reason='authorization';
     const bound=v.enabled?await this.service.binding.requireBound(undefined,
@@ -317,10 +345,20 @@ export class TopicSchedules {
     }
     plan.enabled=v.enabled;
     plan.activatedAt=old.enabled&&old.time===v.time?old.activatedAt:new Date().toISOString();
+    const now=new Date(this.service.topicDigest?.now?.() ?? Date.now());
+    const day=topicScheduleDate(now);
+    const previous=old.range ?? wholeDayTopicRange(old.lookbackDays);
+    const next=v.range ?? wholeDayTopicRange(v.lookbackDays);
+    // Keep the original period across repeated edits on the same delivery day.
+    const range=old.periodEdit?.day===day ? old.periodEdit.range : previous;
+    if (old.topicId && Object.keys(next).some(k=>range[k]!==next[k])) {
+      plan.periodEdit={day,range};
+      info.periodChanged=true;
+    }
     info.reason='persist';
     persist();
     info.reason='confirmed';
-    return this.get(id);
+    return {...this.get(id),...(plan.enabled && plan.periodEdit && {periodChanged:true})};
   }
   #dispatching = new Map();
   #failures(scope) { return this.service.store.setting(failureSetting(scope)) ?? {}; }
@@ -479,7 +517,7 @@ export class TopicSchedules {
     };
     try {
       if (this.service.cloudOnly) {
-        const checked = await inspectDaily(this.service,plan,input,state,this.publicationRun);
+        const checked = await inspectDaily(this.service,plan,input,state,this.publicationRun,scheduledFor);
         if (!current()) throw new ServiceError(409,'专题计划或目录已变化，稍后重新核对');
         if (checked) {
           const store = this.service.store;
@@ -493,6 +531,7 @@ export class TopicSchedules {
             if (!source) throw new ServiceError(409,'已有日报的状态已变化，请重新核对');
             this.#changeFailure(scope,key,null);
             this.service.store.telemetry?.due?.('topic_daily',key,scheduledFor,plan.activatedAt,undefined,true);
+            if (checked.previousWindow) store.telemetry?.periodRetained?.();
             return source;
           }
         }

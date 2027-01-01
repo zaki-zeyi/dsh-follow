@@ -168,3 +168,60 @@ test('注册二维码生成失败时给出明确错误而不是误报网页已�
   assert.equal(f.store.setting('feishu-application'),null);
  }finally{await f.close();}
 });
+
+test('机器人单独受限仅允许原应用主动发起个人扫码，仍核对账号和在线授权',async t=>{
+  const f=setup();t.after(()=>f.close());
+  f.reg.start();f.sdk.approve();await f.reg.work;
+  const run=f.binding.run;
+  let userBlocked=false;
+  f.binding.run=async(args,opts)=>{
+    const result=await run(args,opts);
+    if(args.includes('status')){
+      result.identities.bot={code:21001};
+      if(userBlocked) result.identities.user.error={code:21001};
+    }
+    return result;
+  };
+  assert.equal((await f.binding.status()).canAuthorizePersonal,true);
+  await assert.rejects(f.binding.start(),{code:'FEISHU_POLICY_RESTRICTED'});
+  f.cli.setMismatch(true);
+  await assert.rejects(f.binding.start({rebind:true}),{code:'FEISHU_POLICY_RESTRICTED'});
+  f.cli.setMismatch(false);
+  userBlocked=true;
+  await assert.rejects(f.binding.start({rebind:true}),{code:'FEISHU_POLICY_RESTRICTED'});
+  userBlocked=false;
+  const qr=await f.binding.start({rebind:true});
+  assert.equal(qr.bound,false);
+  assert.equal((await f.binding.complete(qr.flowId)).bound,true);
+  assert.equal(f.cli.calls.filter(c=>c.args.includes('--no-wait')).length,1);
+});
+
+test('凭据命令正常退出但拒绝写入时保留原应用，21001 不按重名重试',async t=>{
+  const f=setup();t.after(()=>f.close());
+  const original=f.binding.applicationSnapshot();
+  const calls=[];
+  const run=f.binding.run;
+  f.binding.run=async (args,opts)=>{
+    if(args.includes('qrcode')) return run(args,opts);
+    calls.push(args);
+    return {ok:false,error:{code:21001,message:'already exists'}};
+  };
+  f.reg.start();f.sdk.approve();await f.reg.work;
+  assert.deepEqual(f.binding.applicationSnapshot(),original);
+  assert.equal(f.reg.snapshot().failureCode,'FEISHU_POLICY_RESTRICTED');
+  assert.equal(calls.length,1);
+});
+
+test('配置冲突只重查一次，多个同名应用记录不覆盖任何凭据',async()=>{
+  const {saveFeishuProfile}=await import('../server/feishu-profile.mjs');
+  const calls=[],details={};
+  const binding={applicationSnapshot:()=>({}),run:async args=>{
+    calls.push(args.slice(0,2).join(' '));
+    if(calls.length===1) throw Error('unique app-id');
+    if(calls.length===2) throw Error('ETIMEDOUT');
+    return ['one','two'].map(name=>({appId:'cli_test123',name}));
+  }};
+  await assert.rejects(saveFeishuProfile(binding,'cli_test123','private',details));
+  assert.deepEqual(calls,['profile add','profile list','profile list']);
+  assert.equal(details.lookupRetried,true);
+});
